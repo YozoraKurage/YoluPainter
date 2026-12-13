@@ -46,10 +46,11 @@ pub(crate) const CHECKS: &[&str] = &[
 /// 公式の Windows 版 NSIS が持つ、インストーラーの外側の部品（stub）。amd64 の部品は公式の Windows 版には無い。
 const NSIS_STUBS: &[&str] = &["x86-unicode", "x86-ansi"];
 /// 並べる失敗の行数の上限（残りは件数で言う）。
-const LISTED: usize = 15;
+#[doc(hidden)]
+pub const LISTED: usize = 15;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Outcome {
+pub enum Outcome {
     Passed(String),
     Failed(Vec<String>),
     Skipped(String),
@@ -57,21 +58,24 @@ pub(crate) enum Outcome {
 use Outcome::{Failed, Passed, Skipped};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Kind {
+#[doc(hidden)]
+pub enum Kind {
     Stable,
     Prerelease,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Options {
-    targets: Vec<String>,
-    kind: Option<Kind>,
-    only: Vec<String>,
-    installer: bool,
-    offline: bool,
+#[doc(hidden)]
+pub struct Options {
+    pub targets: Vec<String>,
+    pub kind: Option<Kind>,
+    pub only: Vec<String>,
+    pub installer: bool,
+    pub offline: bool,
 }
 
-fn parse_options(args: impl Iterator<Item = String>) -> Result<Options> {
+#[doc(hidden)]
+pub fn parse_options(args: impl Iterator<Item = String>) -> Result<Options> {
     let mut options = Options::default();
     let mut args = args;
     while let Some(arg) = args.next() {
@@ -111,7 +115,8 @@ fn parse_options(args: impl Iterator<Item = String>) -> Result<Options> {
 }
 
 /// 実行する確かめ（`CHECKS` の順）。`--only` が無ければ既定（インストーラーの試験を除く）。`--installer` は試験を足す。
-fn selected(options: &Options) -> Vec<&'static str> {
+#[doc(hidden)]
+pub fn selected(options: &Options) -> Vec<&'static str> {
     CHECKS
         .iter()
         .copied()
@@ -129,7 +134,8 @@ fn selected(options: &Options) -> Vec<&'static str> {
 // ───────── 対象の一覧（tools/dist-targets.json。CI・配布と同じ 1 か所） ─────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct DistTarget {
+#[doc(hidden)]
+pub struct DistTarget {
     pub target: String,
     /// ビルドする runner（ワークフローの `runs-on`）。
     pub os: String,
@@ -146,7 +152,8 @@ pub(crate) struct DistTarget {
     pub rust_targets: Vec<String>,
 }
 
-pub(crate) fn parse_dist_targets(text: &str) -> Result<Vec<DistTarget>> {
+#[doc(hidden)]
+pub fn parse_dist_targets(text: &str) -> Result<Vec<DistTarget>> {
     let json: serde_json::Value = serde_json::from_str(text)?;
     let list = json["targets"]
         .as_array()
@@ -217,7 +224,8 @@ fn lines(bytes: &[u8]) -> Vec<String> {
 }
 
 /// 失敗の行を、上限までに丸める（アイコンのように数百のファイルが同じ理由で落ちても、画面を埋めない）。
-fn limited(mut problems: Vec<String>) -> Vec<String> {
+#[doc(hidden)]
+pub fn limited(mut problems: Vec<String>) -> Vec<String> {
     if problems.len() > LISTED {
         let rest = problems.len() - LISTED;
         problems.truncate(LISTED);
@@ -226,7 +234,8 @@ fn limited(mut problems: Vec<String>) -> Vec<String> {
     problems
 }
 
-fn check_licenses(root: &Path, target: &str, offline: bool) -> Outcome {
+#[doc(hidden)]
+pub fn check_licenses(root: &Path, target: &str, offline: bool) -> Outcome {
     let mut command = third_party(root, target);
     if offline {
         command.arg("--offline");
@@ -257,7 +266,8 @@ fn check_licenses(root: &Path, target: &str, offline: bool) -> Outcome {
 
 /// `tools/licenses-reviewed.json` の、SHA-256 で照合するリポジトリの中のファイル: `bundled`（クレートでない同梱物）と、
 /// クレートの原文のうちリポジトリに置いた文（`crates` の `repo`）。クレートの原文のそれ以外は、取得元か登録先のクレートの中の物。
-fn reviewed_files(root: &Path) -> Result<Vec<String>> {
+#[doc(hidden)]
+pub fn reviewed_files(root: &Path) -> Result<Vec<String>> {
     let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(
         root.join("tools/licenses-reviewed.json"),
     )?)?;
@@ -298,7 +308,8 @@ fn reviewed_files(root: &Path) -> Result<Vec<String>> {
 
 /// `git check-attr -z text eol` の出力（`パス NUL 属性 NUL 値 NUL` の繰り返し）から、CRLF に変換され得るファイルの問題を拾う。
 /// 変換されないのは、`text` が unset（`-text`・`binary`）のものと、`eol=lf` のもの。
-fn attribute_problems(output: &[u8]) -> Vec<String> {
+#[doc(hidden)]
+pub fn attribute_problems(output: &[u8]) -> Vec<String> {
     let fields: Vec<&[u8]> = output.split(|b| *b == 0).collect();
     let mut found: Vec<(String, String, String)> = Vec::new();
     for triple in fields.as_chunks::<3>().0 {
@@ -327,7 +338,8 @@ fn attribute_problems(output: &[u8]) -> Vec<String> {
         .collect()
 }
 
-fn check_attributes_in(root: &Path, files: &[String]) -> Outcome {
+#[doc(hidden)]
+pub fn check_attributes_in(root: &Path, files: &[String]) -> Outcome {
     if files.is_empty() {
         return Passed("確かめる表記ファイルがありません".into());
     }
@@ -400,7 +412,8 @@ fn nsis_targets(script: &str) -> Vec<String> {
         .collect()
 }
 
-fn nsis_outcome(script: &str) -> Outcome {
+#[doc(hidden)]
+pub fn nsis_outcome(script: &str) -> Outcome {
     let targets = nsis_targets(script);
     if targets.is_empty() {
         return Failed(vec![format!(
@@ -459,7 +472,8 @@ fn check_mcpb(root: &Path, offline: bool) -> Outcome {
     }
 }
 
-fn check_nsis(root: &Path) -> Outcome {
+#[doc(hidden)]
+pub fn check_nsis(root: &Path) -> Outcome {
     match fs::read_to_string(root.join("installer/pigmentra.nsi")) {
         Ok(script) => nsis_outcome(&script),
         Err(error) => Failed(vec![format!(
@@ -470,7 +484,8 @@ fn check_nsis(root: &Path) -> Outcome {
 
 /// macOS の試作の配布物（universal の .app）を作る前の確かめ。ツールと Rust のターゲットは、macOS の上だけ見る（ほかの OS ではビルドしない）。
 /// `tool` は PATH にツールがあるか、`installed` はその Rust のターゲットのライブラリが入っているか。
-fn macos_problems(
+#[doc(hidden)]
+pub fn macos_problems(
     root: &Path,
     version: &Version,
     on_macos: bool,
@@ -527,7 +542,8 @@ fn rust_target_installed(triple: &str) -> bool {
         .is_dir()
 }
 
-fn check_macos(root: &Path) -> Outcome {
+#[doc(hidden)]
+pub fn check_macos(root: &Path) -> Outcome {
     let version = match workspace_version() {
         Ok(version) => version,
         Err(error) => return Failed(vec![format!("バージョンを取得できません: {error}")]),
@@ -551,7 +567,12 @@ fn check_macos(root: &Path) -> Outcome {
 }
 
 /// `remote` にタグ `<バージョン>` があるか。問い合わせられなければ `Err`（ネットが無い・origin が無い）。
-fn tag_exists(root: &Path, remote: &str, version: &Version) -> std::result::Result<bool, String> {
+#[doc(hidden)]
+pub fn tag_exists(
+    root: &Path,
+    remote: &str,
+    version: &Version,
+) -> std::result::Result<bool, String> {
     let reference = format!("refs/tags/{version}");
     let output = Command::new("git")
         .current_dir(root)
@@ -574,7 +595,8 @@ fn tag_exists(root: &Path, remote: &str, version: &Version) -> std::result::Resu
     }))
 }
 
-fn version_outcome(
+#[doc(hidden)]
+pub fn version_outcome(
     version: &Version,
     kind: Option<Kind>,
     tag: std::result::Result<bool, String>,
@@ -617,7 +639,8 @@ fn check_version(root: &Path, kind: Option<Kind>) -> Outcome {
 /// `dist-targets.json` の対象が、この xtask が配れる対象であること。Windows の zip はインストーラーと並べて出す（`updater-json` の決まり）。
 /// macOS の universal は macOS の runner でビルドし（`lipo`・`codesign` は macOS にしか無い）、2 つの Rust のターゲットを入れる。
 /// `default`（入力の既定が入）は入力のある対象だけ。
-fn targets_outcome(targets: &[DistTarget]) -> Outcome {
+#[doc(hidden)]
+pub fn targets_outcome(targets: &[DistTarget]) -> Outcome {
     let mut problems = Vec::new();
     for item in targets {
         if !is_archive_target(&item.target) {
@@ -704,7 +727,8 @@ fn targets_outcome(targets: &[DistTarget]) -> Outcome {
     }
 }
 
-fn check_targets(root: &Path) -> Outcome {
+#[doc(hidden)]
+pub fn check_targets(root: &Path) -> Outcome {
     match dist_targets(root) {
         Ok(targets) => targets_outcome(&targets),
         Err(error) => Failed(vec![format!(
@@ -713,7 +737,8 @@ fn check_targets(root: &Path) -> Outcome {
     }
 }
 
-fn check_workflows(root: &Path) -> Outcome {
+#[doc(hidden)]
+pub fn check_workflows(root: &Path) -> Outcome {
     match python(root).arg("tools/check-workflows.py").output() {
         Err(error) => Failed(vec![format!("Python を起動できません: {error}")]),
         Ok(output) => match output.status.code() {
@@ -742,12 +767,14 @@ fn check_installer(root: &Path) -> Outcome {
 
 // ───────── 実行 ─────────
 
-struct Report {
+#[doc(hidden)]
+pub struct Report {
     name: String,
-    outcome: Outcome,
+    pub outcome: Outcome,
 }
 
-fn report(out: &mut impl Write, name: &str, outcome: Outcome) -> Result<Report> {
+#[doc(hidden)]
+pub fn report(out: &mut impl Write, name: &str, outcome: Outcome) -> Result<Report> {
     match &outcome {
         Passed(detail) => writeln!(out, "[成功] {name}: {detail}")?,
         Skipped(why) => writeln!(out, "[飛ばした] {name}: {why}")?,
@@ -853,563 +880,4 @@ pub(crate) fn run(args: impl Iterator<Item = String>) -> Result<()> {
         return Err(format!("事前確認に失敗しました（{}）", names.join("・")).into());
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    struct Scratch(PathBuf);
-    impl Scratch {
-        fn new() -> Self {
-            let path = root().join("target/xtask-tests").join(format!(
-                "preflight-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn args(list: &[&str]) -> impl Iterator<Item = String> {
-        list.iter()
-            .map(|s| s.to_string())
-            .collect::<Vec<_>>()
-            .into_iter()
-    }
-    fn git(dir: &Path, list: &[&str]) {
-        let status = Command::new("git")
-            .current_dir(dir)
-            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
-            .args(list)
-            .stdout(Stdio::null())
-            .status()
-            .unwrap();
-        assert!(status.success(), "{list:?}");
-    }
-    /// 作業コピーのある一時の git リポジトリ。
-    fn repository(scratch: &Scratch, attributes: &str, files: &[&str]) -> Vec<String> {
-        git(&scratch.0, &["init", "-q"]);
-        fs::write(scratch.0.join(".gitattributes"), attributes).unwrap();
-        for file in files {
-            let path = scratch.0.join(file);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, "表記\n").unwrap();
-        }
-        files.iter().map(|f| f.to_string()).collect()
-    }
-
-    #[test]
-    fn options_are_parsed_and_unknown_ones_refused() {
-        let options = parse_options(args(&[
-            "--target",
-            "x86_64-pc-windows-msvc",
-            "--kind",
-            "stable",
-            "--only",
-            "version,nsis",
-            "--installer",
-            "--offline",
-        ]))
-        .unwrap();
-        assert_eq!(options.targets, ["x86_64-pc-windows-msvc"]);
-        assert_eq!(options.kind, Some(Kind::Stable));
-        assert_eq!(options.only, ["version", "nsis"]);
-        assert!(options.installer && options.offline);
-        // macOS の universal の配布物と、それを作る 2 つの Rust のターゲット（許諾の照合のために）も指せる
-        let mac = parse_options(args(&[
-            "--target",
-            "universal-apple-darwin",
-            "--target",
-            "aarch64-apple-darwin",
-            "--target",
-            "x86_64-apple-darwin",
-        ]))
-        .unwrap();
-        assert_eq!(
-            mac.targets,
-            [
-                "universal-apple-darwin",
-                "aarch64-apple-darwin",
-                "x86_64-apple-darwin"
-            ]
-        );
-        for bad in [
-            vec!["--kind", "beta"],
-            vec!["--only", "nothing"],
-            vec!["--target", "aarch64-pc-windows-msvc"],
-            vec!["--target"],
-            vec!["--unknown"],
-        ] {
-            assert!(parse_options(args(&bad)).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn default_checks_leave_out_the_wine_installer_test_unless_asked() {
-        let default = selected(&Options::default());
-        assert_eq!(
-            default,
-            [
-                "licenses",
-                "attributes",
-                "nsis",
-                "mcpb",
-                "macos",
-                "version",
-                "targets",
-                "workflows"
-            ]
-        );
-        let asked = selected(&Options {
-            installer: true,
-            ..Options::default()
-        });
-        assert_eq!(asked.last(), Some(&"installer"));
-        let only = selected(&Options {
-            only: vec!["version".into()],
-            ..Options::default()
-        });
-        assert_eq!(only, ["version"]);
-        let only_with_installer = selected(&Options {
-            only: vec!["version".into()],
-            installer: true,
-            ..Options::default()
-        });
-        assert_eq!(only_with_installer, ["version", "installer"]);
-    }
-
-    #[test]
-    fn nsis_target_must_be_a_stub_the_official_windows_nsis_has() {
-        // 0.3.0 の配布で落ちた形（公式の Windows 版に amd64 の stub は無い）。
-        assert!(matches!(
-            nsis_outcome("Target amd64-unicode\nName \"x\"\n"),
-            Failed(ref p) if p[0].contains("amd64-unicode")
-        ));
-        assert_eq!(
-            nsis_outcome("\u{feff}; 説明\nTarget x86-unicode\n"),
-            Passed("Target x86-unicode".into())
-        );
-        assert!(matches!(nsis_outcome("  target  x86-ansi\n"), Passed(_)));
-        // 指定が無い・コメントの中だけ・片方が不正なときは断る。
-        assert!(matches!(nsis_outcome("Name \"x\"\n"), Failed(_)));
-        assert!(matches!(nsis_outcome("; Target x86-unicode\n"), Failed(_)));
-        assert!(matches!(
-            nsis_outcome("Target x86-unicode\nTarget amd64-ansi\n"),
-            Failed(_)
-        ));
-        // 実際の台本は通る。
-        assert!(
-            matches!(check_nsis(&root()), Passed(_)),
-            "{:?}",
-            check_nsis(&root())
-        );
-    }
-
-    #[test]
-    fn attribute_output_is_parsed_into_problems() {
-        let output = b"a.md\0text\0set\0a.md\0eol\0lf\0\
-                       b.md\0text\0unset\0b.md\0eol\0unspecified\0\
-                       c.md\0text\0unspecified\0c.md\0eol\0unspecified\0\
-                       d.md\0text\0set\0d.md\0eol\0unspecified\0\
-                       e.md\0text\0auto\0e.md\0eol\0lf\0";
-        assert_eq!(
-            attribute_problems(output),
-            [
-                "c.md: text=unspecified eol=unspecified",
-                "d.md: text=set eol=unspecified"
-            ]
-        );
-        assert!(attribute_problems(b"").is_empty());
-    }
-
-    #[test]
-    fn reviewed_texts_without_lf_or_no_text_are_named_by_the_real_git() {
-        let s = Scratch::new();
-        let files = repository(
-            &s,
-            "pinned/lf.md text eol=lf\npinned/binary.md -text\npinned/bin.png binary\nloose/only-text.md text\n",
-            &[
-                "pinned/lf.md",
-                "pinned/binary.md",
-                "pinned/bin.png",
-                "loose/none.md",
-                "loose/only-text.md",
-            ],
-        );
-        match check_attributes_in(&s.0, &files) {
-            Failed(problems) => {
-                let text = problems.join("\n");
-                assert!(text.contains("loose/none.md: text=unspecified eol=unspecified"));
-                assert!(text.contains("loose/only-text.md: text=set eol=unspecified"));
-                assert!(!text.contains("pinned/"), "{text}");
-            }
-            other => panic!("{other:?}"),
-        }
-        // 全部が固定されていれば通る。
-        fs::write(
-            s.0.join(".gitattributes"),
-            "pinned/** text eol=lf\nloose/none.md -text\nloose/only-text.md eol=lf\n",
-        )
-        .unwrap();
-        assert!(matches!(check_attributes_in(&s.0, &files), Passed(_)));
-        // 改行コードの変換を受ける指定（text=auto）だけで eol が無い物は断る。
-        fs::write(s.0.join(".gitattributes"), "* text=auto\n").unwrap();
-        assert!(matches!(check_attributes_in(&s.0, &files), Failed(_)));
-    }
-
-    #[test]
-    fn many_failures_are_listed_up_to_a_limit() {
-        let many: Vec<String> = (0..LISTED + 5).map(|n| format!("f{n}")).collect();
-        let shown = limited(many);
-        assert_eq!(shown.len(), LISTED + 1);
-        assert_eq!(shown.last().unwrap(), "ほか 5 件");
-    }
-
-    /// 0.3.0 の配布で落ちた失敗の再発防止: この repo の、SHA-256 で照合する表記ファイルが LF 固定か変換なしであること。
-    #[test]
-    fn this_repositorys_reviewed_notices_are_pinned_against_crlf() {
-        let root = root();
-        if !root.join(".git").exists() {
-            eprintln!("git の作業コピーではないので、属性の確かめを飛ばす");
-            return;
-        }
-        let files = reviewed_files(&root).unwrap();
-        assert!(
-            files.iter().any(|f| f.ends_with("THIRD-PARTY-NOTICES.md")),
-            "{files:?}"
-        );
-        // 上流の記載から組み立てた許諾の文（クレートの原文としてリポジトリに置いた物）も、LF 固定を見張る対象
-        assert!(
-            files
-                .iter()
-                .any(|f| f.starts_with("tools/license-texts/") && f.ends_with(".txt")),
-            "{files:?}"
-        );
-        assert_eq!(
-            check_attributes_in(&root, &files),
-            Passed(format!("{} ファイルが LF 固定か変換なし", files.len()))
-        );
-    }
-
-    #[test]
-    fn version_tag_and_kind_are_judged() {
-        let release = Version::parse("1.2.3").unwrap();
-        let pre = Version::parse("1.2.3-rc.1").unwrap();
-        assert!(matches!(
-            version_outcome(&release, Some(Kind::Stable), Ok(false)),
-            Passed(_)
-        ));
-        assert!(matches!(
-            version_outcome(&release, None, Ok(false)),
-            Passed(_)
-        ));
-        assert!(matches!(
-            version_outcome(&pre, Some(Kind::Prerelease), Ok(false)),
-            Passed(_)
-        ));
-        // 試験版は alpha.N・beta.N・rc.N の版だけ（正式版の形・知らない名前・数の無い識別子・つなげた書き方は断る）。
-        for bad in [
-            "1.2.3",
-            "1.2.3-preview.1",
-            "1.2.3-rc",
-            "1.2.3-rc1",
-            "1.2.3-rc.1.2",
-        ] {
-            match version_outcome(
-                &Version::parse(bad).unwrap(),
-                Some(Kind::Prerelease),
-                Ok(false),
-            ) {
-                Failed(p) => assert!(p[0].contains("rc.N") && p[0].contains(bad), "{p:?}"),
-                other => panic!("{bad}: {other:?}"),
-            }
-        }
-        for good in ["1.2.3-alpha.1", "1.2.3-beta.2", "1.2.3-rc.10"] {
-            assert!(matches!(
-                version_outcome(
-                    &Version::parse(good).unwrap(),
-                    Some(Kind::Prerelease),
-                    Ok(false)
-                ),
-                Passed(_)
-            ));
-        }
-        // 種類を言わない確かめは、版の形を見ない（手元の既定の確かめで、0.4.0 のような正式版の作業中も通る）。
-        assert!(matches!(
-            version_outcome(&Version::parse("1.2.3-preview.1").unwrap(), None, Ok(false)),
-            Passed(_)
-        ));
-        // タグが既にある。
-        match version_outcome(&release, Some(Kind::Stable), Ok(true)) {
-            Failed(p) => assert!(p[0].contains("1.2.3")),
-            other => panic!("{other:?}"),
-        }
-        // stable にプレリリースの版。
-        assert!(matches!(
-            version_outcome(&pre, Some(Kind::Stable), Ok(false)),
-            Failed(_)
-        ));
-        // 両方とも並べる。
-        match version_outcome(&pre, Some(Kind::Stable), Ok(true)) {
-            Failed(p) => assert_eq!(p.len(), 2),
-            other => panic!("{other:?}"),
-        }
-        // 問い合わせられないときは飛ばしたと言う（成功にも失敗にもしない）が、版そのものの失敗は並べる。
-        assert!(matches!(
-            version_outcome(&release, Some(Kind::Stable), Err("ネットが無い".into())),
-            Skipped(ref why) if why.contains("確かめていません")
-        ));
-        assert!(matches!(
-            version_outcome(&pre, Some(Kind::Stable), Err("ネットが無い".into())),
-            Failed(_)
-        ));
-    }
-
-    #[test]
-    fn existing_tag_is_found_in_a_real_remote_and_unreachable_remotes_are_errors() {
-        let s = Scratch::new();
-        git(&s.0, &["init", "-q"]);
-        git(&s.0, &["commit", "-q", "--allow-empty", "-m", "初回"]);
-        git(&s.0, &["tag", "1.2.3"]);
-        git(&s.0, &["tag", "-a", "-m", "注釈つき", "2.0.0"]);
-        let remote = s.0.to_str().unwrap();
-        let v = |text: &str| Version::parse(text).unwrap();
-        assert_eq!(tag_exists(&s.0, remote, &v("1.2.3")), Ok(true));
-        assert_eq!(tag_exists(&s.0, remote, &v("2.0.0")), Ok(true));
-        assert_eq!(tag_exists(&s.0, remote, &v("1.2.4")), Ok(false));
-        // 1.2 は 1.2.3 の前方一致ではない（refs/tags/1.2 の完全一致だけ）。
-        assert_eq!(tag_exists(&s.0, remote, &v("1.2.0")), Ok(false));
-        let missing = s.0.join("nothing-here");
-        assert!(tag_exists(&s.0, missing.to_str().unwrap(), &v("1.2.3")).is_err());
-    }
-
-    #[test]
-    fn dist_targets_are_validated_against_what_xtask_can_ship() {
-        let good = parse_dist_targets(
-            r#"{"targets":[
-                {"target":"x86_64-pc-windows-msvc","os":"windows-latest","installer":true,"input":null},
-                {"target":"x86_64-unknown-linux-gnu","os":"ubuntu-22.04","installer":false,"input":"linux","default":true},
-                {"target":"universal-apple-darwin","os":"macos-14","installer":false,"input":"macos","default":true,
-                 "experimental":true,"timeout_minutes":90,
-                 "rust_targets":"aarch64-apple-darwin x86_64-apple-darwin"},
-                {"target":"aarch64-unknown-linux-gnu","os":"ubuntu-22.04-arm","installer":false,"input":"linux_arm","default":true,
-                 "experimental":true}]}"#,
-        )
-        .unwrap();
-        assert!(
-            matches!(targets_outcome(&good), Passed(ref s) if s.contains("入力 linux・既定は入")
-            && s.contains("universal-apple-darwin（入力 macos・既定は入）（試作）")
-            && s.contains("aarch64-unknown-linux-gnu（入力 linux_arm・既定は入）（試作）"))
-        );
-        assert!(good[2].experimental && !good[0].experimental && !good[1].experimental);
-        assert!(good[3].experimental && good[3].default_on && good[3].rust_targets.is_empty());
-        assert_eq!(good[2].timeout_minutes, Some(90));
-        assert_eq!(good[0].timeout_minutes, None);
-        assert_eq!(good[2].rust_targets, MACOS_TRIPLES);
-        assert!(
-            good[1].default_on
-                && good[2].default_on
-                && !good[0].default_on
-                && good[0].rust_targets.is_empty()
-        );
-        // 配れない対象・Linux にインストーラー・Windows にインストーラー無し・常に組む対象が無い。
-        let mut unknown = good.clone();
-        unknown[1].target = "aarch64-apple-darwin".into();
-        assert!(matches!(targets_outcome(&unknown), Failed(_)));
-        let mut linux_installer = good.clone();
-        linux_installer[1].installer = true;
-        assert!(matches!(targets_outcome(&linux_installer), Failed(_)));
-        let mut no_installer = good.clone();
-        no_installer[0].installer = false;
-        assert!(matches!(targets_outcome(&no_installer), Failed(_)));
-        let mut all_optional = good.clone();
-        all_optional[0].input = Some("windows".into());
-        assert!(matches!(targets_outcome(&all_optional), Failed(_)));
-        // macOS の配布物: macOS 以外の runner・Rust のターゲットの食い違い・足りない
-        let mut wrong_runner = good.clone();
-        wrong_runner[2].os = "ubuntu-22.04".into();
-        match targets_outcome(&wrong_runner) {
-            Failed(p) => assert!(p.iter().any(|l| l.contains("macOS の runner")), "{p:?}"),
-            other => panic!("{other:?}"),
-        }
-        for rust in [
-            vec![],
-            vec!["aarch64-apple-darwin".to_owned()],
-            vec![
-                "x86_64-apple-darwin".to_owned(),
-                "aarch64-apple-darwin".to_owned(),
-            ],
-        ] {
-            let mut wrong = good.clone();
-            wrong[2].rust_targets = rust;
-            match targets_outcome(&wrong) {
-                Failed(p) => assert!(p.iter().any(|l| l.contains("rust_targets")), "{p:?}"),
-                other => panic!("{other:?}"),
-            }
-        }
-        // Rust のターゲットは macOS の配布物だけが持つ（Windows に付けると、ワークフローが入れる物と食い違う）
-        let mut stray = good.clone();
-        stray[0].rust_targets = vec!["x86_64-pc-windows-msvc".into()];
-        assert!(matches!(targets_outcome(&stray), Failed(_)));
-        // Windows は試作にできない・macOS は試作でなければならない
-        let mut windows_experimental = good.clone();
-        windows_experimental[0].experimental = true;
-        match targets_outcome(&windows_experimental) {
-            Failed(p) => assert!(
-                p.iter().any(|l| l.contains("Windows は試作にできません")),
-                "{p:?}"
-            ),
-            other => panic!("{other:?}"),
-        }
-        let mut macos_required = good.clone();
-        macos_required[2].experimental = false;
-        match targets_outcome(&macos_required) {
-            Failed(p) => assert!(
-                p.iter().any(|l| l.contains("macOS の配布物は試作です")),
-                "{p:?}"
-            ),
-            other => panic!("{other:?}"),
-        }
-        // Linux の ARM は試作でなければならない（x86_64 の Linux は試作にしない）
-        let mut arm_required = good.clone();
-        arm_required[3].experimental = false;
-        match targets_outcome(&arm_required) {
-            Failed(p) => assert!(
-                p.iter()
-                    .any(|l| l.contains("Linux の ARM の配布物は試作です")),
-                "{p:?}"
-            ),
-            other => panic!("{other:?}"),
-        }
-        // default は入力のある対象だけ（入力が無い対象は常にビルドする）
-        let mut default_without_input = good.clone();
-        default_without_input[0].default_on = true;
-        assert!(
-            matches!(targets_outcome(&default_without_input), Failed(ref p) if p[0].contains("default"))
-        );
-        assert!(parse_dist_targets("{}").is_err());
-        assert!(
-            parse_dist_targets(r#"{"targets":[{"target":"x","installer":1,"input":null}]}"#)
-                .is_err()
-        );
-        for bad in [
-            r#""default":"yes""#,
-            r#""rust_targets":["a"]"#,
-            r#""experimental":"yes""#,
-            r#""timeout_minutes":0"#,
-            r#""timeout_minutes":"90""#,
-        ] {
-            let text = format!(
-                r#"{{"targets":[{{"target":"x","os":"o","installer":false,"input":"i",{bad}}}]}}"#
-            );
-            assert!(parse_dist_targets(&text).is_err(), "{bad}");
-        }
-        // 実際の一覧は通る。
-        assert!(
-            matches!(check_targets(&root()), Passed(_)),
-            "{:?}",
-            check_targets(&root())
-        );
-    }
-
-    #[test]
-    fn the_macos_check_wants_the_plist_the_logo_the_listed_docs_and_on_a_mac_the_tools() {
-        let root = root();
-        let version = Version::parse("0.6.0").unwrap();
-        let all = |_: &str| true;
-        let none = |_: &str| false;
-        // macOS 以外ではツール・Rust のターゲットを見ない（そこではビルドしない）
-        assert!(macos_problems(&root, &version, false, none, none).is_empty());
-        assert!(macos_problems(&root, &version, true, all, all).is_empty());
-        // macOS の上でツールが無い・片方のターゲットが無いと、名前つきで並べる
-        let problems = macos_problems(
-            &root,
-            &version,
-            true,
-            |tool| tool != "iconutil",
-            |t| t != "x86_64-apple-darwin",
-        );
-        assert_eq!(problems.len(), 2, "{problems:?}");
-        assert!(problems[0].contains("iconutil") && problems[1].contains("x86_64-apple-darwin"));
-        assert!(problems[1].contains("rustup target add aarch64-apple-darwin x86_64-apple-darwin"));
-        // ロゴが無い・文書が一覧に載っていない repo は断る
-        let s = Scratch::new();
-        fs::create_dir_all(s.0.join("docs")).unwrap();
-        fs::write(s.0.join("docs/NEW.md"), "x").unwrap();
-        let problems = macos_problems(&s.0, &version, false, all, all);
-        assert!(problems.iter().any(|p| p.contains("ロゴ")), "{problems:?}");
-        assert!(
-            problems.iter().any(|p| p.contains("docs/NEW.md")),
-            "{problems:?}"
-        );
-        // この repo の実際の確かめは、macOS 以外では（ツールを見ないので）通る
-        if !cfg!(target_os = "macos") {
-            assert!(
-                matches!(check_macos(&root), Passed(_)),
-                "{:?}",
-                check_macos(&root)
-            );
-        }
-    }
-
-    #[test]
-    fn workflows_check_runs_the_real_script_or_says_it_was_skipped() {
-        // PyYAML が無い環境では飛ばした（失敗にしない）。ある環境では、この repo のワークフローが通る。
-        match check_workflows(&root()) {
-            Passed(_) | Skipped(_) => {}
-            Failed(problems) => panic!("{problems:?}"),
-        }
-        // 壊れた YAML を置いた repo は、PyYAML があれば失敗する。
-        let s = Scratch::new();
-        fs::create_dir_all(s.0.join(".github/workflows")).unwrap();
-        fs::create_dir_all(s.0.join("tools")).unwrap();
-        fs::copy(
-            root().join("tools/dist-targets.json"),
-            s.0.join("tools/dist-targets.json"),
-        )
-        .unwrap();
-        fs::write(s.0.join(".github/workflows/ci.yml"), "on: [\njobs: x: y\n").unwrap();
-        let output = python(&root())
-            .args(["tools/check-workflows.py", "--root"])
-            .arg(&s.0)
-            .output()
-            .unwrap();
-        match output.status.code() {
-            Some(1) => assert!(String::from_utf8_lossy(&output.stderr).contains("ci.yml")),
-            Some(3) => eprintln!("PyYAML が無いので、壊れた YAML の確かめを飛ばす"),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn license_check_reports_a_failing_script_by_its_lines() {
-        // 存在しない対象は third-party.py が断る（引数の選択肢にない）。理由の行が並ぶ。
-        match check_licenses(&root(), "i686-pc-windows-msvc", true) {
-            Failed(problems) => assert!(!problems.is_empty()),
-            other => panic!("{other:?}"),
-        }
-    }
-
-    #[test]
-    fn report_prints_each_failure_on_its_own_line() {
-        let mut out = Vec::new();
-        let r = report(&mut out, "x", Failed(vec!["一".into(), "二".into()])).unwrap();
-        report(&mut out, "y", Skipped("理由".into())).unwrap();
-        report(&mut out, "z", Passed("詳細".into())).unwrap();
-        assert!(matches!(r.outcome, Failed(_)));
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "[失敗] x\n  - 一\n  - 二\n[飛ばした] y: 理由\n[成功] z: 詳細\n"
-        );
-    }
 }

@@ -88,13 +88,13 @@ fn both_manifests_carry_the_apps_version_and_point_at_the_shared_parts() {
 #[test]
 fn the_claude_desktop_extension_defaults_to_the_same_port() {
     // xtask は pigmentra-mcp に依らないので、.mcpb の manifest の既定の番号を文字で照らす
-    let xtask = std::fs::read_to_string(root().join("crates/xtask/src/main.rs")).unwrap();
+    let xtask = std::fs::read_to_string(root().join("crates/xtask/src/lib.rs")).unwrap();
     assert!(
         xtask.contains(&format!(
             "const MCPB_DEFAULT_PORT: u16 = {};",
             pigmentra_mcp::DEFAULT_PORT
         )),
-        "crates/xtask/src/main.rs の MCPB_DEFAULT_PORT を {} にする",
+        "crates/xtask/src/lib.rs の MCPB_DEFAULT_PORT を {} にする",
         pigmentra_mcp::DEFAULT_PORT
     );
 }

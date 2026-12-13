@@ -4,23 +4,26 @@
 
 /// 印の数の決め方。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Count {
+#[doc(hidden)]
+pub enum Count {
     /// ちょうどこの数。増えたら（同じファイルに 2 つ目の出口が入ったら）落ちる。
     Exactly(usize),
     /// 1 つ以上（同じ種類の識別子が幾つも並ぶもの）。
     AtLeastOne,
 }
-pub(super) use Count::{AtLeastOne, Exactly};
+pub use Count::{AtLeastOne, Exactly};
 
-pub(super) struct Allow {
-    pub(super) file: &'static str,
-    pub(super) mark: &'static str,
-    pub(super) count: Count,
-    pub(super) why: &'static str,
+#[doc(hidden)]
+pub struct Allow {
+    pub file: &'static str,
+    pub mark: &'static str,
+    pub count: Count,
+    pub why: &'static str,
 }
 
 /// 通信と外への出口の印を持ってよいファイル。印ごとに理由と数を持つ。ここに無い印は落ちる。
-pub(super) const ALLOWED: &[Allow] = &[
+#[doc(hidden)]
+pub const ALLOWED: &[Allow] = &[
     // ビルドの手元（配る物には入らない）
     Allow {
         file: "crates/pigmentra-app/build.rs",

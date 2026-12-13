@@ -107,7 +107,8 @@ pub(super) const NET_ONLY_IN: (&str, &[&str]) =
 pub(super) const TOKIO_NET_FEATURES: &[&str] = &["net", "full", "process"];
 /// Windows の API の機能のうち通信に当たる物（WinSock・WinHTTP・WinInet・IpHelper などの `Win32_Networking*`・`Win32_NetworkManagement*`、WinRT の `Networking*`・`Web*`、
 /// `Win32_Web*`、URL を取る `Win32_System_Com_Urlmon`、MSXML の `Win32_Data_Xml_MsXml`）。WinHTTP（更新の確認）だけ、pigmentra-app に許す。
-pub(super) fn is_windows_net_feature(feature: &str) -> bool {
+#[doc(hidden)]
+pub fn is_windows_net_feature(feature: &str) -> bool {
     const PARTS: &[&str] = &[
         "Win32_Networking",
         "Win32_NetworkManagement",
@@ -150,7 +151,8 @@ pub(super) fn lock_names(lock: &str) -> BTreeSet<String> {
         .collect()
 }
 
-pub(super) fn check_lock(lock: &str) -> Vec<String> {
+#[doc(hidden)]
+pub fn check_lock(lock: &str) -> Vec<String> {
     let names = lock_names(lock);
     let mut out = Vec::new();
     for (kind, banned) in BANNED_ANYWHERE {
@@ -174,7 +176,8 @@ pub(super) fn string_list(value: &serde_json::Value) -> Vec<&str> {
 }
 
 /// `cargo metadata`（依存も含む）の確かめ。
-pub(super) fn check_metadata(meta: &serde_json::Value) -> Vec<String> {
+#[doc(hidden)]
+pub fn check_metadata(meta: &serde_json::Value) -> Vec<String> {
     let mut out = Vec::new();
     let empty = Vec::new();
     let packages = meta["packages"].as_array().unwrap_or(&empty);
@@ -310,7 +313,8 @@ pub(super) fn check_metadata(meta: &serde_json::Value) -> Vec<String> {
 
 /// 配るアプリの依存のうち、ソケット・通信の部品を使うクレート（名前。版は問わない）と、その理由。ここに無いクレートが使い始めたら落ちる。
 /// 使わなくなった行は落とさない（依存の更新で変わるため。表には出る）。
-pub(super) const SOCKET_CRATES: &[(&str, &str)] = &[
+#[doc(hidden)]
+pub const SOCKET_CRATES: &[(&str, &str)] = &[
     ("async-io", "zbus の下の非同期の I/O（TCP・UDP・UNIX ソケットの型を持つ。アプリは D-Bus を UNIX ソケットで使う）"),
     ("hermit-abi", "Hermit OS 専用の宣言（Linux・Windows・macOS ではビルドされない）"),
     ("hyper", "127.0.0.1 の受け口と客の HTTP/1.1（pigmentra-mcp）。HTTP/2（h2）の機能は無効"),
@@ -367,17 +371,19 @@ fn is_binding_crate(name: &str) -> bool {
 }
 
 #[derive(Debug, Default)]
-pub(super) struct DepScan {
-    pub(super) violations: Vec<String>,
+#[doc(hidden)]
+pub struct DepScan {
+    pub violations: Vec<String>,
     /// （クレートの名前・版・見つけた印の数・印の名前）。許す一覧に載っている物も含む。
-    pub(super) table: Vec<(String, String, usize, String)>,
+    pub table: Vec<(String, String, usize, String)>,
     /// ソースを読んだクレートの数（空振りを見抜く）。
-    pub(super) crates: usize,
+    pub crates: usize,
 }
 
 /// 配るアプリの依存（本番とビルドスクリプトの閉包。試験だけの依存は含めない）のソースを同じ字句の読み手で読み、ソケットを使うクレートを集める。
 /// `read` は（クレートのフォルダ）→（相対の道・中身）。
-pub(super) fn scan_dependency_sources(
+#[doc(hidden)]
+pub fn scan_dependency_sources(
     meta: &serde_json::Value,
     read: impl Fn(&Path) -> Result<Vec<(String, String)>> + Sync,
 ) -> DepScan {

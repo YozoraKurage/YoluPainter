@@ -82,7 +82,7 @@ cargo xtask updater-json --version 0.1.0-rc.1 --assets target/dist
 出力は `target/dist/pigmentra-<バージョン>-<target>.zip`（または `.tar.gz`。Linux の ARM は `pigmentra-<バージョン>-aarch64-unknown-linux-gnu-experimental.tar.gz`。macOS は `pigmentra-<バージョン>-macos-universal-experimental.zip`）と、Windows の `pigmentra-<バージョン>-x86_64-pc-windows-msvc-setup.exe`、`symbols` を走らせたときの PDB の付属物、`mcpb` を走らせたときの `.mcpb`。
 実行ファイル（アプリの `pigmentra` と、コマンドラインと MCP サーバーの `pigmentra-cli`。`build` が同じ命令でビルドします）、LICENSE、操作・動作環境を含む README（日英）、THIRD_PARTY.md、対象別の DEPENDENCIES.md と許諾全文、使う人向けの `docs/`（`docs/en/` を含む）を
 同梱します（インストーラーも同じ物を入れます）。文書は配布物の中でもフォルダつきの `docs/GUIDE.md`・`docs/en/GUIDE.md` の名前で入るので、README からの相対のリンクがそのまま効きます。
-開発の手順（`docs/DEVELOPMENT.md`・`docs/RELEASING.md`）は入れません。入れる物の一覧は `crates/xtask/src/main.rs` の `BUNDLED_DOCS` と `LEFT_OUT_DOCS` の 1 か所で、
+開発の手順（`docs/DEVELOPMENT.md`・`docs/RELEASING.md`）は入れません。入れる物の一覧は `crates/xtask/src/lib.rs` の `BUNDLED_DOCS` と `LEFT_OUT_DOCS` の 1 か所で、
 `docs/` に追加したファイルは、そのどちらかへ必ず載せます（載せ忘れると `bundle`・`installer` が止まり、`cargo test -p xtask` も落ちます）。
 入れる物は `.md` の文書だけで、画像など `.md` でない物は `LEFT_OUT_DOCS` へ載せて入れません（更新で前のバージョンにだけあった文書を消すインストーラーの掃除が `.md` だけを対象にするため。入れる必要が出たら、`installer/pigmentra.nsi` の `RemoveOldDocs` も直します。テストが断ります）。
 入れる文書の相対のリンクが配布物の中で切れないこともテストが確かめるので、入れない物（`docs/DEVELOPMENT.md`・`CHANGELOG.md`・`crates/` の README など）へは GitHub の URL で張ります。
@@ -157,7 +157,7 @@ macOS の対象は `tools/dist-targets.json` の `experimental: true` です。�
 `cargo xtask mcpb --target x86_64-pc-windows-msvc` が、`target/dist/pigmentra-<バージョン>-x86_64-pc-windows-msvc.mcpb` を作ります（`build` のあとに。`pigmentra-cli.exe` を使います）。
 中身は zip で、`manifest.json`（mcpb の manifest_version 0.3。`server.type` は `binary`、実行ファイルは `server/pigmentra-cli.exe`、引数は `mcp --port ${user_config.port}`（拡張の設定「Port」。既定は 17347）、
 対象は `win32` だけ。実行ファイルは標準入出力を起動中のアプリの受け口へつなぐ中継で、ツールの一覧は書かず `tools_generated` にして、アプリが `tools/list` で返す物を正本にします）・アイコン（アプリのロゴの PNG）・`LICENSE`・コマンドラインの許諾の全文（`DEPENDENCIES.md`・`THIRD_PARTY_LICENSES.txt`。
-`tools/third-party.py --package pigmentra-cli --built-with pigmentra-app --bundle`。実行ファイルはアプリと 1 回のビルドで作り機能が合わさるので、そのビルドでの `pigmentra-cli` の部分木で数えます）・実行ファイル 1 つです。ロゴを替えるときは `crates/xtask/src/main.rs` の `MCPB_LOGO` を替えます。
+`tools/third-party.py --package pigmentra-cli --built-with pigmentra-app --bundle`。実行ファイルはアプリと 1 回のビルドで作り機能が合わさるので、そのビルドでの `pigmentra-cli` の部分木で数えます）・実行ファイル 1 つです。ロゴを替えるときは `crates/xtask/src/lib.rs` の `MCPB_LOGO` を替えます。
 
 PDB の付属物と同じく、Release に載せるだけで、更新の対象ではありません。署名つきの更新情報には載せず（アプリは取りに行かず、インストールした拡張は、新しい `.mcpb` を入れ直して替えます）、
 `updater-json` はこの名前（バージョンと対象が今のバージョンと一致する 1 つ）だけを知って読み飛ばし、`verify` は中身の形（一覧のファイルだけで、manifest が今のバージョン・実行ファイルを指す）を見ます。
