@@ -29,7 +29,8 @@ use super::super::short_text;
 use super::{c2f, material};
 
 /// SQLite のファイルの先頭の署名。
-const SIGNATURE: &[u8] = b"SQLite format 3\0";
+#[doc(hidden)]
+pub const SIGNATURE: &[u8] = b"SQLite format 3\0";
 /// 署名が先頭にないとき、署名を探す範囲（バイト）。
 const SEARCH: usize = 4096;
 
@@ -42,7 +43,8 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// 読み取りの上限（命令を確かめた回数・SQL の中の時間）。試験で小さくして踏む。
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Limits {
+#[doc(hidden)]
+pub struct Limits {
     pub calls: u32,
     pub time: Duration,
 }
@@ -140,7 +142,8 @@ const MAX_COLUMNS: usize = 4096;
 
 /// 読んだ値 1 つ。
 #[derive(Clone, Debug, PartialEq)]
-pub(super) enum Cell {
+#[doc(hidden)]
+pub enum Cell {
     Null,
     Int(i64),
     Real(f64),
@@ -185,7 +188,8 @@ impl Cell {
 
 /// `Variant` の 1 行（列の名前は小文字）。
 #[derive(Debug, Default)]
-pub(super) struct Row {
+#[doc(hidden)]
+pub struct Row {
     cells: HashMap<String, Cell>,
 }
 
@@ -217,7 +221,6 @@ impl Row {
     }
 }
 
-#[cfg(test)]
 impl Row {
     /// 試験用: 列を 1 つ足した行。
     pub fn with(mut self, name: &str, cell: Cell) -> Row {
@@ -228,7 +231,8 @@ impl Row {
 
 /// `Node` の 1 行。
 #[derive(Debug)]
-pub(super) struct Node {
+#[doc(hidden)]
+pub struct Node {
     pub name: String,
     /// 現在の設定の `Variant` の番号と、既定の設定の番号（0 は無い）。
     pub variant: i64,
@@ -236,7 +240,8 @@ pub(super) struct Node {
 }
 
 /// `MaterialFile` の 1 行から取り出したもの。
-pub(super) struct Material {
+#[doc(hidden)]
+pub struct Material {
     /// 行の順（`_PW_ID` が数ならその値）。
     pub order: i64,
     /// 参照と突き合わせるための文字列（行の文字列の列。小文字・場所と拡張子を落とす前のもの）。
@@ -248,8 +253,9 @@ pub(super) struct Material {
     pub kind: Option<material::Kind>,
 }
 
-pub(super) struct Database {
-    conn: Connection,
+#[doc(hidden)]
+pub struct Database {
+    pub conn: Connection,
     meter: Arc<Meter>,
 }
 
@@ -606,7 +612,8 @@ struct Column {
 }
 
 /// `Variant` を番号で引く（準備した 1 つの文を使い回す）。
-pub(super) struct Variants<'conn> {
+#[doc(hidden)]
+pub struct Variants<'conn> {
     stmt: Statement<'conn>,
     meter: &'conn Meter,
 }
@@ -638,132 +645,5 @@ impl Variants<'_> {
             }
         }
         Ok(Some(Row { cells }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `Variant` に番号だけの行が `rows` 個ある（番号の列に索引は無いので、引くたびに全部を見る）データベースの中身。
-    fn scan_file(rows: u32) -> Vec<u8> {
-        let conn = Connection::open_in_memory().unwrap();
-        conn.execute_batch(&format!(
-            "CREATE TABLE Variant (VariantID INTEGER, BrushSize REAL);
-             WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c WHERE x < {rows})
-             INSERT INTO Variant SELECT x, 10 FROM c;"
-        ))
-        .unwrap();
-        conn.serialize("main").unwrap().to_vec()
-    }
-
-    fn open(rows: u32, limits: Limits) -> Database {
-        Database::open_with(&scan_file(rows), limits).unwrap()
-    }
-
-    #[test]
-    fn a_scan_that_runs_past_the_instruction_limit_is_refused_as_a_limit() {
-        // 2 万行の全件の走査は 6 万命令（確かめる単位で 6 回）。上限 3 回では、引いている途中で打ち切られる
-        let db = open(
-            20_000,
-            Limits {
-                calls: 3,
-                time: Duration::from_secs(3600),
-            },
-        );
-        let mut variants = db.variants(&["brushsize"]).unwrap().unwrap();
-        assert_eq!(variants.get(999_999).err(), Some(Fault::SutLimits));
-        // 上限の範囲なら引ける
-        let db = open(
-            20_000,
-            Limits {
-                calls: 1000,
-                time: Duration::from_secs(3600),
-            },
-        );
-        let mut variants = db.variants(&["brushsize"]).unwrap().unwrap();
-        assert!(variants.get(19_999).unwrap().is_some());
-    }
-
-    #[test]
-    fn the_instruction_limit_is_a_total_over_all_queries() {
-        // 1 回の走査は 6 回ぶん。上限 20 回なら、最初の数回は引けて、積み重なって打ち切られる
-        let db = open(
-            20_000,
-            Limits {
-                calls: 20,
-                time: Duration::from_secs(3600),
-            },
-        );
-        let mut variants = db.variants(&["brushsize"]).unwrap().unwrap();
-        assert!(
-            variants.get(999_999).unwrap().is_none(),
-            "1 回ぶんは上限の中"
-        );
-        let mut outcome = Ok(None);
-        for _ in 0..10 {
-            outcome = variants.get(999_999);
-            if outcome.is_err() {
-                break;
-            }
-        }
-        assert_eq!(outcome.err(), Some(Fault::SutLimits));
-    }
-
-    #[test]
-    fn a_scan_that_runs_past_the_time_limit_is_refused_as_a_limit() {
-        let db = open(
-            20_000,
-            Limits {
-                calls: u32::MAX,
-                time: Duration::ZERO,
-            },
-        );
-        let mut variants = db.variants(&["brushsize"]).unwrap().unwrap();
-        assert_eq!(variants.get(999_999).err(), Some(Fault::SutLimits));
-    }
-
-    #[test]
-    fn time_spent_outside_the_database_does_not_count() {
-        // 開いてから SQL の外で時間が過ぎても（PNG の復号など）、そのあとの問い合わせは時間の上限に数えない
-        let db = open(
-            20_000,
-            Limits {
-                calls: u32::MAX,
-                time: Duration::from_millis(300),
-            },
-        );
-        let mut variants = db.variants(&["brushsize"]).unwrap().unwrap();
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(variants.get(19_999).unwrap().is_some());
-        std::thread::sleep(Duration::from_millis(600));
-        assert!(variants.get(1).unwrap().is_some());
-    }
-
-    #[test]
-    fn load_extension_is_refused_from_sql() {
-        // SQLite 本体には拡張を読む機能が入っているが、有効化の関数を呼ばないので SQL からは使えない
-        let db = open(10, Limits::default());
-        let error = db
-            .conn
-            .query_row("SELECT load_extension('/nonexistent/extension')", [], |r| {
-                r.get::<_, i64>(0)
-            })
-            .unwrap_err();
-        assert!(
-            error.to_string().contains("not authorized"),
-            "拡張を開こうとしている: {error}"
-        );
-        // 引数が 2 つの形も同じ
-        assert!(db
-            .conn
-            .query_row(
-                "SELECT load_extension('/nonexistent/extension', 'entry')",
-                [],
-                |r| r.get::<_, i64>(0)
-            )
-            .unwrap_err()
-            .to_string()
-            .contains("not authorized"));
     }
 }

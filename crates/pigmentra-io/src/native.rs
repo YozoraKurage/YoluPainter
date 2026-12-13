@@ -66,7 +66,8 @@ pub const LAYER_SETS_VERSION: i32 = 36;
 /// `is_known_version` へ足す）。
 pub const MAX_NATIVE_VERSION: i32 = LAYER_SETS_VERSION;
 /// レイヤーの後に手動の ID の色の塊（`PGID`）を置ける版。書き手の版（21 以上）はどれもこれ以上なので、色のために版を上げることは無い。
-pub(crate) const MANUAL_ID_COLORS_VERSION: i32 = 19;
+#[doc(hidden)]
+pub const MANUAL_ID_COLORS_VERSION: i32 = 19;
 /// 標準のチャンネルの数（番号 0〜5。Unity 版の PaintChannel）。
 const STANDARD_CHANNELS: i32 = 6;
 /// 版 22 のユーザーチャンネル（番号 → 種類: 0 色・1 スカラー・2 法線）。版 21 までは空。
@@ -193,7 +194,8 @@ impl NativeDocument {
     }
     /// 版 26（分けた正本）の読み: ヘッダー（`document.utpaint`）と部分（`document.utpaint.1`…の順）。項目は分けていない正本
     /// （中の版）を読んだのと同じになる。
-    pub(crate) fn read_split(header: &[u8], parts: &[&[u8]]) -> Result<Self> {
+    #[doc(hidden)]
+    pub fn read_split(header: &[u8], parts: &[&[u8]]) -> Result<Self> {
         let mut src = SliceSource {
             bytes: header,
             at: 0,
@@ -215,14 +217,16 @@ impl NativeDocument {
 }
 /// 正本の項目の残し方。
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Keep {
+#[doc(hidden)]
+pub enum Keep {
     /// 全部（画素も）。
     All,
     /// `Bytes` の値（画素・色）を残さない骨組み。値は読んで確かめる（部分の中身が無い読みでは長さだけ）。
     Skeleton,
 }
 /// 正本の並びの読み元（メモリのバイト列か、流れ）。1 回に取るのは 1 つの値（タイルなら最大 1 MiB）。
-pub(crate) trait ByteSource {
+#[doc(hidden)]
+pub trait ByteSource {
     /// 次の `n` バイト。足りなければ、どこで切れたかを添えて断る。
     fn take(&mut self, n: usize) -> Result<&[u8]>;
     /// 読んだバイト数。
@@ -259,7 +263,8 @@ impl ByteSource for SliceSource<'_> {
     }
 }
 /// 流れ（ファイルのエントリの展開など）から読む。読みの失敗（壊れた中身・SHA-256 の不一致）は `InvalidData` にする。
-pub(crate) struct StreamSource<R: std::io::Read> {
+#[doc(hidden)]
+pub struct StreamSource<R: std::io::Read> {
     r: R,
     buf: Vec<u8>,
     at: u64,
@@ -326,7 +331,8 @@ impl<R: std::io::Read> ByteSource for StreamSource<R> {
     }
 }
 /// 版 26 の部分の 1 つ（流れと長さ、流れを作るエントリ（読む番が来てから開く）、または長さだけ）。
-pub(crate) enum Part {
+#[doc(hidden)]
+pub enum Part {
     Reader(Box<dyn std::io::Read + Send>, u64),
     Blob(crate::Blob),
     Length(u64),
@@ -340,7 +346,8 @@ impl Part {
     }
 }
 /// 版 26 の部分を順につないだ `Bytes` の値の流れ。値は部分の境目をまたげず、空の部分・余り・足りない部分は断る。
-pub(crate) struct PartStream {
+#[doc(hidden)]
+pub struct PartStream {
     parts: std::collections::VecDeque<Part>,
     current: Option<Part>,
     remaining: u64,
@@ -456,7 +463,8 @@ fn is_known_version(version: i32) -> bool {
 }
 
 /// 正本をレイヤーごとに読む（頭 → レイヤー 0, 1, … → 終わり）。レイヤーごとに項目を取り出せる（流して core へ入れる読みが、レイヤー 1 枚ぶんだけ持つため）。
-pub(crate) struct Parse<'a> {
+#[doc(hidden)]
+pub struct Parse<'a> {
     r: Reader<'a>,
     pub version: i32,
     pub width: i32,

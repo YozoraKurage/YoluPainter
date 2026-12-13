@@ -35,18 +35,3 @@ pub fn validate(bytes: &[u8]) -> Result<()> {
         "livelink.json の形式はこのバージョンでは読めません",
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_a_format_1_object_within_the_budget_is_accepted() {
-        assert!(validate(br#"{"format":1,"kind":"open"}"#).is_ok());
-        assert!(validate(br#"{"format":2}"#).is_err());
-        assert!(validate(br#"[1]"#).is_err());
-        assert!(validate(b"{").is_err());
-        let big = format!("{{\"format\":1,\"x\":\"{}\"}}", "a".repeat(MAX_BYTES));
-        assert!(validate(big.as_bytes()).is_err());
-    }
-}

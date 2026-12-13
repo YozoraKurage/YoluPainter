@@ -16,13 +16,15 @@ mod abr;
 pub mod bundled;
 pub mod clipstudio;
 mod descriptor;
-mod error;
-mod gimp;
-mod notes;
-mod pattern;
-mod png_tip;
-mod reader;
-mod sut;
+#[doc(hidden)]
+pub mod error;
+pub mod gimp;
+pub mod notes;
+pub mod pattern;
+pub mod png_tip;
+#[doc(hidden)]
+pub mod reader;
+pub mod sut;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -265,7 +267,8 @@ pub fn pretty_name(file: &str) -> String {
 }
 
 /// ファイルから来た文字列を画面に出せる形にする: 制御文字（改行を含む）を除き、前後の空白を除き、`max` 文字までにする。
-pub(crate) fn short_text(text: &str, max: usize) -> String {
+#[doc(hidden)]
+pub fn short_text(text: &str, max: usize) -> String {
     let cleaned: String = text.chars().filter(|c| !c.is_control()).collect();
     cleaned.trim().chars().take(max).collect()
 }

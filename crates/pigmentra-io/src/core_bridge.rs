@@ -39,7 +39,8 @@ fn core_id(mut guid: [u8; 16]) -> u128 {
     guid[6..8].reverse();
     u128::from_be_bytes(guid)
 }
-pub(crate) fn native_id(id: u128) -> [u8; 16] {
+#[doc(hidden)]
+pub fn native_id(id: u128) -> [u8; 16] {
     let mut guid = id.to_be_bytes();
     guid[..4].reverse();
     guid[4..6].reverse();
@@ -68,7 +69,8 @@ fn adjustment_uses(kind: i32, param: usize) -> bool {
 }
 
 /// 検証済みの正本の項目をパスで引く。
-pub(crate) struct Fields<'a>(HashMap<&'a str, &'a V>);
+#[doc(hidden)]
+pub struct Fields<'a>(HashMap<&'a str, &'a V>);
 impl<'a> Fields<'a> {
     fn new(doc: &'a NativeDocument) -> Self {
         Self::of(doc.fields())
@@ -291,7 +293,8 @@ pub(crate) fn core_issues_of(fields: &[crate::NativeField]) -> Vec<String> {
 type LoadedLayerSets = (Vec<LayerSetInfo>, Vec<(Channel, Option<LayerSetId>)>);
 
 /// 正本を core の文書へレイヤーごとに入れる（頭 → レイヤー → 終わり）。メモリの正本も、流して読む正本も同じ道を通る。
-pub(crate) struct CoreLoad {
+#[doc(hidden)]
+pub struct CoreLoad {
     doc: Document,
     version: i32,
     ids: Vec<LayerId>,
@@ -567,7 +570,8 @@ fn path_brush(path: &LayerPath) -> BrushSettings {
 /// （塗りつぶしレイヤーのパス・2 本以上・名前・隠す・種類・筆先・深さ・対称・角・取っ手）があれば 27、グラデーションマップの混色（混色モード・混合率曲線）があれば 25、
 /// Rust 版だけの色調補正（種類 64〜69）があれば 24、Rust 版だけの Generator の種類があれば 23、ユーザーチャンネルだけなら 22、どれも無ければ Unity 版と同じ 21。
 /// 手動の ID の色（版 19 から）は 21 以上のどの版でも書けるので、版を決めない（色だけを持つ文書は Unity 版が読める 21 のまま）。
-pub(crate) fn version_of(doc: &Document) -> i32 {
+#[doc(hidden)]
+pub fn version_of(doc: &Document) -> i32 {
     let user = doc.channels().into_iter().any(|c| !c.is_standard());
     if !doc.has_default_layer_sets() {
         LAYER_SETS_VERSION
@@ -619,7 +623,8 @@ fn nesting_within_limit(doc: &Document) -> bool {
 }
 
 /// 書く前の確かめ（`from_core` と、流して書く正本の両方）。
-pub(crate) fn check_writable(doc: &Document) -> Result<()> {
+#[doc(hidden)]
+pub fn check_writable(doc: &Document) -> Result<()> {
     check(!doc.has_active_stroke(), "描画中のストロークがあります")?;
     check_budget(
         doc.width() <= MAX_DOCUMENT_EDGE && doc.height() <= MAX_DOCUMENT_EDGE,
@@ -642,7 +647,8 @@ pub(crate) fn check_writable(doc: &Document) -> Result<()> {
     )
 }
 /// 文書を正本の並び（中の版 `version`。C# の `DocumentBinary.Write` と同じ並び）で `sink` へ書く。レイヤーの始まりごとに `Sink::layer` を呼ぶ。
-pub(crate) fn write_document(sink: &mut dyn Sink, doc: &Document, version: i32) -> Result<()> {
+#[doc(hidden)]
+pub fn write_document(sink: &mut dyn Sink, doc: &Document, version: i32) -> Result<()> {
     write_head(sink, doc, version)?;
     for (i, layer) in doc.layers().iter().enumerate() {
         sink.layer(i)?;
@@ -2291,7 +2297,8 @@ fn tile_coord(f: &Fields<'_>, tile: &str) -> Result<TileCoord> {
 /// 正本のバイト列（512 MiB の予算を書くたびに確かめる）。
 /// 正本の書き込み先。2 つ目は、混色の欄（正本の版 25）を書くか。
 /// 正本の並びの書き先。平の値（整数・文字列・ID など）と `Bytes` の値（色・画素）を分けて受ける（版 26 は `Bytes` の値を部分へ書く）。
-pub(crate) trait Sink {
+#[doc(hidden)]
+pub trait Sink {
     /// 平の値のバイト列。
     fn plain(&mut self, b: &[u8]) -> Result<()>;
     /// 小さな `Bytes` の値（色）。
@@ -2988,50 +2995,4 @@ fn write_effect_filter(w: &mut Out<'_>, f: &pigmentra_core::filter::Settings) ->
         _ => {}
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn fixture(name: &str) -> NativeDocument {
-        NativeDocument::read(
-            &std::fs::read(format!(
-                "{}/tests/fixtures/{name}.utpaint",
-                env!("CARGO_MANIFEST_DIR")
-            ))
-            .unwrap(),
-        )
-        .unwrap()
-    }
-
-    #[test]
-    fn pixel_budget_refuses_with_the_layer_and_tile_and_keeps_the_original() {
-        let native = fixture("m2-masks");
-        let whole = native.to_core().unwrap().allocated_bytes();
-        assert!(whole > 4096, "{whole}");
-        // 予算ちょうどなら通り、1 バイト足りなければ断る（画素もマスクも数える）
-        assert!(native.to_core_within(Some(whole)).is_ok());
-        for budget in [whole - 1, whole / 2, 1, 0] {
-            let error = native.to_core_within(Some(budget)).err().unwrap();
-            // 壊れたファイルではなく予算超過として返す（画面が言い分ける）
-            assert!(matches!(error, Error::Budget(_)), "{error:?}");
-            let message = error.to_string();
-            assert!(message.contains("layers["), "{message}");
-            assert!(message.contains("予算"), "{message}");
-        }
-        assert_eq!(
-            NativeDocument::read(&native.to_bytes()).unwrap().to_bytes(),
-            native.to_bytes()
-        );
-    }
-
-    #[test]
-    fn fill_and_group_layers_cost_no_pixels() {
-        // 1 画素の文書は、ラスターの 1 タイル（8×8×4 バイト）だけが画素。塗りつぶし・グループは予算に数えない
-        let native = fixture("m2-tiny");
-        assert_eq!(native.to_core().unwrap().allocated_bytes(), 256);
-        assert!(native.to_core_within(Some(256)).is_ok());
-        assert!(native.to_core_within(Some(255)).is_err());
-    }
 }

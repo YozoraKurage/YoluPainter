@@ -21,23 +21,26 @@ use std::io::Read;
 use flate2::read::ZlibDecoder;
 use pigmentra_core::BrushTip;
 
-const SIGNATURE: &[u8] = b"\x89C2F\r\n\x1a\n";
+#[doc(hidden)]
+pub const SIGNATURE: &[u8] = b"\x89C2F\r\n\x1a\n";
 
 /// 1 ページの大きさ（見た素材すべてで 1024。ページ 1 が読めず、ヘッダーの宣言は確かめられない）。
-const PAGE: usize = 1024;
+pub const PAGE: usize = 1024;
 
 /// 塊の数の上限（見たものは 4 つ）。
-const MAX_CHUNKS: usize = 64;
+#[doc(hidden)]
+pub const MAX_CHUNKS: usize = 64;
 
 /// B 木の深さの上限（根を 0 として、葉がこの深さまで）。
-const MAX_DEPTH: usize = 8;
+pub const MAX_DEPTH: usize = 8;
 
 /// 1 行（オーバーフローを含む）の大きさの上限。
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 
 /// 1 回の取り込み（1 つの `.sut`）で組み立てる行の大きさの合計の上限。素材は 256 個まであり、素材ごとの上限だけでは掛け算になるので、
 /// 取り込み全体で数える。
-const MAX_MATERIALIZED: u64 = 256 * 1024 * 1024;
+#[doc(hidden)]
+pub const MAX_MATERIALIZED: u64 = 256 * 1024 * 1024;
 
 /// 1 回の取り込みで画像の面に展開する画素の合計の上限（筆先・質感の画素の予算と同じ大きさ。数えるのは別）。素材の面の確保・変換・
 /// PNG の符号化は、どのブラシにも使われない素材も含めて、素材を並べるときに前もって行うため、筆先の予算とは別に縛る。
@@ -58,7 +61,8 @@ const END_NAME: &str = "BlockDataEndChunk";
 
 /// 読めない理由（試験で区別する。画面には出さない）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Refusal {
+#[doc(hidden)]
+pub enum Refusal {
     /// 先頭の印が C2F でない。
     NotC2f,
     /// 塊が途中で切れている・長さが合わない。
@@ -96,7 +100,8 @@ pub(super) enum Refusal {
 type Result<T> = std::result::Result<T, Refusal>;
 
 /// 読み出した画像。1 画素 1 バイト、行は上から。値は黒の不透明度（0 が空）。
-pub(super) struct Plane {
+#[doc(hidden)]
+pub struct Plane {
     pub width: u32,
     pub height: u32,
     pub values: Vec<u8>,
@@ -104,9 +109,10 @@ pub(super) struct Plane {
 
 /// 1 回の取り込み（1 つの `.sut`）の中で、素材の C2F を読むのに使える仕事の残り。素材ごとの上限だけでは、小さな素材を 256 個並べるだけで
 /// 仕事が 256 倍になるので、取り込み全体で数える（使い切ったあとの素材は [`Refusal::OverBudget`] で断り、素材の画像は無いものとして扱う）。
-pub(super) struct Work {
+#[doc(hidden)]
+pub struct Work {
     materialized: Cell<u64>,
-    pixels: Cell<u64>,
+    pub pixels: Cell<u64>,
 }
 
 impl Work {
@@ -114,7 +120,8 @@ impl Work {
         Work::with_limits(MAX_MATERIALIZED, MAX_PIXELS)
     }
 
-    fn with_limits(materialized: u64, pixels: u64) -> Work {
+    #[doc(hidden)]
+    pub fn with_limits(materialized: u64, pixels: u64) -> Work {
         Work {
             materialized: Cell::new(materialized),
             pixels: Cell::new(pixels),
@@ -149,7 +156,8 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 }
 
 /// SQLite の可変長整数（最大 9 バイト）。
-fn varint(b: &[u8], at: usize) -> Option<(u64, usize)> {
+#[doc(hidden)]
+pub fn varint(b: &[u8], at: usize) -> Option<(u64, usize)> {
     let mut value: u64 = 0;
     for i in 0..8 {
         let byte = *b.get(at.checked_add(i)?)?;
@@ -169,7 +177,8 @@ fn utf16be(text: &str) -> Vec<u8> {
 // ---------------- 塊 ----------------
 
 /// 塊の並びを検査し、`dATA` の中身を順に返す。
-fn chunks(data: &[u8]) -> Result<Vec<&[u8]>> {
+#[doc(hidden)]
+pub fn chunks(data: &[u8]) -> Result<Vec<&[u8]>> {
     if !data.starts_with(SIGNATURE) {
         return Err(Refusal::NotC2f);
     }
@@ -214,7 +223,8 @@ fn chunks(data: &[u8]) -> Result<Vec<&[u8]>> {
 
 /// `dATA` の並びをページの並びにする。先頭 2 バイトが `00 00` の塊は 1024 バイトずつのページ。それ以外（標準の展開器で開けなかった塊）は読まず、
 /// ページ数だけ数えて場所を空ける。
-fn pages<'a>(bodies: &[&'a [u8]]) -> Result<Vec<Option<&'a [u8]>>> {
+#[doc(hidden)]
+pub fn pages<'a>(bodies: &[&'a [u8]]) -> Result<Vec<Option<&'a [u8]>>> {
     let mut out = Vec::new();
     for body in bodies {
         let (flag, rest) = body.split_at_checked(2).ok_or(Refusal::Corrupt)?;
@@ -242,7 +252,8 @@ fn pages<'a>(bodies: &[&'a [u8]]) -> Result<Vec<Option<&'a [u8]>>> {
 // ---------------- データベース ----------------
 
 #[derive(Debug)]
-enum Value {
+#[doc(hidden)]
+pub enum Value {
     Null,
     Int(i64),
     Text(String),
@@ -252,7 +263,8 @@ enum Value {
 }
 
 impl Value {
-    fn int(&self) -> i64 {
+    #[doc(hidden)]
+    pub fn int(&self) -> i64 {
         match self {
             Value::Int(v) => *v,
             _ => 0,
@@ -260,14 +272,16 @@ impl Value {
     }
 }
 
-struct Table {
+#[doc(hidden)]
+pub struct Table {
     root: u32,
     /// 列の名前（小文字）。
     columns: Vec<String>,
 }
 
 impl Table {
-    fn index(&self, name: &str) -> Option<usize> {
+    #[doc(hidden)]
+    pub fn index(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c == name)
     }
 
@@ -292,17 +306,19 @@ struct LeafCell<'a> {
     overflow: u32,
 }
 
-struct Db<'a> {
+#[doc(hidden)]
+pub struct Db<'a> {
     pages: Vec<Option<&'a [u8]>>,
     /// 文字が UTF-16LE か（表の定義の行から決める）。
     utf16: bool,
-    tables: HashMap<String, Vec<Table>>,
+    pub tables: HashMap<String, Vec<Table>>,
     /// 取り込み全体の仕事の残り（行を組み立てるたびに引く）。
     work: &'a Work,
 }
 
 impl<'a> Db<'a> {
-    fn open(pages: Vec<Option<&'a [u8]>>, work: &'a Work) -> Result<Db<'a>> {
+    #[doc(hidden)]
+    pub fn open(pages: Vec<Option<&'a [u8]>>, work: &'a Work) -> Result<Db<'a>> {
         let mut db = Db {
             pages,
             utf16: false,
@@ -497,7 +513,8 @@ impl<'a> Db<'a> {
     }
 
     /// 表の行のうち `keep` が受け入れたもの（行は列の並びの値）。
-    fn select(
+    #[doc(hidden)]
+    pub fn select(
         &self,
         table: &Table,
         mut keep: impl FnMut(&[Value]) -> bool,
@@ -530,7 +547,8 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
 }
 
 /// `CREATE TABLE 名前(列, 列, ...)` から列の名前（小文字）を順に取る。制約の行は数えない。
-fn columns_of(sql: &str) -> Vec<String> {
+#[doc(hidden)]
+pub fn columns_of(sql: &str) -> Vec<String> {
     let (Some(open), Some(close)) = (sql.find('('), sql.rfind(')')) else {
         return Vec::new();
     };
@@ -590,7 +608,8 @@ fn record_types(local: &[u8]) -> Option<Vec<u64>> {
     (p == header).then_some(types)
 }
 
-fn decode_record(payload: &[u8], utf16: bool) -> Result<Vec<Value>> {
+#[doc(hidden)]
+pub fn decode_record(payload: &[u8], utf16: bool) -> Result<Vec<Value>> {
     let types = record_types(payload).ok_or(Refusal::Corrupt)?;
     let (header, _) = varint(payload, 0).ok_or(Refusal::Corrupt)?;
     let mut at = header as usize;
@@ -826,7 +845,8 @@ fn read_tiles(data: &[u8], geo: &Geometry) -> Result<Option<Plane>> {
 /// 画像の面は、非フォルダのレイヤー（ちょうど 1 枚）の「元の画像のミップマップ」（なければ描画用のミップマップ）をたどる:
 /// `Layer.ResizableOriginalMipmap`（`LayerRenderMipmap`）→ `Mipmap.BaseMipmapInfo` → `MipmapInfo.Offscreen` → `Offscreen`。
 /// 参照は各表の `MainId`（行の番号ではない）。
-pub(super) fn read(data: &[u8], work: &Work) -> Result<Plane> {
+#[doc(hidden)]
+pub fn read(data: &[u8], work: &Work) -> Result<Plane> {
     let bodies = chunks(data)?;
     let db = Db::open(pages(&bodies)?, work)?;
     let layer_table = db.table("Layer")?;
@@ -883,519 +903,4 @@ pub(super) fn read(data: &[u8], work: &Work) -> Result<Plane> {
         }
     }
     Err(Refusal::Empty)
-}
-
-/// 試験用の C2F の組み立て（統合試験 `tests/brushes/brush_import_sut_layer.rs` と同じもの）。
-#[cfg(test)]
-#[allow(dead_code)]
-#[path = "../../../tests/brush_files/c2f.rs"]
-mod fixture;
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chunk(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
-        let mut out = (body.len() as u32).to_le_bytes().to_vec();
-        out.extend_from_slice(kind);
-        out.extend_from_slice(body);
-        let mut crc = crc32fast::Hasher::new();
-        crc.update(kind);
-        crc.update(body);
-        out.extend_from_slice(&crc.finalize().to_le_bytes());
-        out
-    }
-
-    fn container(chunks: &[Vec<u8>]) -> Vec<u8> {
-        let mut out = SIGNATURE.to_vec();
-        for c in chunks {
-            out.extend_from_slice(c);
-        }
-        out
-    }
-
-    #[test]
-    fn the_container_is_checked_chunk_by_chunk() {
-        let ok = container(&[
-            chunk(b"HEAD", b""),
-            chunk(b"dATA", b"\x01\x00abc"),
-            chunk(b"dATA", b"\x00\x00def"),
-            chunk(b"TAIL", b""),
-        ]);
-        let bodies = chunks(&ok).unwrap();
-        assert_eq!(bodies, [&b"\x01\x00abc"[..], &b"\x00\x00def"[..]]);
-        // 印
-        assert_eq!(chunks(b"\x89PNG\r\n\x1a\n").err(), Some(Refusal::NotC2f));
-        assert_eq!(chunks(&[]).err(), Some(Refusal::NotC2f));
-        // 切れている（長さが残りを超える・CRC が足りない・TAIL が無い）
-        let cut = &ok[..ok.len() - 3];
-        assert_eq!(chunks(cut).err(), Some(Refusal::Truncated));
-        let no_tail = container(&[chunk(b"HEAD", b""), chunk(b"dATA", b"\x00\x00x")]);
-        assert_eq!(chunks(&no_tail).err(), Some(Refusal::Truncated));
-        let mut huge = container(&[chunk(b"HEAD", b"")]);
-        huge.extend_from_slice(&u32::MAX.to_le_bytes());
-        huge.extend_from_slice(b"dATA");
-        assert_eq!(chunks(&huge).err(), Some(Refusal::Truncated));
-        // CRC
-        let mut bad = ok.clone();
-        let at = SIGNATURE.len() + 12 + 8 + 1;
-        bad[at] ^= 1;
-        assert_eq!(chunks(&bad).err(), Some(Refusal::BadCrc));
-        // 知らない塊・HEAD の位置
-        let unknown = container(&[
-            chunk(b"HEAD", b""),
-            chunk(b"zzzz", b"?"),
-            chunk(b"dATA", b"\x00\x00x"),
-            chunk(b"TAIL", b""),
-        ]);
-        assert_eq!(chunks(&unknown).err(), Some(Refusal::UnknownChunk));
-        let headless = container(&[chunk(b"dATA", b"\x00\x00x"), chunk(b"TAIL", b"")]);
-        assert_eq!(chunks(&headless).err(), Some(Refusal::UnknownChunk));
-        let tail_first = container(&[chunk(b"TAIL", b""), chunk(b"HEAD", b"")]);
-        assert_eq!(chunks(&tail_first).err(), Some(Refusal::UnknownChunk));
-        // 塊が多すぎる
-        let mut many = vec![chunk(b"HEAD", b"")];
-        many.extend((0..MAX_CHUNKS).map(|_| chunk(b"dATA", b"\x00\x00x")));
-        assert_eq!(
-            chunks(&container(&many)).err(),
-            Some(Refusal::TooManyChunks)
-        );
-        // TAIL の後ろのバイトは読まない
-        let mut trailing = ok.clone();
-        trailing.extend_from_slice(b"garbage after the tail");
-        assert!(chunks(&trailing).is_ok());
-    }
-
-    #[test]
-    fn pages_are_counted_from_the_chunks_and_the_unreadable_ones_keep_their_places() {
-        let page = vec![7u8; PAGE];
-        let mut plain = vec![0u8, 0];
-        plain.extend(&page);
-        plain.extend(&page);
-        let mut hidden = vec![1u8, 0];
-        hidden.extend(vec![9u8; 3 * PAGE + 8]);
-        let all = pages(&[&hidden, &plain]).unwrap();
-        assert_eq!(all.len(), 5);
-        assert!(all[..3].iter().all(Option::is_none));
-        assert!(all[3..].iter().all(|p| p.is_some_and(|p| p == &page[..])));
-        // 読めない側が 1 ページに満たない・読める側が 1024 の倍数でない・空
-        assert!(pages(&[&[1, 0, 1, 2, 3]]).is_err());
-        assert!(pages(&[&plain[..plain.len() - 1]]).is_err());
-        assert!(pages(&[&[0, 0]]).is_err());
-        assert!(pages(&[&[0]]).is_err());
-    }
-
-    #[test]
-    fn varints_and_records_decode_with_signs_and_every_serial_type() {
-        assert_eq!(varint(&[0x7f], 0), Some((127, 1)));
-        assert_eq!(varint(&[0x81, 0x00], 0), Some((128, 2)));
-        assert_eq!(varint(&[0xff; 9], 0), Some((u64::MAX, 9)));
-        assert_eq!(varint(&[0x81], 0), None, "途中で切れている");
-        // 型 0（NULL）・1（i8 = -2）・2（i16 = 200）・8・9（定数 0・1）・7（浮動小数点）・13+2n（文字）・12+2n（BLOB）
-        let mut record = vec![9u8, 0, 1, 2, 8, 9, 7, 19, 16];
-        record.extend([0xfe]);
-        record.extend(200i16.to_be_bytes());
-        record.extend(1.5f64.to_be_bytes());
-        record.extend(b"abc");
-        record.extend([1, 2]);
-        let values = decode_record(&record, false).unwrap();
-        assert!(matches!(values[0], Value::Null));
-        assert_eq!(values[1].int(), -2);
-        assert_eq!(values[2].int(), 200);
-        assert_eq!((values[3].int(), values[4].int()), (0, 1));
-        assert!(matches!(values[5], Value::Other));
-        assert!(matches!(&values[6], Value::Text(t) if t == "abc"));
-        assert!(matches!(&values[7], Value::Blob(b) if b == &[1, 2]));
-        // 予約された型・本体が足りない・ヘッダーが本体より長い
-        assert_eq!(decode_record(&[2, 10], false).err(), Some(Refusal::Corrupt));
-        assert_eq!(decode_record(&[2, 1], false).err(), Some(Refusal::Corrupt));
-        assert_eq!(decode_record(&[9, 1], false).err(), Some(Refusal::Corrupt));
-        // UTF-16LE
-        let text = decode_record(&[2, 21, b'h', 0, b'i', 0], true).unwrap();
-        assert!(matches!(&text[0], Value::Text(t) if t == "hi"));
-    }
-
-    #[test]
-    fn column_names_come_from_the_create_statement_without_constraints() {
-        let sql = "CREATE TABLE Layer(_PW_ID INTEGER PRIMARY KEY AUTOINCREMENT, \"MainId\" INTEGER DEFAULT NULL, [LayerName] TEXT DEFAULT (1+2), PRIMARY KEY(_PW_ID, MainId), UNIQUE(MainId))";
-        assert_eq!(columns_of(sql), ["_pw_id", "mainid", "layername"]);
-        assert!(columns_of("CREATE TABLE x").is_empty());
-        assert!(columns_of(")(").is_empty());
-    }
-}
-
-/// 信頼できない入力としての上限と、壊れ方ごとの断り（理由まで確かめる）。ファイルの組み立ては統合試験と共通。
-#[cfg(test)]
-mod limits {
-    use super::fixture::{self, Layer, RawBlock};
-    use super::*;
-
-    const MIB: usize = 1024 * 1024;
-
-    fn refusal(layer: &Layer) -> Option<Refusal> {
-        read(&layer.c2f(), &Work::new()).err()
-    }
-
-    /// 対照: 壊す前（同じ組み立て）は読める。
-    fn reads(layer: &Layer) {
-        let plane = read(&layer.c2f(), &Work::new()).unwrap_or_else(|r| panic!("読めない: {r:?}"));
-        assert_eq!((plane.width, plane.height), (layer.width, layer.height));
-        assert_eq!(plane.values, layer.values);
-    }
-
-    #[test]
-    fn a_tree_one_level_deeper_than_the_limit_is_refused() {
-        // 葉が深さ 8（内部ページが 8 段）までは読める。9 段になると断る
-        let mut layer = Layer::new(40, 30);
-        layer.extra_depth = MAX_DEPTH - 1;
-        reads(&layer);
-        layer.extra_depth = MAX_DEPTH;
-        assert_eq!(refusal(&layer), Some(Refusal::Corrupt));
-        layer.extra_depth = 40;
-        assert_eq!(refusal(&layer), Some(Refusal::Corrupt));
-    }
-
-    #[test]
-    fn a_row_that_claims_more_than_the_row_limit_is_refused_without_building_it() {
-        // 上限は 64 MiB（行の先頭の分を足して超えるものを断る）
-        let mut layer = Layer::new(40, 30);
-        layer.claims = vec![60 * MIB];
-        reads(&layer);
-        // 小さなファイルが上限を超える大きさを名乗る。組み立てる前に断る
-        layer.claims = vec![64 * MIB];
-        let file = layer.c2f();
-        assert!(file.len() < MIB, "ファイルは小さいまま");
-        assert_eq!(refusal(&layer), Some(Refusal::Corrupt));
-        layer.claims = vec![usize::MAX / 4];
-        assert_eq!(refusal(&layer), Some(Refusal::Corrupt));
-    }
-
-    #[test]
-    fn rows_that_add_up_beyond_the_work_limit_are_refused() {
-        // 1 行は上限の内（56 MiB）でも、合計が 256 MiB を超える
-        let mut layer = Layer::new(40, 30);
-        layer.claims = vec![56 * MIB, 56 * MIB];
-        reads(&layer);
-        layer.claims = vec![56 * MIB; 5];
-        assert_eq!(refusal(&layer), Some(Refusal::OverBudget));
-    }
-
-    #[test]
-    fn the_work_is_shared_by_every_material_of_one_import() {
-        // 1 つなら読める C2F（合計 112 MiB）でも、同じ取り込みの 3 つ目は残りが足りない
-        let mut layer = Layer::new(40, 30);
-        layer.claims = vec![56 * MIB, 56 * MIB];
-        let file = layer.c2f();
-        let work = Work::new();
-        assert!(read(&file, &work).is_ok());
-        assert!(read(&file, &work).is_ok());
-        assert_eq!(read(&file, &work).err(), Some(Refusal::OverBudget));
-        assert!(
-            read(&file, &Work::new()).is_ok(),
-            "新しい取り込みは新しい予算"
-        );
-    }
-
-    #[test]
-    fn pixels_are_charged_for_the_whole_import_before_the_face_is_allocated() {
-        // 2048×2048 を名乗って画素が 1 つも無い素材を 256 個並べても、確保・展開するのは予算の分だけ。画素が無くても引く
-        let mut layer = Layer::new(2048, 2048);
-        layer.all_empty = true;
-        let file = layer.c2f();
-        assert!(file.len() < MIB);
-        let work = Work::new();
-        let (mut empty, mut over) = (0, 0);
-        for _ in 0..256 {
-            match read(&file, &work).err() {
-                Some(Refusal::Empty) => empty += 1,
-                Some(Refusal::OverBudget) => over += 1,
-                other => panic!("{other:?}"),
-            }
-        }
-        // 元の面が空だと描画用の面も見るので、1 つの素材で 2 面ぶん引く
-        assert_eq!(empty, 32, "256 Mi 画素 ÷ (2 面 × 2048²)");
-        assert_eq!(empty + over, 256);
-        // 画素のある面でも同じ。上限を小さくして、ちょうど入る数だけ読める
-        let layer = Layer::new(300, 270);
-        let file = layer.c2f();
-        let work = Work::with_limits(MAX_MATERIALIZED, 2 * 300 * 270);
-        assert!(read(&file, &work).is_ok());
-        assert!(read(&file, &work).is_ok());
-        assert_eq!(read(&file, &work).err(), Some(Refusal::OverBudget));
-        assert_eq!(work.pixels.get(), 0);
-    }
-
-    #[test]
-    fn a_table_defined_twice_with_different_roots_is_ambiguous() {
-        let mut layer = Layer::new(40, 30);
-        layer.second_layer_table = true;
-        assert_eq!(refusal(&layer), Some(Refusal::Ambiguous));
-        // 同じ行が別のページに写って残っているだけ（根が同じ）なら、同じ表
-        let mut copy = Layer::new(40, 30);
-        copy.repeated_layer_table = true;
-        reads(&copy);
-    }
-
-    #[test]
-    fn utf8_and_utf16_table_definitions_cannot_be_mixed() {
-        for utf16 in [false, true] {
-            let mut layer = Layer::new(40, 30);
-            layer.utf16 = utf16;
-            reads(&layer);
-            layer.mixed_text = true;
-            assert_eq!(refusal(&layer), Some(Refusal::Corrupt), "utf16={utf16}");
-        }
-    }
-
-    /// 元の面の `BlockData` を、タイルの塊の並び（300×20 は横 2 枚）に差し替える。
-    fn with_blocks(blocks: &[Vec<u8>]) -> Layer {
-        let mut layer = Layer::new(300, 20);
-        layer.blocks = Some(fixture::assemble_blocks(blocks));
-        layer
-    }
-
-    fn tile_pair() -> (Vec<u8>, Vec<u8>) {
-        let layer = Layer::new(300, 20);
-        let tiles = fixture::tiles_of(300, 20, &layer.values);
-        (tiles[0].clone().unwrap(), tiles[1].clone().unwrap())
-    }
-
-    #[test]
-    fn tile_blocks_that_do_not_add_up_are_refused() {
-        let (t0, t1) = tile_pair();
-        let good = |i: u32| RawBlock::new(i, Some(if i == 0 { &t0 } else { &t1 }));
-        let bad = |layer: Layer| assert_eq!(refusal(&layer), Some(Refusal::BadTile));
-        // 対照: 正しい並びは読める（同じ画素）
-        let mut control = with_blocks(&[good(0).build(), good(1).build()]);
-        let plane = read(&control.c2f(), &Work::new()).unwrap();
-        assert_eq!(plane.values, control.values);
-        control.blocks = None;
-        reads(&control);
-
-        // 番号が重なる・数が足りない・多い・番号が範囲の外
-        bad(with_blocks(&[good(0).build(), good(0).build()]));
-        bad(with_blocks(&[good(1).build(), good(1).build()]));
-        bad(with_blocks(&[good(0).build()]));
-        bad(with_blocks(&[
-            good(0).build(),
-            good(1).build(),
-            good(1).build(),
-        ]));
-        bad(with_blocks(&[good(0).build(), good(5).build()]));
-        bad(with_blocks(&[good(0).build(), good(u32::MAX).build()]));
-        bad(with_blocks(&[]));
-        // タイルの大きさの欄が 65536・256・256 でない・画素の有無の欄が 0 でも 1 でもない
-        for edit in [
-            |b: &mut RawBlock| b.bytes = 65535,
-            |b: &mut RawBlock| b.bytes = 0,
-            |b: &mut RawBlock| b.tile_w = 128,
-            |b: &mut RawBlock| b.tile_h = 255,
-            |b: &mut RawBlock| b.has = 2,
-            |b: &mut RawBlock| {
-                b.has = 2;
-                b.stream = None;
-            },
-        ] {
-            let mut b = good(1);
-            edit(&mut b);
-            bad(with_blocks(&[good(0).build(), b.build()]));
-        }
-        // 長さの欄が zlib の長さ + 4 でない
-        for delta in [-4i64, -1, 1, 4] {
-            let mut b = good(1);
-            b.stored_delta = delta;
-            bad(with_blocks(&[good(0).build(), b.build()]));
-        }
-        // zlib が展開すると 65536 バイトに足りない・余る・壊れている
-        for len in [0usize, 65535, 65537, 70000] {
-            let mut b = good(1);
-            b.stream = Some(fixture::zlib(&vec![7u8; len]));
-            bad(with_blocks(&[good(0).build(), b.build()]));
-        }
-        let mut b = good(1);
-        let stream = b.stream.as_mut().unwrap();
-        let mid = stream.len() / 2;
-        stream[mid] ^= 0xff;
-        bad(with_blocks(&[good(0).build(), b.build()]));
-        // 塊の終わりの印が違う・後ろに余りがある
-        let mut b = good(1);
-        b.end = b"x".to_vec();
-        bad(with_blocks(&[good(0).build(), b.build()]));
-        let mut b = good(1);
-        b.end.extend([0, 0, 0, 0]);
-        bad(with_blocks(&[good(0).build(), b.build()]));
-        // 塊の全長の欄がデータより長い・短い
-        for total in [u32::MAX, 10 * 1024 * 1024, 8, 0] {
-            let mut data = good(1).build();
-            data[..4].copy_from_slice(&total.to_be_bytes());
-            bad(with_blocks(&[good(0).build(), data]));
-        }
-    }
-
-    #[test]
-    fn faces_that_are_not_what_the_reader_knows_are_refused_with_their_reasons() {
-        let mut layer = Layer::new(30, 30);
-        layer.tile_param = 128;
-        assert_eq!(refusal(&layer), Some(Refusal::Unsupported));
-        let mut layer = Layer::new(30, 30);
-        layer.planes = 5;
-        assert_eq!(refusal(&layer), Some(Refusal::Unsupported));
-        let mut layer = Layer::new(30, 30);
-        layer.width = 2049;
-        layer.height = 1;
-        layer.values = vec![1; 2049];
-        assert_eq!(refusal(&layer), Some(Refusal::TooLarge));
-        let mut layer = Layer::new(30, 30);
-        layer.all_empty = true;
-        assert_eq!(refusal(&layer), Some(Refusal::Empty));
-        for count in [0, 2] {
-            let mut layer = Layer::new(30, 30);
-            layer.layers = count;
-            assert_eq!(refusal(&layer), Some(Refusal::Layers), "{count}");
-        }
-    }
-}
-
-/// 本物の `.sut`（試験の外。環境変数 `PIGMENTRA_REAL_SUT` のパス）で、読んだ画素の意味を確かめる。素材の中には CLIP STUDIO 自身が作った見本
-/// （`MaterialThumbnail`。300×300 の PNG）があるので、それと突き合わせる: 見本は「黒のインクに不透明度」の絵で、読んだ画素 v（0 が空）が
-/// その不透明度なら、見本の不透明度の画素ごとの並びと一致する。向き（上下・左右）と値の向き（v か 255 − v か）も、これで確かめる。
-/// 見本が無い素材（`CanvasPreview` の素材）では確かめられない。ファイルも画像もリポジトリに入れず、名前や画像は表示しない。
-#[cfg(test)]
-mod real {
-    use super::*;
-
-    /// 見本（RGBA）から、不透明度と、不透明な所の色の平均（黒なら 0）。
-    fn thumbnail(png_bytes: &[u8]) -> (u32, u32, Vec<u8>, f64) {
-        let mut reader = png::Decoder::new(std::io::Cursor::new(png_bytes))
-            .read_info()
-            .expect("見本の PNG");
-        let mut buf = vec![0; reader.output_buffer_size().unwrap()];
-        let info = reader.next_frame(&mut buf).expect("見本の PNG");
-        assert_eq!(info.color_type, png::ColorType::Rgba);
-        assert_eq!(info.bit_depth, png::BitDepth::Eight);
-        let pixels = &buf[..info.buffer_size()];
-        let alpha: Vec<u8> = pixels.chunks(4).map(|px| px[3]).collect();
-        let (mut sum, mut weight) = (0.0, 0.0);
-        for px in pixels.chunks(4) {
-            sum += px[0] as f64 * px[3] as f64;
-            weight += px[3] as f64;
-        }
-        (info.width, info.height, alpha, sum / weight.max(1.0))
-    }
-
-    /// 面を `w`×`h` に面積平均で縮める。
-    fn shrink(plane: &Plane, w: u32, h: u32, flip: (bool, bool), invert: bool) -> Vec<f64> {
-        let mut out = Vec::with_capacity((w * h) as usize);
-        for y in 0..h {
-            let y = if flip.1 { h - 1 - y } else { y };
-            let (y0, y1) = (
-                y as u64 * plane.height as u64 / h as u64,
-                ((y as u64 + 1) * plane.height as u64).div_ceil(h as u64),
-            );
-            for x in 0..w {
-                let x = if flip.0 { w - 1 - x } else { x };
-                let (x0, x1) = (
-                    x as u64 * plane.width as u64 / w as u64,
-                    ((x as u64 + 1) * plane.width as u64).div_ceil(w as u64),
-                );
-                let (mut sum, mut n) = (0.0, 0.0);
-                for sy in y0..y1.min(plane.height as u64) {
-                    for sx in x0..x1.min(plane.width as u64) {
-                        let v = plane.values[(sy * plane.width as u64 + sx) as usize] as f64;
-                        sum += if invert { 255.0 - v } else { v };
-                        n += 1.0;
-                    }
-                }
-                out.push(sum / n);
-            }
-        }
-        out
-    }
-
-    fn correlation(a: &[f64], b: &[f64]) -> f64 {
-        let n = a.len() as f64;
-        let (ma, mb) = (a.iter().sum::<f64>() / n, b.iter().sum::<f64>() / n);
-        let (mut cov, mut va, mut vb) = (0.0, 0.0, 0.0);
-        for (x, y) in a.iter().zip(b) {
-            cov += (x - ma) * (y - mb);
-            va += (x - ma) * (x - ma);
-            vb += (y - mb) * (y - mb);
-        }
-        cov / (va.sqrt() * vb.sqrt()).max(1e-12)
-    }
-
-    #[test]
-    #[ignore = "本物の .sut が要る（PIGMENTRA_REAL_SUT）"]
-    fn the_pixels_are_the_black_ink_opacity_the_material_thumbnail_shows() {
-        let path =
-            std::env::var("PIGMENTRA_REAL_SUT").expect("PIGMENTRA_REAL_SUT に .sut のパスを入れる");
-        let bytes = std::fs::read(path).expect("読める");
-        let mut conn = rusqlite::Connection::open_in_memory().unwrap();
-        conn.deserialize_read_exact("main", std::io::Cursor::new(&bytes[..]), bytes.len(), true)
-            .expect("SQLite");
-        let mut stmt = conn
-            .prepare("SELECT FileData FROM MaterialFile ORDER BY _PW_ID")
-            .unwrap();
-        let blobs: Vec<Vec<u8>> = stmt
-            .query_map([], |r| r.get(0))
-            .unwrap()
-            .map(|r| r.unwrap())
-            .collect();
-        let mut checked = 0;
-        for blob in &blobs {
-            for entry in crate::brushes::sut::tar::entries(blob)
-                .iter()
-                .filter(|e| e.name.ends_with(".layer"))
-            {
-                let work = Work::new();
-                let plane = read(entry.data, &work).expect("素材の画像が読める");
-                let db = Db::open(pages(&chunks(entry.data).unwrap()).unwrap(), &work).unwrap();
-                let Some(table) = db.tables.get("materialthumbnail").map(|l| &l[0]) else {
-                    println!(
-                        "見本の無い素材（{}×{}）は確かめられない",
-                        plane.width, plane.height
-                    );
-                    continue;
-                };
-                let rows = db.select(table, |_| true).unwrap();
-                let Some(Value::Blob(png_bytes)) = table
-                    .index("thumbnailimage")
-                    .and_then(|i| rows.first()?.get(i))
-                else {
-                    panic!("見本の画像の列が無い");
-                };
-                let (w, h, alpha, ink) = thumbnail(png_bytes);
-                let alpha: Vec<f64> = alpha.into_iter().map(f64::from).collect();
-                let against =
-                    |flip, invert| correlation(&shrink(&plane, w, h, flip, invert), &alpha);
-                let direct = against((false, false), false);
-                let upside_down = against((false, true), false);
-                let mirrored = against((true, false), false);
-                let inverted = against((false, false), true);
-                let mean_plane =
-                    plane.values.iter().map(|&v| v as f64).sum::<f64>() / plane.values.len() as f64;
-                let mean_alpha = alpha.iter().sum::<f64>() / alpha.len() as f64;
-                println!(
-                    "素材 {}×{}: 見本との相関 {direct:.4}（上下を逆にすると {upside_down:.4}、左右を逆にすると {mirrored:.4}、255 − v だと {inverted:.4}）、平均 {mean_plane:.2} と {mean_alpha:.2}、見本のインクの色 {ink:.1}",
-                    plane.width, plane.height
-                );
-                assert!(
-                    direct > 0.5,
-                    "画素が見本の不透明度と並びで合わない: {direct}"
-                );
-                assert!(
-                    direct > upside_down && direct > mirrored,
-                    "向きを取り違えたほうが合う: {direct} と {upside_down}・{mirrored}"
-                );
-                assert!(inverted < 0.0, "255 − v の向きは逆の相関になる: {inverted}");
-                assert!(
-                    (mean_plane - mean_alpha).abs() < 2.0,
-                    "平均が合わない: {mean_plane} と {mean_alpha}"
-                );
-                assert!(ink < 8.0, "見本のインクが黒でない: {ink}");
-                checked += 1;
-            }
-        }
-        assert!(checked > 0, "見本のある素材が 1 つも無い");
-    }
 }

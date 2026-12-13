@@ -128,7 +128,8 @@ fn evaluate(p: &[Entry], mut below: Rgba8, x: i64, y: i64) -> Rgba8 {
     below
 }
 /// 1 行ずつ重ねる。行の前に `before_row` を呼び、`Err` ならそこで止める（取消の確かめの間隔はキャンバスの幅の画素。画素ごとの式は 1 つのスレッドで評価する）。
-fn composite_with(d: &Document, mut before_row: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
+#[doc(hidden)]
+pub fn composite_with(d: &Document, mut before_row: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     let p = plan(&d.layers);
     let mut out = vec![0; d.width as usize * d.height as usize * 4];
     for y in 0..d.height {
@@ -143,7 +144,8 @@ fn composite_with(d: &Document, mut before_row: impl FnMut() -> Result<()>) -> R
     Ok(out)
 }
 /// 取消の旗を行ごとに見て重ねる（立っていたら `Cancelled`）。
-pub(super) fn composite_cancellable(d: &Document, cancel: Option<&AtomicBool>) -> Result<Vec<u8>> {
+#[doc(hidden)]
+pub fn composite_cancellable(d: &Document, cancel: Option<&AtomicBool>) -> Result<Vec<u8>> {
     composite_with(d, || {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             Err(Error::Core(CoreError::Cancelled))
@@ -152,8 +154,8 @@ pub(super) fn composite_cancellable(d: &Document, cancel: Option<&AtomicBool>) -
         }
     })
 }
-#[cfg(test)]
-pub(super) fn composite(d: &Document) -> Vec<u8> {
+#[doc(hidden)]
+pub fn composite(d: &Document) -> Vec<u8> {
     composite_cancellable(d, None).expect("取消の旗が無ければ止まらない")
 }
 pub(super) fn matte(p: &mut [u8]) {
@@ -202,136 +204,4 @@ fn adjust(
     };
     // 合成モードと量の混ぜは core の調整レイヤーと同じ式
     mix_rgb(c, Rgba8::new(rgb[0], rgb[1], rgb[2], c.a), amount, mode(m))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn solid(w: u32, h: u32) -> Document {
-        Document {
-            width: w,
-            height: h,
-            layers: vec![Layer {
-                id: 1,
-                name: "塗り".into(),
-                kind: LayerKind::SolidColor([10, 20, 30]),
-                ..Layer::default()
-            }],
-            composite_rgba: None,
-        }
-    }
-
-    /// 通過のグループにクリッピングされたレイヤーが 1 枚でもあれば、見えるかによらずグループは分離する（文書の合成と同じ）。
-    #[test]
-    fn a_pass_through_group_with_a_hidden_clipped_layer_is_isolated() {
-        let compose = |clip: Option<bool>| {
-            let mut layers = Vec::new();
-            if let Some(visible) = clip {
-                layers.push(Layer {
-                    id: 4,
-                    name: "クリッピング".into(),
-                    left: 0,
-                    top: 0,
-                    width: 1,
-                    height: 1,
-                    visible,
-                    clipping: true,
-                    pixels_rgba: vec![0, 255, 255, 255],
-                    ..Layer::default()
-                });
-            }
-            layers.push(Layer {
-                id: 3,
-                name: "グループ".into(),
-                blend_mode: BlendMode::PassThrough,
-                kind: LayerKind::Group {
-                    children: vec![
-                        Layer {
-                            id: 5,
-                            kind: LayerKind::Adjustment(Adjustment::Invert),
-                            ..Layer::default()
-                        },
-                        Layer {
-                            id: 6,
-                            width: 1,
-                            height: 1,
-                            pixels_rgba: vec![0, 255, 0, 255],
-                            ..Layer::default()
-                        },
-                    ],
-                    divider_id: 7,
-                },
-                ..Layer::default()
-            });
-            layers.push(Layer {
-                id: 1,
-                width: 2,
-                height: 1,
-                pixels_rgba: vec![200, 0, 0, 255, 0, 0, 255, 255],
-                ..Layer::default()
-            });
-            composite(&Document {
-                width: 2,
-                height: 1,
-                layers,
-                composite_rgba: None,
-            })
-        };
-        // 帯の外（右の青）: クリッピングが無ければ反転し、あれば（非表示でも）分離して反転しない
-        assert_eq!(compose(None)[4..8], [255, 255, 0, 255]);
-        assert_eq!(compose(Some(false))[4..8], [0, 0, 255, 255]);
-        assert_eq!(compose(Some(true))[4..8], [0, 0, 255, 255]);
-        // 帯の中（左）は、どれも反転した緑（分離しても中の調整は効く）
-        for clip in [None, Some(false)] {
-            assert_eq!(compose(clip)[..4], [255, 0, 255, 255]);
-        }
-    }
-
-    /// 取消の確かめは 1 行ごと。止めた行より先は評価しない（大きなキャンバスで、取消が効かない時間を作らない）。
-    #[test]
-    fn the_cancel_check_runs_before_every_row_and_stops_the_work() {
-        let d = solid(8, 20);
-        let mut rows = 0;
-        let full = composite_with(&d, || {
-            rows += 1;
-            Ok(())
-        })
-        .unwrap();
-        assert_eq!(rows, 20);
-        assert_eq!(full, composite(&d));
-        assert_eq!(&full[..4], [10, 20, 30, 255]);
-
-        let mut rows = 0;
-        let flag = AtomicBool::new(false);
-        let err = composite_with(&d, || {
-            rows += 1;
-            if rows == 5 {
-                flag.store(true, Ordering::Relaxed);
-            }
-            if flag.load(Ordering::Relaxed) {
-                Err(Error::Core(CoreError::Cancelled))
-            } else {
-                Ok(())
-            }
-        })
-        .unwrap_err();
-        assert!(matches!(err, Error::Core(CoreError::Cancelled)), "{err}");
-        assert_eq!(rows, 5, "旗が立った行で止まる");
-    }
-
-    #[test]
-    fn a_raised_flag_stops_before_any_pixel_and_no_flag_never_stops() {
-        let d = solid(64, 64);
-        let flag = AtomicBool::new(true);
-        assert!(matches!(
-            composite_cancellable(&d, Some(&flag)),
-            Err(Error::Core(CoreError::Cancelled))
-        ));
-        flag.store(false, Ordering::Relaxed);
-        assert_eq!(
-            composite_cancellable(&d, Some(&flag)).unwrap(),
-            composite(&d)
-        );
-    }
 }

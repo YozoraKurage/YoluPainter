@@ -216,7 +216,8 @@ const READ_ATTEMPTS: usize = 3;
 const READ_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// ジャーナルのファイルの場所（本体のファイル名の末尾に `-journal`）。
-fn journal_path(path: &Path) -> PathBuf {
+#[doc(hidden)]
+pub fn journal_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push("-journal");
     PathBuf::from(name)
@@ -227,7 +228,8 @@ fn journal_path(path: &Path) -> PathBuf {
 /// 本体のページを上書きするのは同期の後なので、0 の間は本体は確定済みのまま）、TRUNCATE・PERSIST のモードでは終えたときに 0 へ
 /// 戻される。したがって、小さな書き込みの最中（まだ同期していない）でも読め、確定前のページを書き出した後だけを断れる。
 /// 開けない・読めないときは（書き手が掴んでいるなど）見分けられないので、残っているものとして扱う。
-fn journal_pending(path: &Path) -> bool {
+#[doc(hidden)]
+pub fn journal_pending(path: &Path) -> bool {
     let mut file = match File::open(journal_path(path)) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
@@ -242,7 +244,8 @@ fn journal_pending(path: &Path) -> bool {
 }
 
 /// `read_stable`。`after_read` は、中身を読み終えて、最後の確かめをする前に呼ぶ（試験が、読んでいる間の書き込みを再現する）。
-pub(crate) fn read_stable_with(
+#[doc(hidden)]
+pub fn read_stable_with(
     path: &Path,
     limit: u64,
     after_read: &mut dyn FnMut(usize),
@@ -394,113 +397,4 @@ fn disc_preview(hardness: f64, roundness: f64, side: u32) -> Vec<u8> {
         }
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, SystemTime};
-
-    fn temp_file(name: &str, bytes: &[u8]) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/clipstudio-unit-tests")
-            .join(format!("{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("x.sut");
-        std::fs::write(&path, bytes).unwrap();
-        path
-    }
-
-    fn touch(path: &Path, offset_secs: u64) {
-        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
-        file.set_modified(SystemTime::now() + Duration::from_secs(offset_secs))
-            .unwrap();
-    }
-
-    #[test]
-    fn a_file_that_changes_while_it_is_read_is_read_again() {
-        let path = temp_file("changes", b"0123456789");
-        let mut calls = 0;
-        // 1 回目と 2 回目の読みの最中に、更新時刻が変わる（書き込みの途中を表す）。3 回目は静か
-        let bytes = read_stable_with(&path, 1 << 20, &mut |attempt| {
-            calls += 1;
-            if attempt < 2 {
-                touch(&path, 10 + attempt as u64);
-            }
-        })
-        .unwrap();
-        assert_eq!(bytes, b"0123456789");
-        assert_eq!(calls, 3);
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn a_file_that_never_settles_is_refused_instead_of_returning_a_torn_read() {
-        let path = temp_file("never", b"abc");
-        let result = read_stable_with(&path, 1 << 20, &mut |attempt| {
-            std::fs::write(&path, vec![b'x'; 10 + attempt]).unwrap();
-        });
-        match result {
-            Err(BrushImportError::Io(e)) => assert_eq!(e.kind(), io::ErrorKind::ResourceBusy),
-            other => panic!("ResourceBusy のはず: {other:?}"),
-        }
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn a_journal_that_appears_during_the_read_is_waited_out_and_the_next_try_is_returned() {
-        let path = temp_file("journal-appears", b"0123456789");
-        let journal = journal_path(&path);
-        let mut calls = 0;
-        // 1 回目の読みの最中に書き手が書き始めてジャーナルができる（本体の大きさ・更新時刻は変わらない）。2 回目の読みの最中に終えて消える
-        let bytes = read_stable_with(&path, 1 << 20, &mut |attempt| {
-            calls += 1;
-            match attempt {
-                0 => std::fs::write(&journal, [0xd9, 1, 2, 3]).unwrap(),
-                1 => std::fs::remove_file(&journal).unwrap(),
-                _ => {}
-            }
-        })
-        .unwrap();
-        assert_eq!(bytes, b"0123456789");
-        assert_eq!(
-            calls, 3,
-            "ジャーナルが残っていた 2 回は捨てて、3 回目を返す"
-        );
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn only_a_journal_that_is_not_finished_counts() {
-        let path = temp_file("journal-kinds", b"abc");
-        let journal = journal_path(&path);
-        assert!(journal.ends_with("x.sut-journal"));
-        assert!(!journal_pending(&path), "無い");
-        std::fs::write(&journal, b"").unwrap();
-        assert!(!journal_pending(&path), "空（DELETE・TRUNCATE で終えた後）");
-        std::fs::write(&journal, [0u8; 512]).unwrap();
-        assert!(
-            !journal_pending(&path),
-            "先頭が 0（PERSIST で無効にした後）"
-        );
-        std::fs::write(&journal, [0xd9, 0xd5, 0x05, 0xf9]).unwrap();
-        assert!(journal_pending(&path), "先頭が 0 でない");
-        // ファイルでなく、開けないもの（書き手が掴んでいる場合の代わり）は、確定済みとは言えない
-        std::fs::remove_file(&journal).unwrap();
-        std::fs::create_dir(&journal).unwrap();
-        assert!(journal_pending(&path));
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
-
-    #[test]
-    fn a_file_over_the_limit_is_refused_and_one_at_the_limit_is_read() {
-        let path = temp_file("grows", b"0123");
-        assert!(matches!(
-            read_stable(&path, 3),
-            Err(BrushImportError::FileTooLarge { limit: 3 })
-        ));
-        assert_eq!(read_stable(&path, 4).unwrap(), b"0123");
-        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
-    }
 }

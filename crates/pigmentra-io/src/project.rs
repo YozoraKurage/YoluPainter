@@ -1602,7 +1602,8 @@ fn validate_origin(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-fn add_budget(b: &mut usize, n: usize) -> Result<()> {
+#[doc(hidden)]
+pub fn add_budget(b: &mut usize, n: usize) -> Result<()> {
     *b = b
         .checked_add(n)
         .ok_or_else(|| Error::Budget("リソース予算超過です".into()))?;
@@ -1692,7 +1693,8 @@ fn png_pixels(bytes: &[u8], w: u32, h: u32, budget: &mut usize) -> Result<Vec<u8
         .map_err(|e| Error::InvalidData(format!("PNG終端が不正です: {e}")))?;
     Ok(out)
 }
-fn validate_brush(bytes: &[u8], budget: &mut usize, notes: &mut Vec<Note>) -> Result<()> {
+#[doc(hidden)]
+pub fn validate_brush(bytes: &[u8], budget: &mut usize, notes: &mut Vec<Note>) -> Result<()> {
     let a = Archive::read_profile(
         bytes,
         "application/x-pigmentra-brush",
@@ -1797,7 +1799,8 @@ impl<'de> Deserialize<'de> for Strict {
         d.deserialize_any(V)
     }
 }
-pub(crate) fn json(b: &[u8], max: usize) -> Result<Value> {
+#[doc(hidden)]
+pub fn json(b: &[u8], max: usize) -> Result<Value> {
     check_budget(b.len() <= max, "JSONのバイト予算超過です")?;
     let Strict(v) = serde_json::from_slice(b)?;
     fn bounds(v: &Value, d: usize) -> bool {
@@ -1818,7 +1821,8 @@ pub(crate) fn json(b: &[u8], max: usize) -> Result<Value> {
     Ok(v)
 }
 
-pub(crate) fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
+#[doc(hidden)]
+pub fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
     let names = [
         "Color",
         "Roughness",
@@ -1919,88 +1923,4 @@ pub(crate) fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn brush(state: &str, names: &[&str]) -> Vec<u8> {
-        let mut files =
-            crate::archive::Files::from([("state.json".into(), Arc::from(state.as_bytes()))]);
-        for n in names {
-            files.insert(n.to_string(), Arc::from([0u8]));
-        }
-        Archive::build(
-            files,
-            1,
-            "application/x-pigmentra-brush",
-            "PIGMENTRA-BRUSH-",
-        )
-        .unwrap()
-        .to_bytes()
-        .unwrap()
-    }
-    #[test]
-    fn portable_brush_schemas_and_external_ids_are_checked() {
-        for schema in 1..=3 {
-            validate_brush(
-                &brush(&format!("{{\"schema\":{schema}}}"), &[]),
-                &mut 0,
-                &mut Vec::new(),
-            )
-            .unwrap();
-        }
-        for state in [
-            "{\"schema\":4}",
-            "{\"schema\":0}",
-            "{\"schema\":3,\"tipId\":\"external\"}",
-            "{\"schema\":3,\"textureId\":null}",
-        ] {
-            assert!(validate_brush(&brush(state, &[]), &mut 0, &mut Vec::new()).is_err());
-        }
-    }
-    #[test]
-    fn portable_brush_invalid_png_is_refused() {
-        assert!(validate_brush(
-            &brush("{\"schema\":3}", &["tip-0.png"]),
-            &mut 0,
-            &mut Vec::new()
-        )
-        .is_err());
-    }
-    #[test]
-    fn smart_metadata_channels_repins_and_model_paths_are_checked() {
-        let archive = Archive::read(include_bytes!("../tests/fixtures/format5.pgt")).unwrap();
-        let r = json(&archive.files["resources.json"], 1024 * 1024).unwrap();
-        let material = r["resources"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|r| r["kind"] == "smartMaterial")
-            .unwrap();
-        let a = Archive::read_profile(
-            &archive.files[&format!(
-                "resources/{}.pgsmart",
-                material["content"].as_str().unwrap()
-            )],
-            "application/x-pigmentra-smart",
-            "PIGMENTRA-SMART-",
-            1,
-        )
-        .unwrap();
-        let info = json(&a.files["smart.json"], 65536).unwrap();
-        let doc = NativeDocument::read(&a.files["layers.utpaint"]).unwrap();
-        validate_smart(&info, &doc).unwrap();
-        let mut bad = info.clone();
-        bad["channels"] = serde_json::json!(["Future"]);
-        assert!(validate_smart(&bad, &doc).is_err());
-        let mut bad = info;
-        bad["repin"] = serde_json::json!(["aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"]);
-        assert!(validate_smart(&bad, &doc).is_err());
-    }
-    #[test]
-    fn decoded_resource_budget_is_bounded_without_allocating() {
-        let mut budget = MAX_TOTAL_BYTES - 3;
-        assert!(add_budget(&mut budget, 4).is_err());
-    }
 }

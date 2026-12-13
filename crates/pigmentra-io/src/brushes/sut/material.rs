@@ -12,7 +12,8 @@ use super::{c2f, tar};
 /// 1 枚の PNG の大きさの上限（バイト）。
 pub(super) const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 
-const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+#[doc(hidden)]
+pub const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// CLIP STUDIO の独自の入れ物の先頭。
 const C2F_SIGNATURE: &[u8] = b"\x89C2F";
@@ -27,7 +28,8 @@ fn is_placeholder(png: &[u8], placeholders: &[&str]) -> bool {
 
 /// 素材の画像が CLIP STUDIO 独自の入れ物（`.layer`・`.c2f`）だけに入っているか（tar の中に独自の入れ物がある）。読めないことを
 /// 知らせるのに使う。
-pub(super) fn has_proprietary_image(blob: &[u8]) -> bool {
+#[doc(hidden)]
+pub fn has_proprietary_image(blob: &[u8]) -> bool {
     tar::looks_like_tar(blob)
         && tar::entries(blob).iter().take(32).any(|e| {
             let name = e.name.to_ascii_lowercase();
@@ -63,7 +65,8 @@ fn layer_image(entries: &[tar::Entry<'_>], work: &c2f::Work) -> Option<Image> {
 
 /// 素材の種類（素材の `icedata/layerData.xml` の `systemtag` から）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Kind {
+#[doc(hidden)]
+pub enum Kind {
     /// ブラシの筆先の画像（`BrushPattern`）。
     Tip,
     /// 質感の画像（`PaperTexture`）。
@@ -73,7 +76,8 @@ pub(super) enum Kind {
 }
 
 /// 素材の種類。`layerData.xml` が無い・読めないときは None。
-pub(super) fn kind(blob: &[u8]) -> Option<Kind> {
+#[doc(hidden)]
+pub fn kind(blob: &[u8]) -> Option<Kind> {
     if !tar::looks_like_tar(blob) {
         return None;
     }
@@ -104,7 +108,8 @@ pub(super) fn kind(blob: &[u8]) -> Option<Kind> {
 }
 
 /// 素材から取り出した画像。
-pub(super) struct Image {
+#[doc(hidden)]
+pub struct Image {
     pub png: Vec<u8>,
     /// プレビューの画像か（原寸ではない）。
     pub preview: bool,
@@ -126,11 +131,12 @@ fn scan(blob: &[u8]) -> Option<&[u8]> {
 }
 
 /// 素材の画像。見つからなければ None。`work` は 1 回の取り込みで素材の C2F を読むのに使える仕事（全部の素材で共有）。
-pub(super) fn extract(blob: &[u8], work: &c2f::Work) -> Option<Image> {
+#[doc(hidden)]
+pub fn extract(blob: &[u8], work: &c2f::Work) -> Option<Image> {
     extract_with(blob, PLACEHOLDER_PREVIEWS, work)
 }
 
-fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Option<Image> {
+pub fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Option<Image> {
     if tar::looks_like_tar(blob) {
         let entries = tar::entries(blob);
         // 独自の入れ物の元の画像が読めればそれ。読めなければ、プレビューでない PNG（原寸）を優先し、大きい方を取る。無ければプレビュー
@@ -177,109 +183,4 @@ fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Option<
         png: found.to_vec(),
         preview: true,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tar::build::tar;
-    use super::*;
-
-    fn work() -> c2f::Work {
-        c2f::Work::new()
-    }
-
-    fn png(tag: u8, size: usize) -> Vec<u8> {
-        let mut v = PNG_SIGNATURE.to_vec();
-        v.extend(std::iter::repeat_n(tag, size));
-        v.extend_from_slice(b"\0\0\0\0IEND\xAE\x42\x60\x82");
-        v
-    }
-
-    #[test]
-    fn the_thumbnail_is_the_preview_and_a_full_size_png_wins_over_it() {
-        let thumb = png(1, 10);
-        let blob = tar(&[
-            ("thumbnail/thumbnail.png", &thumb),
-            ("x.layer", b"not a png"),
-        ]);
-        let image = extract(&blob, &work()).unwrap();
-        assert!(image.preview);
-        assert_eq!(image.png, thumb);
-        let big = png(2, 40);
-        let blob = tar(&[("thumbnail/thumbnail.png", &thumb), ("tip.png", &big)]);
-        let image = extract(&blob, &work()).unwrap();
-        assert!(!image.preview);
-        assert_eq!(image.png, big);
-    }
-
-    #[test]
-    fn a_known_placeholder_preview_is_not_taken_and_the_proprietary_image_is_reported() {
-        let thumb = png(4, 10);
-        let blob = tar(&[
-            ("thumbnail/thumbnail.png", &thumb),
-            ("data/material.layer", b"\x89C2F\r\n\x1a\nbody"),
-        ]);
-        let hash = crate::hash(&thumb);
-        assert!(
-            extract_with(&blob, &[hash.as_str()], &work()).is_none(),
-            "汎用の絵は筆先にしない"
-        );
-        assert!(
-            extract_with(&blob, &[], &work()).is_some(),
-            "知らない絵はこれまでどおりプレビューとして使う"
-        );
-        assert!(has_proprietary_image(&blob));
-        assert!(!has_proprietary_image(&tar(&[(
-            "thumbnail/thumbnail.png",
-            &thumb
-        )])));
-        assert!(!has_proprietary_image(&thumb), "tar でないものは数えない");
-    }
-
-    #[test]
-    fn a_plain_png_or_an_embedded_one_is_taken_and_anything_else_is_not() {
-        let p = png(3, 5);
-        assert!(!extract(&p, &work()).unwrap().preview);
-        let mut wrapped = b"C2FHEADER....".to_vec();
-        wrapped.extend_from_slice(&p);
-        wrapped.extend_from_slice(b"trailing bytes");
-        let image = extract(&wrapped, &work()).unwrap();
-        assert!(image.preview);
-        assert_eq!(image.png, p);
-        assert!(extract(b"nothing here", &work()).is_none());
-        assert!(extract(&[], &work()).is_none());
-        // 画像かどうかは取り出しでは確かめない（先頭が署名なら渡し、読めるかは復号が決める）。埋め込みは IEND まで揃っているものだけ
-        assert!(extract(PNG_SIGNATURE, &work()).is_some());
-        let mut truncated = b"xx".to_vec();
-        truncated.extend_from_slice(PNG_SIGNATURE);
-        truncated.extend_from_slice(b"no end chunk");
-        assert!(extract(&truncated, &work()).is_none());
-    }
-}
-
-#[cfg(test)]
-mod kind_tests {
-    use super::super::tar::build::tar;
-    use super::*;
-
-    fn xml(tags: &[&str]) -> Vec<u8> {
-        let data: String = tags.iter().map(|t| format!("<data>{t}</data>")).collect();
-        format!("<infolist><info><datalist key=\"systemtag\">{data}</datalist><datalist key=\"scaling\"><data>BrushPattern</data></datalist></info></infolist>").into_bytes()
-    }
-
-    #[test]
-    fn the_kind_comes_from_the_system_tags_only() {
-        let of = |tags: &[&str]| kind(&tar(&[("icedata/layerData.xml", &xml(tags))]));
-        assert_eq!(of(&["Resizable", "BrushPattern"]), Some(Kind::Tip));
-        assert_eq!(of(&["PaperTexture"]), Some(Kind::Texture));
-        assert_eq!(of(&["Resizable"]), Some(Kind::Other));
-        assert_eq!(of(&["BrushPattern", "PaperTexture"]), Some(Kind::Other));
-        // 別の datalist の中の BrushPattern は数えない
-        assert_eq!(of(&[]), Some(Kind::Other));
-        // layerData.xml が無い・systemtag が無い・tar でない
-        assert_eq!(kind(&tar(&[("x.txt", b"x")])), None);
-        let no_tag = tar(&[("icedata/layerData.xml", b"<infolist/>")]);
-        assert_eq!(kind(&no_tag), None);
-        assert_eq!(kind(b"not a tar"), None);
-    }
 }

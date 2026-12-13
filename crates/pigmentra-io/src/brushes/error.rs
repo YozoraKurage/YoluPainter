@@ -228,7 +228,8 @@ impl From<CoreError> for BrushImportError {
     }
 }
 
-pub(crate) type Result<T> = std::result::Result<T, Fault>;
+#[doc(hidden)]
+pub type Result<T> = std::result::Result<T, Fault>;
 
 impl PatternMode {
     pub(crate) fn from_code(mode: i32) -> PatternMode {

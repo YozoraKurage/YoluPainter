@@ -5,19 +5,20 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
 
-pub(super) struct State<'a> {
-    pub(super) limits: &'a Limits,
+#[doc(hidden)]
+pub struct State<'a> {
+    pub limits: &'a Limits,
     /// 参照合成との照合（時間のかかる所）が見る取消の旗。
-    pub(super) cancel: Option<&'a AtomicBool>,
-    pub(super) notes: Vec<Diagnostic>,
-    pub(super) unsupported: bool,
-    pub(super) metadata: usize,
-    pub(super) pixels: u64,
-    pub(super) omitted: Vec<(String, usize, usize, usize)>,
+    pub cancel: Option<&'a AtomicBool>,
+    pub notes: Vec<Diagnostic>,
+    pub unsupported: bool,
+    pub metadata: usize,
+    pub pixels: u64,
+    pub omitted: Vec<(String, usize, usize, usize)>,
     /// いま読んでいるタグ・合成キーの 4 文字（写しとしての取り込みが、理由の仕分けに使う）。
-    pub(super) key: [u8; 4],
+    pub key: [u8; 4],
     /// 写しとしての取り込み（`import_copy`）のときだけ。原本を保つ読みでは None で、これまでと同じ動き。
-    pub(super) copy: Option<CopyState>,
+    pub copy: Option<CopyState>,
 }
 impl State<'_> {
     fn note(&mut self, code: &str, message: impl Into<String>, offset: usize, length: usize) {
@@ -402,46 +403,50 @@ fn rect(w: i64, h: i64, s: &State) -> Result<()> {
         "PSD の矩形が不正、または予算超過です",
     )
 }
-pub(super) struct Record {
-    pub(super) layer: Layer,
-    pub(super) channels: Vec<(i16, usize)>,
-    pub(super) section: i32,
-    section_key: Option<[u8; 4]>,
-    subtype: i32,
-    unknown_section: bool,
-    pub(super) adjustment_seen: bool,
-    pub(super) fill_seen: bool,
-    protection: u32,
+#[doc(hidden)]
+pub struct Record {
+    pub layer: Layer,
+    pub channels: Vec<(i16, usize)>,
+    pub section: i32,
+    pub section_key: Option<[u8; 4]>,
+    pub subtype: i32,
+    pub unknown_section: bool,
+    pub adjustment_seen: bool,
+    pub fill_seen: bool,
+    pub protection: u32,
     /// 明るさ・コントラストの 2 つの記録（`brit` と `CgEd`）。レイヤーのタグを読み終えてから突き合わせる。
-    brightness: BrightnessRecords,
+    pub brightness: BrightnessRecords,
     /// 塗りの不透明度（`iOpa`。既定は 255）。写しとしての取り込みが不透明度に掛ける。
-    pub(super) fill_opacity: u8,
+    pub fill_opacity: u8,
     /// ベクターマスク（`vmsk`・`vsms`）を持つ。
-    pub(super) vector_mask: bool,
+    pub vector_mask: bool,
 }
 #[derive(Default)]
-struct BrightnessRecords {
-    brit: Option<BritRecord>,
-    cged: Option<CgedRecord>,
+#[doc(hidden)]
+pub struct BrightnessRecords {
+    pub brit: Option<BritRecord>,
+    pub cged: Option<CgedRecord>,
     /// 読めなかった記録の理由（旧式・新しい式のどちらも）。
-    failed: Option<String>,
+    pub failed: Option<String>,
     /// 初めの記録の位置と長さ（診断の場所）。
-    at: (usize, usize),
+    pub at: (usize, usize),
 }
 /// `brit`（旧式の記録）。
-struct BritRecord {
-    brightness: i16,
-    contrast: i16,
-    lab_only: bool,
+#[doc(hidden)]
+pub struct BritRecord {
+    pub brightness: i16,
+    pub contrast: i16,
+    pub lab_only: bool,
 }
 /// `CgEd`（新しい式の記述子）。無い項目は既定値。
-struct CgedRecord {
-    version: i64,
-    brightness: i64,
-    contrast: i64,
-    lab: bool,
-    use_legacy: bool,
-    auto: bool,
+#[doc(hidden)]
+pub struct CgedRecord {
+    pub version: i64,
+    pub brightness: i64,
+    pub contrast: i64,
+    pub lab: bool,
+    pub use_legacy: bool,
+    pub auto: bool,
 }
 pub(super) fn record(r: &mut Reader, s: &mut State) -> Result<Record> {
     let offset = r.pos;
@@ -776,7 +781,8 @@ fn mask(mut r: Reader, s: &mut State) -> Result<Option<Mask>> {
         pixels: Vec::new(),
     }))
 }
-pub(super) fn decode(
+#[doc(hidden)]
+pub fn decode(
     mut r: Reader,
     w: u32,
     h: u32,
@@ -991,7 +997,8 @@ pub(super) fn check_rows(
     check_rows_from(r, w, h, plane, s, PARALLEL_CHECK_BYTES)
 }
 /// `check_rows` の、行を並べる大きさの下限を渡す形（試験が 1 本の道と並べる道の両方を通す）。
-fn check_rows_from(
+#[doc(hidden)]
+pub fn check_rows_from(
     r: Reader,
     w: u32,
     h: u32,
@@ -1129,7 +1136,8 @@ pub(super) fn decode_window(
     Ok(outside)
 }
 /// `decode` の、無圧縮・RLE のチャンネルを行ごとに並べて復号する形（ほかの圧縮は `decode` で 1 本ずつ）。書く値・誤り・知らせは `decode` と同じ。
-pub(super) fn decode_rows(
+#[doc(hidden)]
+pub fn decode_rows(
     r: Reader,
     w: u32,
     h: u32,
@@ -1841,7 +1849,8 @@ fn cged_record(mut r: Reader) -> Parsed<CgedRecord> {
 /// レイヤーのタグを読み終えてから、明るさ・コントラストの `brit` と `CgEd` を突き合わせて調整にする。編集できるのは、新しい式（`CgEd` があり、
 /// 旧式・自動・Lab でない）で、`brit` があれば同じ値のものだけ。`brit` だけ（旧式）・旧式の `CgEd`・範囲外・読めない記録は、このツールの式で
 /// 表せないので、ほかの対応しないタグと同じく原本を保つ。
-fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
+#[doc(hidden)]
+pub fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
     let BrightnessRecords {
         brit,
         cged,
@@ -1986,7 +1995,8 @@ fn curves(mut r: Reader) -> Parsed {
     }))
 }
 /// `curv` の末尾の拡張（`Crv `・版 3 か 4・項目数、項目は チャンネル番号・点の数・点）が、基本の曲線と同じ点か。余白（0）は許す。
-fn curves_extra_matches(rest: &[u8], channels: u32, base: &[Vec<[u8; 2]>; 4]) -> bool {
+#[doc(hidden)]
+pub fn curves_extra_matches(rest: &[u8], channels: u32, base: &[Vec<[u8; 2]>; 4]) -> bool {
     let mut r = Reader::new(rest);
     let parse = |r: &mut Reader| -> Result<bool> {
         if r.key()? != *b"Crv " {
@@ -2156,373 +2166,5 @@ fn solid(mut r: Reader, s: &mut State, start: usize, len: usize) -> Result<Optio
             s.preserve("FillLayer", format!("未対応のSoCo記述子: {e}"), start, len);
             Ok(None)
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn state(limits: &Limits) -> State<'_> {
-        State {
-            limits,
-            cancel: None,
-            notes: Vec::new(),
-            unsupported: false,
-            metadata: 0,
-            pixels: 0,
-            omitted: Vec::new(),
-            key: [0; 4],
-            copy: None,
-        }
-    }
-    fn record(brit: Option<(i16, i16, bool)>, cged: Option<CgedRecord>) -> Record {
-        Record {
-            layer: Layer::default(),
-            channels: Vec::new(),
-            section: -1,
-            section_key: None,
-            subtype: 0,
-            unknown_section: false,
-            adjustment_seen: false,
-            fill_seen: false,
-            protection: 0,
-            fill_opacity: 255,
-            vector_mask: false,
-            brightness: BrightnessRecords {
-                brit: brit.map(|(brightness, contrast, lab_only)| BritRecord {
-                    brightness,
-                    contrast,
-                    lab_only,
-                }),
-                cged,
-                failed: None,
-                at: (10, 20),
-            },
-        }
-    }
-    fn cged(brightness: i64, contrast: i64) -> CgedRecord {
-        CgedRecord {
-            version: 1,
-            brightness,
-            contrast,
-            lab: false,
-            use_legacy: false,
-            auto: false,
-        }
-    }
-    /// 解決した結果: 調整にできたか（できなければ保護の診断が付く）。
-    fn resolved(mut rec: Record) -> (Option<Adjustment>, bool) {
-        let limits = Limits::default();
-        let mut s = state(&limits);
-        resolve_brightness_contrast(&mut rec, &mut s);
-        match rec.layer.kind {
-            LayerKind::Adjustment(a) => (Some(a), s.unsupported),
-            _ => (None, s.unsupported),
-        }
-    }
-
-    #[test]
-    fn brightness_and_contrast_need_the_new_record_and_agree_with_the_old_one() {
-        // 新しい式の記録だけ（Photoshop の新しい書き方）・両方が同じ値（このツールの書き方）は調整になる
-        for brit in [None, Some((-37, 81, false))] {
-            let (a, unsupported) = resolved(record(brit, Some(cged(-37, 81))));
-            assert_eq!(
-                a,
-                Some(Adjustment::BrightnessContrast {
-                    brightness: -37,
-                    contrast: 81
-                })
-            );
-            assert!(!unsupported);
-        }
-        // 旧式の brit だけ・どちらも無い・読めなかった記録がある
-        assert_eq!(resolved(record(Some((10, 10, false)), None)), (None, true));
-        assert_eq!(resolved(record(None, None)), (None, false));
-        let mut broken = record(None, Some(cged(1, 1)));
-        broken.brightness.failed = Some("壊れている".into());
-        assert_eq!(resolved(broken), (None, true));
-        // 食い違い・Lab・旧式・自動・版・範囲外は保護する
-        assert_eq!(
-            resolved(record(Some((10, 10, false)), Some(cged(11, 10)))),
-            (None, true)
-        );
-        assert_eq!(
-            resolved(record(Some((10, 10, true)), Some(cged(10, 10)))),
-            (None, true)
-        );
-        for edit in [
-            |c: &mut CgedRecord| c.lab = true,
-            |c: &mut CgedRecord| c.use_legacy = true,
-            |c: &mut CgedRecord| c.auto = true,
-            |c: &mut CgedRecord| c.version = 2,
-        ] {
-            let mut c = cged(5, 5);
-            edit(&mut c);
-            assert_eq!(resolved(record(None, Some(c))), (None, true));
-        }
-        for (b, c) in [(151, 0), (-151, 0), (0, 101), (0, -51)] {
-            assert_eq!(
-                resolved(record(None, Some(cged(b, c)))),
-                (None, true),
-                "{b} {c}"
-            );
-        }
-        for (b, c) in [(150, 100), (-150, -50)] {
-            assert!(
-                resolved(record(None, Some(cged(b, c)))).0.is_some(),
-                "{b} {c}"
-            );
-        }
-    }
-
-    #[test]
-    fn the_curves_extra_must_repeat_the_base_curves() {
-        let base: [Vec<[u8; 2]>; 4] = [
-            vec![[0, 0], [100, 120], [255, 255]],
-            vec![[0, 0], [255, 255]],
-            vec![[0, 0], [255, 255]],
-            vec![[0, 0], [255, 255]],
-        ];
-        // 項目は チャンネル番号・点の数・点（出力・入力）
-        let extra = |version: u16, items: &[(u16, &[[u8; 2]])]| {
-            let mut b = Vec::new();
-            b.extend(b"Crv ");
-            b.extend(version.to_be_bytes());
-            b.extend((items.len() as u32).to_be_bytes());
-            for (channel, points) in items {
-                b.extend(channel.to_be_bytes());
-                b.extend((points.len() as u16).to_be_bytes());
-                for [input, output] in *points {
-                    b.extend(u16::from(*output).to_be_bytes());
-                    b.extend(u16::from(*input).to_be_bytes());
-                }
-            }
-            b
-        };
-        let same = extra(4, &[(0, &base[0]), (1, &base[1])]);
-        assert!(curves_extra_matches(&same, 0xf, &base));
-        // 末尾の余白は許す
-        let mut padded = same.clone();
-        padded.extend([0, 0]);
-        assert!(curves_extra_matches(&padded, 0xf, &base));
-        // 点が違う・版が違う・チャンネルが無い・壊れている
-        let other = extra(4, &[(0, &[[0, 0], [100, 121], [255, 255]])]);
-        assert!(!curves_extra_matches(&other, 0xf, &base));
-        assert!(!curves_extra_matches(
-            &extra(5, &[(0, &base[0])]),
-            0xf,
-            &base
-        ));
-        assert!(!curves_extra_matches(
-            &extra(4, &[(0, &base[0])]),
-            0xe,
-            &base
-        ));
-        assert!(!curves_extra_matches(&same[..same.len() - 3], 0xf, &base));
-        assert!(!curves_extra_matches(b"XXXXrest", 0xf, &base));
-    }
-
-    /// PackBits で 1 行を詰める（3 つ以上続く値は繰り返し、ほかは直書き。どちらも 128 まで）。
-    fn pack(row: &[u8]) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < row.len() {
-            let mut run = 1;
-            while i + run < row.len() && row[i + run] == row[i] && run < 128 {
-                run += 1;
-            }
-            if run >= 3 {
-                out.push((257 - run) as u8);
-                out.push(row[i]);
-                i += run;
-                continue;
-            }
-            let start = i;
-            while i < row.len() && i - start < 128 {
-                if i + 2 < row.len() && row[i] == row[i + 1] && row[i] == row[i + 2] {
-                    break;
-                }
-                i += 1;
-            }
-            out.push((i - start - 1) as u8);
-            out.extend_from_slice(&row[start..i]);
-        }
-        out
-    }
-
-    /// RLE のチャンネル（圧縮の番号・行の長さの表・行）。rows は詰めた行。
-    fn rle(rows: &[Vec<u8>]) -> Vec<u8> {
-        let mut out = vec![0, 1];
-        for r in rows {
-            out.extend((r.len() as u16).to_be_bytes());
-        }
-        for r in rows {
-            out.extend(r);
-        }
-        out
-    }
-
-    fn packed_rows(w: usize, h: usize) -> Vec<Vec<u8>> {
-        let mut seed = 0x9e37_79b9u32;
-        (0..h)
-            .map(|y| {
-                let row: Vec<u8> = (0..w)
-                    .map(|x| {
-                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                        if (x / 5 + y) % 3 == 0 {
-                            (y * 3) as u8
-                        } else {
-                            (seed >> 24) as u8
-                        }
-                    })
-                    .collect();
-                let mut p = pack(&row);
-                if y % 4 == 1 {
-                    // 何もしない印（-128）も読み飛ばす
-                    p.insert(0, 0x80);
-                }
-                p
-            })
-            .collect()
-    }
-
-    /// 行ごとに並べる復号（`decode_rows`）が、1 本ずつの `decode` と同じ値を書き、同じ誤り（文まで）を返す。壊れ方が 2 つあれば、
-    /// `decode` が先に出会うほう（上の行・行の切り出し・末尾の余り）。
-    #[test]
-    fn decoding_rows_in_parallel_matches_decoding_in_order() {
-        let (w, h) = (37usize, 23usize);
-        let good = packed_rows(w, h);
-        let bad_row = |rows: &mut Vec<Vec<u8>>, y: usize, longer: bool| {
-            if longer {
-                rows[y].extend([0, 7]);
-            } else {
-                rows[y] = pack(&vec![1; w - 2]);
-            }
-        };
-        let mut cases: Vec<(&str, Vec<u8>)> = vec![("good", rle(&good))];
-        for (name, edits) in [
-            ("long", vec![(5, true)]),
-            ("short", vec![(9, false)]),
-            ("two", vec![(12, true), (4, false)]),
-            ("last", vec![(22, false)]),
-        ] {
-            let mut rows = good.clone();
-            for (y, longer) in edits {
-                bad_row(&mut rows, y, longer);
-            }
-            cases.push((name, rle(&rows)));
-        }
-        // 表は行の長さを大きく言うが、データが足りない（15 行目で切り出せない）。上の行が壊れていればそちらが先
-        for bad in [None, Some(3), Some(18)] {
-            let mut rows = good.clone();
-            if let Some(y) = bad {
-                bad_row(&mut rows, y, true);
-            }
-            let mut bytes = rle(&rows);
-            let at = 2 + 15 * 2;
-            let n = u16::from_be_bytes([bytes[at], bytes[at + 1]]) + 2000;
-            bytes[at..at + 2].copy_from_slice(&n.to_be_bytes());
-            cases.push(("cut", bytes));
-        }
-        // 末尾の余り（上の行が壊れていればそちらが先）
-        for bad in [None, Some(20)] {
-            let mut rows = good.clone();
-            if let Some(y) = bad {
-                bad_row(&mut rows, y, false);
-            }
-            let mut bytes = rle(&rows);
-            bytes.extend([1, 2, 3]);
-            cases.push(("tail", bytes));
-        }
-        // 直書きの途中で行が終わる（行の中の位置つきの誤り）
-        let mut rows = good.clone();
-        rows[7] = vec![10, 1, 2];
-        cases.push(("literal", rle(&rows)));
-        // 表が切れている・無圧縮（長さが合う・合わない）・未対応の圧縮・空
-        cases.push(("table", rle(&good)[..20].to_vec()));
-        let raw: Vec<u8> = (0..w * h).map(|i| (i * 7) as u8).collect();
-        cases.push(("raw", [vec![0, 0], raw.clone()].concat()));
-        cases.push(("raw short", [vec![0, 0], raw[1..].to_vec()].concat()));
-        cases.push(("zip", vec![0, 2, 1, 2, 3]));
-        cases.push(("empty", vec![0]));
-        let limits = Limits::default();
-        for threads in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            for (name, bytes) in &cases {
-                for (component, stride) in [(0, 1), (2, 4)] {
-                    let mut expected = vec![0xa5u8; w * h * stride];
-                    let mut got = expected.clone();
-                    let mut s = state(&limits);
-                    let e = decode(
-                        Reader::lenient(bytes),
-                        w as u32,
-                        h as u32,
-                        &mut expected,
-                        component,
-                        stride,
-                        &mut s,
-                    );
-                    let mut s2 = state(&limits);
-                    let g = pool.install(|| {
-                        decode_rows(
-                            Reader::lenient(bytes),
-                            w as u32,
-                            h as u32,
-                            &mut got,
-                            component,
-                            stride,
-                            &mut s2,
-                        )
-                    });
-                    assert_eq!(
-                        format!("{g:?}"),
-                        format!("{e:?}"),
-                        "{name} {stride} {threads}"
-                    );
-                    assert_eq!(s2.notes, s.notes, "{name}");
-                    if e.is_ok() {
-                        assert!(got == expected, "{name} {stride} {threads}");
-                    }
-                    // 画素を書かずに確かめる形も、同じ誤り・知らせ（行を並べる道と 1 本の道の両方）。場所は ZIP など 1 本ずつ
-                    // 復号するときだけ取る
-                    for parallel_from in [0, usize::MAX] {
-                        let (mut plane, mut s3) = (Vec::new(), state(&limits));
-                        let c = pool.install(|| {
-                            check_rows_from(
-                                Reader::lenient(bytes),
-                                w as u32,
-                                h as u32,
-                                &mut plane,
-                                &mut s3,
-                                parallel_from,
-                            )
-                        });
-                        let what = format!("{name} {threads} {parallel_from}");
-                        assert_eq!(format!("{c:?}"), format!("{e:?}"), "{what}");
-                        assert_eq!(s3.notes, s.notes, "{what}");
-                        let decoded_in_order = bytes.len() >= 2 && bytes[1] > 1;
-                        assert_eq!(plane.is_empty(), !decoded_in_order, "{what}");
-                    }
-                }
-            }
-        }
-        assert!(
-            cases.iter().filter(|(n, _)| *n == "good").count() == 1
-                && decode_rows(
-                    Reader::lenient(&cases[0].1),
-                    w as u32,
-                    h as u32,
-                    &mut vec![0; w * h],
-                    0,
-                    1,
-                    &mut state(&limits)
-                )
-                .is_ok(),
-            "壊れていない並びは読める"
-        );
     }
 }

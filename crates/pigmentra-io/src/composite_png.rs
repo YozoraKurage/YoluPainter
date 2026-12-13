@@ -49,7 +49,8 @@ pub fn composite_pngs(doc: &Document) -> Result<Vec<(Channel, Vec<u8>)>> {
 const FILTER_BAND_BYTES: usize = 1 << 20;
 
 /// 文書の中に入れる PNG（.pgt の合成・アセットの画像）: 圧縮は 1 本の流れで、バイトは前の版と同じ。
-pub(crate) fn encode(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+#[doc(hidden)]
+pub fn encode(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     let zlib = zlib_in_one_stream(rgba, width as usize * 4, height as usize)?;
     Ok(png(width, height, &zlib))
 }
@@ -58,7 +59,8 @@ pub(crate) fn encode(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
 /// 1 本の zlib の流れにつなぐ（`ParallelDeflate::block`。かたまりは前の 32 KiB を辞書に、最後でなければ Sync の flush で終える）。
 /// 画素は `encode` と同じで、どの読み手にも普通の PNG。1 MiB 以下の絵は `encode` とバイトまで同じ。大きな絵のバイトはスレッドの数に
 /// 依らない（かたまりの境目は流れの中のバイトの位置で決まる）が、`encode` より少し大きい（前のかたまりの外を指せない・塊の終わりの区切り）。
-pub(crate) fn encode_export(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+#[doc(hidden)]
+pub fn encode_export(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     let (stride, h) = (width as usize * 4, height as usize);
     let zlib = if (stride + 1) * h <= ParallelDeflate::BLOCK {
         zlib_in_one_stream(rgba, stride, h)?
@@ -105,7 +107,8 @@ fn zlib_in_one_stream(rgba: &[u8], stride: usize, h: usize) -> Result<Vec<u8>> {
 /// かたまりに分けて並べて圧縮した zlib の流れ（line バイトの行が h 行（1 行以上）。fill(最初の行, 場所) が行を並べて書く）。行を、かたまりの数が
 /// ワーカーの 2 倍（8 以上）になるまでためてから、たまったかたまりを並べて圧縮する（持つのは、そのぶんの行と、前のかたまりの終わりの
 /// 32 KiB だけ）。かたまりの境目は流れの中のバイトの位置で決まり、行の途中でもよい。
-fn zlib_in_blocks(
+#[doc(hidden)]
+pub fn zlib_in_blocks(
     h: usize,
     line: usize,
     mut fill: impl FnMut(usize, &mut [u8]),
@@ -161,7 +164,8 @@ fn zlib_in_blocks(
 }
 
 /// zlib の流れの Adler-32（RFC 1950）。
-fn adler32(data: &[u8]) -> u32 {
+#[doc(hidden)]
+pub fn adler32(data: &[u8]) -> u32 {
     const MOD: u32 = 65521;
     // 和が u32 にあふれない長さ（zlib の NMAX）
     const RUN: usize = 5552;
@@ -178,7 +182,8 @@ fn adler32(data: &[u8]) -> u32 {
 }
 
 /// 続けた 2 つの区間の Adler-32（前の区間の値・後の区間の値と長さから。zlib の `adler32_combine` と同じ式）。
-fn adler32_combine(first: u32, second: u32, second_len: u64) -> u32 {
+#[doc(hidden)]
+pub fn adler32_combine(first: u32, second: u32, second_len: u64) -> u32 {
     const MOD: u64 = 65521;
     let rem = second_len % MOD;
     let a1 = u64::from(first & 0xffff);
@@ -205,7 +210,8 @@ fn png(width: u32, height: u32, zlib: &[u8]) -> Vec<u8> {
 }
 /// rgba の y 行目（下から）を、5 つのフィルターの中で差の絶対値の和が一番小さいものでフィルターした行（先頭にフィルターの番号）を best へ。
 /// 和が今までの一番を超えたフィルターは途中でやめる。同じ和なら番号の小さいほう。row は作業の場所。
-fn filter_row(
+#[doc(hidden)]
+pub fn filter_row(
     rgba: &[u8],
     height: usize,
     stride: usize,
@@ -271,208 +277,4 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     crc.update(kind);
     crc.update(data);
     out.extend(crc.finalize().to_be_bytes());
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 1 行ずつフィルターを選んで、1 行ずつ圧縮の流れへ書く形（帯に分けて並べる前の形）。
-    fn one_row_at_a_time(rgba: &[u8], width: u32, height: u32) -> Vec<u8> {
-        let (stride, h) = (width as usize * 4, height as usize);
-        let mut compressed = ZlibEncoder::new(Vec::new(), Compression::default());
-        let (mut row, mut best) = (vec![0; stride + 1], vec![0; stride + 1]);
-        for y in (0..h).rev() {
-            filter_row(rgba, h, stride, y, &mut row, &mut best);
-            compressed.write_all(&best).unwrap();
-        }
-        compressed.finish().unwrap()
-    }
-
-    /// 雑音・横と縦のグラデーション・一様・透明の帯を混ぜた絵（5 つのフィルターがどれも選ばれる）。
-    fn picture(width: u32, height: u32) -> Vec<u8> {
-        let mut seed = 0x1234_5678_9abc_def0u64;
-        let mut out = Vec::with_capacity((width * height * 4) as usize);
-        for y in 0..height {
-            for x in 0..width {
-                seed ^= seed << 13;
-                seed ^= seed >> 7;
-                seed ^= seed << 17;
-                let p = match (y / 40) % 5 {
-                    0 => [
-                        seed as u8,
-                        (seed >> 8) as u8,
-                        (seed >> 16) as u8,
-                        (seed >> 24) as u8,
-                    ],
-                    1 => [x as u8, (x / 2) as u8, 200, 255],
-                    2 => [(y * 3) as u8, 90, (x ^ y) as u8, 255],
-                    3 => [17, 34, 51, 128],
-                    _ => [0, 0, 0, 0],
-                };
-                out.extend(p);
-            }
-        }
-        out
-    }
-
-    /// 帯に分けて並べても、1 行ずつの形と圧縮したバイトまで同じ（帯の境目をまたぐ大きさ・1 帯に収まる大きさ・1 行・1 画素、スレッド 1・4）。
-    #[test]
-    fn banded_parallel_filtering_writes_the_same_bytes() {
-        for threads in [1, 4] {
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(threads)
-                .build()
-                .unwrap();
-            for (w, h) in [(700, 900), (300, 200), (513, 1), (1, 1)] {
-                let rgba = picture(w, h);
-                let png = pool.install(|| encode(&rgba, w, h)).unwrap();
-                let expected = one_row_at_a_time(&rgba, w, h);
-                assert!(idat(&png) == expected, "{w}×{h} スレッド {threads}");
-            }
-        }
-    }
-
-    /// IDAT の中身をつないだもの。
-    fn idat(png: &[u8]) -> Vec<u8> {
-        let mut idat = Vec::new();
-        let mut at = 8;
-        while at < png.len() {
-            let n = u32::from_be_bytes(png[at..at + 4].try_into().unwrap()) as usize;
-            if &png[at + 4..at + 8] == b"IDAT" {
-                idat.extend_from_slice(&png[at + 8..at + 8 + n]);
-            }
-            at += 12 + n;
-        }
-        idat
-    }
-
-    fn pool(threads: usize) -> rayon::ThreadPool {
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(threads)
-            .build()
-            .unwrap()
-    }
-
-    /// zlib の流れを戻す（読み手は Adler-32 も確かめる）。
-    fn inflate(zlib: &[u8]) -> Vec<u8> {
-        let mut back = Vec::new();
-        std::io::Read::read_to_end(&mut flate2::read::ZlibDecoder::new(zlib), &mut back).unwrap();
-        back
-    }
-
-    /// png で復号した寸法と画素（上の行から）。
-    fn decode_png(bytes: &[u8]) -> (u32, u32, Vec<u8>) {
-        let mut r = png::Decoder::new(std::io::Cursor::new(bytes))
-            .read_info()
-            .unwrap();
-        let (w, h) = (r.info().width, r.info().height);
-        assert_eq!(r.info().color_type, png::ColorType::Rgba);
-        let mut out = vec![0; w as usize * h as usize * 4];
-        r.next_frame(&mut out).unwrap();
-        r.finish().unwrap();
-        (w, h, out)
-    }
-
-    /// Adler-32 が RFC 1950 の値（Wikipedia の例）で、区間に分けて合わせた値が全体の値と同じ。
-    #[test]
-    fn adler32_matches_and_combines() {
-        assert_eq!(adler32(b"Wikipedia"), 0x11E6_0398);
-        assert_eq!(adler32(b""), 1);
-        let data: Vec<u8> = (0..200_000u32)
-            .map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8)
-            .collect();
-        for cut in [0, 1, 5551, 5552, 65521, 65522, 100_000, data.len()] {
-            let (a, b) = data.split_at(cut);
-            let joined = adler32_combine(adler32(a), adler32(b), b.len() as u64);
-            assert_eq!(joined, adler32(&data), "{cut}");
-        }
-        // 0xff ばかりの長い列（和が法を何度も回る）
-        let ff = vec![0xffu8; 3 * 65521 + 17];
-        let (a, b) = ff.split_at(70_000);
-        assert_eq!(
-            adler32_combine(adler32(a), adler32(b), b.len() as u64),
-            adler32(&ff)
-        );
-    }
-
-    /// かたまりの境目（1 行 1 バイトの流れで、ちょうど 1 MiB・1 MiB+1・2 MiB−1・ためる束の境目をまたぐ長さ。行が長い流れで、行がかたまりと
-    /// 束の境目をまたぐ）で、元に戻り
-    /// （Adler-32 も合う）、スレッドの数（1・4・8）に依らず同じバイト。
-    #[test]
-    fn block_streams_inflate_back_and_do_not_depend_on_threads() {
-        const MIB: usize = 1 << 20;
-        // 1 MiB を超える周期の模様と、ところどころの雑音
-        let data: Vec<u8> = (0..18 * MIB + 3)
-            .map(|i| ((i * 7 / 3) % 251) as u8 ^ if i % 4099 == 0 { 0x5a } else { 0 })
-            .collect();
-        for (line, rows) in [
-            (1, MIB),
-            (1, MIB + 1),
-            (1, 2 * MIB - 1),
-            (1, 9 * MIB + 5),
-            (1, 18 * MIB + 3),
-            (4081, 257),
-            (3000, 6000),
-        ] {
-            let len = line * rows;
-            let packed: Vec<Vec<u8>> = [1, 4, 8]
-                .iter()
-                .map(|&threads| {
-                    pool(threads)
-                        .install(|| {
-                            zlib_in_blocks(rows, line, |first, out| {
-                                out.copy_from_slice(&data[first * line..first * line + out.len()])
-                            })
-                        })
-                        .unwrap()
-                })
-                .collect();
-            assert!(packed.iter().all(|p| *p == packed[0]), "{line}×{rows}");
-            assert!(inflate(&packed[0]) == data[..len], "{line}×{rows}");
-            // 前のかたまりの終わりを辞書にしているので、模様は縮んだまま
-            assert!(
-                packed[0].len() < len / 4,
-                "{line}×{rows}: {}",
-                packed[0].len()
-            );
-        }
-    }
-
-    /// 書き出しの PNG は、png で復号すると元の画素（上下は PNG の向き）。フィルターした流れ（(4·幅+1)·高さ バイト）が 1 MiB 以下の絵は
-    /// 文書の中の PNG とバイトまで同じ。1 MiB を超える絵は、境目（1 MiB−1・1 MiB+1 ちょうどの縦長と横長・1 MiB+241）・行がかたまりの
-    /// 境目をまたぐ・束をまたぐ絵で、スレッドの数（1・4・8）に依らず同じバイト。1 行が奇数バイトなので、ちょうど 1 MiB の絵は作れない。
-    #[test]
-    fn exported_png_decodes_to_the_same_pixels() {
-        for (w, h) in [
-            (256, 1023),  // 1 MiB−1（かたまり 1 つ）
-            (4, 61_681),  // 1 MiB+1（縦長）
-            (15_420, 17), // 1 MiB+1（横長）
-            (1020, 257),  // 1 MiB+241
-            (700, 900),
-            (1500, 1500),
-            (1, 1),
-        ] {
-            let rgba = picture(w, h);
-            let one = encode(&rgba, w, h).unwrap();
-            let outs: Vec<Vec<u8>> = [1, 4, 8]
-                .iter()
-                .map(|&threads| {
-                    pool(threads)
-                        .install(|| encode_export(&rgba, w, h))
-                        .unwrap()
-                })
-                .collect();
-            assert!(outs.iter().all(|o| *o == outs[0]), "{w}×{h}");
-            let small = (w as usize * 4 + 1) * h as usize <= 1 << 20;
-            assert_eq!(outs[0] == one, small, "{w}×{h}");
-            let stride = w as usize * 4;
-            let top_down: Vec<u8> = rgba.chunks(stride).rev().flatten().copied().collect();
-            for png in [&one, &outs[0]] {
-                let (pw, ph, pixels) = decode_png(png);
-                assert_eq!((pw, ph), (w, h));
-                assert!(pixels == top_down, "{w}×{h}");
-            }
-        }
-    }
 }

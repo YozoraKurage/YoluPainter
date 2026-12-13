@@ -11,7 +11,8 @@ pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 展開した画素の予算。使う分を先に引き、足りなければ `Fault::Budget`。
 #[derive(Debug)]
-pub(crate) struct Budget {
+#[doc(hidden)]
+pub struct Budget {
     remaining: u64,
 }
 
@@ -29,7 +30,8 @@ impl Budget {
 }
 
 #[derive(Clone)]
-pub(crate) struct Reader<'a> {
+#[doc(hidden)]
+pub struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
 }
@@ -131,7 +133,8 @@ pub(crate) fn ascii(bytes: &[u8]) -> String {
 }
 
 /// UTF-16BE の文字列（末尾の NUL は除く。壊れたサロゲートは U+FFFD）。
-pub(crate) fn utf16be(bytes: &[u8]) -> String {
+#[doc(hidden)]
+pub fn utf16be(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
         .as_chunks::<2>()
         .0
@@ -144,7 +147,8 @@ pub(crate) fn utf16be(bytes: &[u8]) -> String {
 }
 
 /// PackBits の 1 行（ちょうど `width` バイトに展開する）。
-pub(crate) fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>> {
+#[doc(hidden)]
+pub fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>> {
     let mut row = Vec::with_capacity(width);
     let mut s = 0usize;
     while row.len() < width {
@@ -171,76 +175,4 @@ pub(crate) fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>
         }
     }
     Ok(row)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reads_stop_at_the_end_without_panicking() {
-        let mut r = Reader::new(&[1, 2, 3]);
-        assert_eq!(r.u16().unwrap(), 0x0102);
-        assert!(matches!(r.u16(), Err(Fault::Truncated { offset: 2 })));
-        r.set_position(100);
-        assert!(r.u8().is_err());
-        assert_eq!(r.remaining(), 0);
-        assert!(
-            r.bytes(0).is_err(),
-            "終わりを越えた位置からは 0 バイトの読みも断る"
-        );
-    }
-
-    #[test]
-    fn declared_counts_must_fit_the_rest() {
-        let r = Reader::new(&[0; 10]);
-        assert_eq!(r.count(10, 1, Counted::PixelData).unwrap(), 10);
-        assert!(r.count(11, 1, Counted::PixelData).is_err());
-        assert!(r.count(6, 2, Counted::PixelData).is_err());
-        assert!(
-            r.count(u32::MAX, 4, Counted::PixelData).is_err(),
-            "32 bit の積があふれない"
-        );
-    }
-
-    #[test]
-    fn packbits_matches_the_rows_of_the_published_description() {
-        assert_eq!(
-            decode_packbits_row(&[0x00, 255, 0xFF, 0], 3).unwrap(),
-            vec![255, 0, 0]
-        );
-        assert_eq!(
-            decode_packbits_row(&[0xFF, 0, 0x00, 128], 3).unwrap(),
-            vec![0, 0, 128]
-        );
-        assert_eq!(
-            decode_packbits_row(&[0x80, 0x00, 7], 1).unwrap(),
-            vec![7],
-            "-128 は何もしない"
-        );
-        assert!(decode_packbits_row(&[0x00, 1], 2).is_err(), "途中で終わる");
-        assert!(decode_packbits_row(&[0x02, 1, 2], 2).is_err(), "幅を超える");
-        assert!(
-            decode_packbits_row(&[0xFE, 9], 2).is_err(),
-            "繰り返しが幅を超える（3 回）"
-        );
-        assert!(
-            decode_packbits_row(&[0xFF], 2).is_err(),
-            "繰り返しの値が無い"
-        );
-    }
-
-    #[test]
-    fn the_budget_refuses_what_it_cannot_cover() {
-        let mut b = Budget::new(10);
-        b.take(6).unwrap();
-        assert_eq!(b.take(5), Err(Fault::Budget));
-        b.take(4).unwrap();
-    }
-
-    #[test]
-    fn utf16_drops_trailing_nuls_and_replaces_broken_surrogates() {
-        assert_eq!(utf16be(&[0x00, 0x41, 0x00, 0x00]), "A");
-        assert_eq!(utf16be(&[0xD8, 0x00, 0x00, 0x41]), "\u{FFFD}A");
-    }
 }

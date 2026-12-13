@@ -16,7 +16,8 @@ pub(crate) fn read_png_tip(bytes: &[u8], name: &str) -> Result<BrushTip> {
 /// 取り込みのときに画像へ焼き込む（元に戻せない）。式は一般的な明るさ・コントラスト（明るさは値を足し、コントラストは 0.5 を中心に広げる）で、
 /// CLIP STUDIO の式とは同じと確かめていない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Tone {
+#[doc(hidden)]
+pub struct Tone {
     pub brightness: i32,
     pub contrast: i32,
 }

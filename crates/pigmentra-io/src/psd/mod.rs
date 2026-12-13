@@ -1,14 +1,16 @@
 //! Unity 版と同じ境界を持つ PSD v1 RGB8 と、PSB の原本保持。
 //! DTO の並びは上から下、画素も上の行から。原本の編集には必ず `write_edited` を使う。
 mod bake;
-mod binary;
+#[doc(hidden)]
+pub mod binary;
 mod bridge;
-mod composite;
-mod descriptor;
-mod import;
-mod read;
-mod verified;
-mod write;
+#[doc(hidden)]
+pub mod composite;
+pub mod descriptor;
+pub mod import;
+pub mod read;
+pub mod verified;
+pub mod write;
 use crate::{check, Result};
 pub use bake::{
     check_exportable, export_blockers, export_core, plan_export, ExportControl, ExportMode,

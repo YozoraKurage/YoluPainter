@@ -19,17 +19,20 @@ use std::{
     sync::Arc,
 };
 
-const YLP_MIME: &str = "application/x-yolupainter";
-const YLP_PREFIX: &str = "YOLUPAINTER-YLP-";
-const YLSMART_MIME: &str = "application/x-yolupainter-smart";
-const YLSMART_PREFIX: &str = "YOLUPAINTER-SMART-";
-const YLBRUSH_MIME: &str = "application/x-yolupainter-brush";
-const YLBRUSH_PREFIX: &str = "YOLUPAINTER-BRUSH-";
+#[doc(hidden)]
+pub const YLP_MIME: &str = "application/x-yolupainter";
+pub const YLP_PREFIX: &str = "YOLUPAINTER-YLP-";
+#[doc(hidden)]
+pub const YLSMART_MIME: &str = "application/x-yolupainter-smart";
+pub const YLSMART_PREFIX: &str = "YOLUPAINTER-SMART-";
+pub const YLBRUSH_MIME: &str = "application/x-yolupainter-brush";
+pub const YLBRUSH_PREFIX: &str = "YOLUPAINTER-BRUSH-";
 
-const PGSMART_MIME: &str = "application/x-pigmentra-smart";
-const PGSMART_PREFIX: &str = "PIGMENTRA-SMART-";
-const PGBRUSH_MIME: &str = "application/x-pigmentra-brush";
-const PGBRUSH_PREFIX: &str = "PIGMENTRA-BRUSH-";
+#[doc(hidden)]
+pub const PGSMART_MIME: &str = "application/x-pigmentra-smart";
+pub const PGSMART_PREFIX: &str = "PIGMENTRA-SMART-";
+pub const PGBRUSH_MIME: &str = "application/x-pigmentra-brush";
+pub const PGBRUSH_PREFIX: &str = "PIGMENTRA-BRUSH-";
 
 /// 末尾に付きうる `manual_id_colors` トレーラーの最大バイト数（`YLID` 4 + count 4 + len 4 + hash 64 + 4096 * 8）。
 const MAX_TRAILER_BYTES: usize = 4 + 4 + 4 + 64 + 4096 * 8;
@@ -246,7 +249,8 @@ fn read_tail(blob: &Blob, max_tail: usize) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-fn rewrite_utpaint_trailer(bytes: &[u8]) -> Option<Vec<u8>> {
+#[doc(hidden)]
+pub fn rewrite_utpaint_trailer(bytes: &[u8]) -> Option<Vec<u8>> {
     let tail_start = bytes.len().saturating_sub(MAX_TRAILER_BYTES);
     let rel = find_ylid_trailer_offset(&bytes[tail_start..])?;
     let abs = tail_start + rel;
@@ -408,7 +412,8 @@ fn convert_shelf_png_hash(png_bytes: &[u8], expected_ylp_hash: &str) -> Result<S
     Ok(rgba_domain_hash(b"PGTRGBA8", w, h, &rgba))
 }
 
-fn rgba_domain_hash(domain: &[u8; 8], w: u32, h: u32, rgba: &[u8]) -> String {
+#[doc(hidden)]
+pub fn rgba_domain_hash(domain: &[u8; 8], w: u32, h: u32, rgba: &[u8]) -> String {
     let mut sha = Sha256::new();
     sha.update(domain);
     sha.update(w.to_le_bytes());
@@ -419,7 +424,8 @@ fn rgba_domain_hash(domain: &[u8; 8], w: u32, h: u32, rgba: &[u8]) -> String {
     format!("{:x}", sha.finalize())
 }
 
-fn rewrite_resources_json(
+#[doc(hidden)]
+pub fn rewrite_resources_json(
     bytes: &[u8],
     map: &HashMap<String, (String, Option<usize>)>,
 ) -> Result<Vec<u8>> {
@@ -448,7 +454,8 @@ fn rewrite_resources_json(
     Ok(serde_json::to_vec(&value)?)
 }
 
-fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> Vec<u8> {
+#[doc(hidden)]
+pub fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> Vec<u8> {
     let Ok(mut value) = serde_json::from_slice::<Value>(bytes) else {
         return bytes.to_vec();
     };
@@ -469,259 +476,4 @@ fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> Vec<u
         }
     }
     serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{Archive, WriterInfo};
-    use pigmentra_core::{Channel, Document, Rgba8, SelectionMask};
-
-    /// テスト用: 既存の `.pgt` バイト列から逆変換して本物と同等の `.ylp` バイト列を組み立てる。
-    fn make_synthetic_ylp_from_pgt(pgt_bytes: &[u8]) -> Vec<u8> {
-        let pkg = Package::read_bytes(pgt_bytes, &Limits::default()).unwrap();
-        let mut ylp_files: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
-        let mut res_map: HashMap<String, (String, Option<usize>)> = HashMap::new();
-        let mut sel_map: HashMap<String, HashMap<String, String>> = HashMap::new();
-        let mut pending_rj: Option<Vec<u8>> = None;
-        let mut pending_sj: Vec<(String, String, Vec<u8>)> = Vec::new();
-
-        for (name, blob) in pkg.files {
-            let bytes = blob.bytes().unwrap();
-            if name == "pgt.json" {
-                ylp_files.insert("ylp.json".into(), bytes);
-                continue;
-            }
-            if name == "resources.json" {
-                pending_rj = Some(bytes.to_vec());
-                continue;
-            }
-            if let Some(rest) = name.strip_prefix("resources/") {
-                if let Some(old_h) = rest.strip_suffix(".pgsmart") {
-                    let a = Archive::read_profile(&bytes, PGSMART_MIME, PGSMART_PREFIX, 1).unwrap();
-                    let smart_ylp =
-                        Archive::build(a.entries().clone(), 1, YLSMART_MIME, YLSMART_PREFIX)
-                            .unwrap()
-                            .to_bytes()
-                            .unwrap();
-                    let new_h = hash(&smart_ylp);
-                    res_map.insert(old_h.to_owned(), (new_h.clone(), Some(smart_ylp.len())));
-                    ylp_files.insert(format!("resources/{new_h}.ylsmart"), Arc::from(smart_ylp));
-                    continue;
-                }
-                if let Some(old_h) = rest.strip_suffix(".pgbrush") {
-                    let a = Archive::read_profile(&bytes, PGBRUSH_MIME, PGBRUSH_PREFIX, 1).unwrap();
-                    let brush_ylp =
-                        Archive::build(a.entries().clone(), 1, YLBRUSH_MIME, YLBRUSH_PREFIX)
-                            .unwrap()
-                            .to_bytes()
-                            .unwrap();
-                    let new_h = hash(&brush_ylp);
-                    res_map.insert(old_h.to_owned(), (new_h.clone(), Some(brush_ylp.len())));
-                    ylp_files.insert(format!("resources/{new_h}.ylbrush"), Arc::from(brush_ylp));
-                    continue;
-                }
-                if let Some(old_h) = rest.strip_suffix(".png") {
-                    let dec = png::Decoder::new(Cursor::new(&bytes));
-                    let mut r = dec.read_info().unwrap();
-                    let (w, h) = (r.info().width, r.info().height);
-                    let mut rgba = vec![0u8; w as usize * h as usize * 4];
-                    r.next_frame(&mut rgba).unwrap();
-                    let new_h = rgba_domain_hash(b"YLPRGBA8", w, h, &rgba);
-                    res_map.insert(old_h.to_owned(), (new_h.clone(), None));
-                    ylp_files.insert(format!("resources/{new_h}.png"), bytes);
-                    continue;
-                }
-            }
-            let mut v = bytes.to_vec();
-            if let Some((set_id, leaf)) = archive::split_set(&name) {
-                if leaf == "selections.json" {
-                    pending_sj.push((set_id.to_owned(), name, v));
-                    continue;
-                }
-                if let Some(old_id) = leaf
-                    .strip_prefix("selection-")
-                    .and_then(|s| s.strip_suffix(".bin"))
-                {
-                    if v.starts_with(b"PGSL") {
-                        v[..4].copy_from_slice(b"YLSL");
-                    }
-                    let new_id = hash(&v)[..32].to_owned();
-                    sel_map
-                        .entry(set_id.to_owned())
-                        .or_default()
-                        .insert(old_id.to_owned(), new_id.clone());
-                    ylp_files.insert(
-                        format!("sets/{set_id}/selection-{new_id}.bin"),
-                        Arc::from(v),
-                    );
-                    continue;
-                }
-            }
-            if name.ends_with("selection.bin") && v.starts_with(b"PGSL") {
-                v[..4].copy_from_slice(b"YLSL");
-            } else if name.contains("meshmap-") && v.starts_with(b"PGTMMAP\0") {
-                v[..8].copy_from_slice(b"YLPMMAP\0");
-            }
-            ylp_files.insert(name, Arc::from(v));
-        }
-
-        if let Some(rj) = pending_rj {
-            let updated = rewrite_resources_json(&rj, &res_map).unwrap();
-            ylp_files.insert("resources.json".into(), Arc::from(updated));
-        }
-        for (set_id, entry_name, sj) in pending_sj {
-            let updated = sel_map
-                .get(&set_id)
-                .map(|m| rewrite_selections_json(&sj, m))
-                .unwrap_or(sj);
-            ylp_files.insert(entry_name, Arc::from(updated));
-        }
-
-        Archive::build(ylp_files, pkg.level.min(3), YLP_MIME, YLP_PREFIX)
-            .unwrap()
-            .to_bytes()
-            .unwrap()
-    }
-
-    #[test]
-    fn imports_all_fixture_formats_including_shelf_smart_brush_and_meshmaps() {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        for name in [
-            "format1.pgt",
-            "format2.pgt",
-            "format3.pgt",
-            "format4.pgt",
-            "format5.pgt",
-            "format6.pgt",
-        ] {
-            let pgt_bytes = std::fs::read(fixtures.join(name)).unwrap();
-            let orig = Project::read(&pgt_bytes).unwrap();
-            let ylp_bytes = make_synthetic_ylp_from_pgt(&pgt_bytes);
-            // 通常の Project::read は .ylp を受けない
-            assert!(
-                Project::read(&ylp_bytes).is_err(),
-                "{name}: .ylp は .pgt として読まれない"
-            );
-            // import_ylp_bytes は無損失で取り込める
-            let imported = Project::import_ylp_bytes(&ylp_bytes, &Limits::default()).unwrap();
-            assert_eq!(imported.sets().len(), orig.sets().len(), "{name}");
-            assert_eq!(imported.resources().len(), orig.resources().len(), "{name}");
-            // 取り込んだプロジェクトを .pgt として保存し直して開き直せる
-            let saved = imported.to_bytes().unwrap();
-            let reopened = Project::read(&saved).unwrap();
-            assert_eq!(reopened.sets().len(), orig.sets().len(), "{name}");
-        }
-    }
-
-    #[test]
-    fn imports_format8_ylp_with_saved_selections_and_pixels() {
-        let mut doc = Document::new(8, 8).unwrap();
-        let layer = doc.add_layer("Paint").unwrap();
-        doc.set_pixel(layer, 2, 3, Rgba8::new(200, 100, 50, 255))
-            .unwrap();
-        let mask = SelectionMask::rectangle(&doc, 1, 1, 4, 4);
-        doc.restore_selection(Some(mask.clone())).unwrap();
-        let sel = crate::Selection::from_core(&mask).unwrap();
-
-        let writer = WriterInfo {
-            app: "YoluPainter".into(),
-            version: "0.4.0".into(),
-            unity: "standalone".into(),
-        };
-        let native = crate::NativeDocument::from_core(&doc).unwrap();
-        let p = Project::create(
-            writer,
-            &[crate::SetSpec {
-                id: "11111111-1111-4111-8111-111111111111".into(),
-                name: "Main".into(),
-                materials: vec![crate::MaterialRef::PendingSlot(0)],
-                document: Some(native.into()),
-                composites: Vec::new(),
-            }],
-            "11111111-1111-4111-8111-111111111111",
-        )
-        .unwrap();
-        let p = p
-            .with_saved_selections(
-                "11111111-1111-4111-8111-111111111111",
-                &[crate::saved_selections::SavedSelection {
-                    name: "Hair".into(),
-                    selection: sel,
-                }],
-            )
-            .unwrap();
-        let pgt_bytes = p.to_bytes().unwrap();
-        let ylp_bytes = make_synthetic_ylp_from_pgt(&pgt_bytes);
-
-        let imported = Project::import_ylp_bytes(&ylp_bytes, &Limits::default()).unwrap();
-        assert_eq!(imported.info().format, 8);
-        let restored_doc = imported.sets()[0].document.to_core().unwrap();
-        assert_eq!(
-            restored_doc
-                .layer(restored_doc.layers()[0].id())
-                .unwrap()
-                .surface(Channel::Color)
-                .unwrap()
-                .pixel(2, 3)
-                .unwrap(),
-            Rgba8::new(200, 100, 50, 255)
-        );
-        let saved_sels = imported
-            .saved_selections("11111111-1111-4111-8111-111111111111")
-            .unwrap();
-        assert_eq!(saved_sels.items.len(), 1);
-        assert_eq!(saved_sels.items[0].name, "Hair");
-        assert!(saved_sels.skipped.is_empty());
-    }
-
-    /// YoluPainter 0.7.0 の CLI が実際に保存した .ylp（形式7、塗りつぶしレイヤーを足した物）
-    #[test]
-    fn imports_a_ylp_written_by_yolupainter_0_7_0() {
-        let path =
-            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/yolupainter-0.7.0.ylp");
-        let ylp_bytes = std::fs::read(&path).unwrap();
-        assert!(Project::read(&ylp_bytes).is_err());
-        let imported = Project::import_ylp_bytes(&ylp_bytes, &Limits::default()).unwrap();
-        assert_eq!(imported.sets().len(), 3);
-        let current = imported
-            .sets()
-            .iter()
-            .find(|s| s.id == "bee15f3b-5294-49cc-9dba-a48e4c87b4e6")
-            .unwrap();
-        let doc = current.document.to_core().unwrap();
-        assert!(doc.layers().iter().any(|l| l.name() == "Base"));
-        let reopened = Project::read(&imported.to_bytes().unwrap()).unwrap();
-        assert_eq!(reopened.sets().len(), 3);
-    }
-
-    #[test]
-    fn rewrites_ylid_trailer_without_touching_normal_bytes() {
-        let mut doc = b"DOTPAINT...some-pixels...YLID-not-a-trailer...".to_vec();
-        assert!(rewrite_utpaint_trailer(&doc).is_none());
-
-        let binding = "a".repeat(64);
-        let trailer_at = doc.len();
-        doc.extend_from_slice(b"YLID");
-        doc.extend_from_slice(&2i32.to_le_bytes());
-        doc.extend_from_slice(&64i32.to_le_bytes());
-        doc.extend_from_slice(binding.as_bytes());
-        doc.extend_from_slice(&0i32.to_le_bytes());
-        doc.extend_from_slice(&0x0011_2233i32.to_le_bytes());
-        doc.extend_from_slice(&5i32.to_le_bytes());
-        doc.extend_from_slice(&0x0044_5566i32.to_le_bytes());
-
-        let rewritten = rewrite_utpaint_trailer(&doc).unwrap();
-        assert_eq!(&rewritten[..trailer_at], &doc[..trailer_at]);
-        assert_eq!(&rewritten[trailer_at..trailer_at + 4], b"PGID");
-        assert_eq!(&rewritten[trailer_at + 4..], &doc[trailer_at + 4..]);
-    }
-
-    #[test]
-    fn rejects_pgt_and_corrupted_bytes_as_ylp() {
-        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-        let pgt_bytes = std::fs::read(fixtures.join("format4.pgt")).unwrap();
-        assert!(Project::import_ylp_bytes(&pgt_bytes, &Limits::default()).is_err());
-        assert!(Project::import_ylp_bytes(b"not a zip", &Limits::default()).is_err());
-    }
 }

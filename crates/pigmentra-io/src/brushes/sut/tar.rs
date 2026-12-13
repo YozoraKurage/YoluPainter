@@ -4,7 +4,8 @@
 //! 使い、項目の数に上限を置き、壊れていればそこまでの項目で止める（パニックしない）。pax・GNU の拡張ヘッダーは、長い名前
 //! （`L`）だけを使い、残りは読み飛ばす。
 
-const BLOCK: usize = 512;
+#[doc(hidden)]
+pub const BLOCK: usize = 512;
 
 /// 1 つの tar から数える項目の上限。
 pub(super) const MAX_ENTRIES: usize = 4096;
@@ -12,7 +13,8 @@ pub(super) const MAX_ENTRIES: usize = 4096;
 /// 長い名前の上限（バイト）。
 const MAX_NAME: usize = 1024;
 
-pub(super) struct Entry<'a> {
+#[doc(hidden)]
+pub struct Entry<'a> {
     pub name: String,
     pub data: &'a [u8],
 }
@@ -63,12 +65,14 @@ fn text(field: &[u8]) -> String {
 }
 
 /// 先頭が tar のヘッダーか（検査の合計が合う）。
-pub(super) fn looks_like_tar(data: &[u8]) -> bool {
+#[doc(hidden)]
+pub fn looks_like_tar(data: &[u8]) -> bool {
     data.len() >= BLOCK && data[..BLOCK].iter().any(|&b| b != 0) && checksum_ok(&data[..BLOCK])
 }
 
 /// 普通のファイルの項目を、壊れた所までの分だけ返す。
-pub(super) fn entries(data: &[u8]) -> Vec<Entry<'_>> {
+#[doc(hidden)]
+pub fn entries(data: &[u8]) -> Vec<Entry<'_>> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     let mut long_name: Option<String> = None;
@@ -119,103 +123,4 @@ pub(super) fn entries(data: &[u8]) -> Vec<Entry<'_>> {
         }
     }
     out
-}
-
-#[cfg(test)]
-pub(super) mod build {
-    //! 試験用の tar の組み立て（ustar）。
-
-    use super::BLOCK;
-
-    pub fn header(name: &str, size: usize, typeflag: u8) -> [u8; BLOCK] {
-        let mut h = [0u8; BLOCK];
-        let n = name.as_bytes();
-        h[..n.len().min(100)].copy_from_slice(&n[..n.len().min(100)]);
-        h[100..107].copy_from_slice(b"0000644");
-        h[108..115].copy_from_slice(b"0000000");
-        h[116..123].copy_from_slice(b"0000000");
-        h[124..135].copy_from_slice(format!("{size:011o}").as_bytes());
-        h[136..147].copy_from_slice(b"00000000000");
-        h[156] = typeflag;
-        h[257..262].copy_from_slice(b"ustar");
-        h[263..265].copy_from_slice(b"00");
-        for b in &mut h[148..156] {
-            *b = b' ';
-        }
-        let sum: u32 = h.iter().map(|&b| b as u32).sum();
-        h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
-        h[155] = b' ';
-        h
-    }
-
-    pub fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
-        let mut out = Vec::new();
-        for (name, data) in files {
-            out.extend_from_slice(&header(name, data.len(), b'0'));
-            out.extend_from_slice(data);
-            out.resize(out.len().div_ceil(BLOCK) * BLOCK, 0);
-        }
-        out.extend_from_slice(&[0u8; BLOCK * 2]);
-        out
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::build::*;
-    use super::*;
-
-    #[test]
-    fn reads_regular_files_and_stops_at_the_end_blocks() {
-        let data = tar(&[("thumbnail/thumbnail.png", b"abc"), ("b.txt", &[7u8; 600])]);
-        assert!(looks_like_tar(&data));
-        let e = entries(&data);
-        assert_eq!(e.len(), 2);
-        assert_eq!(e[0].name, "thumbnail/thumbnail.png");
-        assert_eq!(e[0].data, b"abc");
-        assert_eq!(e[1].data.len(), 600);
-    }
-
-    #[test]
-    fn a_size_that_does_not_fit_or_a_bad_checksum_stops_the_reading_without_panicking() {
-        let mut data = tar(&[("a", b"xyz"), ("b", b"123")]);
-        // 2 つ目の大きさを巨大にする（検査の合計が合わなくなるので、2 つ目で止まる）
-        data[512 + 512 + 124] = b'7';
-        assert_eq!(entries(&data).len(), 1);
-        // 1 つ目の大きさが残りより大きい（合計は直す）
-        let mut h = header("a", 3, b'0');
-        h[124..135].copy_from_slice(b"77777777777");
-        for b in &mut h[148..156] {
-            *b = b' ';
-        }
-        let sum: u32 = h.iter().map(|&b| b as u32).sum();
-        h[148..155].copy_from_slice(format!("{sum:06o}\0").as_bytes());
-        let mut broken = h.to_vec();
-        broken.extend_from_slice(b"xyz");
-        assert!(entries(&broken).is_empty());
-        for len in 0..data.len() {
-            let _ = entries(&data[..len]);
-        }
-        assert!(entries(&[]).is_empty());
-        assert!(!looks_like_tar(&[0u8; 512]));
-    }
-
-    #[test]
-    fn a_long_name_entry_names_the_next_file() {
-        let name = "x".repeat(150);
-        let mut data = Vec::new();
-        data.extend_from_slice(&header("././@LongLink", name.len() + 1, b'L'));
-        let mut body = name.as_bytes().to_vec();
-        body.push(0);
-        data.extend_from_slice(&body);
-        data.resize(data.len().div_ceil(512) * 512, 0);
-        data.extend_from_slice(&header("short", 2, b'0'));
-        data.extend_from_slice(b"ok");
-        data.resize(data.len().div_ceil(512) * 512, 0);
-        data.extend_from_slice(&[0u8; 1024]);
-        let e = entries(&data);
-        assert_eq!(e.len(), 1);
-        assert_eq!(e[0].name, name);
-        assert_eq!(e[0].data, b"ok");
-    }
 }

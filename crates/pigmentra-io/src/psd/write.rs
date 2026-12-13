@@ -794,7 +794,8 @@ fn put_bounds(at: &mut [u8], x: i32, y: i32, width: u32, height: u32) {
 }
 
 /// PackBits の 1 行（行をまたぐ繰り返しは作らない）。3 つ以上の同じ値は繰り返し、それ以外は 128 までの並びにする。
-pub(super) fn packbits_row(row: &[u8], out: &mut Vec<u8>) {
+#[doc(hidden)]
+pub fn packbits_row(row: &[u8], out: &mut Vec<u8>) {
     let n = row.len();
     let mut i = 0;
     while i < n {
@@ -1500,71 +1501,4 @@ fn solid_block(c: [u8; 3]) -> Vec<u8> {
         w.extend(f64::from(v).to_be_bytes())
     }
     w
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// PackBits の復号（PSD の仕様どおり。-128 は何もしない）。
-    fn unpack(data: &[u8], width: usize) -> Vec<u8> {
-        let mut out = Vec::new();
-        let mut i = 0;
-        while i < data.len() {
-            let control = data[i] as i8;
-            i += 1;
-            match control {
-                -128 => {}
-                0..=127 => {
-                    let n = control as usize + 1;
-                    out.extend_from_slice(&data[i..i + n]);
-                    i += n
-                }
-                _ => {
-                    let n = 1 - i16::from(control);
-                    out.extend(std::iter::repeat_n(data[i], n as usize));
-                    i += 1
-                }
-            }
-        }
-        assert_eq!(out.len(), width, "行は幅ちょうどに戻る");
-        out
-    }
-
-    fn round_trip(row: &[u8]) -> usize {
-        let mut packed = Vec::new();
-        packbits_row(row, &mut packed);
-        assert_eq!(unpack(&packed, row.len()), row);
-        packed.len()
-    }
-
-    #[test]
-    fn packbits_rows_decode_back_for_runs_and_literals_at_every_boundary() {
-        // 繰り返しの長さ（1・2・3 の境目と 128 の境目）× 前後の並び
-        for run in [1usize, 2, 3, 4, 126, 127, 128, 129, 130, 255, 256, 257, 300] {
-            for (before, after) in [(0, 0), (1, 0), (0, 1), (2, 3), (127, 128), (130, 5)] {
-                let mut row: Vec<u8> = (0..before).map(|i| (i * 7 + 1) as u8 | 1).collect();
-                row.extend(std::iter::repeat_n(0xaa, run));
-                row.extend((0..after).map(|i| (i * 11 + 3) as u8 & 0x7e));
-                round_trip(&row);
-            }
-        }
-        // 長い並び（128 を超える）・交互・全部同じ・1 画素・空
-        let mut seed = 9u32;
-        let random: Vec<u8> = (0..1000)
-            .map(|_| {
-                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
-                (seed >> 24) as u8
-            })
-            .collect();
-        round_trip(&random);
-        round_trip(&(0..1000).map(|i| (i % 2) as u8).collect::<Vec<_>>());
-        round_trip(&[5; 1000]);
-        round_trip(&[5]);
-        round_trip(&[]);
-        // 乱数は 128 画素ごとに 1 バイト増えるだけ
-        assert!(round_trip(&random) <= random.len() + random.len() / 128 + 1);
-        // 単色の行は 128 画素ごとに 2 バイト
-        assert_eq!(round_trip(&[5; 1000]), 2 * 1000usize.div_ceil(128));
-    }
 }

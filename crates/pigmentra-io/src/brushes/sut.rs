@@ -18,16 +18,18 @@
 //!
 //! 信頼できないファイルなので、データベースを開く・読む所は `db`（読み取り専用・メモリ上・上限つき）だけが触る。
 
-mod blob;
-mod c2f;
-mod color;
-mod db;
-mod dual;
-mod material;
+#[doc(hidden)]
+pub mod blob;
+pub mod c2f;
+pub mod color;
+pub mod db;
+pub mod dual;
+pub mod material;
 mod mixing;
 mod refer;
-mod spray;
-mod tar;
+#[doc(hidden)]
+pub mod spray;
+pub mod tar;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -257,7 +259,8 @@ const KNOWN: &[&[&str]] = &[
 ];
 
 /// 割合の設定（0〜100 の百分率か 0〜1 の割合か列によって混ざるので、1 より大きければ百分率として見る）。
-fn ratio(value: f64) -> f64 {
+#[doc(hidden)]
+pub fn ratio(value: f64) -> f64 {
     if value > 1.0 {
         value / 100.0
     } else {
@@ -268,7 +271,8 @@ fn ratio(value: f64) -> f64 {
 /// 割合の列を割合（0〜1 の外も許す）で。整数の列は、実物の .sut ではどれも 0〜100 の百分率（`Opacity`・`BrushFlow`・`BrushHardness`・
 /// `BrushThickness`・`TextureDensity` などが整数で宣言され、硬さの 1 は 1%）なので、いつも 100 で割る。実数の列は `ratio`
 /// （1 より大きければ百分率、以下なら割合）。
-fn percent(row: &Row, names: &[&str]) -> Option<f64> {
+#[doc(hidden)]
+pub fn percent(row: &Row, names: &[&str]) -> Option<f64> {
     names.iter().find_map(|n| match row.get(n)? {
         Cell::Int(i) => Some(*i as f64 / 100.0),
         Cell::Real(r) if r.is_finite() => Some(ratio(*r)),
@@ -279,7 +283,8 @@ fn percent(row: &Row, names: &[&str]) -> Option<f64> {
 // ---------------- 素材の特定 ----------------
 
 /// 参照と素材の文字列を突き合わせるための印: 場所と拡張子を落とした小文字。
-fn key(text: &str) -> String {
+#[doc(hidden)]
+pub fn key(text: &str) -> String {
     let base = text.rsplit(['/', '\\']).next().unwrap_or(text);
     let stem = match base.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && ext.len() <= 5 => stem,
@@ -291,7 +296,8 @@ fn key(text: &str) -> String {
 /// どの素材にも付いている一般的な名前（突き合わせに使わない）。
 const GENERIC: [&str; 4] = ["thumbnail", "material", "catalog", "layer"];
 
-fn same_material(reference: &str, text: &str) -> bool {
+#[doc(hidden)]
+pub fn same_material(reference: &str, text: &str) -> bool {
     let (a, b) = (key(reference), key(text));
     if a.len() < 3 || b.len() < 3 || GENERIC.contains(&a.as_str()) || GENERIC.contains(&b.as_str())
     {
@@ -304,16 +310,18 @@ fn same_material(reference: &str, text: &str) -> bool {
 type Pick = (usize, bool);
 
 /// 参照の並びから決めた素材。
-struct Resolved {
+#[doc(hidden)]
+pub struct Resolved {
     /// 参照ごとの素材。決められなかった参照は None（参照の並びと同じ長さ。別の参照の素材を詰めない）。
-    picks: Vec<Option<Pick>>,
+    pub picks: Vec<Option<Pick>>,
 }
 
 /// 参照の並びから、使う素材を決める。名前で当たらなかった参照は、当たった素材を除いた素材を並び（先頭から）で当てる。ただし
 /// 並びで決めてよいのは `order_ok`（そのブラシの素材の参照が 1 種類だけで、素材を読み切れている）で、参照の個数が最後まで
 /// 読めていて、名前で当たらなかった参照の数と、まだ使われていない素材の数がちょうど同じときだけ（ファイルには、読まない設定
 /// 〔デュアルブラシなど〕の素材も入りうるので、素材が多いときは決めない）。決められなければ、名前で当たった分だけにする。
-fn resolve(refs: &Refs, materials: &[Material], order_ok: bool) -> Resolved {
+#[doc(hidden)]
+pub fn resolve(refs: &Refs, materials: &[Material], order_ok: bool) -> Resolved {
     let found: Vec<Option<usize>> = refs
         .items
         .iter()
@@ -433,7 +441,8 @@ fn dual_refs(row: &Row, column: &[&str], use_flag: Option<&[&str]>) -> Option<Re
 
 /// 影響元の曲線の点を core の筆圧の曲線の形（点 2〜16・両端は入力 0 と 1・間隔 0.02 以上・値 0〜1）にする。CLIP STUDIO の曲線は
 /// 点を通る曲線として扱う。16 点を超えるときは、16 点に取り直して `true` を返す。点が足りなければ空（直線）。
-fn curve_points(raw: &[(f64, f64)]) -> (Vec<CurvePoint>, bool) {
+#[doc(hidden)]
+pub fn curve_points(raw: &[(f64, f64)]) -> (Vec<CurvePoint>, bool) {
     let mut pts: Vec<(f64, f64)> = raw
         .iter()
         .filter(|(x, y)| x.is_finite() && y.is_finite())
@@ -1798,226 +1807,4 @@ pub(crate) fn read_sut(
             .push(Unrepresented::ClipStudio(SutNote::MaterialsCapped));
     }
     Ok(set)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn real_ratios_are_percent_when_above_one_and_integers_are_always_percent() {
-        assert_eq!(ratio(100.0), 100.0 / 100.0);
-        assert_eq!(ratio(25.0), 0.25);
-        assert_eq!(ratio(0.5), 0.5);
-        assert_eq!(ratio(1.0), 1.0);
-        assert_eq!(ratio(400.0), 4.0);
-        let row = Row::default()
-            .with("realone", Cell::Real(1.0))
-            .with("intone", Cell::Int(1))
-            .with("realhalf", Cell::Real(0.5))
-            .with("intfull", Cell::Int(100))
-            .with("text", Cell::Text("x".into()));
-        // 実物の .sut の整数の列（硬さ 1 は 1%）。実数の 1 は割合の 1
-        assert_eq!(percent(&row, &["intone"]), Some(0.01));
-        assert_eq!(percent(&row, &["realone"]), Some(1.0));
-        assert_eq!(percent(&row, &["realhalf"]), Some(0.5));
-        assert_eq!(percent(&row, &["intfull"]), Some(1.0));
-        assert_eq!(percent(&row, &["text", "missing"]), None);
-        assert_eq!(
-            percent(&row, &["missing", "intone"]),
-            Some(0.01),
-            "先に書いた名前の、読める列"
-        );
-    }
-
-    #[test]
-    fn curves_become_valid_core_curves() {
-        let straight = |p: &[(f64, f64)]| {
-            let (points, simplified) = curve_points(p);
-            assert!(!simplified);
-            points
-        };
-        // 端が 0 と 1 でなければ足す・近い端は寄せる・近すぎる点は落とす・並べ替える
-        let p = straight(&[(0.5, 0.9), (0.0, 0.0), (1.0, 1.0), (0.505, 0.2)]);
-        assert_eq!(p.len(), 3);
-        assert!(Curve::new(p).is_ok());
-        let p = straight(&[(0.3, 0.2), (0.7, 0.8)]);
-        assert_eq!((p[0].x, p[0].y, p[3].x, p[3].y), (0.0, 0.2, 1.0, 0.8));
-        assert!(Curve::new(p).is_ok());
-        let p = straight(&[(0.01, 0.1), (0.995, 0.9)]);
-        assert_eq!((p[0].x, p[1].x), (0.0, 1.0));
-        // 範囲外の値は収める
-        let p = straight(&[(-1.0, -2.0), (2.0, 3.0)]);
-        assert_eq!((p[0].x, p[0].y, p[1].x, p[1].y), (0.0, 0.0, 1.0, 1.0));
-        // 点が 1 つ・有限でない点は直線（空）
-        assert!(curve_points(&[(0.5, 0.5)]).0.is_empty());
-        assert!(curve_points(&[(f64::NAN, 0.5), (0.5, f64::INFINITY)])
-            .0
-            .is_empty());
-        assert!(curve_points(&[]).0.is_empty());
-        // 16 を超えたら 16 点に取り直す
-        let many: Vec<(f64, f64)> = (0..40)
-            .map(|i| (i as f64 / 39.0, (i as f64 / 39.0).powi(2)))
-            .collect();
-        let (points, simplified) = curve_points(&many);
-        assert!(simplified);
-        assert_eq!(points.len(), 16);
-        assert!(Curve::new(points).is_ok());
-    }
-
-    #[test]
-    fn any_curve_a_file_can_hold_becomes_a_valid_response_or_a_straight_line() {
-        let mut state = 0x9E37_79B9_7F4A_7C15u64;
-        let mut next = move || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state
-        };
-        let special = [
-            f64::NAN,
-            f64::INFINITY,
-            f64::NEG_INFINITY,
-            -1.0,
-            0.0,
-            1.0,
-            2.0,
-            1e-9,
-            0.019_999,
-            0.02,
-            0.98,
-            0.999_999,
-            1e300,
-        ];
-        let mut straight = 0;
-        for round in 0..30_000 {
-            let n = (next() % 70) as usize;
-            let mut pick = || {
-                let r = next();
-                if r % 5 == 0 {
-                    special[(r / 5) as usize % special.len()]
-                } else {
-                    (r % 10_000) as f64 / 10_000.0
-                }
-            };
-            let pts: Vec<(f64, f64)> = (0..n).map(|_| (pick(), pick())).collect();
-            let (points, _) = curve_points(&pts);
-            if points.is_empty() {
-                straight += 1;
-            }
-            let response = InputResponse::new((next() % 101) as f64 / 100.0, points);
-            assert!(response.is_ok(), "round {round}: {pts:?}");
-        }
-        assert!(straight > 0, "点が足りない・有限でない場合も通る");
-    }
-
-    #[test]
-    fn material_keys_ignore_places_and_extensions() {
-        assert_eq!(key("C:\\Mats\\Tip_One.PNG"), "tip_one");
-        assert_eq!(key("cat/uuid-1234"), "uuid-1234");
-        assert_eq!(key("noext"), "noext");
-        assert_eq!(key("a.b.c"), "a.b");
-        assert_eq!(key(".hidden"), ".hidden");
-        assert!(same_material("x/tip_one.png", "TIP_ONE"));
-        assert!(!same_material("tip_one", "tip_two"));
-        // 長い印（8 文字以上）は、片方がもう片方を含めば同じ素材とみなす。場所の途中の名前では当てない
-        assert!(same_material("{12345678-aaaa}", "x/{12345678-aaaa}-v2.png"));
-        assert!(!same_material(
-            "c:/users/me/tip_a.png",
-            "c:/users/me/tip_b.png"
-        ));
-    }
-
-    fn item(names: &[&str]) -> blob::RefItem {
-        blob::RefItem {
-            names: names.iter().map(|s| s.to_string()).collect(),
-        }
-    }
-
-    fn material(order: i64, texts: &[&str]) -> Material {
-        Material {
-            order,
-            texts: texts.iter().map(|s| s.to_string()).collect(),
-            image: None,
-            proprietary: false,
-            kind: None,
-        }
-    }
-
-    fn refs_of(items: Vec<blob::RefItem>) -> Refs {
-        Refs {
-            items,
-            complete: true,
-        }
-    }
-
-    #[test]
-    fn references_match_by_name_and_the_order_is_used_only_when_the_counts_agree() {
-        let materials = [
-            material(1, &["{aaaa-1111-bbbb}"]),
-            material(2, &["C:\\x\\tip_two.png"]),
-        ];
-        let refs = refs_of(vec![
-            item(&["", "cat/tip_two", "x"]),
-            item(&["", "{AAAA-1111-BBBB}", ""]),
-        ]);
-        assert_eq!(
-            resolve(&refs, &materials, false).picks,
-            [Some((1, false)), Some((0, false))],
-            "名前で当たる（順序は参照の順）"
-        );
-        // 当たらない: 並びで決めてよく、残りの素材と参照がちょうど同数のときだけ先頭から（推定）
-        let one = [material(1, &["zzz-only"])];
-        let unknown = refs_of(vec![item(&["nothing-known"])]);
-        assert_eq!(resolve(&unknown, &one, true).picks, [Some((0, true))]);
-        assert_eq!(resolve(&unknown, &one, false).picks, [None]);
-        let incomplete = Refs {
-            items: vec![item(&["nothing-known"])],
-            complete: false,
-        };
-        assert_eq!(resolve(&incomplete, &one, true).picks, [None]);
-        // 素材が参照より多い（ほかの設定の素材が混ざりうる）: 先頭の素材を当てずっぽうで使わない
-        assert_eq!(resolve(&unknown, &materials, true).picks, [None]);
-        // 一部だけ当たるとき、当たらなかった参照は、当たった素材を除いた素材を並びで当てる（残りと同数のとき）
-        let mixed = refs_of(vec![item(&["nothing-known"]), item(&["x/tip_two"])]);
-        assert_eq!(
-            resolve(&mixed, &materials, true).picks,
-            [Some((0, true)), Some((1, false))]
-        );
-        let mixed = refs_of(vec![item(&["x/tip_two"]), item(&["nothing-known"])]);
-        assert_eq!(
-            resolve(&mixed, &materials, true).picks,
-            [Some((1, false)), Some((0, true))],
-            "当たった素材は 1 つ目、残りの 0 番を 2 つ目に"
-        );
-        assert_eq!(
-            resolve(&mixed, &materials, false).picks,
-            [Some((1, false)), None],
-            "並びで決めてはいけないときは当たった分だけ。当たらなかった参照は詰めずに空のまま"
-        );
-        // 同じ素材を指す参照が重なると、残りの素材が参照より多くなる: 決めない
-        let twice = refs_of(vec![
-            item(&["x/tip_two"]),
-            item(&["x/tip_two"]),
-            item(&["nothing-known"]),
-        ]);
-        let three = [
-            material(1, &["C:\\x\\tip_two.png"]),
-            material(2, &["m-one"]),
-            material(3, &["m-two"]),
-        ];
-        assert_eq!(
-            resolve(&twice, &three, true).picks,
-            [Some((0, false)), Some((0, false)), None]
-        );
-        // 一般的な名前・短い名前では当てない
-        let generic = refs_of(vec![item(&["thumbnail", "ab"])]);
-        assert_eq!(
-            resolve(&generic, &[material(1, &["thumbnail", "ab"])], false).picks,
-            [None]
-        );
-        // 素材が足りない
-        let two = refs_of(vec![item(&["zzz1"]), item(&["zzz2"])]);
-        assert_eq!(resolve(&two, &materials[..1], true).picks, [None, None]);
-    }
 }
