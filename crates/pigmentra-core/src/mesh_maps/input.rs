@@ -5,8 +5,8 @@ use sha2::{Digest, Sha256};
 /// 三角形ごとに独立した角。構築時に検証し、その後は読み取り専用。
 #[derive(Clone, Debug)]
 pub struct MeshBakeInput {
-    pub(crate) corners: Vec<f32>,
-    pub(crate) normals: Option<Vec<f32>>,
+    pub corners: Vec<f32>,
+    pub normals: Option<Vec<f32>>,
     pub(crate) uvs: Vec<f32>,
     pub(crate) slots: Vec<i32>,
     pub(crate) tangents: Option<Vec<f32>>,
@@ -14,8 +14,8 @@ pub struct MeshBakeInput {
     pub(crate) renderers: Vec<i32>,
     pub(crate) renderer_names: Option<Vec<String>>,
     pub(crate) material_keys: Option<Vec<Option<String>>>,
-    pub(crate) min: [f64; 3],
-    pub(crate) max: [f64; 3],
+    pub min: [f64; 3],
+    pub max: [f64; 3],
     pub(crate) diagonal: f64,
     pub(crate) uv_channel: i32,
     pub(crate) normal_source: String,

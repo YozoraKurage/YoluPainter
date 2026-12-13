@@ -16,7 +16,8 @@ use crate::types::{Rgba8, TileCoord};
 
 /// 1 枚のタイルの中身。「無い」は `Option<Tile>` の `None` で表す。
 #[derive(Clone, Debug)]
-pub(crate) enum Tile {
+#[doc(hidden)]
+pub enum Tile {
     /// 全画素が同じ色（4 バイト）。
     Uniform(Rgba8),
     /// 全画素（TileSize² × 4 バイト）の持ち主。写しと共有し、中身は変えない（書くときは新しい cell にする）。中身はディスクへ
@@ -26,7 +27,8 @@ pub(crate) enum Tile {
 
 /// 読んだタイルの中身（全画素の並びはメモリに置いたまま持つ。持っている間はディスクへ逃がさない）。
 #[derive(Clone, Debug)]
-pub(crate) enum Pixels {
+#[doc(hidden)]
+pub enum Pixels {
     Uniform(Rgba8),
     Data(Arc<Vec<u8>>),
 }
@@ -91,7 +93,8 @@ impl Tile {
     }
 
     /// この画素の並びのタイル: 全部 0 なら無し、全画素が同じなら一様、ほかは写し（C# の TileStorage.FromBytes）。
-    pub(crate) fn from_bytes(bytes: &[u8]) -> Option<Tile> {
+    #[doc(hidden)]
+    pub fn from_bytes(bytes: &[u8]) -> Option<Tile> {
         if uniformity(bytes) {
             let c = Rgba8::from_slice(&bytes[0..4]);
             if c == Rgba8::TRANSPARENT {
@@ -200,7 +203,8 @@ pub(crate) fn fill(bytes: &mut [u8], c: Rgba8) {
 
 /// 面が大きくなるときの予算の確かめ（文書の画素の予算 − ほかの面の分）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Growth {
+#[doc(hidden)]
+pub struct Growth {
     /// 文書の SourceBudgetBytes。
     pub budget: u64,
     /// この面以外が今持っているバイト数。
@@ -208,8 +212,9 @@ pub(crate) struct Growth {
 }
 
 impl Growth {
-    #[cfg(test)]
-    pub(crate) const UNLIMITED: Growth = Growth {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub const UNLIMITED: Growth = Growth {
         budget: u64::MAX,
         others: 0,
     };
@@ -232,13 +237,14 @@ pub struct Surface {
     width: u32,
     height: u32,
     tile_size: u32,
-    pub(crate) tiles: HashMap<TileCoord, Tile>,
+    pub tiles: HashMap<TileCoord, Tile>,
     /// タイルの byte_size の合計。タイルを足す・外す・入れ替える・広げるたびに増減する。
     pub(crate) allocated: u64,
 }
 
 impl Surface {
-    pub(crate) fn new(width: u32, height: u32, tile_size: u32) -> Surface {
+    #[doc(hidden)]
+    pub fn new(width: u32, height: u32, tile_size: u32) -> Surface {
         Surface {
             width,
             height,
@@ -422,7 +428,8 @@ impl Surface {
     }
 
     /// タイルを置き換える（写しを置く。`None` で外す）。Undo・取消・読み込みが使う。
-    pub(crate) fn restore(&mut self, coord: TileCoord, snapshot: Option<&Tile>) {
+    #[doc(hidden)]
+    pub fn restore(&mut self, coord: TileCoord, snapshot: Option<&Tile>) {
         if let Some(old) = self.tiles.remove(&coord) {
             self.allocated -= old.byte_size();
         }
@@ -457,7 +464,8 @@ impl Surface {
     }
 
     /// 1 タイルを丸ごと読み込む（C# の ImportTile）。余白が 0 でなければ断る。同じ中身なら false。
-    pub(crate) fn import_tile(
+    #[doc(hidden)]
+    pub fn import_tile(
         &mut self,
         coord: TileCoord,
         bytes: &[u8],
@@ -522,7 +530,8 @@ impl Surface {
     }
 
     /// 1 画素を直接書く（C# の SetPixelInternal + Compact）。変わったら true。
-    pub(crate) fn set_pixel(
+    #[doc(hidden)]
+    pub fn set_pixel(
         &mut self,
         x: u32,
         y: u32,
@@ -556,7 +565,8 @@ impl Surface {
 /// 双線形の 4 点がタイルの境をまたいでも、持っている数枚の間で引き直しを繰り返さない（引くたびに、ほかのワーカーと同じタイルの
 /// 参照の数を書き合う）。ディスクから読めないタイルは誤りを覚えて透明として進める（画素ごとの式を誤りの分岐で重くしない）。
 /// 読み終えたら `finish` で誤りを確かめ、誤りなら読んだ結果を使わない。
-pub(crate) struct PixelReader<'a> {
+#[doc(hidden)]
+pub struct PixelReader<'a> {
     surface: &'a Surface,
     /// 最近読んだタイル（座標と中身。無いタイルは None）。
     recent: [(Option<TileCoord>, Option<Pixels>); 4],
@@ -566,7 +576,8 @@ pub(crate) struct PixelReader<'a> {
 }
 
 impl<'a> PixelReader<'a> {
-    pub(crate) fn new(surface: &'a Surface) -> Self {
+    #[doc(hidden)]
+    pub fn new(surface: &'a Surface) -> Self {
         PixelReader {
             surface,
             recent: Default::default(),
@@ -615,7 +626,8 @@ impl<'a> PixelReader<'a> {
 
 /// 面ごとの `PixelReader`（画素ごとの式が、ワーカーごとに 1 つ持つ。どの面を読むかは呼ぶ所で決める）。
 #[derive(Default)]
-pub(crate) struct Readers<'a> {
+#[doc(hidden)]
+pub struct Readers<'a> {
     list: Vec<PixelReader<'a>>,
 }
 
@@ -705,7 +717,8 @@ pub(crate) fn write_into(
 /// ストロークが 1 枚のタイルを処理する間の、そのタイルの状態（面から取り出して持ち、終わったら戻す）。
 /// 写しと共有しているタイルは、初めて書くときに 1 回だけ自分のものにする（画素ごとに持ち主を確かめない）。
 /// 予算の確かめは `write_pixel` と同じ順。
-pub(crate) enum LiveTile {
+#[doc(hidden)]
+pub enum LiveTile {
     Absent,
     Uniform(Rgba8),
     /// 面のタイルの持ち主と、読んだ中身（持っている間はディスクへ逃がさない）。
@@ -818,112 +831,5 @@ impl LiveTile {
             _ => unreachable!(),
         }
         Ok(true)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn uniform_import_is_four_bytes_and_detached() {
-        // C# CoreTests: 8×8・タイル 4 の面へ全画素 (17,0,0,255) のタイルを読み込むと一様（4 バイト）、呼び手の領域を後で変えても影響しない
-        let mut s = Surface::new(8, 8, 4);
-        let mut bytes = vec![0u8; 64];
-        for p in bytes.chunks_exact_mut(4) {
-            p.copy_from_slice(&[17, 0, 0, 255]);
-        }
-        s.import_tile(TileCoord::new(1, 0), &bytes, Growth::UNLIMITED)
-            .unwrap();
-        assert_eq!(s.allocated_bytes(), 4);
-        bytes[0] = 88;
-        assert_eq!(s.pixel(4, 0).unwrap().r, 17);
-        let mut out = vec![0u8; 64];
-        assert!(s.copy_tile(TileCoord::new(1, 0), &mut out).unwrap());
-        out[0] = 99;
-        assert_eq!(s.pixel(4, 0).unwrap().r, 17);
-    }
-
-    #[test]
-    fn edge_padding_must_be_zero() {
-        // C# CoreTests: 5×5・タイル 4 の (1,1) でキャンバスの外の画素に値があると断り、何も持たない
-        let mut s = Surface::new(5, 5, 4);
-        let mut bytes = vec![0u8; 64];
-        bytes[7] = 255; // 画素 (1,0) のアルファ = キャンバスの (5,4)、外
-        assert!(s
-            .import_tile(TileCoord::new(1, 1), &bytes, Growth::UNLIMITED)
-            .is_err());
-        assert_eq!(s.tile_count(), 0);
-    }
-
-    #[test]
-    fn transparent_rgb_is_kept() {
-        // 無いタイル = 全バイト 0。アルファ 0 でも RGB のあるタイルは残る
-        let mut s = Surface::new(16, 16, 4);
-        assert!(s
-            .set_pixel(1, 1, Rgba8::new(32, 64, 128, 0), Growth::UNLIMITED)
-            .unwrap());
-        assert_eq!(s.tile_count(), 1);
-        assert_eq!(s.pixel(1, 1).unwrap(), Rgba8::new(32, 64, 128, 0));
-    }
-
-    #[test]
-    fn coordinates_are_sorted_and_empty_tiles_removed() {
-        // C# CoreTests: SetPixel(12,8)・(0,0) の後、(8,4) を足し (0,0) を透明にすると、そのタイルは消える
-        let mut s = Surface::new(16, 16, 4);
-        let red = Rgba8::new(255, 0, 0, 255);
-        s.set_pixel(12, 8, red, Growth::UNLIMITED).unwrap();
-        s.set_pixel(0, 0, red, Growth::UNLIMITED).unwrap();
-        let snapshot = s.tile_coords();
-        s.set_pixel(8, 4, red, Growth::UNLIMITED).unwrap();
-        s.set_pixel(0, 0, Rgba8::TRANSPARENT, Growth::UNLIMITED)
-            .unwrap();
-        assert_eq!(snapshot, vec![TileCoord::new(0, 0), TileCoord::new(3, 2)]);
-        assert_eq!(
-            s.tile_coords(),
-            vec![TileCoord::new(2, 1), TileCoord::new(3, 2)]
-        );
-    }
-
-    #[test]
-    fn copy_tile_pads_with_zero_and_rejects_bad_buffers() {
-        // C# ChangeTrackingTests の CopyTile
-        let mut s = Surface::new(20, 20, 8);
-        s.set_pixel(17, 18, Rgba8::new(10, 20, 30, 40), Growth::UNLIMITED)
-            .unwrap();
-        for y in 0..8 {
-            for x in 0..8 {
-                s.set_pixel(x, y, Rgba8::new(7, 7, 7, 7), Growth::UNLIMITED)
-                    .unwrap();
-            }
-        }
-        assert_eq!(s.allocated_bytes(), 4 + 256); // (0,0) は一様に詰め直されている
-        let mut buf = vec![0u8; 256];
-        assert!(s.copy_tile(TileCoord::new(2, 2), &mut buf).unwrap());
-        let p = ((18 - 16) * 8 + (17 - 16)) * 4;
-        assert_eq!(&buf[p..p + 4], &[10, 20, 30, 40]);
-        assert!(buf[(4 * 8 * 4)..].iter().all(|&b| b == 0)); // キャンバスの外（行 20〜23）は 0
-        assert!(s.copy_tile(TileCoord::new(0, 0), &mut buf).unwrap());
-        assert!(buf.iter().all(|&b| b == 7));
-        buf.fill(0xAB);
-        assert!(!s.copy_tile(TileCoord::new(1, 1), &mut buf).unwrap());
-        assert!(buf.iter().all(|&b| b == 0));
-        assert!(s.copy_tile(TileCoord::new(0, 0), &mut [0u8; 4]).is_err());
-        assert!(s.copy_tile(TileCoord::new(3, 0), &mut buf).is_err());
-    }
-
-    #[test]
-    fn budget_refuses_growth() {
-        let mut s = Surface::new(16, 16, 4);
-        let g = Growth {
-            budget: 64,
-            others: 0,
-        };
-        s.set_pixel(0, 0, Rgba8::new(1, 2, 3, 4), g).unwrap();
-        assert_eq!(s.allocated_bytes(), 64);
-        assert_eq!(
-            s.set_pixel(8, 8, Rgba8::new(1, 2, 3, 4), g),
-            Err(CoreError::SourceBudgetExceeded)
-        );
     }
 }

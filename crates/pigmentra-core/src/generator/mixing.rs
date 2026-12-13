@@ -165,7 +165,8 @@ const SRGB_TO_LINEAR: [u64; 256] = [
     0x3fef2676bcd69ade, 0x3fef6e98b4c51466, 0x3fefb71bbec33ab2, 0x3ff0000000000000,
 ];
 
-pub(crate) fn to_linear(byte: u8) -> f64 {
+#[doc(hidden)]
+pub fn to_linear(byte: u8) -> f64 {
     f64::from_bits(SRGB_TO_LINEAR[byte as usize])
 }
 
@@ -199,7 +200,8 @@ const CBRT_STEPS: usize = 4;
 
 /// 0 以上の x の立方根（+ − × ÷ だけ）。8 倍・1/8 倍（立方根は 2 倍・1/2 倍。どれも丸めの無い演算）で [1/8, 1] へ寄せ、ニュートン法を 4 回。
 /// 画素ごとに呼ぶ範囲（`to_srgb` の 0.0031308〜1）では寄せは 2 回までで、レーンの式（[`cbrt_lanes`]）と同じ値になる。
-fn cbrt(x: f64) -> f64 {
+#[doc(hidden)]
+pub fn cbrt(x: f64) -> f64 {
     if x <= 0. {
         return 0.;
     }
@@ -221,7 +223,8 @@ fn cbrt(x: f64) -> f64 {
 }
 
 /// 線形の光（0〜1 の外は収める）から sRGB の 0〜255 の実数。`c^(1/2.4) = c^(5/12) = r·√√r`（r = ∛c）。
-pub(crate) fn to_srgb(linear: f64) -> f64 {
+#[doc(hidden)]
+pub fn to_srgb(linear: f64) -> f64 {
     let c = clamp01(linear);
     let v = if c <= 0.003_130_8 {
         c * 12.92
@@ -233,7 +236,8 @@ pub(crate) fn to_srgb(linear: f64) -> f64 {
 }
 
 /// 線形の sRGB から Oklab（L, a, b）。
-pub(crate) fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
+#[doc(hidden)]
+pub fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
     let l = cbrt(0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b);
     let m = cbrt(0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b);
     let s = cbrt(0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b);
@@ -245,7 +249,8 @@ pub(crate) fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
 }
 
 /// Oklab から線形の sRGB（範囲の外も出る）。
-pub(crate) fn oklab_to_linear([lightness, a, b]: [f64; 3]) -> [f64; 3] {
+#[doc(hidden)]
+pub fn oklab_to_linear([lightness, a, b]: [f64; 3]) -> [f64; 3] {
     let cube = |v: f64| v * v * v;
     let l = cube(lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b);
     let m = cube(lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b);
@@ -264,7 +269,8 @@ fn chroma(a: f64, b: f64) -> f64 {
 
 /// 色の分岐点の色を、混色の式が読む形に前もって直したもの（分岐点ごとに 1 度。画素ごとには計算しない）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct StopColor {
+#[doc(hidden)]
+pub struct StopColor {
     /// sRGB の値（0〜255）。
     pub srgb: [f64; 3],
     /// 線形の光。
@@ -275,7 +281,8 @@ pub(crate) struct StopColor {
 }
 
 impl StopColor {
-    pub(crate) fn new(c: Rgba8) -> Self {
+    #[doc(hidden)]
+    pub fn new(c: Rgba8) -> Self {
         let linear = [to_linear(c.r), to_linear(c.g), to_linear(c.b)];
         let oklab = linear_to_oklab(linear);
         StopColor {
@@ -289,7 +296,8 @@ impl StopColor {
 
 /// 色 `a`（重み 0）から `b`（重み 1）へ、重み `t` の所の色（R・G・B を 0〜255 の実数で。丸めは呼び手）。
 /// `Standard` は昔のままの sRGB の値の線形補間。両端（t ≤ 0・t ≥ 1）は、どの混ぜ方でも端の色そのもの。
-pub(crate) fn mix(
+#[doc(hidden)]
+pub fn mix(
     a: &StopColor,
     b: &StopColor,
     t: f64,
@@ -327,7 +335,8 @@ pub(crate) fn mix(
 /// N 本のレーンの分岐点の色（レーンごとに別の区間の端でよい）。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[derive(Clone, Copy)]
-pub(crate) struct StopLanes<V: Lanes> {
+#[doc(hidden)]
+pub struct StopLanes<V: Lanes> {
     pub srgb: [V::F; 3],
     pub linear: [V::F; 3],
     pub oklab: [V::F; 3],
@@ -390,7 +399,8 @@ unsafe fn cbrt_lanes<V: Lanes>(x: V::F) -> V::F {
 /// [`to_srgb`] の N 本ぶん。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-unsafe fn to_srgb_lanes<V: Lanes>(linear: V::F) -> V::F {
+#[doc(hidden)]
+pub unsafe fn to_srgb_lanes<V: Lanes>(linear: V::F) -> V::F {
     let c = simd::clamp01::<V>(linear);
     // 0 の立方根の側（捨てる側）でニュートン法の割り算が 0 にならないよう、捨てる側の値は 1 にしておく
     let low = V::le(c, V::splat(0.003_130_8));
@@ -427,7 +437,8 @@ unsafe fn lerp3<V: Lanes>(p: [V::F; 3], q: [V::F; 3], t: V::F) -> [V::F; 3] {
 /// `v·v·v`（左から）
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-unsafe fn cube<V: Lanes>(v: V::F) -> V::F {
+#[doc(hidden)]
+pub unsafe fn cube<V: Lanes>(v: V::F) -> V::F {
     V::mul(V::mul(v, v), v)
 }
 
@@ -526,7 +537,8 @@ unsafe fn mix_curved_lanes<V: Lanes>(
 /// 重い式の写しを道ごとに 1 つ（AVX2・SSE4.1・NEON）にとどめる。入口は `inline(never)` で、`V::F`・[`StopLanes`] は参照・メモリ渡しになる
 /// （1 回の呼びの手間は、中の `to_srgb` の冪 3〜6 回に比べて小さい）。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(crate) trait MixLanes: Lanes {
+#[doc(hidden)]
+pub trait MixLanes: Lanes {
     /// [`mix_curved_lanes`]。
     ///
     /// # Safety
@@ -623,7 +635,8 @@ impl MixLanes for simd::Neon {
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::needless_range_loop)] // 3 つの並び（端の色）を同じ番号で読む
-pub(crate) unsafe fn mix_lanes<V: MixLanes>(
+#[doc(hidden)]
+pub unsafe fn mix_lanes<V: MixLanes>(
     a: &StopLanes<V>,
     b: &StopLanes<V>,
     t: V::F,
@@ -642,383 +655,4 @@ pub(crate) unsafe fn mix_lanes<V: MixLanes>(
         out[i] = V::select(low, a.srgb[i], V::select(high, b.srgb[i], out[i]));
     }
     out
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn c(r: u8, g: u8, b: u8) -> StopColor {
-        StopColor::new(Rgba8::new(r, g, b, 255))
-    }
-    fn mix(
-        a: StopColor,
-        b: StopColor,
-        t: f64,
-        mode: MixMode,
-        correction: LuminanceCorrection,
-    ) -> [f64; 3] {
-        super::mix(&a, &b, t, mode, correction)
-    }
-
-    #[test]
-    fn oklab_round_trips_and_has_the_known_anchors() {
-        for rgb in [
-            [0.0, 0.0, 0.0],
-            [1.0, 1.0, 1.0],
-            [1.0, 0.0, 0.0],
-            [0.2, 0.5, 0.8],
-        ] {
-            let back = oklab_to_linear(linear_to_oklab(rgb));
-            for i in 0..3 {
-                assert!((back[i] - rgb[i]).abs() < 1e-6, "{rgb:?} {back:?}");
-            }
-        }
-        // 白は L = 1・a = b = 0、黒は 0
-        let white = linear_to_oklab([1.0, 1.0, 1.0]);
-        assert!((white[0] - 1.0).abs() < 1e-4 && white[1].abs() < 1e-4 && white[2].abs() < 1e-4);
-        assert!(linear_to_oklab([0.0; 3]).iter().all(|v| v.abs() < 1e-9));
-        // 赤は Oklab の公開の値（L 0.628、a 0.2249、b 0.1258）
-        let red = linear_to_oklab([1.0, 0.0, 0.0]);
-        assert!((red[0] - 0.6280).abs() < 1e-3, "{red:?}");
-        assert!((red[1] - 0.2249).abs() < 1e-3, "{red:?}");
-        assert!((red[2] - 0.1258).abs() < 1e-3, "{red:?}");
-    }
-
-    #[test]
-    fn every_mode_returns_the_end_colours_exactly() {
-        let (a, b) = (c(12, 200, 99), c(250, 3, 180));
-        for mode in MixMode::ALL {
-            for correction in LuminanceCorrection::ALL {
-                assert_eq!(mix(a, b, 0.0, mode, correction), [12.0, 200.0, 99.0]);
-                assert_eq!(mix(a, b, 1.0, mode, correction), [250.0, 3.0, 180.0]);
-            }
-        }
-    }
-
-    #[test]
-    fn standard_is_the_old_straight_srgb_interpolation() {
-        let m = mix(
-            c(0, 100, 255),
-            c(100, 200, 55),
-            0.25,
-            MixMode::Standard,
-            LuminanceCorrection::High,
-        );
-        assert_eq!(m, [25.0, 125.0, 205.0]);
-    }
-
-    #[test]
-    fn linear_light_mixing_is_brighter_than_srgb_mixing_for_black_and_white() {
-        let m = mix(
-            c(0, 0, 0),
-            c(255, 255, 255),
-            0.5,
-            MixMode::Linear,
-            LuminanceCorrection::None,
-        );
-        // 線形の 0.5 は sRGB で約 188
-        assert!((m[0] - 188.0).abs() < 1.0, "{m:?}");
-        assert!(m[0] > 127.5);
-    }
-
-    #[test]
-    fn perceptual_mixing_keeps_a_grey_ramp_grey_and_lighter_correction_lightens_complements() {
-        // 灰色どうしは a = b = 0 のまま（色が付かない）
-        let g = mix(
-            c(20, 20, 20),
-            c(230, 230, 230),
-            0.5,
-            MixMode::Perceptual,
-            LuminanceCorrection::None,
-        );
-        assert!(
-            (g[0] - g[1]).abs() < 0.5 && (g[1] - g[2]).abs() < 0.5,
-            "{g:?}"
-        );
-        // 補色どうし（青と黄）の真ん中は、補正が強いほど明るい
-        let (blue, yellow) = (c(20, 40, 220), c(250, 230, 30));
-        let lum = |m: [f64; 3]| 0.2126 * m[0] + 0.7152 * m[1] + 0.0722 * m[2];
-        let mut last = -1.0;
-        for level in LuminanceCorrection::ALL {
-            let m = mix(blue, yellow, 0.5, MixMode::Perceptual, level);
-            let l = lum(m);
-            assert!(l >= last, "{level:?}: {l} < {last}");
-            last = l;
-        }
-        let none = lum(mix(
-            blue,
-            yellow,
-            0.5,
-            MixMode::Perceptual,
-            LuminanceCorrection::None,
-        ));
-        let max = lum(mix(
-            blue,
-            yellow,
-            0.5,
-            MixMode::Perceptual,
-            LuminanceCorrection::Max,
-        ));
-        assert!(max > none + 5.0, "{none} {max}");
-        // 同じ色相どうし（彩度が落ちない）では、補正しても変わらない
-        let (dark, light) = (c(40, 0, 0), c(255, 120, 120));
-        let a = mix(
-            dark,
-            light,
-            0.5,
-            MixMode::Perceptual,
-            LuminanceCorrection::None,
-        );
-        let b = mix(
-            dark,
-            light,
-            0.5,
-            MixMode::Perceptual,
-            LuminanceCorrection::Max,
-        );
-        assert!((0..3).all(|i| (a[i] - b[i]).abs() < 12.0), "{a:?} {b:?}");
-    }
-
-    #[test]
-    fn out_of_gamut_results_are_clamped_to_the_byte_range() {
-        for t in [0.1, 0.3, 0.5, 0.7, 0.9] {
-            for mode in MixMode::ALL {
-                let m = mix(
-                    c(0, 255, 255),
-                    c(255, 0, 255),
-                    t,
-                    mode,
-                    LuminanceCorrection::Max,
-                );
-                assert!(
-                    m.iter().all(|v| (0.0..=255.0).contains(v)),
-                    "{mode:?} {t}: {m:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn saved_indices_round_trip_and_unknown_ones_are_refused() {
-        for mode in MixMode::ALL {
-            assert_eq!(MixMode::from_index(i64::from(mode.index())), Some(mode));
-        }
-        assert_eq!(MixMode::from_index(3), None);
-        assert_eq!(MixMode::from_index(-1), None);
-        for level in LuminanceCorrection::ALL {
-            assert_eq!(
-                LuminanceCorrection::from_index(i64::from(level.index())),
-                Some(level)
-            );
-        }
-        assert_eq!(LuminanceCorrection::from_index(5), None);
-        assert_eq!(LuminanceCorrection::default(), LuminanceCorrection::High);
-    }
-
-    /// 0.4.x の式（OS の `powf`・`cbrt`・`hypot` を使う）。今の式との差を測る参照。
-    mod libm {
-        use super::super::{LuminanceCorrection, MixMode};
-        use crate::math::clamp01;
-        fn to_linear(byte: f64) -> f64 {
-            let c = byte / 255.0;
-            if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        }
-        fn to_srgb(linear: f64) -> f64 {
-            let c = clamp01(linear);
-            let v = if c <= 0.003_130_8 {
-                c * 12.92
-            } else {
-                1.055 * c.powf(1.0 / 2.4) - 0.055
-            };
-            v * 255.0
-        }
-        fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
-            let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
-            let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
-            let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
-            [
-                0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
-                1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
-                0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
-            ]
-        }
-        fn oklab_to_linear([lightness, a, b]: [f64; 3]) -> [f64; 3] {
-            let l = (lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b).powi(3);
-            let m = (lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b).powi(3);
-            let s = (lightness - 0.089_484_177_5 * a - 1.291_485_548_0 * b).powi(3);
-            [
-                4.076_741_662_1 * l - 3.307_711_591_3 * m + 0.230_969_929_2 * s,
-                -1.268_438_004_6 * l + 2.609_757_401_1 * m - 0.341_319_396_5 * s,
-                -0.004_196_086_3 * l - 0.703_418_614_7 * m + 1.707_614_701_0 * s,
-            ]
-        }
-        pub fn mix(
-            ca: [f64; 3],
-            cb: [f64; 3],
-            t: f64,
-            mode: MixMode,
-            correction: LuminanceCorrection,
-        ) -> [f64; 3] {
-            if t <= 0.0 {
-                return ca;
-            }
-            if t >= 1.0 {
-                return cb;
-            }
-            match mode {
-                MixMode::Standard => std::array::from_fn(|i| ca[i] + (cb[i] - ca[i]) * t),
-                MixMode::Linear => {
-                    let (la, lb) = (ca.map(to_linear), cb.map(to_linear));
-                    std::array::from_fn(|i| to_srgb(la[i] + (lb[i] - la[i]) * t))
-                }
-                MixMode::Perceptual => {
-                    let oa = linear_to_oklab(ca.map(to_linear));
-                    let ob = linear_to_oklab(cb.map(to_linear));
-                    let mut m: [f64; 3] = std::array::from_fn(|i| oa[i] + (ob[i] - oa[i]) * t);
-                    let k = correction.strength();
-                    if k > 0.0 {
-                        let chroma = |o: [f64; 3]| o[1].hypot(o[2]);
-                        let lost = (1.0 - t) * chroma(oa) + t * chroma(ob) - chroma(m);
-                        m[0] = (m[0] + k * lost.max(0.0)).min(1.0);
-                    }
-                    oklab_to_linear(m).map(to_srgb)
-                }
-            }
-        }
-    }
-
-    /// 今の式（+ − × ÷ sqrt だけ）と 0.4.x の式（OS の数学の関数）の、丸めた 8 bit の値の差。分岐点の色の組 × 重みを密に。
-    #[test]
-    fn libm_free_formulas_match_the_previous_bytes() {
-        let round = |v: f64| (v + 0.5).floor() as i32;
-        let mut state = 0x1357_9bdfu64;
-        let mut next = || {
-            state = state
-                .wrapping_mul(6_364_136_223_846_793_005)
-                .wrapping_add(1_442_695_040_888_963_407);
-            (state >> 33) as u32
-        };
-        let mut pairs: Vec<(Rgba8, Rgba8)> = Vec::new();
-        let edge = [0u8, 1, 2, 10, 11, 127, 128, 254, 255];
-        for &p in &edge {
-            for &q in &edge {
-                pairs.push((
-                    Rgba8::new(p, q, 255 - p, 255),
-                    Rgba8::new(q, 255 - q, p, 255),
-                ));
-            }
-        }
-        for _ in 0..3000 {
-            let mut c = || Rgba8::new(next() as u8, next() as u8, next() as u8, 255);
-            pairs.push((c(), c()));
-        }
-        let (mut values, mut differ, mut worst) = (0u64, 0u64, 0);
-        for (a, b) in &pairs {
-            let (sa, sb) = (StopColor::new(*a), StopColor::new(*b));
-            for mode in [MixMode::Linear, MixMode::Perceptual] {
-                for correction in [
-                    LuminanceCorrection::None,
-                    LuminanceCorrection::High,
-                    LuminanceCorrection::Max,
-                ] {
-                    for k in 0..=512 {
-                        let t = f64::from(k) / 512.0;
-                        let now = super::mix(&sa, &sb, t, mode, correction);
-                        let before = libm::mix(sa.srgb, sb.srgb, t, mode, correction);
-                        for i in 0..3 {
-                            let d = (round(now[i]) - round(before[i])).abs();
-                            values += 1;
-                            if d > 0 {
-                                differ += 1;
-                                worst = worst.max(d);
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        println!("値 {values}・違う値 {differ}・最大の差 {worst} 段");
-        // この機械（glibc）では違う値は 0。OS の数学の関数が違えば、参照の側が丸めの境で 1 段ずれることがある
-        assert!(worst <= 1, "最大の差 {worst}");
-        assert!(differ * 100_000 <= values, "違う値 {differ} / {values}");
-    }
-
-    /// sRGB → 線形の光の表は式の値（OS の `powf` と 1 ULP 以内。glibc ではビットまで同じ）。
-    #[test]
-    fn srgb_table_is_the_formula() {
-        for b in 0..=255u8 {
-            let c = f64::from(b) / 255.0;
-            let want = if c <= 0.04045 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            };
-            let got = to_linear(b);
-            assert!(
-                (got.to_bits() as i64 - want.to_bits() as i64).abs() <= 1,
-                "{b}: {got} {want}"
-            );
-        }
-        assert_eq!(to_linear(0), 0.0);
-        assert_eq!(to_linear(255), 1.0);
-    }
-
-    /// 立方根は OS の `cbrt` と 2 ULP 以内（どちらも正しく丸めた値から 1 ULP 以内）、0 は 0、寄せる段の境（1/8・1・8 の冪）でも同じ。
-    #[test]
-    fn cube_root_is_within_two_ulps_of_libm() {
-        let mut xs: Vec<f64> = (0..=200_000)
-            .map(|i| f64::from(i) / 200_000.0 * 1.02)
-            .collect();
-        xs.extend((-30..=3).map(|e| 8f64.powi(e)));
-        xs.extend((-30..=3).map(|e| 8f64.powi(e) * 0.999_999_9));
-        xs.extend([1e-300, 1e-12, 0.003_130_8, 0.04045]);
-        for x in xs {
-            let (got, want) = (cbrt(x), x.cbrt());
-            assert!(
-                (got.to_bits() as i64 - want.to_bits() as i64).abs() <= 2,
-                "{x}: {got} {want}"
-            );
-        }
-        assert_eq!(cbrt(0.0), 0.0);
-    }
-
-    /// `to_srgb` のレーンの式は、画素ごとの式と同じビット（0 と 1 の外・冪と直線の境の前後・密な掃引を、この CPU が持つ全部の道で）。
-    #[test]
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    fn srgb_lanes_equal_the_scalar_formula_on_every_simd_level() {
-        unsafe fn check<V: Lanes>() {
-            let edge = 0.003_130_8f64;
-            let mut xs: Vec<f64> = (0..=100_000).map(|i| f64::from(i) / 100_000.0).collect();
-            xs.extend([
-                -1.0,
-                -0.0,
-                0.0,
-                1.0,
-                1.5,
-                f64::MIN_POSITIVE,
-                edge,
-                f64::from_bits(edge.to_bits() + 1),
-                f64::from_bits(edge.to_bits() - 1),
-                0.125,
-                0.015_625,
-                1.0 - f64::EPSILON,
-            ]);
-            while !xs.len().is_multiple_of(V::N) {
-                xs.push(0.5);
-            }
-            for chunk in xs.chunks(V::N) {
-                let mut got = [0.0; 4];
-                V::store_f64(&mut got, to_srgb_lanes::<V>(V::load_f64(chunk)));
-                for (g, x) in got.iter().zip(chunk) {
-                    assert_eq!(g.to_bits(), to_srgb(*x).to_bits(), "{x}");
-                }
-            }
-        }
-        crate::math::simd::on_each_level!(check);
-    }
 }

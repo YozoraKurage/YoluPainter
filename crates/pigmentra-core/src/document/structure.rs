@@ -110,7 +110,8 @@ impl Tree {
 
 /// チャンネルを消すときに段が持つ、レイヤーのそのチャンネルの中身。
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ChannelContents {
+#[doc(hidden)]
+pub struct ChannelContents {
     surface: Option<Surface>,
     fill: Option<Rgba8>,
     enabled: bool,

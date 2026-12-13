@@ -59,9 +59,10 @@ impl RowAmount<'_> {
 /// 読み元の画素の刻み（0 は 1 画素を全部に使う、4 は連続）だけを SIMD で扱う。ほかの刻みはスカラーの道に入る。
 /// Normal のチャンネルの核（`crate::normal`）も同じ判定を使う。
 #[inline(always)]
-pub(crate) fn simd_step(step: usize) -> bool {
+#[doc(hidden)]
+pub fn simd_step(step: usize) -> bool {
     let simd = step == 0 || step == 4;
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     if !simd {
         scalar_steps::note();
     }
@@ -70,8 +71,9 @@ pub(crate) fn simd_step(step: usize) -> bool {
 
 /// 試験用: 読み元の刻みが SIMD の道に入れない値で行の核が呼ばれた回数（呼んだスレッドの分だけ）。粗い合成が、歩幅つきの読み元を
 /// 詰めてから核へ渡すこと（歩幅つきのまま渡すとスカラーの道に落ちる）の確かめに使う。
-#[cfg(test)]
-pub(crate) mod scalar_steps {
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod scalar_steps {
     use std::cell::Cell;
 
     thread_local! {
@@ -82,7 +84,8 @@ pub(crate) mod scalar_steps {
         CALLS.with(|c| c.set(c.get() + 1));
     }
 
-    pub(crate) fn count() -> usize {
+    #[doc(hidden)]
+    pub fn count() -> usize {
         CALLS.with(Cell::get)
     }
 }
@@ -91,7 +94,8 @@ pub(crate) mod scalar_steps {
 
 /// N 画素の合成（下 dst に上 src を量 amount で）。値は 0〜255 の整数。何も変わらない組は None。
 #[inline(always)]
-pub(crate) unsafe fn blend_block<V: Lanes32, const MODE: u8>(
+#[doc(hidden)]
+pub unsafe fn blend_block<V: Lanes32, const MODE: u8>(
     dst: [V::F; 4],
     src: [V::F; 4],
     amount: V::F,
@@ -210,7 +214,8 @@ unsafe fn mix_block<V: Lanes32, const MODE: u8>(
 
 /// N 画素のフェード（下 backdrop と中身 inner をプリマルチプライドで補間。透明な側がもう片方を暗くしない）。
 #[inline(always)]
-pub(crate) unsafe fn fade_block<V: Lanes32>(
+#[doc(hidden)]
+pub unsafe fn fade_block<V: Lanes32>(
     backdrop: [V::F; 4],
     inner: [V::F; 4],
     amount: V::F,
@@ -429,7 +434,8 @@ pub fn blend_row(res: &mut [u8], sb: &[u8], step: usize, amount: RowAmount<'_>, 
 }
 
 /// [`blend_row`] の、道を指定する形（CPU が持たない道を指定されたら、持つ一番広い道に下げる）。
-pub(crate) fn blend_row_at(
+#[doc(hidden)]
+pub fn blend_row_at(
     level: Level,
     res: &mut [u8],
     sb: &[u8],
@@ -500,7 +506,8 @@ pub fn clip_row(g: &mut [u8], cb: &[u8], step: usize, amount: RowAmount<'_>, mod
     clip_row_at(simd::level(), g, cb, step, amount, mode)
 }
 
-pub(crate) fn clip_row_at(
+#[doc(hidden)]
+pub fn clip_row_at(
     level: Level,
     g: &mut [u8],
     cb: &[u8],
@@ -567,7 +574,8 @@ unsafe fn clip_row_neon(
 
 /// 調整した色（over、res と同じ並びの RGBA。アルファは見ない）を、下（res）へモードと量で混ぜる。各画素は [`super::mix_rgb`] と
 /// 同じバイト（量が 0 以下・下が完全に透明な画素はそのまま）。
-pub(crate) fn mix_row_at(
+#[doc(hidden)]
+pub fn mix_row_at(
     level: Level,
     res: &mut [u8],
     over: &[u8],
@@ -614,7 +622,8 @@ pub fn fade_row(res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
     fade_row_at(simd::level(), res, inner, amount)
 }
 
-pub(crate) fn fade_row_at(level: Level, res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
+#[doc(hidden)]
+pub fn fade_row_at(level: Level, res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
     match level.min(simd::detect()) {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: level は detect() 以下なので、AVX2 を持つ
@@ -646,6 +655,3 @@ unsafe fn fade_row_sse41(res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
 unsafe fn fade_row_neon(res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
     fade_row_lanes::<Neonx4>(res, inner, amount)
 }
-
-#[cfg(test)]
-mod tests;

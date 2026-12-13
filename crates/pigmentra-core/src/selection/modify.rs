@@ -22,7 +22,8 @@ fn check_radius(radius: u32) -> Result<(), CoreError> {
 }
 
 /// ウィンドウと周りの作業の大きさ（バイト）の見積もり: ウィンドウの量・広げたウィンドウ・出力・ワーカーの列の溜まり。
-fn morphology_bytes(w: Window, pad: i64, threads: usize) -> u128 {
+#[doc(hidden)]
+pub fn morphology_bytes(w: Window, pad: i64, threads: usize) -> u128 {
     let (ww, wh) = (w.width as u128, w.height as u128);
     let (pw, ph) = (ww + 2 * pad as u128, wh + 2 * pad as u128);
     ww * wh * 2 + pw * ph + (pad as u128 + 1) * pw * threads as u128
@@ -45,7 +46,8 @@ pub(super) fn min_tiles(tile_size: usize) -> usize {
 
 /// ぼかしの作業の大きさ（バイト）の見積もり: ウィンドウの量・出力（ウィンドウ × 2）、広げたウィンドウ（バイト）、float の 2 枚と縦の箱ぼかしの列の束
 /// （float 1 枚分）。
-fn feather_bytes(w: Window, pad: i64) -> u128 {
+#[doc(hidden)]
+pub fn feather_bytes(w: Window, pad: i64) -> u128 {
     let cells = (w.width as u128 + 2 * pad as u128) * (w.height as u128 + 2 * pad as u128);
     w.width as u128 * w.height as u128 * 2 + cells + cells * 4 * 3
 }
@@ -249,7 +251,8 @@ pub(crate) fn disk_half_heights(radius: i64) -> Vec<usize> {
 }
 
 /// GIMP の円（compute_border）: 横のずれ dx ごとの縦の半分の高さ。
-fn circle(radius: i64) -> Vec<usize> {
+#[doc(hidden)]
+pub fn circle(radius: i64) -> Vec<usize> {
     (0..=2 * radius)
         .map(|i| {
             let t = if i == radius {
@@ -370,7 +373,8 @@ fn convolve_columns(src: &[f32], dst: &mut [f32], w: usize, h: usize, kernel: &[
 }
 
 /// 3 回の箱ぼかしでガウスに近づける箱の幅（W. Jarosz / P. Kovesi。C# の BoxesForGauss）。
-fn boxes_for_gauss(sigma: f64, n: i64) -> Vec<i64> {
+#[doc(hidden)]
+pub fn boxes_for_gauss(sigma: f64, n: i64) -> Vec<i64> {
     let ideal = (12.0 * sigma * sigma / n as f64 + 1.0).sqrt();
     let mut wl = ideal.floor() as i64;
     if wl % 2 == 0 {
@@ -387,7 +391,13 @@ fn boxes_for_gauss(sigma: f64, n: i64) -> Vec<i64> {
 /// 1 本の線の、半幅 r の累積和の箱ぼかし（C# の Box の 1 本分。ウィンドウは配列の端で止める）。sum は double、配列は float で、
 /// 足し引きは float の差を double に足す（C# の `sum += src[a] - src[b]`）。
 #[inline]
-fn box_line(get: impl Fn(usize) -> f32, mut put: impl FnMut(usize, f32), length: usize, r: usize) {
+#[doc(hidden)]
+pub fn box_line(
+    get: impl Fn(usize) -> f32,
+    mut put: impl FnMut(usize, f32),
+    length: usize,
+    r: usize,
+) {
     let scale = 1.0 / (2 * r + 1) as f64;
     let mut sum = 0.0f64;
     let last = length as i64 - 1;
@@ -415,7 +425,8 @@ fn box_rows(src: &[f32], dst: &mut [f32], w: usize, r: usize) {
 
 /// 縦の箱ぼかし: 列の束ごとに並列に、束の中の列を行の順に同時に進め（各列の和は C# と同じ順に溜まる）、束の結果を後で
 /// 行へ書き戻す（safe なまま列を分けて書くため。blocks は束の場所で、呼び手が使い回す）。
-fn box_columns(
+#[doc(hidden)]
+pub fn box_columns(
     src: &[f32],
     dst: &mut [f32],
     w: usize,
@@ -459,52 +470,4 @@ fn box_columns(
                 out[x0..x0 + bw].copy_from_slice(&block[y * bw..y * bw + bw]);
             }
         });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 既定の作業の予算（1 GiB）で、8192² の全面の選択範囲にどこまで入るか（selection の文書の言い分と同じ）。
-    #[test]
-    fn the_default_budget_fits_a_full_8192_canvas_up_to_these_radii() {
-        let budget = crate::selection::DEFAULT_WORKING_BUDGET_BYTES as u128;
-        let w = Window {
-            x: 0,
-            y: 0,
-            width: 8192,
-            height: 8192,
-        };
-        let feather = |radius: f64| {
-            let sigma = radius / 3.5;
-            let b = boxes_for_gauss(sigma, 3);
-            feather_bytes(w, (b[0] + b[1] + b[2] - 3) / 2)
-        };
-        assert!(feather(100.0) <= budget, "{}", feather(100.0));
-        assert!(feather(200.0) > budget, "{}", feather(200.0));
-        // 拡張・縮小は 200 まで入る（スレッドが 64 本でも）
-        assert!(morphology_bytes(w, 200, 64) <= budget);
-    }
-
-    #[test]
-    fn gimps_circle_for_radius_three() {
-        // GIMP の compute_border: dx=0 は 3、|dx|=1,2 は rint(√(9−0.25))=3・rint(√(9−2.25))=3、|dx|=3 は rint(√(9−6.25))=2
-        assert_eq!(circle(3), vec![2, 3, 3, 3, 3, 3, 2]);
-    }
-
-    #[test]
-    fn column_box_blur_matches_the_line_by_line_form() {
-        let (w, h, r) = (150usize, 37usize, 5usize);
-        let src: Vec<f32> = (0..w * h).map(|i| ((i * 7919) % 256) as f32).collect();
-        let mut dst = vec![0f32; w * h];
-        let mut blocks = Vec::new();
-        box_columns(&src, &mut dst, w, h, r, &mut blocks);
-        for x in 0..w {
-            let mut expected = vec![0f32; h];
-            box_line(|i| src[i * w + x], |i, v| expected[i] = v, h, r);
-            for y in 0..h {
-                assert_eq!(dst[y * w + x].to_bits(), expected[y].to_bits(), "{x},{y}");
-            }
-        }
-    }
 }

@@ -3,7 +3,8 @@ use super::{
     MeshBakeSettings, MeshMapKind, MeshOcclusionFalloff, MeshRayBvh,
 };
 use std::f64::consts::PI;
-pub(crate) struct Rays {
+#[doc(hidden)]
+pub struct Rays {
     ao: Vec<[f64; 3]>,
     th: Vec<[f64; 3]>,
     ao_cos2: f64,

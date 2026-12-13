@@ -1,5 +1,6 @@
 use crate::Reason;
-mod rows;
+#[doc(hidden)]
+pub mod rows;
 use super::*;
 use crate::{
     math::{clamp01, to_byte, UNIT},
@@ -538,7 +539,8 @@ pub(super) fn allocate(
 /// 0 で埋めた `size` バイト。確保できなければ `Error::Allocation`。大きい確保は OS から 0 のページをそのまま受け取る（`alloc_zeroed`）ので、
 /// 確保のスレッドで 0 を書き込む列を通らず、ページへの最初の書き込み（行の評価）がそれぞれのスレッドで進む。
 /// `vec![0; n]` は確保に失敗すると中断して `Error::Allocation` を返せず、失敗を返す 0 埋めの確保は安定版の標準ライブラリに無いので、`unsafe` を使う。
-fn zeroed(size: usize) -> Result<Vec<u8>, Error> {
+#[doc(hidden)]
+pub fn zeroed(size: usize) -> Result<Vec<u8>, Error> {
     if size == 0 {
         return Ok(Vec::new());
     }
@@ -596,26 +598,4 @@ pub fn evaluate(
         pixels,
         inactive: g.inactive.clone(),
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn zeroed_gives_zeros_and_refuses_what_cannot_be_allocated() {
-        assert!(zeroed(0).unwrap().is_empty());
-        for size in [1, 7, 4096, 5_000_003, 40 << 20] {
-            let v = zeroed(size).unwrap();
-            assert_eq!((v.len(), v.capacity()), (size, size));
-            assert!(v.iter().all(|b| *b == 0), "{size}");
-        }
-        // 書き込めて、解放しても壊れない
-        let mut v = zeroed(1 << 20).unwrap();
-        v.iter_mut().enumerate().for_each(|(i, b)| *b = i as u8);
-        assert_eq!(v[255], 255);
-        drop(v);
-        assert_eq!(zeroed(usize::MAX), Err(Error::Allocation));
-        assert_eq!(zeroed(isize::MAX as usize), Err(Error::Allocation));
-    }
 }

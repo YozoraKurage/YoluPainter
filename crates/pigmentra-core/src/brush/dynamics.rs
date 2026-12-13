@@ -202,7 +202,8 @@ pub fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 
 /// フェードの係数: 長さ length（描点の数）にわたって 1 から 0 へ線形に下がる。index は 0 から。0 は切（C# の BrushStroke.Fade）。
 #[inline]
-pub(crate) fn fade(length: u32, index: u64) -> f64 {
+#[doc(hidden)]
+pub fn fade(length: u32, index: u64) -> f64 {
     if length == 0 {
         return 1.0;
     }
@@ -226,70 +227,11 @@ pub(crate) fn f64_min(a: f64, b: f64) -> f64 {
 
 /// C# の Math.Max（有限の値だけが来る）。
 #[inline(always)]
-pub(crate) fn f64_max(a: f64, b: f64) -> f64 {
+#[doc(hidden)]
+pub fn f64_max(a: f64, b: f64) -> f64 {
     if a > b {
         a
     } else {
         b
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn hsv_conversion_is_the_textbook_one() {
-        // C# BrushDynamicsTests.HsvConversionIsTheTextbookOne
-        assert_eq!(rgb_to_hsv(1.0, 0.0, 0.0), (0.0, 1.0, 1.0));
-        let (h, s, v) = rgb_to_hsv(0.0, 1.0, 0.0);
-        assert!((h - 1.0 / 3.0).abs() < 1e-12 && s == 1.0 && v == 1.0);
-        assert_eq!(rgb_to_hsv(0.5, 0.5, 0.5), (0.0, 0.0, 0.5));
-        for (r, g, b) in [(0.2, 0.4, 0.9), (0.9, 0.1, 0.5), (0.3, 0.3, 0.1)] {
-            let (h, s, v) = rgb_to_hsv(r, g, b);
-            let (r2, g2, b2) = hsv_to_rgb(h, s, v);
-            assert!((r - r2).abs() < 1e-12 && (g - g2).abs() < 1e-12 && (b - b2).abs() < 1e-12);
-        }
-    }
-
-    #[test]
-    fn dual_modes_combine_coverage() {
-        // C# BrushDynamicsTests.DualModesCombineCoverage
-        use DualBrushMode::*;
-        for m in DualBrushMode::ALL {
-            assert_eq!(m.combine(0.0, 0.7), 0.0, "{m:?}");
-        }
-        assert_eq!(Multiply.combine(0.5, 0.5), 0.25);
-        assert_eq!(Darken.combine(0.5, 0.25), 0.25);
-        assert_eq!(Overlay.combine(0.25, 0.5), 0.25);
-        assert_eq!(Overlay.combine(0.75, 0.5), 0.75);
-        assert_eq!(ColorDodge.combine(0.25, 0.5), 0.5);
-        assert_eq!(ColorDodge.combine(0.25, 1.0), 1.0);
-        assert_eq!(ColorBurn.combine(0.5, 0.0), 0.0);
-        assert_eq!(ColorBurn.combine(0.75, 0.5), 0.5);
-        assert_eq!(LinearBurn.combine(0.5, 0.25), 0.0);
-        assert_eq!(HardMix.combine(0.5, 0.5), 1.0);
-        assert_eq!(HardMix.combine(0.5, 0.25), 0.0);
-        assert_eq!(Subtract.combine(0.75, 0.25), 0.5);
-    }
-
-    #[test]
-    fn pen_tilt_is_measured_from_upright() {
-        // C# BrushDynamicsTests.PenTiltIsMeasuredFromUpright
-        assert_eq!(pen_tilt::amount(0.0, 0.0), 0.0);
-        assert_eq!(pen_tilt::amount(pen_tilt::MAX_ANGLE, 0.0), 1.0);
-        assert!((pen_tilt::amount(std::f64::consts::FRAC_PI_4, 0.0) - 0.5).abs() < 1e-12);
-        assert!((pen_tilt::amount(0.0, -std::f64::consts::FRAC_PI_4) - 0.5).abs() < 1e-12);
-        assert_eq!(pen_tilt::azimuth(0.0, 0.0), 0.0);
-        assert!((pen_tilt::azimuth(0.3, 0.3) - std::f64::consts::FRAC_PI_4).abs() < 1e-12);
-        assert!((pen_tilt::azimuth(0.0, 0.4) - std::f64::consts::FRAC_PI_2).abs() < 1e-12);
-    }
-
-    #[test]
-    fn fade_falls_linearly_to_zero() {
-        assert_eq!(fade(0, 99), 1.0);
-        assert_eq!(fade(4, 0), 1.0);
-        assert_eq!(fade(4, 2), 0.5);
-        assert_eq!(fade(4, 9), 0.0);
     }
 }

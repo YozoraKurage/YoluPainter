@@ -29,7 +29,8 @@ const RIBBON_STREAM: i32 = 0x3C6E_F372;
 
 /// リボンのダブの帯: 線の向きの範囲 [lo, hi)（ダブの中心から、線の向きに測った距離）と、筆先の画像の中心の位置（同じ向き）。単位はダブの半径。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RibbonCut {
+#[doc(hidden)]
+pub struct RibbonCut {
     pub lo: f64,
     pub hi: f64,
     pub center: f64,
@@ -37,7 +38,8 @@ pub(crate) struct RibbonCut {
 
 /// 1 つの帯: 写す筆先（並びの番号。None は `TipShape::image`）と反転、範囲。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct RibbonPiece {
+#[doc(hidden)]
+pub struct RibbonPiece {
     pub tip: Option<usize>,
     pub flip_x: bool,
     pub flip_y: bool,
@@ -46,7 +48,8 @@ pub(crate) struct RibbonPiece {
 
 /// リボンのストロークごとの進み（[`TipRun`] が持つ）。
 #[derive(Clone, Debug)]
-pub(crate) struct RibbonRun {
+#[doc(hidden)]
+pub struct RibbonRun {
     /// ここまで写した線の長さ（まだ写していなければ None）。
     frontier: Option<f64>,
     /// 今の筆先と反転、その筆先の中の位置（左の端からの、半径の単位の長さ）。
@@ -112,7 +115,8 @@ impl Brush {
 impl TipRun {
     /// 描点 `stamp`（線の長さ `arc`）の、半径 `radius` のダブが写す帯（呼び手の単位。`gap` は描点の間隔の見込み）。同じ描点は前と同じ帯。
     /// リボンでないストロークは空。写しが描点に間に合わない筆先と間隔は、`StrokeBudgetExceeded`（ストロークを取り消す）。
-    pub(crate) fn ribbon_pieces(
+    #[doc(hidden)]
+    pub fn ribbon_pieces(
         &mut self,
         brush: &Brush,
         stamp: u64,
@@ -221,93 +225,5 @@ impl TipRun {
             return Err(CoreError::StrokeBudgetExceeded);
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn tip(w: u32, h: u32) -> Arc<BrushTip> {
-        Arc::new(BrushTip::new("t", w, h, vec![255; (w * h) as usize]).unwrap())
-    }
-
-    fn ribbon_brush(images: Vec<Arc<BrushTip>>, selection: TipSelection) -> Brush {
-        let mut b = Brush::default();
-        b.tip.images = images;
-        b.tip.selection = selection;
-        b.tip.ribbon = true;
-        b
-    }
-
-    #[test]
-    fn consecutive_stamps_cover_the_arc_without_gaps() {
-        // 幅 4・高さ 1 の筆先: 1 枚の長さは半径の 8 倍。半径 2・間隔 3 の描点を並べると、帯は前の帯の終わりから続く
-        let brush = ribbon_brush(vec![tip(4, 1)], TipSelection::Sequential);
-        let mut run = TipRun::new(&brush);
-        let mut covered = 0.0;
-        for k in 0..20u64 {
-            let arc = 3.0 * k as f64;
-            for p in run.ribbon_pieces(&brush, k, arc, 2.0, 3.0).unwrap() {
-                let (lo, hi) = (arc + p.cut.lo * 2.0, arc + p.cut.hi * 2.0);
-                assert!((lo - covered).abs() < 1e-9, "{k}: {lo} {covered}");
-                assert!(hi > lo);
-                covered = hi;
-            }
-        }
-        assert!((covered - (57.0 + 1.5)).abs() < 1e-9, "{covered}");
-    }
-
-    #[test]
-    fn several_tips_follow_the_repeat_order_by_arc_length() {
-        let brush = ribbon_brush(
-            vec![tip(2, 1), tip(2, 1), tip(2, 1)],
-            TipSelection::PingPong,
-        );
-        let mut run = TipRun::new(&brush);
-        let mut order = Vec::new();
-        for k in 0..40u64 {
-            for p in run.ribbon_pieces(&brush, k, k as f64, 1.0, 1.0).unwrap() {
-                if order.last() != Some(&p.tip) {
-                    order.push(p.tip);
-                }
-            }
-        }
-        // 1 枚の長さは半径の 4 倍（線の長さ 4）なので、40 の長さで 10 枚: 0 1 2 1 0 1 2 1 0 1
-        let want: Vec<Option<usize>> = [0, 1, 2, 1, 0, 1, 2, 1, 0, 1].map(Some).to_vec();
-        assert_eq!(order, want);
-    }
-
-    #[test]
-    fn the_same_stamp_reuses_its_cut_and_still_dabs_add_nothing() {
-        let brush = ribbon_brush(vec![tip(4, 1)], TipSelection::Sequential);
-        let mut run = TipRun::new(&brush);
-        // 押した点の描点は写さない
-        assert!(run
-            .ribbon_pieces(&brush, 0, 0.0, 2.0, 3.0)
-            .unwrap()
-            .is_empty());
-        let a = run.ribbon_pieces(&brush, 1, 3.0, 2.0, 3.0).unwrap();
-        assert_eq!(run.ribbon_pieces(&brush, 1, 3.0, 2.0, 3.0).unwrap(), a);
-        assert!(!a.is_empty());
-        // 線の長さの進まない描点（時刻で置いたダブ）は帯が空
-        assert!(run
-            .ribbon_pieces(&brush, 2, 3.0, 2.0, 3.0)
-            .unwrap()
-            .is_empty());
-    }
-
-    #[test]
-    fn once_stops_after_the_last_tip() {
-        let brush = ribbon_brush(vec![tip(1, 1), tip(1, 1)], TipSelection::Once);
-        let mut run = TipRun::new(&brush);
-        let mut total = 0.0;
-        for k in 0..20u64 {
-            for p in run.ribbon_pieces(&brush, k, k as f64, 1.0, 1.0).unwrap() {
-                total += p.cut.hi - p.cut.lo;
-            }
-        }
-        // 1 枚の長さ 2（半径 1）× 2 枚
-        assert!((total - 4.0).abs() < 1e-9, "{total}");
     }
 }

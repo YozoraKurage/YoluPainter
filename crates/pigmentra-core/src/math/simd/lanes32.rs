@@ -14,7 +14,8 @@ use core::arch::x86_64::*;
 
 /// f32 のレーンの演算。比較は Rust の f32 の比較と同じ（NaN は偽）で、`min`・`max` は `if a < b { a } else { b }`・
 /// `if a > b { a } else { b }`（x86 の `minps`・`maxps` と同じ選び方。NEON は比較と選択で作る）。
-pub(crate) trait Lanes32: Copy {
+#[doc(hidden)]
+pub trait Lanes32: Copy {
     /// レーンの本数。
     const N: usize;
     /// f32 のレーン。
@@ -26,7 +27,7 @@ pub(crate) trait Lanes32: Copy {
     /// レーン k に f(k) を入れる（表引きなど、ベクトルの命令にならない値を集める）。k は 0 から順に呼ぶ。
     unsafe fn from_fn(f: impl FnMut(usize) -> f32) -> Self::F;
     /// レーン k の値（試験用）。
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     unsafe fn lane(v: Self::F, k: usize) -> f32;
 
     unsafe fn add(a: Self::F, b: Self::F) -> Self::F;
@@ -70,7 +71,8 @@ pub(crate) trait Lanes32: Copy {
 
 /// 0〜1 の値を 0〜255 の整数の値へ（floor(v × 255 + 0.5) を 0〜255 に収める。NaN は 0）。
 #[inline(always)]
-pub(crate) unsafe fn to_byte32<V: Lanes32>(value: V::F) -> V::F {
+#[doc(hidden)]
+pub unsafe fn to_byte32<V: Lanes32>(value: V::F) -> V::F {
     let v = V::add(V::mul(value, V::splat(255.0)), V::splat(0.5));
     // `max(v, 0)` は v ≤ 0 と NaN を 0 にし、`min(.., 255)` は 255 以上を 255 にする。正の v < 255 の floor は切り捨て
     V::floor(V::min(V::max(v, V::splat(0.0)), V::splat(255.0)))
@@ -78,7 +80,8 @@ pub(crate) unsafe fn to_byte32<V: Lanes32>(value: V::F) -> V::F {
 
 /// `if v < 0 { 0 } else if v > 1 { 1 } else { v }`
 #[inline(always)]
-pub(crate) unsafe fn clamp01_32<V: Lanes32>(v: V::F) -> V::F {
+#[doc(hidden)]
+pub unsafe fn clamp01_32<V: Lanes32>(v: V::F) -> V::F {
     V::select(
         V::lt(v, V::splat(0.0)),
         V::splat(0.0),
@@ -90,7 +93,8 @@ pub(crate) unsafe fn clamp01_32<V: Lanes32>(v: V::F) -> V::F {
 
 /// 1 本のレーン（スカラーの道・行の端・画素ごとの関数）。CPU の前提を持たない。
 #[derive(Clone, Copy)]
-pub(crate) struct Scalar1;
+#[doc(hidden)]
+pub struct Scalar1;
 
 impl Lanes32 for Scalar1 {
     const N: usize = 1;
@@ -104,7 +108,7 @@ impl Lanes32 for Scalar1 {
     unsafe fn from_fn(mut f: impl FnMut(usize) -> f32) -> f32 {
         f(0)
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     unsafe fn lane(v: f32, _k: usize) -> f32 {
         v
     }
@@ -241,7 +245,8 @@ impl Lanes32 for Scalar1 {
 /// AVX2 の f32 のレーン（8 本）。`avx2` を有効にした入口の中からだけ呼ぶ。
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
-pub(crate) struct Avx2x8;
+#[doc(hidden)]
+pub struct Avx2x8;
 
 #[cfg(target_arch = "x86_64")]
 impl Lanes32 for Avx2x8 {
@@ -257,7 +262,7 @@ impl Lanes32 for Avx2x8 {
         let v = [f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7)];
         _mm256_loadu_ps(v.as_ptr())
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     unsafe fn lane(v: __m256, k: usize) -> f32 {
         let mut a = [0.0f32; 8];
         _mm256_storeu_ps(a.as_mut_ptr(), v);
@@ -391,7 +396,8 @@ impl Lanes32 for Avx2x8 {
 /// SSE4.1 の f32 のレーン（4 本）。`sse4.1` を有効にした入口の中からだけ呼ぶ。
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
-pub(crate) struct Sse41x4;
+#[doc(hidden)]
+pub struct Sse41x4;
 
 #[cfg(target_arch = "x86_64")]
 impl Lanes32 for Sse41x4 {
@@ -407,7 +413,7 @@ impl Lanes32 for Sse41x4 {
         let v = [f(0), f(1), f(2), f(3)];
         _mm_loadu_ps(v.as_ptr())
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     unsafe fn lane(v: __m128, k: usize) -> f32 {
         let mut a = [0.0f32; 4];
         _mm_storeu_ps(a.as_mut_ptr(), v);
@@ -532,151 +538,5 @@ impl Lanes32 for Sse41x4 {
         let rg = _mm_or_si128(r, _mm_slli_epi32::<8>(g));
         let ba = _mm_or_si128(_mm_slli_epi32::<16>(b), _mm_slli_epi32::<24>(a));
         _mm_storeu_si128(out.as_mut_ptr().cast(), _mm_or_si128(rg, ba));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::math::simd::tests::Rng;
-
-    /// 2 つの値の組（8 bit の値・その割り算・乱数・端の値）の並び。
-    fn operands() -> Vec<(f32, f32)> {
-        let mut rng = Rng(32);
-        let mut v = Vec::new();
-        for a in (0..256).step_by(3) {
-            for b in (0..256).step_by(5) {
-                v.push((a as f32 / 255.0, b as f32 / 255.0));
-                v.push((a as f32, b as f32 / 255.0));
-            }
-        }
-        let edges = [
-            0.0f32,
-            -0.0,
-            1.0,
-            0.5,
-            1e-30,
-            f32::MIN_POSITIVE,
-            1e-40,
-            255.0,
-            254.5,
-            -1.0,
-            f32::INFINITY,
-            f32::NAN,
-            // 前提（0〜255 の整数・0〜1）の外: 負の値、255 や 2³¹ を超える値、整数に丸めたとき端になる値、f32 の端、NaN の別の形
-            f32::NEG_INFINITY,
-            -255.0,
-            256.0,
-            65536.0,
-            2_147_483_520.0,
-            2_147_483_648.0,
-            -2_147_483_648.0,
-            -2_147_483_904.0,
-            8_388_607.5,
-            8_388_608.0,
-            -8_388_607.5,
-            f32::MAX,
-            f32::MIN,
-            -f32::MIN_POSITIVE,
-            f32::from_bits(0xFFC0_0000),
-            f32::from_bits(0x7FC0_5EED),
-            f32::from_bits(0x7F80_0001),
-        ];
-        for &a in &edges {
-            for &b in &edges {
-                v.push((a, b));
-            }
-        }
-        for _ in 0..20_000 {
-            v.push((rng.unit() as f32 * 4.0 - 2.0, rng.unit() as f32 * 4.0 - 2.0));
-        }
-        v
-    }
-
-    /// 演算 1 つずつを、道（V）と 1 本のレーンで比べる（bit まで同じ。NaN は NaN どうし）。
-    #[allow(clippy::needless_range_loop)]
-    unsafe fn every_op_matches_the_scalar<V: Lanes32>() {
-        let ops = operands();
-        let same = |x: f32, y: f32| x.to_bits() == y.to_bits() || (x.is_nan() && y.is_nan());
-        for chunk in ops.chunks(V::N) {
-            if chunk.len() < V::N {
-                break;
-            }
-            let a = V::from_fn(|k| chunk[k].0);
-            let b = V::from_fn(|k| chunk[k].1);
-            let pick = |m: V::M| V::select(m, V::splat(1.0), V::splat(0.0));
-            let lanes: [(&str, V::F); 18] = [
-                ("add", V::add(a, b)),
-                ("sub", V::sub(a, b)),
-                ("mul", V::mul(a, b)),
-                ("div", V::div(a, b)),
-                ("sqrt", V::sqrt(a)),
-                ("min", V::min(a, b)),
-                ("max", V::max(a, b)),
-                ("floor", V::floor(a)),
-                ("abs", V::abs(a)),
-                ("neg", V::neg(a)),
-                ("lt", pick(V::lt(a, b))),
-                ("le", pick(V::le(a, b))),
-                ("gt", pick(V::gt(a, b))),
-                ("ge", pick(V::ge(a, b))),
-                ("eq", pick(V::eq(a, b))),
-                ("unit", V::unit(V::floor(V::abs(a)))),
-                ("to_byte", to_byte32::<V>(a)),
-                ("clamp01", clamp01_32::<V>(a)),
-            ];
-            for k in 0..V::N {
-                let (x, y) = chunk[k];
-                let s = |m: bool| if m { 1.0 } else { 0.0 };
-                let want: [f32; 18] = [
-                    Scalar1::add(x, y),
-                    Scalar1::sub(x, y),
-                    Scalar1::mul(x, y),
-                    Scalar1::div(x, y),
-                    Scalar1::sqrt(x),
-                    Scalar1::min(x, y),
-                    Scalar1::max(x, y),
-                    Scalar1::floor(x),
-                    Scalar1::abs(x),
-                    Scalar1::neg(x),
-                    s(Scalar1::lt(x, y)),
-                    s(Scalar1::le(x, y)),
-                    s(Scalar1::gt(x, y)),
-                    s(Scalar1::ge(x, y)),
-                    s(Scalar1::eq(x, y)),
-                    Scalar1::unit(Scalar1::floor(Scalar1::abs(x))),
-                    to_byte32::<Scalar1>(x),
-                    clamp01_32::<Scalar1>(x),
-                ];
-                for (i, (name, got)) in lanes.iter().enumerate() {
-                    let got = V::lane(*got, k);
-                    assert!(same(got, want[i]), "{name}({x}, {y}): {got} != {}", want[i]);
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn every_lane_op_matches_the_single_lane_on_every_level() {
-        crate::math::simd::on_each_level32!(every_op_matches_the_scalar);
-    }
-
-    unsafe fn pixels_round_trip<V: Lanes32>() {
-        let mut rng = Rng(33);
-        for _ in 0..2_000 {
-            let bytes: Vec<u8> = (0..V::N * 4).map(|_| rng.byte()).collect();
-            let mut out = vec![0u8; V::N * 4];
-            V::store(&mut out, V::load(&bytes));
-            assert_eq!(out, bytes);
-            let px = [bytes[0], bytes[1], bytes[2], bytes[3]];
-            let mut out = vec![0u8; V::N * 4];
-            V::store(&mut out, V::splat_px(px));
-            assert!(out.chunks_exact(4).all(|c| c == px));
-        }
-    }
-
-    #[test]
-    fn pixels_load_and_store_unchanged_on_every_level() {
-        crate::math::simd::on_each_level32!(pixels_round_trip);
     }
 }

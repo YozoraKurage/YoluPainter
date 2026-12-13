@@ -62,25 +62,3 @@ fn knot(xa: f64, ya: f64, xb: f64, yb: f64) -> f64 {
 fn mix(a: f64, b: f64, ta: f64, tb: f64, u: f64) -> f64 {
     (tb - u) / (tb - ta) * a + (u - ta) / (tb - ta) * b
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_curve_passes_through_its_points_and_keeps_a_line_straight() {
-        // C# StrokeCurveTests.TheCurvePassesThroughItsPointsAndKeepsALineStraight
-        let (x, y) = point(0.0, 0.0, 10.0, 3.0, 20.0, -4.0, 31.0, 2.0, 0.0);
-        assert!((x - 10.0).abs() < 1e-9 && (y - 3.0).abs() < 1e-9);
-        let (x, y) = point(0.0, 0.0, 10.0, 3.0, 20.0, -4.0, 31.0, 2.0, 1.0);
-        assert!((x - 20.0).abs() < 1e-9 && (y + 4.0).abs() < 1e-9);
-        for i in 0..=10 {
-            let t = i as f64 / 10.0;
-            let (x, y) = point(0.0, 0.0, 2.0, 1.0, 10.0, 5.0, 11.0, 5.5, t);
-            assert!((y - x * 0.5).abs() < 1e-9, "t={t}");
-        }
-        assert_eq!(reflect(1.0, 2.0, 3.0, 3.0), (5.0, 4.0));
-        assert!(coincident(1.0, 1.0, 1.0 + 1e-7, 1.0));
-        assert!(!coincident(1.0, 1.0, 1.0 + 1e-5, 1.0));
-    }
-}

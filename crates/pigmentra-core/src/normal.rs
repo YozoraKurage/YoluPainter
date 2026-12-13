@@ -15,8 +15,9 @@
 use crate::Reason;
 use rayon::prelude::*;
 
-mod output;
-mod rows;
+#[doc(hidden)]
+pub mod output;
+pub mod rows;
 pub use rows::{blend_row, clip_row, fade_row};
 
 use crate::error::CoreError;
@@ -131,7 +132,8 @@ impl NormalSettings {
 /// [`Document::normal_output`] の作業メモリの既定の上限（出力のキャンバスと帯）。
 pub const DEFAULT_WORKING_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// 向きを持たない長さ²（これより短いと平ら）。
-const DEGENERATE_LENGTH_SQUARED: f64 = 1e-12;
+#[doc(hidden)]
+pub const DEGENERATE_LENGTH_SQUARED: f64 = 1e-12;
 
 /// Normal のチャンネルでベクトルの意味を持つモード。ほかは Normal（置き換え）として重ねる。
 pub fn is_vector_mode(mode: BlendMode) -> bool {
@@ -202,7 +204,8 @@ pub fn blend(below: Rgba8, over: Rgba8, opacity: f64, mode: BlendMode) -> Rgba8 
 
 /// [`blend`] の中身（行の核と同じ f32 の式）。上が透明・量が 0 以下なら下（その RGB も）をそのまま返す。
 #[inline]
-pub(crate) fn blend_unchecked(below: Rgba8, over: Rgba8, opacity: f64, mode: BlendMode) -> Rgba8 {
+#[doc(hidden)]
+pub fn blend_unchecked(below: Rgba8, over: Rgba8, opacity: f64, mode: BlendMode) -> Rgba8 {
     rows::blend_pixel(below, over, opacity, mode)
 }
 
@@ -235,7 +238,8 @@ fn flatten(r: u8, g: u8, b: u8, alpha: u8) -> (f64, f64, f64) {
 
 /// 高さ = R × A（0 の上。塗っていない所は 0）。
 #[inline]
-fn height_of(r: u8, a: u8) -> f64 {
+#[doc(hidden)]
+pub fn height_of(r: u8, a: u8) -> f64 {
     (r as u32 * a as u32) as f64 / 65025.0
 }
 
@@ -266,7 +270,8 @@ pub fn flip_green(rgba: &mut [u8]) {
 
 /// 出力の 1 画素（画素 x）。heights は下・同じ・上の行を 0、+w、+2w に持つ。
 #[allow(clippy::too_many_arguments)]
-fn output_pixel(
+#[doc(hidden)]
+pub fn output_pixel(
     x: usize,
     normal: Option<&[u8]>,
     heights: Option<&[f64]>,
@@ -322,7 +327,8 @@ fn output_pixel(
 /// 出力の 1 行。heights は下・同じ・上の行を height_start、+w、+2w に持つ。内側の画素は SIMD で、端（高さを隣から読む画素）と
 /// 余りは画素ごとの式で。
 #[allow(clippy::too_many_arguments)]
-fn row(
+#[doc(hidden)]
+pub fn row(
     normal: Option<&[u8]>,
     heights: Option<&[f64]>,
     w: usize,
@@ -547,106 +553,5 @@ impl Document {
             );
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const FLAT: Rgba8 = Rgba8::new(128, 128, 255, 255);
-    const TILT_X: Rgba8 = Rgba8::new(255, 128, 128, 255);
-    const TILT45: Rgba8 = Rgba8::new(218, 128, 218, 255);
-
-    #[test]
-    fn partial_coverage_is_a_renormalized_average() {
-        // C# NormalChannelTests: 平らと真横の半々は 45°。色の式なら (192, 128, 192)
-        assert_eq!(
-            blend(FLAT, TILT_X, 0.5, BlendMode::Normal),
-            Rgba8::new(218, 128, 218, 255)
-        );
-        assert_eq!(
-            crate::blend::blend(FLAT, TILT_X, 0.5, BlendMode::Normal),
-            Rgba8::new(192, 128, 192, 255)
-        );
-    }
-
-    #[test]
-    fn overlay_reorients_and_other_modes_replace() {
-        assert_eq!(
-            blend(TILT45, TILT45, 1.0, BlendMode::Overlay),
-            Rgba8::new(255, 128, 127, 255)
-        );
-        assert_eq!(
-            blend(TILT45, TILT45, 0.5, BlendMode::Overlay),
-            Rgba8::new(245, 128, 176, 255)
-        );
-        assert_eq!(rnm((0.6, -0.0, 0.8), (0.0, 0.0, 1.0)), (0.6, 0.0, 0.8));
-        assert_eq!(rnm((0.0, 0.0, 1.0), (0.6, -0.0, 0.8)), (0.6, 0.0, 0.8));
-        let over = Rgba8::new(60, 200, 210, 200);
-        for mode in BlendMode::LAYER_MODES {
-            assert_eq!(
-                is_vector_mode(mode),
-                matches!(mode, BlendMode::Normal | BlendMode::Overlay)
-            );
-            if mode != BlendMode::Overlay {
-                assert_eq!(
-                    blend(TILT45, over, 0.6, mode),
-                    blend(TILT45, over, 0.6, BlendMode::Normal)
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn transparent_pixels_keep_the_backdrop() {
-        let hidden = Rgba8::new(10, 20, 30, 0);
-        assert_eq!(
-            blend(hidden, Rgba8::new(255, 0, 0, 0), 1.0, BlendMode::Normal),
-            hidden
-        );
-        assert_eq!(blend(hidden, TILT_X, 0.0, BlendMode::Normal), hidden);
-        assert_eq!(clip_onto(hidden, TILT_X, 1.0, BlendMode::Normal), hidden);
-        assert_eq!(
-            blend(
-                Rgba8::TRANSPARENT,
-                Rgba8::new(200, 90, 230, 128),
-                1.0,
-                BlendMode::Normal
-            ),
-            Rgba8::new(198, 91, 227, 128)
-        );
-    }
-
-    #[test]
-    fn settings_are_checked() {
-        assert!(NormalSettings::new(
-            true,
-            f64::NAN,
-            HeightEdgeMode::Clamp,
-            NormalYDirection::OpenGL
-        )
-        .is_err());
-        assert!(
-            NormalSettings::new(true, 300.0, HeightEdgeMode::Clamp, NormalYDirection::OpenGL)
-                .is_err()
-        );
-        assert!(NormalSettings::new(
-            true,
-            -300.0,
-            HeightEdgeMode::Clamp,
-            NormalYDirection::OpenGL
-        )
-        .is_err());
-        assert!(NormalSettings::new(
-            true,
-            -256.0,
-            HeightEdgeMode::Wrap,
-            NormalYDirection::DirectX
-        )
-        .is_ok());
-        let mut px = vec![1u8, 2, 3, 4, 5, 250, 7, 8];
-        flip_green(&mut px);
-        assert_eq!(px, vec![1, 253, 3, 4, 5, 5, 7, 8]);
     }
 }

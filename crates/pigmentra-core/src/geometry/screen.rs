@@ -133,7 +133,8 @@ const BAND_MARGIN: f64 = 256.0;
 
 /// 多角形の辺（中心からのずれ）と、高さの帯ごとの辺の番号。点 (dx, dy) の中かどうかは、2D の `SelectionMask::polygon` と同じ式（辺は
 /// 点 i から 1 つ前の点 j へ、`(a.y > py) != (b.y > py)` をまたぎ、交点の x より左の点を右の交点の数の偶奇で数える）を、その高さの帯の辺だけで数える。
-struct PolygonEdges {
+#[doc(hidden)]
+pub struct PolygonEdges {
     /// 水平でない辺 (a.x, a.y, b.x, b.y)。
     edges: Vec<[f64; 4]>,
     /// 帯の始まり（中心からのずれ）。
@@ -154,7 +155,8 @@ impl std::fmt::Debug for PolygonEdges {
 impl PolygonEdges {
     /// 点 `points`（画面の点）の辺を、中心 `center` からのずれで持つ。`frame_height` は表示域の高さ。帯の表と辺の一覧が `room` バイトを超えるなら
     /// `MemoryBudget`。
-    fn new(
+    #[doc(hidden)]
+    pub fn new(
         points: &[DVec2],
         center: DVec2,
         frame_height: f64,
@@ -241,7 +243,8 @@ impl PolygonEdges {
 
     /// 高さ dy の所にある辺のうち、x が dx より右で交わるものの数の偶奇。
     #[inline]
-    fn inside(&self, dx: f64, dy: f64) -> bool {
+    #[doc(hidden)]
+    pub fn inside(&self, dx: f64, dy: f64) -> bool {
         if !(dy >= self.span.0 && dy <= self.span.1) {
             return false;
         }
@@ -547,73 +550,4 @@ fn box_of(a: DVec2, b: DVec2, corner: f64) -> Result<Option<(DVec2, DVec2)>, Sur
     let (lo, hi) = (a.min(b), a.max(b));
     let half = (hi - lo) * 0.5;
     Ok((half.x > 0.0 && half.y > 0.0).then_some(((lo + hi) * 0.5, half)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 全部の辺を辿る判定（2D の `SelectionMask::polygon` と同じ式）。
-    fn brute(points: &[DVec2], p: DVec2) -> bool {
-        let mut right = 0;
-        let mut j = points.len() - 1;
-        for i in 0..points.len() {
-            let (a, b) = (points[i], points[j]);
-            if (a.y > p.y) != (b.y > p.y) {
-                let xc = (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x;
-                if p.x < xc {
-                    right += 1;
-                }
-            }
-            j = i;
-        }
-        right % 2 == 1
-    }
-
-    /// 決まった並びの疑似乱数（0〜1）。
-    fn next(state: &mut u64) -> f64 {
-        *state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        (*state >> 11) as f64 / (1u64 << 53) as f64
-    }
-
-    #[test]
-    fn the_banded_test_gives_the_same_answer_as_walking_every_edge_inside_and_outside_the_banded_range(
-    ) {
-        let mut seed = 7u64;
-        for n in [3usize, 4, 9, 40, 300] {
-            // 表示域（高さ 200）の上下に大きくはみ出す点も混ぜる
-            let points: Vec<DVec2> = (0..n)
-                .map(|i| {
-                    let far = i % 7 == 3;
-                    DVec2::new(
-                        next(&mut seed) * 260.0 - 30.0,
-                        if far {
-                            next(&mut seed) * 4000.0 - 2000.0
-                        } else {
-                            next(&mut seed) * 260.0 - 30.0
-                        },
-                    )
-                })
-                .collect();
-            let (lo, hi) = points
-                .iter()
-                .fold((DVec2::MAX, DVec2::MIN), |(l, h), p| (l.min(*p), h.max(*p)));
-            let center = (lo + hi) * 0.5;
-            let edges = PolygonEdges::new(&points, center, 200.0, 1 << 30).unwrap();
-            for _ in 0..4000 {
-                // 点は箱の中と、箱の少し外（帯の範囲の外・全部の点の高さの外）から
-                let p = DVec2::new(
-                    lo.x - 20.0 + next(&mut seed) * (hi.x - lo.x + 40.0),
-                    lo.y - 20.0 + next(&mut seed) * (hi.y - lo.y + 40.0),
-                );
-                assert_eq!(
-                    edges.inside(p.x - center.x, p.y - center.y),
-                    brute(&points, p),
-                    "{n} 点 {p:?}"
-                );
-            }
-        }
-    }
 }

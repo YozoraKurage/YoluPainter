@@ -29,20 +29,23 @@ const PIXEL_BYTES: u64 = 32;
 const MAX_DABS: usize = 1_000_000;
 
 /// 画像の読み手。
-struct Sampler<'a> {
+#[doc(hidden)]
+pub struct Sampler<'a> {
     image: &'a ImageInput,
     linear: bool,
 }
 
 impl Sampler<'_> {
-    fn new(image: &ImageInput) -> Sampler<'_> {
+    #[doc(hidden)]
+    pub fn new(image: &ImageInput) -> Sampler<'_> {
         Sampler {
             image,
             linear: image.color_space == crate::brush::ImageColorSpace::Linear,
         }
     }
     /// (u, v)（0〜1、左下原点）の色（straight）と覆い（0〜1）。双線形（乗算済みで混ぜる）。
-    fn sample(&self, u: f64, v: f64) -> (Rgba8, f64) {
+    #[doc(hidden)]
+    pub fn sample(&self, u: f64, v: f64) -> (Rgba8, f64) {
         let (w, h) = (self.image.width as i64, self.image.height as i64);
         let x = (u.clamp(0.0, 1.0) * w as f64 - 0.5).clamp(0.0, (w - 1) as f64);
         let y = (v.clamp(0.0, 1.0) * h as f64 - 0.5).clamp(0.0, (h - 1) as f64);
@@ -126,7 +129,8 @@ impl Gathered {
 }
 
 /// ダブの並び（パスの始めからの長さの中心・長さ・画像の区間）。
-fn layout(
+#[doc(hidden)]
+pub fn layout(
     total: f64,
     width: f64,
     image: &ImageInput,
@@ -407,61 +411,4 @@ pub(super) fn draw_surface(
     }
     gathered.finish(painter, &paints, b.opacity)?;
     Ok((curve.len(), dabs, gaps))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tiles_follow_the_image_ratio_and_stretch_splits_the_whole_image() {
-        let img = ImageInput::new(
-            4,
-            2,
-            vec![255; 4 * 2 * 4],
-            crate::brush::ImageColorSpace::Srgb,
-        )
-        .unwrap();
-        let r = Ribbon {
-            image: crate::ImageId(1),
-            mode: RibbonMode::Tile,
-            spacing: 1.0,
-        };
-        // 幅 10・比 2 の画像: 長さ 20 のダブを 20 ずつ、全長 45 なら 3 つ
-        let t = layout(45.0, 10.0, &img, r).unwrap();
-        assert_eq!(t.len(), 3);
-        assert_eq!((t[0].0, t[0].1), (10.0, 20.0));
-        assert_eq!(t[2].0, 50.0);
-        let s = layout(
-            45.0,
-            10.0,
-            &img,
-            Ribbon {
-                mode: RibbonMode::Stretch,
-                ..r
-            },
-        )
-        .unwrap();
-        // 幅の 1/4 = 2.5 → 18 個、区間は [i/18, (i+1)/18]
-        assert_eq!(s.len(), 18);
-        assert_eq!((s[0].2, s[17].3), (0.0, 1.0));
-        assert!((s[5].3 - s[6].2).abs() < 1e-12);
-    }
-
-    #[test]
-    fn the_sampler_reads_straight_colors_with_premultiplied_mixing() {
-        // 左が不透明な赤、右が透明な緑: 真ん中は赤のまま、覆いは半分
-        let img = ImageInput::new(
-            2,
-            1,
-            vec![255, 0, 0, 255, 0, 255, 0, 0],
-            crate::brush::ImageColorSpace::Srgb,
-        )
-        .unwrap();
-        let s = Sampler::new(&img);
-        let (c, a) = s.sample(0.5, 0.5);
-        assert_eq!((c.r, c.g, c.b), (255, 0, 0));
-        assert!((a - 0.5).abs() < 1e-9);
-        assert_eq!(s.sample(1.0, 0.5).1, 0.0);
-    }
 }

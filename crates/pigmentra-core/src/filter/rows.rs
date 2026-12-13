@@ -93,7 +93,8 @@ entries!(
 );
 
 /// 行の RGB を、段の結果（target、同じ並びの RGBA）へ強さ t で混ぜる（`lerp`。アルファは変えない）。
-pub(super) fn lerp_rows_at(level: Level, row: &mut [u8], target: &[u8], t: f64) {
+#[doc(hidden)]
+pub fn lerp_rows_at(level: Level, row: &mut [u8], target: &[u8], t: f64) {
     if t >= 1.0 {
         // lerp(a, b, 1) = floor(a + (b − a) + 0.5) = b
         for (p, q) in row.chunks_exact_mut(4).zip(target.chunks_exact(4)) {
@@ -140,7 +141,8 @@ entries!(
 );
 
 /// 行の RGB を `lerp(v, lut[v], t)` にする。
-pub(super) fn lut_row_at(level: Level, row: &mut [u8], lut: &[u8; 256], t: f64) {
+#[doc(hidden)]
+pub fn lut_row_at(level: Level, row: &mut [u8], lut: &[u8; 256], t: f64) {
     if t >= 1.0 {
         for p in row.chunks_exact_mut(4) {
             for v in &mut p[..3] {
@@ -241,7 +243,8 @@ entries!(
 
 /// 行（左端のキャンバス座標 x0、行 y）にノイズを足す。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn noise_row_at(
+#[doc(hidden)]
+pub fn noise_row_at(
     level: Level,
     row: &mut [u8],
     x0: u32,
@@ -296,7 +299,8 @@ entries!(
 );
 
 /// 画素（straight RGBA）を乗算済み（R・G・B に A を掛け、A は A × 255。u16 × 4）にする。
-pub(super) fn premultiply_at(level: Level, src: &[u8], out: &mut [u16]) {
+#[doc(hidden)]
+pub fn premultiply_at(level: Level, src: &[u8], out: &mut [u16]) {
     let from = run!(
         level,
         premultiply_avx2,
@@ -492,7 +496,8 @@ entries!(
 
 /// ぼかし・シャープの出力の 1 行。input は入力の同じ位置の行（画素の並びは q と同じ）、q は乗算済みの u16 × 4。
 /// この行をここで処理したなら true、1 画素ずつの道が要るなら（接空間法線のぼかしは再正規化がある）false。
-pub(super) fn finish_row_at(
+#[doc(hidden)]
+pub fn finish_row_at(
     level: Level,
     settings: &Settings,
     value_type: ValueType,
@@ -675,7 +680,8 @@ unsafe fn box_blur_neon(
 
 /// 箱ぼかしの SIMD の道（スカラーの道なら None）。
 #[allow(clippy::too_many_arguments)]
-pub(super) fn box_blur_at(
+#[doc(hidden)]
+pub fn box_blur_at(
     level: Level,
     src: &[u16],
     a: Rect,
@@ -698,6 +704,3 @@ pub(super) fn box_blur_at(
         Level::Scalar => None,
     }
 }
-
-#[cfg(test)]
-mod tests;

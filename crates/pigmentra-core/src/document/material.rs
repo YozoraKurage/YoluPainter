@@ -8,7 +8,8 @@ pub(super) struct MaterialState {
     pub extra: Vec<StrokeState>,
     pub(super) enabled: Vec<(Channel, bool)>,
 }
-pub(crate) struct MaterialCommand {
+#[doc(hidden)]
+pub struct MaterialCommand {
     pub(super) layer: LayerId,
     pub(super) enabled: Vec<(Channel, bool)>,
     pub(super) parts: Vec<(Target, Vec<TileChange>)>,

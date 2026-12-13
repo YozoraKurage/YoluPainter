@@ -76,7 +76,8 @@ fn byte_of(v: f64) -> f32 {
 }
 
 /// 1 画素の混ぜた色（画素ごとの式が使う）。None は混ぜる色が無い。
-pub(in crate::brush) fn mixed32(mix: &MixDab, ground: Rgba8) -> Option<Rgba8> {
+#[doc(hidden)]
+pub fn mixed32(mix: &MixDab, ground: Rgba8) -> Option<Rgba8> {
     // SAFETY: 1 本のレーンは CPU の前提を持たない
     let (valid, d) = unsafe { mix_color::<Scalar1>(mix, lanes_of(ground)) };
     valid.then(|| rgba_of(d))
@@ -84,7 +85,8 @@ pub(in crate::brush) fn mixed32(mix: &MixDab, ground: Rgba8) -> Option<Rgba8> {
 
 /// 打点の下地の合計に 1 画素を足す（被覆 × 下地のアルファで重みを付ける。積は f32、合計は f64）。
 #[inline(always)]
-pub(in crate::brush) fn tally32(tally: &mut MixTally, coverage: f32, ground: Rgba8) {
+#[doc(hidden)]
+pub fn tally32(tally: &mut MixTally, coverage: f32, ground: Rgba8) {
     let weight = coverage * unit32(ground.a);
     tally.cover += f64::from(coverage);
     tally.weight += f64::from(weight);
@@ -190,7 +192,8 @@ unsafe fn color_block<V: Slice32>(
 /// 画素ごとの色のブラシの覆いの行 cov の [lo, hi) を当てる。
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply_color_range<V: Slice32>(
+#[doc(hidden)]
+pub unsafe fn apply_color_range<V: Slice32>(
     cx: &mut PixelContext<'_>,
     held: &mut Option<StrokeTile>,
     live: &mut LiveTile,

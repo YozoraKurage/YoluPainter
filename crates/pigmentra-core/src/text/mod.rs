@@ -16,10 +16,9 @@
 //! 道・中身の SHA-256・ファミリー名・PostScript 名・太さ・斜体かを持ち、フォントの中身は呼び手が渡す（[`TextFont`]）。
 
 use crate::Reason;
-mod layout;
+#[doc(hidden)]
+pub mod layout;
 mod render;
-#[cfg(test)]
-mod tests;
 
 pub use layout::{layout, TextLayout, TextLine};
 pub use render::{default_batch, render, render_batched, render_into};

@@ -6,8 +6,9 @@
 //! カラーバランス・明るさ/コントラスト・2 値化・ポスタリゼーション。値と式は [`ops`]）で、Unity 版は読めない。
 
 use crate::Reason;
-mod ops;
-mod rows;
+#[doc(hidden)]
+pub mod ops;
+pub mod rows;
 
 pub use ops::{
     luminance, BalanceRange, BrightnessContrast, ColorBalance, GradientMap, Posterize, Threshold,
@@ -132,7 +133,8 @@ impl ColorAdjust {
 
 /// 64 からの種類の値（種類ごとに 1 つ。重い中身は `Arc` の表を持つので複製は安い）。
 #[derive(Clone, PartialEq, Debug)]
-enum More {
+#[doc(hidden)]
+pub enum More {
     None,
     GradientMap(Arc<GradientMap>),
     ToneCurve(Arc<ToneCurves>),
@@ -511,7 +513,8 @@ impl AdjustmentSettings {
     }
 
     /// 合成のための速い形（レベル補正の 256 の表を 1 回だけ作る）。
-    pub(crate) fn kernel(&self, channel: ChannelKind) -> AdjustKernel {
+    #[doc(hidden)]
+    pub fn kernel(&self, channel: ChannelKind) -> AdjustKernel {
         // チャンネルごとに値だけで決まる種類は 256 の表にする（表の値は式そのもの）
         let table = if self.kind == AdjustmentType::Levels {
             let mut t = [0u8; 256];
@@ -551,7 +554,8 @@ fn min(a: f64, b: f64) -> f64 {
 }
 
 /// 合成で使う調整（レベル補正・ポスタリゼーションは表を引く。表の値は式そのもの）。
-pub(crate) struct AdjustKernel {
+#[doc(hidden)]
+pub struct AdjustKernel {
     settings: AdjustmentSettings,
     channel: ChannelKind,
     table: Option<Box<[u8; 256]>>,
@@ -560,8 +564,9 @@ pub(crate) struct AdjustKernel {
 impl AdjustKernel {
     /// 1 画素の式。行の核（`composite_row`）はこれと同じバイトを出す（試験が比べる基準）。
     #[inline]
-    #[cfg_attr(not(test), allow(dead_code))]
-    pub(crate) fn composite(&self, below: Rgba8, amount: f64, mode: BlendMode) -> Rgba8 {
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    #[doc(hidden)]
+    pub fn composite(&self, below: Rgba8, amount: f64, mode: BlendMode) -> Rgba8 {
         if amount <= 0.0 || below.a == 0 {
             return below;
         }
@@ -575,254 +580,5 @@ impl AdjustKernel {
             None => self.settings.apply_in(self.channel, below),
         };
         mix_rgb(below, adjusted, amount, mode)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::generator::Ramp;
-
-    #[test]
-    fn formulas_produce_the_documented_values() {
-        // C# AdjustmentTests.FormulasProduceTheDocumentedValues
-        assert_eq!(
-            AdjustmentSettings::invert().apply(Rgba8::new(10, 20, 30, 128)),
-            Rgba8::new(245, 235, 225, 128)
-        );
-        let levels = AdjustmentSettings::levels(0.2, 0.8, 2.0, 0.0, 1.0).unwrap();
-        assert_eq!(
-            levels.apply(Rgba8::new(127, 0, 255, 77)),
-            Rgba8::new(180, 0, 255, 77)
-        );
-        assert_eq!(
-            AdjustmentSettings::levels(0.0, 1.0, 1.0, 0.2, 0.6)
-                .unwrap()
-                .apply(Rgba8::new(255, 0, 128, 255)),
-            Rgba8::new(153, 51, 102, 255)
-        );
-        let hs = |h, s, l| AdjustmentSettings::hue_saturation(h, s, l).unwrap();
-        assert_eq!(
-            hs(120.0, 0.0, 0.0).apply(Rgba8::new(255, 0, 0, 9)),
-            Rgba8::new(0, 255, 0, 9)
-        );
-        assert_eq!(
-            hs(0.0, -1.0, 0.0).apply(Rgba8::new(255, 0, 0, 255)),
-            Rgba8::new(128, 128, 128, 255)
-        );
-        assert_eq!(
-            hs(0.0, 0.0, 1.0).apply(Rgba8::new(40, 90, 200, 255)),
-            Rgba8::new(255, 255, 255, 255)
-        );
-        assert_eq!(
-            hs(0.0, 0.0, -1.0).apply(Rgba8::new(40, 90, 200, 255)),
-            Rgba8::new(0, 0, 0, 255)
-        );
-        assert!(AdjustmentSettings::levels(0.5, 0.5, 1.0, 0.0, 1.0).is_err());
-        assert!(AdjustmentSettings::hue_saturation(181.0, 0.0, 0.0).is_err());
-        assert!(AdjustmentSettings::levels(0.0, 1.0, f64::NAN, 0.0, 1.0).is_err());
-    }
-
-    #[test]
-    fn the_levels_table_is_the_formula() {
-        let s = AdjustmentSettings::levels(0.1, 0.9, 1.7, 0.05, 0.95).unwrap();
-        let k = s.kernel(ChannelKind::Color);
-        for v in 0..=255u8 {
-            let c = Rgba8::new(v, 255 - v, v / 2, 200);
-            for mode in [BlendMode::Normal, BlendMode::Screen, BlendMode::Hue] {
-                assert_eq!(k.composite(c, 0.7, mode), s.composite(c, 0.7, mode));
-            }
-        }
-    }
-
-    fn every_new_kind() -> Vec<AdjustmentSettings> {
-        vec![
-            AdjustmentSettings::gradient_map(GradientMap::new(Ramp::default(), true)),
-            AdjustmentSettings::tone_curve(
-                ToneCurves::identity().with_curve(
-                    ToneChannel::Composite,
-                    crate::curve::Curve::new(vec![
-                        crate::curve::CurvePoint { x: 0., y: 0.2 },
-                        crate::curve::CurvePoint { x: 1., y: 0.8 },
-                    ])
-                    .unwrap(),
-                ),
-            ),
-            AdjustmentSettings::color_balance(
-                ColorBalance::new([10.0, 0.0, 0.0], [0.0, 20.0, 0.0], [0.0, 0.0, -30.0], true)
-                    .unwrap(),
-            ),
-            AdjustmentSettings::brightness_contrast(BrightnessContrast::new(40.0, 20.0).unwrap()),
-            AdjustmentSettings::threshold(Threshold::new(100).unwrap()),
-            AdjustmentSettings::posterize(Posterize::new(5).unwrap()),
-        ]
-    }
-
-    #[test]
-    fn the_new_kinds_take_numbers_from_64_and_the_old_ones_keep_theirs() {
-        let kinds: Vec<AdjustmentType> = every_new_kind().iter().map(|s| s.kind()).collect();
-        assert_eq!(
-            kinds.iter().map(|k| *k as u8).collect::<Vec<_>>(),
-            vec![64, 65, 66, 67, 68, 69]
-        );
-        for (i, k) in [
-            (0, AdjustmentType::Invert),
-            (1, AdjustmentType::Levels),
-            (2, AdjustmentType::HueSaturation),
-        ] {
-            assert_eq!(AdjustmentType::from_index(i), Some(k));
-            assert_eq!(k as u8, i as u8);
-            assert!(!k.is_rust_only());
-        }
-        for k in kinds {
-            assert_eq!(AdjustmentType::from_index(k as i64), Some(k));
-            assert!(k.is_rust_only());
-        }
-        for unknown in [3, 63, 70, 255, -1] {
-            assert_eq!(AdjustmentType::from_index(unknown), None, "{unknown}");
-        }
-        // 8 つの値からは、新しい種類は組み立てられない
-        assert!(AdjustmentSettings::from_parts(
-            AdjustmentType::Threshold,
-            0.0,
-            1.0,
-            1.0,
-            0.0,
-            1.0,
-            0.0,
-            0.0,
-            0.0
-        )
-        .is_err());
-    }
-
-    #[test]
-    fn the_new_kinds_validate_and_keep_what_they_were_made_with() {
-        for s in every_new_kind() {
-            s.validate().unwrap();
-            assert_eq!(s, s.clone());
-        }
-        let all = every_new_kind();
-        assert!(all[0].gradient_map_value().unwrap().reverse());
-        assert!(all[1].tone_curve_value().is_some() && all[0].tone_curve_value().is_none());
-        assert_eq!(
-            all[2]
-                .color_balance_value()
-                .unwrap()
-                .values(BalanceRange::Midtones),
-            [0.0, 20.0, 0.0]
-        );
-        assert_eq!(all[3].brightness_contrast_value().unwrap().contrast(), 20.0);
-        assert_eq!(all[4].threshold_value().unwrap().level(), 100);
-        assert_eq!(all[5].posterize_value().unwrap().levels(), 5);
-        // 種類が違えば等しくない（同じ値でも）
-        assert_ne!(all[4], all[5]);
-        assert_ne!(
-            all[4],
-            AdjustmentSettings::threshold(Threshold::new(101).unwrap())
-        );
-    }
-
-    #[test]
-    fn the_new_kinds_never_touch_normal_and_colour_only_ones_skip_scalars() {
-        let all = every_new_kind();
-        let applies = |s: &AdjustmentSettings| {
-            (
-                s.applies_to(ChannelKind::Color),
-                s.applies_to(ChannelKind::Scalar),
-                s.applies_to(ChannelKind::Normal),
-            )
-        };
-        assert_eq!(
-            applies(&all[0]),
-            (true, false, false),
-            "グラデーションマップ"
-        );
-        assert_eq!(applies(&all[1]), (true, true, false), "トーンカーブ");
-        assert_eq!(applies(&all[2]), (true, false, false), "カラーバランス");
-        assert_eq!(
-            applies(&all[3]),
-            (true, true, false),
-            "明るさ・コントラスト"
-        );
-        assert_eq!(applies(&all[4]), (true, true, false), "2 値化");
-        assert_eq!(applies(&all[5]), (true, true, false), "ポスタリゼーション");
-        // 今の 3 種は今のまま（反転・レベル補正は全部、色相/彩度は色だけ）
-        assert_eq!(applies(&AdjustmentSettings::invert()), (true, true, true));
-        assert_eq!(
-            applies(&AdjustmentSettings::levels(0.0, 1.0, 1.0, 0.0, 1.0).unwrap()),
-            (true, true, true)
-        );
-        assert_eq!(
-            applies(&AdjustmentSettings::hue_saturation(0.0, 0.0, 0.0).unwrap()),
-            (true, false, false)
-        );
-    }
-
-    #[test]
-    fn the_kernel_gives_the_same_pixels_as_the_settings_for_every_kind_and_channel() {
-        let mut all = every_new_kind();
-        all.push(AdjustmentSettings::invert());
-        for s in &all {
-            for kind in [ChannelKind::Color, ChannelKind::Scalar] {
-                if !s.applies_to(kind) {
-                    continue;
-                }
-                let k = s.kernel(kind);
-                for v in (0..=255u8).step_by(5) {
-                    let c = Rgba8::new(v, 255 - v, v / 3, 180);
-                    for mode in [BlendMode::Normal, BlendMode::Multiply] {
-                        assert_eq!(
-                            k.composite(c, 0.6, mode),
-                            s.composite_in(kind, c, 0.6, mode),
-                            "{:?} {kind:?} {v}",
-                            s.kind()
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_tone_curve_uses_only_the_composite_curve_on_scalars() {
-        let invert = crate::curve::Curve::new(vec![
-            crate::curve::CurvePoint { x: 0., y: 1. },
-            crate::curve::CurvePoint { x: 1., y: 0. },
-        ])
-        .unwrap();
-        let s = AdjustmentSettings::tone_curve(
-            ToneCurves::identity().with_curve(ToneChannel::Red, invert),
-        );
-        let grey = Rgba8::new(40, 40, 40, 255);
-        assert_eq!(s.apply_in(ChannelKind::Scalar, grey), grey);
-        assert_eq!(
-            s.apply_in(ChannelKind::Color, grey),
-            Rgba8::new(215, 40, 40, 255)
-        );
-        assert_eq!(s.apply(grey), s.apply_in(ChannelKind::Color, grey));
-    }
-
-    #[test]
-    fn history_size_grows_with_what_a_kind_carries() {
-        let base = AdjustmentSettings::invert().byte_size();
-        assert_eq!(
-            base, 64,
-            "旧 3 種は固定の欄だけ。前の値と後の値の和は旧来の 128（文書のテストで固定）"
-        );
-        for s in every_new_kind() {
-            assert!(s.byte_size() >= 96, "{:?}", s.kind());
-        }
-        let gm = AdjustmentSettings::gradient_map(GradientMap::new(Ramp::default(), false));
-        assert!(gm.byte_size() > base);
-    }
-
-    #[test]
-    fn only_colour_channels_take_hue_saturation() {
-        let hs = AdjustmentSettings::hue_saturation(30.0, 0.0, 0.0).unwrap();
-        assert!(hs.applies_to(ChannelKind::Color));
-        assert!(!hs.applies_to(ChannelKind::Scalar));
-        assert!(!hs.applies_to(ChannelKind::Normal));
-        assert!(AdjustmentSettings::invert().applies_to(ChannelKind::Scalar));
     }
 }

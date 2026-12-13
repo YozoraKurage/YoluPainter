@@ -2972,6 +2972,7 @@ dependencies = [
  "glam",
  "harfrust",
  "libm",
+ "pigmentra-core",
  "rayon",
  "sha2",
  "skrifa",

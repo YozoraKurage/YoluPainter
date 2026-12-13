@@ -465,13 +465,15 @@ impl Influence {
 
     /// 筆圧の係数（筆圧を使っていなければ None）。
     #[inline]
-    pub(crate) fn pressure_factor(&self, pressure: f64) -> Option<f64> {
+    #[doc(hidden)]
+    pub fn pressure_factor(&self, pressure: f64) -> Option<f64> {
         self.pressure.factor(pressure)
     }
 
     /// v に、使っている筆圧でない入力（傾き・速度・ランダム）の係数をこの順に掛ける（使っていない入力は掛けない）。
     #[inline]
-    pub(crate) fn times_others(&self, mut v: f64, x: &InputValues, random: Option<f64>) -> f64 {
+    #[doc(hidden)]
+    pub fn times_others(&self, mut v: f64, x: &InputValues, random: Option<f64>) -> f64 {
         if let Some(f) = self.tilt.factor(x.upright) {
             v *= f;
         }
@@ -499,7 +501,8 @@ impl Influence {
 
     /// 使っている入力の係数の積（筆圧・傾き・速度・ランダムの順。どの入力も使っていなければ None）。
     #[inline]
-    pub(crate) fn factor(&self, x: &InputValues, random: Option<f64>) -> Option<f64> {
+    #[doc(hidden)]
+    pub fn factor(&self, x: &InputValues, random: Option<f64>) -> Option<f64> {
         if !self.is_on() {
             return None;
         }
@@ -795,7 +798,8 @@ impl Influences {
     }
 
     /// 描点 1 つの、ランダムを使う項目ごとの乱数（項目の並びの順に 1 つずつ引く。使わない項目は None で、引かない）。
-    pub(crate) fn draw_random(&self, random: Option<&mut NetRandom>) -> [Option<f64>; 8] {
+    #[doc(hidden)]
+    pub fn draw_random(&self, random: Option<&mut NetRandom>) -> [Option<f64>; 8] {
         let mut out = [None; 8];
         if let Some(r) = random {
             for (slot, item) in out.iter_mut().zip(Item::ALL) {
@@ -839,7 +843,8 @@ impl PressureSwitches {
 
 /// 描点 1 つの入力の値（ランダムは項目ごとに引くので含まない）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct InputValues {
+#[doc(hidden)]
+pub struct InputValues {
     pub pressure: f64,
     /// 1 − 傾きの量。
     pub upright: f64,
@@ -848,346 +853,16 @@ pub(crate) struct InputValues {
 }
 
 /// 影響元の乱数の列（ストロークの種へ混ぜる値。色・デュアルの列と重ならない）。
-pub(crate) const INFLUENCE_STREAM: i32 = 0x1B87_3593;
+#[doc(hidden)]
+pub const INFLUENCE_STREAM: i32 = 0x1B87_3593;
 
 /// 1 つのダブ（か 1 回の画素の呼び出し）の、筆圧を応えに通した後の不透明度と流量の係数（切っている項目は 1）。
 /// 色の混ぜの絵の具の量・濃さの係数も持つ（混ぜない・切っているときは 1。2D の描点では筆圧でない入力の係数も掛けてある）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PressureScale {
+#[doc(hidden)]
+pub struct PressureScale {
     pub opacity: f64,
     pub flow: f64,
     pub mix_paint: f64,
     pub mix_density: f64,
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pt(x: f64, y: f64) -> CurvePoint {
-        CurvePoint { x, y }
-    }
-
-    #[test]
-    fn the_default_and_a_straight_curve_return_the_pressure_untouched() {
-        for r in [
-            InputResponse::default(),
-            InputResponse::new(0.0, vec![]).unwrap(),
-            InputResponse::new(0.0, STRAIGHT.to_vec()).unwrap(),
-        ] {
-            assert!(r.is_identity());
-            assert_eq!(r, InputResponse::default());
-            for p in [0.0, 1e-300, 0.1234567891011, 0.5, 0.999999999, 1.0] {
-                assert_eq!(r.apply(p).to_bits(), p.to_bits());
-            }
-        }
-    }
-
-    #[test]
-    fn the_minimum_lifts_pressure_zero_and_keeps_one() {
-        let r = InputResponse::new(0.25, vec![]).unwrap();
-        assert!(!r.is_identity());
-        assert_eq!(r.apply(0.0), 0.25);
-        assert_eq!(r.apply(1.0), 1.0);
-        assert_eq!(r.apply(0.5), 0.25 + 0.75 * 0.5);
-        // 最小値 1 は筆圧を無視して 1
-        let full = InputResponse::new(1.0, vec![]).unwrap();
-        assert_eq!(full.apply(0.0), 1.0);
-        assert_eq!(full.apply(0.3), 1.0);
-    }
-
-    #[test]
-    fn a_signed_minimum_makes_the_factor_run_from_minus_one_to_one() {
-        let r = InputResponse::new_signed(-1.0, vec![]).unwrap();
-        assert_eq!(r.apply(0.0), -1.0);
-        assert_eq!(r.apply(0.5), 0.0);
-        assert_eq!(r.apply(1.0), 1.0);
-        assert!(r.validate().is_err() && r.validate_signed().is_ok());
-        // 曲線だけ変えても、最小値は保つ
-        let bent = r
-            .with_curve(vec![pt(0.0, 0.0), pt(0.5, 0.8), pt(1.0, 1.0)])
-            .unwrap();
-        assert_eq!(bent.min(), -1.0);
-        assert!((bent.apply(0.5) - (-1.0 + 2.0 * 0.8)).abs() < 1e-12);
-        // f32 に丸めても負の最小値は残る
-        let r = InputResponse::new_signed(-0.1, vec![])
-            .unwrap()
-            .rounded_to_f32();
-        assert_eq!(r.min(), -0.1f32 as f64);
-        assert!(InputResponse::new_signed(-1.01, vec![]).is_err());
-    }
-
-    #[test]
-    fn a_curve_bends_the_response_and_the_minimum_applies_after_it() {
-        let soft = vec![pt(0.0, 0.0), pt(0.5, 0.8), pt(1.0, 1.0)];
-        let r = InputResponse::new(0.0, soft.clone()).unwrap();
-        assert!((r.apply(0.5) - 0.8).abs() < 1e-12, "{}", r.apply(0.5));
-        assert_eq!(r.apply(0.0), 0.0);
-        assert_eq!(r.apply(1.0), 1.0);
-        let mut last = 0.0;
-        for i in 0..=100 {
-            let v = r.apply(i as f64 / 100.0);
-            assert!(v >= last - 1e-12 && (0.0..=1.0).contains(&v), "{i}: {v}");
-            last = v;
-        }
-        let both = InputResponse::new(0.2, soft).unwrap();
-        assert!((both.apply(0.5) - (0.2 + 0.8 * 0.8)).abs() < 1e-12);
-        assert_eq!(both.apply(0.0), 0.2);
-        assert_eq!(both.apply(1.0), 1.0);
-    }
-
-    #[test]
-    fn a_curve_that_ends_below_one_scales_the_top() {
-        let r = InputResponse::new(0.0, vec![pt(0.0, 0.0), pt(1.0, 0.6)]).unwrap();
-        assert!((r.apply(1.0) - 0.6).abs() < 1e-12);
-        assert!((r.apply(0.5) - 0.3).abs() < 1e-12);
-    }
-
-    #[test]
-    fn bad_minimums_and_curves_are_refused() {
-        for min in [-0.1, 1.01, f64::NAN, f64::INFINITY] {
-            assert!(InputResponse::new(min, vec![]).is_err(), "{min}");
-        }
-        let bad: Vec<Vec<CurvePoint>> = vec![
-            vec![pt(0.0, 0.0)],                                           // 1 点
-            vec![pt(0.0, 0.0), pt(0.5, 0.5)],                             // 終わりが 1 でない
-            vec![pt(0.1, 0.0), pt(1.0, 1.0)],                             // 始まりが 0 でない
-            vec![pt(0.0, 0.0), pt(0.5, 1.5), pt(1.0, 1.0)],               // 値が 1 を超える
-            vec![pt(0.0, 0.0), pt(0.5, -0.1), pt(1.0, 1.0)],              // 値が負
-            vec![pt(0.0, 0.0), pt(0.5, f64::NAN), pt(1.0, 1.0)],          // 有限でない
-            vec![pt(0.0, 0.0), pt(0.01, 0.5), pt(1.0, 1.0)],              // 間隔が狭い
-            vec![pt(0.0, 0.0), pt(0.6, 0.5), pt(0.4, 0.7), pt(1.0, 1.0)], // 入力の順でない
-            (0..17)
-                .map(|i| pt(i as f64 / 16.0, i as f64 / 16.0))
-                .collect(), // 17 点
-        ];
-        for (i, curve) in bad.into_iter().enumerate() {
-            assert!(InputResponse::new(0.0, curve).is_err(), "case {i}");
-        }
-        let sixteen: Vec<CurvePoint> = (0..16)
-            .map(|i| pt(i as f64 / 15.0, i as f64 / 15.0))
-            .collect();
-        assert!(InputResponse::new(0.0, sixteen).is_ok());
-    }
-
-    #[test]
-    fn a_checked_curve_goes_in_and_comes_back_out_unchanged() {
-        let shaped = Curve::new(vec![pt(0.0, 0.0), pt(0.4, 0.7), pt(1.0, 1.0)]).unwrap();
-        let r = InputResponse::from_curve(0.1, shaped.clone()).unwrap();
-        assert_eq!(r.curve_shape(), shaped);
-        assert_eq!(r.curve().len(), 3);
-        assert_eq!(r.min(), 0.1);
-        // 点の列から作ったものと同じ（評価も含めて）
-        let from_points = InputResponse::new(0.1, shaped.points().to_vec()).unwrap();
-        assert_eq!(r, from_points);
-        for p in [0.0, 0.2, 0.4, 0.77, 1.0] {
-            assert_eq!(r.apply(p).to_bits(), from_points.apply(p).to_bits());
-        }
-        // 差し替えは最小値を保つ。直線へ戻すと既定の曲線（点なし）に戻る
-        let back = r.with_curve_shape(Curve::identity()).unwrap();
-        assert_eq!(back.min(), 0.1);
-        assert!(back.curve().is_empty());
-        assert_eq!(back, InputResponse::new(0.1, vec![]).unwrap());
-        assert_eq!(InputResponse::default().curve_shape(), Curve::identity());
-        assert!(InputResponse::from_curve(1.5, Curve::identity()).is_err());
-        assert!(InputResponse::from_curve(f64::NAN, Curve::identity()).is_err());
-    }
-
-    #[test]
-    fn rounding_to_f32_is_stable_and_keeps_the_shape() {
-        let r = InputResponse::new(
-            0.123456789012345,
-            vec![
-                pt(0.0, 0.0),
-                pt(0.3333333333333333, 0.7777777777777777),
-                pt(1.0, 1.0),
-            ],
-        )
-        .unwrap();
-        let once = r.rounded_to_f32();
-        assert_eq!(once.rounded_to_f32(), once);
-        assert_eq!(once.min(), 0.123_456_79_f32 as f64);
-        assert_eq!(once.curve().len(), 3);
-        assert!((once.apply(0.4) - r.apply(0.4)).abs() < 1e-6);
-    }
-
-    fn x(pressure: f64, upright: f64, slow: f64) -> InputValues {
-        InputValues {
-            pressure,
-            upright,
-            slow,
-        }
-    }
-
-    fn used(min: f64, curve: Vec<CurvePoint>) -> InputUse {
-        InputUse {
-            on: true,
-            response: InputResponse::new(min, curve).unwrap(),
-        }
-    }
-
-    #[test]
-    fn an_influence_multiplies_the_responses_of_the_inputs_it_uses() {
-        let soft = vec![pt(0.0, 0.0), pt(0.5, 0.8), pt(1.0, 1.0)];
-        let i = Influence {
-            pressure: used(0.2, vec![]),
-            tilt: used(0.0, soft.clone()),
-            speed: used(0.5, vec![]),
-            random: used(0.1, vec![]),
-        };
-        let v = x(0.5, 0.25, 0.4);
-        let expect = (0.2 + 0.8 * 0.5)
-            * InputResponse::new(0.0, soft).unwrap().apply(0.25)
-            * (0.5 + 0.5 * 0.4)
-            * (0.1 + 0.9 * 0.7);
-        let got = i.factor(&v, Some(0.7)).unwrap();
-        assert!((got - expect).abs() < 1e-12, "{got} {expect}");
-        // 筆圧でない入力だけを掛ける口は、筆圧を掛けない
-        let others = i.times_others(2.0, &v, Some(0.7));
-        assert!((others - 2.0 * expect / (0.2 + 0.8 * 0.5)).abs() < 1e-12);
-    }
-
-    #[test]
-    fn inputs_that_are_off_are_not_multiplied_even_with_a_response() {
-        // 切った入力の応え（最小値と曲線）は残るが、係数には掛けない: 値はビットまで同じ
-        let mut i = Influence::BY_PRESSURE;
-        i.tilt.response = InputResponse::new(0.3, vec![pt(0.0, 1.0), pt(1.0, 0.0)]).unwrap();
-        i.speed.response = InputResponse::new(0.9, vec![]).unwrap();
-        i.random.response = InputResponse::new(0.4, vec![]).unwrap();
-        for v in [0.0, 1e-300, 0.123_456_789, 0.5, 1.0] {
-            let values = x(v, 0.37, 0.61);
-            assert_eq!(i.factor(&values, Some(0.9)).unwrap().to_bits(), v.to_bits());
-            assert_eq!(i.times_others(v, &values, Some(0.9)).to_bits(), v.to_bits());
-        }
-        // どの入力も使わなければ係数は無い（呼び手は何も掛けない）
-        assert_eq!(Influence::OFF.factor(&x(0.5, 0.5, 0.5), Some(0.5)), None);
-        assert_eq!(Influence::OFF.pressure_factor(0.5), None);
-        let kept = Influence {
-            pressure: InputUse {
-                on: false,
-                response: InputResponse::new(0.5, vec![]).unwrap(),
-            },
-            ..Influence::OFF
-        };
-        assert!(!kept.is_on() && !kept.is_default());
-        assert_eq!(kept.factor(&x(0.1, 0.1, 0.1), None), None);
-    }
-
-    #[test]
-    fn the_default_straight_inputs_return_the_input_itself() {
-        // 既定の応えの傾き・速度は、今までの式（1 − 傾き・1 − 速さの割合）をそのまま掛ける
-        let i = Influence {
-            tilt: InputUse::STRAIGHT,
-            speed: InputUse::STRAIGHT,
-            ..Influence::OFF
-        };
-        let v = x(0.0, 1.0 - 0.3, 1.0 - 0.25);
-        let fade = 0.875;
-        assert_eq!(
-            i.times_others(fade, &v, None).to_bits(),
-            (fade * (1.0 - 0.3) * (1.0 - 0.25)).to_bits()
-        );
-    }
-
-    #[test]
-    fn random_values_follow_the_seed_and_the_item_order_and_none_are_drawn_when_unused() {
-        let mut inf = Influences::none();
-        inf.flow.random = InputUse::STRAIGHT;
-        inf.texture_density.random = InputUse::STRAIGHT;
-        let draws = |seed: i32| {
-            let mut r = NetRandom::new(seed);
-            (0..3)
-                .map(|_| inf.draw_random(Some(&mut r)))
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(draws(7), draws(7));
-        assert_ne!(draws(7), draws(8));
-        // 使う項目だけ、項目の並びの順に 1 つずつ引く（流量が先、質感の濃さが次）
-        let mut r = NetRandom::new(7);
-        let mut plain = NetRandom::new(7);
-        let first = inf.draw_random(Some(&mut r));
-        assert_eq!(first[2], Some(plain.next_double()));
-        assert_eq!(first[5], Some(plain.next_double()));
-        for (k, v) in first.iter().enumerate() {
-            assert_eq!(v.is_some(), k == 2 || k == 5, "{k}");
-            if let Some(v) = v {
-                assert!((0.0..1.0).contains(v));
-            }
-        }
-        // どの項目もランダムを使わなければ、1 つも引かない（列は進まない）
-        let none = Influences::default();
-        assert!(!none.uses(Input::Random));
-        let mut r = NetRandom::new(11);
-        assert_eq!(none.draw_random(Some(&mut r)), [None; 8]);
-        assert_eq!(r.next_double(), NetRandom::new(11).next_double());
-    }
-
-    #[test]
-    fn only_a_spray_source_using_the_tilt_makes_the_influences_use_the_tilt() {
-        let mut inf = Influences::none();
-        assert!(!inf.uses(Input::Tilt));
-        inf.spray_mut(SprayItem::Density).input_mut(Input::Tilt).on = true;
-        assert!(inf.uses(Input::Tilt));
-        assert!(!inf.uses(Input::Speed));
-        // ランダムは自分の乱数の列から引くので、影響元の乱数の列を要るかには数えない
-        inf.spray_mut(SprayItem::Size).input_mut(Input::Random).on = true;
-        assert!(!inf.uses(Input::Random));
-    }
-
-    #[test]
-    fn the_default_influences_match_the_simple_brush_switches() {
-        let d = Influences::default();
-        assert_eq!(d.pressure_switches(), PressureSwitches::default());
-        assert!(d.size.pressure.on && d.opacity.pressure.on && !d.flow.pressure.on);
-        assert!(Item::ALL
-            .into_iter()
-            .filter(|i| !matches!(i, Item::Size | Item::Opacity))
-            .all(|i| d.get(i).is_default()));
-        assert_eq!(d.speed_max, Influences::DEFAULT_SPEED_MAX);
-        let mut i = Influences::none();
-        i.size.pressure.response = InputResponse::new(0.4, vec![]).unwrap();
-        i.set_pressure_switches(PressureSwitches {
-            size: true,
-            opacity: false,
-            flow: true,
-        });
-        // 切り替えだけを入れ替え、応えは残す
-        assert_eq!(i.size.pressure.response.min(), 0.4);
-        assert_eq!(
-            i.pressure_switches(),
-            PressureSwitches {
-                size: true,
-                opacity: false,
-                flow: true
-            }
-        );
-        assert_eq!(
-            Influences::from_switches(PressureSwitches::NONE),
-            Influences::none()
-        );
-    }
-
-    #[test]
-    fn validate_refuses_a_speed_limit_that_is_not_positive_and_finite() {
-        assert!(Influences::default().validate().is_ok());
-        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
-            let i = Influences {
-                speed_max: bad,
-                ..Influences::default()
-            };
-            assert!(i.validate().is_err(), "{bad}");
-        }
-        // 応えは作るときに検査するので、持っている応えはいつも通る（範囲外・有限でない・形の合わない曲線は作れない）
-        let mut i = Influences::none();
-        for item in Item::ALL {
-            for input in Input::ALL {
-                i.get_mut(item).input_mut(input).response =
-                    InputResponse::new(0.25, vec![pt(0.0, 1.0), pt(1.0, 0.0)]).unwrap();
-            }
-        }
-        assert!(i.validate().is_ok());
-        assert!(InputResponse::new(-0.01, vec![]).is_err());
-        assert!(InputResponse::new(f64::INFINITY, vec![]).is_err());
-        assert!(InputResponse::new(0.0, vec![pt(0.0, 0.0), pt(0.5, 1.2), pt(1.0, 1.0)]).is_err());
-    }
 }

@@ -31,7 +31,8 @@ use std::sync::atomic::{AtomicU8, Ordering};
 
 /// 計算の道。大きい方が広い。変種は、その CPU でビルドされる道（スカラーと、x86_64 なら SSE4.1・AVX2、aarch64 なら NEON）だけ。
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
-pub(crate) enum Level {
+#[doc(hidden)]
+pub enum Level {
     /// 画素ごとのふつうの計算（SIMD を入れる前と同じ式）。
     Scalar = 0,
     /// x86_64 の SSE4.1（f64 が 2 本）。
@@ -47,8 +48,9 @@ pub(crate) enum Level {
 
 impl Level {
     /// CPU が持つ道のうち、狭い方から全部（試験と、道の名前の表のため）。
-    #[cfg(test)]
-    const ALL: &'static [Level] = &[
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub const ALL: &'static [Level] = &[
         Level::Scalar,
         #[cfg(target_arch = "x86_64")]
         Level::Sse41,
@@ -71,7 +73,8 @@ impl Level {
     }
 
     /// 道の名前（環境変数 `PIGMENTRA_SIMD` の値と同じ綴り）。
-    pub(crate) fn name(self) -> &'static str {
+    #[doc(hidden)]
+    pub fn name(self) -> &'static str {
         match self {
             Level::Scalar => "scalar",
             #[cfg(target_arch = "x86_64")]
@@ -85,7 +88,8 @@ impl Level {
 }
 
 /// この CPU で使える一番広い道（環境変数は見ない）。
-pub(crate) fn detect() -> Level {
+#[doc(hidden)]
+pub fn detect() -> Level {
     #[cfg(target_arch = "x86_64")]
     {
         if is_x86_feature_detected!("avx2") && is_x86_feature_detected!("fma") {
@@ -109,7 +113,8 @@ pub(crate) fn detect() -> Level {
 
 /// 指定（環境変数 `PIGMENTRA_SIMD` の値）に従って、CPU が持つ道 `detected` を下げる（広げる向きには効かない）。この CPU の道の名前
 /// （x86_64 は `sse41`・`avx2`、aarch64 は `neon`）と `scalar` だけを受け、別の CPU の道の名前・知らない値は無視する。
-fn clamp_to_request(request: Option<&str>, detected: Level) -> Level {
+#[doc(hidden)]
+pub fn clamp_to_request(request: Option<&str>, detected: Level) -> Level {
     let wanted = match request {
         Some("scalar") => Level::Scalar,
         #[cfg(target_arch = "x86_64")]
@@ -123,7 +128,8 @@ fn clamp_to_request(request: Option<&str>, detected: Level) -> Level {
     wanted.min(detected)
 }
 
-fn from_environment(detected: Level) -> Level {
+#[doc(hidden)]
+pub fn from_environment(detected: Level) -> Level {
     clamp_to_request(std::env::var("PIGMENTRA_SIMD").ok().as_deref(), detected)
 }
 
@@ -132,8 +138,9 @@ static CHOSEN: AtomicU8 = AtomicU8::new(UNSET);
 
 /// 使う道（初めて呼ぶときに 1 回だけ決める）。
 #[inline]
-pub(crate) fn level() -> Level {
-    #[cfg(test)]
+#[doc(hidden)]
+pub fn level() -> Level {
+    #[cfg(feature = "test-hooks")]
     if let Some(forced) = forced::get() {
         return forced;
     }
@@ -148,8 +155,9 @@ pub(crate) fn level() -> Level {
 }
 
 /// 試験で道を固定するための口。固定中も、ほかの試験はどの道でも同じバイトを出すので邪魔にならない（固定する試験どうしだけ鍵で直列にする）。
-#[cfg(test)]
-pub(crate) mod forced {
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod forced {
     use super::*;
     use std::sync::Mutex;
 
@@ -165,7 +173,8 @@ pub(crate) mod forced {
 
     /// この CPU が持つ道を、狭い方から。「どの道でも同じバイト」の試験はこの一覧の全部をスカラーと比べるので、一覧にこの CPU の
     /// 一番広い道（aarch64 なら NEON）が入っていることをここで確かめる（入っていないと、SIMD の道を比べないまま通ってしまう）。
-    pub(crate) fn supported() -> Vec<Level> {
+    #[doc(hidden)]
+    pub fn supported() -> Vec<Level> {
         let levels: Vec<Level> = Level::ALL
             .iter()
             .copied()
@@ -179,7 +188,8 @@ pub(crate) mod forced {
     }
 
     /// `level()` が `l` を返す間だけ `f` を走らせる。
-    pub(crate) fn with_level<R>(l: Level, f: impl FnOnce() -> R) -> R {
+    #[doc(hidden)]
+    pub fn with_level<R>(l: Level, f: impl FnOnce() -> R) -> R {
         let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         assert!(l <= detect(), "この CPU は {l:?} を持たない");
         struct Reset;
@@ -207,7 +217,8 @@ pub(crate) mod forced {
 /// 具体的には、道ごとの入口（同じ命令を有効にした `#[target_feature]` 付きの `unsafe fn`）の中からだけ呼び、その入口は [`level`] の結果
 /// （[`detect`] 以下）で選んだ道でだけ呼ぶ（NEON は aarch64 のどの CPU にもあるので、aarch64 でビルドした物の中ならどこからでも呼べるが、入口を
 /// 通す作りは x86_64 と揃える）。メモリの安全はこの前提とは別で、画素の読み書きはどれも長さを確かめてから行い、足りなければ panic する。
-pub(crate) trait Lanes: Copy {
+#[doc(hidden)]
+pub trait Lanes: Copy {
     /// レーンの本数。
     const N: usize;
     /// f64 のレーン。
@@ -219,7 +230,7 @@ pub(crate) trait Lanes: Copy {
     /// レーン k に f(k) を入れる（表引きなど、ベクトルの命令にならない値を集める）。k は 0 から順に呼ぶ。
     unsafe fn from_fn(f: impl FnMut(usize) -> f64) -> Self::F;
     /// レーン k の値（試験用）。
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     unsafe fn lane(v: Self::F, k: usize) -> f64;
 
     unsafe fn add(a: Self::F, b: Self::F) -> Self::F;
@@ -243,7 +254,7 @@ pub(crate) trait Lanes: Copy {
     unsafe fn eq(a: Self::F, b: Self::F) -> Self::M;
 
     unsafe fn and(a: Self::M, b: Self::M) -> Self::M;
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     unsafe fn or(a: Self::M, b: Self::M) -> Self::M;
     unsafe fn not(a: Self::M) -> Self::M;
     /// 真のレーンは a、偽のレーンは b。選ばれなかった方が NaN でも結果に影響しない。
@@ -273,7 +284,7 @@ pub(crate) trait Lanes: Copy {
     /// チャンネルごとのレーン（0〜65535 の整数の値）を、連続する N 画素の u16 の 4 チャンネル（4N 個以上のスライスの先頭、R・G・B・A の順）へ。
     unsafe fn store_u16x4(p: &mut [u16], v: [Self::F; 4]);
     /// 1 つの画素をすべてのレーンへ。
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
     unsafe fn splat_px(px: [u8; 4]) -> [Self::F; 4];
     /// R・G・B・A のレーン（0〜255 の整数の値）を連続する N 画素の RGBA（4N バイト以上のスライスの先頭）へ。
     unsafe fn store(p: &mut [u8], v: [Self::F; 4]);
@@ -283,7 +294,8 @@ pub(crate) trait Lanes: Copy {
 
 /// 0〜1 の値を 0〜255 の整数の値へ（`math::to_byte` と同じ式。NaN は 0）。
 #[inline(always)]
-pub(crate) unsafe fn to_byte<V: Lanes>(value: V::F) -> V::F {
+#[doc(hidden)]
+pub unsafe fn to_byte<V: Lanes>(value: V::F) -> V::F {
     let v = V::add(V::mul(value, V::splat(255.0)), V::splat(0.5));
     // `max(v, 0)` は v ≤ 0 と NaN を 0 にし、`min(.., 255)` は 255 以上を 255 にする。正の v < 255 の floor は切り捨て
     V::floor(V::min(V::max(v, V::splat(0.0)), V::splat(255.0)))
@@ -300,23 +312,30 @@ pub(crate) unsafe fn clamp01<V: Lanes>(v: V::F) -> V::F {
 }
 
 #[cfg(target_arch = "x86_64")]
-mod x86;
+#[doc(hidden)]
+pub mod x86;
 #[cfg(target_arch = "x86_64")]
-pub(crate) use x86::{Avx2, Sse41};
+#[doc(hidden)]
+pub use x86::{Avx2, Sse41};
 
 #[cfg(target_arch = "aarch64")]
-mod arm;
+pub mod arm;
 #[cfg(target_arch = "aarch64")]
 pub(crate) use arm::{Neon, Neonx4};
 
-mod lanes32;
-pub(crate) use lanes32::{clamp01_32, to_byte32, Lanes32, Scalar1};
+#[doc(hidden)]
+pub mod lanes32;
+#[doc(hidden)]
+pub use lanes32::{clamp01_32, to_byte32, Lanes32, Scalar1};
 #[cfg(target_arch = "x86_64")]
-pub(crate) use lanes32::{Avx2x8, Sse41x4};
+#[doc(hidden)]
+pub use lanes32::{Avx2x8, Sse41x4};
 
 /// 試験用: [`on_each_level`] の f32 のレーン（[`Lanes32`]）の版。1 本のレーン（[`Scalar1`]）と、この CPU が持つ SIMD の道
 /// （AVX2・SSE4.1・NEON）ごとに、その命令を有効にした入口の中で `f::<V>()` を走らせる。
-#[cfg(test)]
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+#[macro_export]
 macro_rules! on_each_level32 {
     ($f:ident) => {{
         // SAFETY: 1 本のレーンは CPU の前提を持たない
@@ -324,7 +343,8 @@ macro_rules! on_each_level32 {
         #[cfg(target_arch = "x86_64")]
         {
             #[target_feature(enable = "avx2,fma")]
-            unsafe fn avx2() {
+            #[doc(hidden)]
+            pub unsafe fn avx2() {
                 $f::<$crate::math::simd::Avx2x8>()
             }
             #[target_feature(enable = "sse4.1")]
@@ -353,18 +373,22 @@ macro_rules! on_each_level32 {
         }
     }};
 }
-#[cfg(test)]
-pub(crate) use on_each_level32;
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub use on_each_level32;
 
 /// 試験用: ジェネリックな関数 `f::<V>()` を、この CPU が持つ SIMD の道（AVX2・SSE4.1・NEON）ごとに、その命令を有効にした入口の中で走らせる。
 /// スカラーの道は SIMD の型を持たないので、呼び出し側が別に確かめる。
-#[cfg(test)]
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+#[macro_export]
 macro_rules! on_each_level {
     ($f:ident) => {{
         #[cfg(target_arch = "x86_64")]
         {
             #[target_feature(enable = "avx2,fma")]
-            unsafe fn avx2() {
+            #[doc(hidden)]
+            pub unsafe fn avx2() {
                 $f::<$crate::math::simd::Avx2>()
             }
             #[target_feature(enable = "sse4.1")]
@@ -393,8 +417,6 @@ macro_rules! on_each_level {
         }
     }};
 }
-#[cfg(test)]
-pub(crate) use on_each_level;
-
-#[cfg(test)]
-pub(crate) mod tests;
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub use on_each_level;

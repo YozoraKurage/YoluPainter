@@ -99,7 +99,8 @@ unsafe fn u16_channel4(lo: __m128i, hi: __m128i, mask: __m128i) -> __m256d {
 
 /// AVX2 と FMA を持つ CPU 用（f64 が 4 本）。
 #[derive(Clone, Copy)]
-pub(crate) struct Avx2;
+#[doc(hidden)]
+pub struct Avx2;
 
 impl Lanes for Avx2 {
     const N: usize = 4;
@@ -115,7 +116,7 @@ impl Lanes for Avx2 {
         let (a, b, c, d) = (f(0), f(1), f(2), f(3));
         unsafe { _mm256_setr_pd(a, b, c, d) }
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     #[inline(always)]
     unsafe fn lane(v: __m256d, k: usize) -> f64 {
         let mut out = [0.0f64; 4];
@@ -326,7 +327,8 @@ impl Lanes for Avx2 {
 
 /// SSE4.1 を持つ CPU 用（f64 が 2 本）。
 #[derive(Clone, Copy)]
-pub(crate) struct Sse41;
+#[doc(hidden)]
+pub struct Sse41;
 
 impl Lanes for Sse41 {
     const N: usize = 2;
@@ -342,7 +344,7 @@ impl Lanes for Sse41 {
         let (a, b) = (f(0), f(1));
         unsafe { _mm_setr_pd(a, b) }
     }
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     #[inline(always)]
     unsafe fn lane(v: __m128d, k: usize) -> f64 {
         let mut out = [0.0f64; 2];

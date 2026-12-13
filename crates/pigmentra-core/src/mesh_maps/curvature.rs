@@ -38,7 +38,8 @@ pub struct FlatCurvature {
     /// 三角形ごとの連結成分。
     pub components: Vec<u32>,
 }
-pub(crate) struct Curvature {
+#[doc(hidden)]
+pub struct Curvature {
     radius: f64,
     cell: f64,
     norm: f64,
@@ -201,8 +202,9 @@ impl Curvature {
         self.segments.len()
     }
     /// 試験用: 番号が `index` のセルに、先頭の線分 1 本を入れる（負の番号のセルを `flatten` が落とすことを確かめる）。
-    #[cfg(test)]
-    pub(crate) fn add_cell_for_test(&mut self, index: [i64; 3]) {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn add_cell_for_test(&mut self, index: [i64; 3]) {
         self.cells.insert(cell_key(index), (0, 1));
     }
     /// 別の実行場所（GPU）へ渡す平らな形。セルは番号の順（HashMap の並びに頼らない）。

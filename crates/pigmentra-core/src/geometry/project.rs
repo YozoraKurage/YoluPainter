@@ -127,7 +127,8 @@ const INSIDE_EPSILON: f64 = 1e-7;
 const BUCKET_OVERHEAD: u64 = 64;
 
 /// 画面の上のダブの形: 投影の画素ごとの覆い（面の向きの弱めの前）。投影の画素はワーカーからも読むので Sync。
-pub(crate) trait ScreenCover: Sync {
+#[doc(hidden)]
+pub trait ScreenCover: Sync {
     /// 区画を選ぶ円の半径（画面の単位）。この円の外の投影の画素の覆いは 0 でなければならない。
     fn reach(&self) -> f64;
     /// 中心からの画面のずれ (dx, dy)（y は下向き）の所にある、テクセル (x, y) の覆い（0 以下は塗らない）。`metric` はそのテクセルの
@@ -137,14 +138,16 @@ pub(crate) trait ScreenCover: Sync {
 
 /// 画面の形の覆い（[`SurfaceProjector::sweep`]）: 中心からの画面のずれ (dx, dy)（y は下向き）の所にある投影の画素の覆い（0 以下は
 /// 塗らない）。`columns` はそのテクセルの x・y の 1 つ分の画面の動き（[jx.x, jx.y, jy.x, jy.y]。持たない投影の塗りでは 0）。
-pub(crate) trait AreaCover: Sync {
+#[doc(hidden)]
+pub trait AreaCover: Sync {
     fn cover(&self, dx: f64, dy: f64, columns: [f32; 4]) -> f32;
 }
 
 /// 丸い筆先（3D のストロークの今までの式: 中心からの距離を半径で割った値の硬さの smoothstep。円の上と外は 0）。アンチエイリアスの
 /// 段があれば、縁の帯（テクセル）を投影の画素ごとのテクセルの画面の大きさで画面の距離へ直す（[`crate::brush::AntiAlias`]）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct RoundCover {
+#[doc(hidden)]
+pub struct RoundCover {
     radius: f64,
     radius2: f64,
     hardness: f32,
@@ -166,7 +169,8 @@ impl RoundCover {
         self.hardness
     }
 
-    pub(crate) fn new(radius: f32, hardness: f32) -> RoundCover {
+    #[doc(hidden)]
+    pub fn new(radius: f32, hardness: f32) -> RoundCover {
         let r = radius as f64;
         RoundCover {
             radius: r,
@@ -179,11 +183,8 @@ impl RoundCover {
     /// アンチエイリアスの段 level を付ける。`center` はダブの中心のテクセルの画面の大きさ（届く半径の見積もり: 帯がその 2 倍の
     /// 大きさのテクセルでも収まるように取り、それより大きく写るテクセルでは帯をその半径に収まる幅で止める）。中心の値が無い・
     /// 使えないなら今の式のまま。
-    pub(crate) fn with_anti_alias(
-        mut self,
-        level: AntiAlias,
-        center: Option<TexelMetric>,
-    ) -> RoundCover {
+    #[doc(hidden)]
+    pub fn with_anti_alias(mut self, level: AntiAlias, center: Option<TexelMetric>) -> RoundCover {
         let w = level.band();
         let Some(m) = center.filter(|m| w > 0.0 && m.usable() && self.radius > 0.0) else {
             return self;
@@ -253,35 +254,38 @@ impl ScreenCover for RoundCover {
 
 /// 投影の画素 1 つ（区画に覚える）。
 #[derive(Clone, Copy, Debug)]
-struct ProjPixel {
-    x: u16,
-    y: u16,
-    face: u32,
+#[doc(hidden)]
+pub struct ProjPixel {
+    pub x: u16,
+    pub y: u16,
+    pub face: u32,
     /// 画面の位置。
-    sx: f32,
-    sy: f32,
+    pub sx: f32,
+    pub sy: f32,
     /// 面の向きの弱め（0〜1）。
-    weight: f32,
+    pub weight: f32,
     /// テクセルの点（にじみは辺の上の点。モデルの空間）。
-    position: Vec3,
+    pub position: Vec3,
     /// 0 は三角形の中のテクセル、1〜3 はにじみの辺（同じ覆い・同じ三角形のときの並びに使う）。
-    rank: u8,
+    pub rank: u8,
 }
 
 /// 区画 1 つの投影の画素と、アンチエイリアスのある投影の塗りでは、投影の画素ごとのテクセル 1 つ分の画面の大きさ
 /// （[`TexelMetric`] の xx・xy・yy。y は下向き。並びは `pixels` と同じ。無い投影の塗りでは空）。画面の形を集める投影の塗りでは、
 /// 投影の画素ごとのテクセルの x・y の 1 つ分の画面の動き（テクセル → 画面の写しの列。y は下向き。無ければ空）。
 #[derive(Debug, Default)]
-struct Bucket {
-    pixels: Vec<ProjPixel>,
-    metrics: Vec<[f32; 3]>,
-    columns: Vec<[f32; 4]>,
+#[doc(hidden)]
+pub struct Bucket {
+    pub pixels: Vec<ProjPixel>,
+    pub metrics: Vec<[f32; 3]>,
+    pub columns: Vec<[f32; 4]>,
 }
 
 impl Bucket {
     /// 下の行から（同じ位置は三角形の番号・辺の番号の順に）並べ替えたもの。テクセルの位置・三角形・辺で順が決まるので、作る順や
     /// 並列の度合いによらない。ダブが複数の区画の候補を位置の順に併合できるようにする。
-    fn sorted(self) -> Bucket {
+    #[doc(hidden)]
+    pub fn sorted(self) -> Bucket {
         let n = self.pixels.len();
         let mut order: Vec<u32> = (0..n as u32).collect();
         order.sort_unstable_by_key(|&i| {
@@ -309,7 +313,8 @@ impl Bucket {
 
 /// 画面の形の覆いを測った投影の画素 1 つ（[`SurfaceProjector::sweep`] が渡す。覆いは 0 より大きい）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SweepPixel {
+#[doc(hidden)]
+pub struct SweepPixel {
     pub x: u16,
     pub y: u16,
     pub coverage: f32,
@@ -666,7 +671,8 @@ impl ScreenFace {
 
 /// UV のテクセルの空間（画素の単位）での三角形と、重心座標への係数。
 #[derive(Clone, Copy, Debug)]
-pub(super) struct UvFace {
+#[doc(hidden)]
+pub struct UvFace {
     p0: DVec2,
     p1: DVec2,
     p2: DVec2,
@@ -677,7 +683,8 @@ pub(super) struct UvFace {
 }
 
 impl UvFace {
-    pub(super) fn new(t: &super::SurfaceTriangle, width: i32, height: i32) -> Option<UvFace> {
+    #[doc(hidden)]
+    pub fn new(t: &super::SurfaceTriangle, width: i32, height: i32) -> Option<UvFace> {
         let scale = DVec2::new(width as f64, height as f64);
         let p0 = t.uv_a.as_dvec2() * scale;
         let p1 = t.uv_b.as_dvec2() * scale;
@@ -703,7 +710,8 @@ impl UvFace {
 
     /// テクセル (x, y) の中心の重心座標（A・B・C）。
     #[inline]
-    pub(super) fn bary(&self, x: i32, y: i32) -> DVec3 {
+    #[doc(hidden)]
+    pub fn bary(&self, x: i32, y: i32) -> DVec3 {
         let dx = (x as f64 + 0.5) - self.p0.x;
         let dy = (y as f64 + 0.5) - self.p0.y;
         let b1 = self.c11 * dx + self.c12 * dy;
@@ -712,7 +720,8 @@ impl UvFace {
     }
 
     #[inline]
-    pub(super) fn inside(b: DVec3) -> bool {
+    #[doc(hidden)]
+    pub fn inside(b: DVec3) -> bool {
         b.x >= -INSIDE_EPSILON && b.y >= -INSIDE_EPSILON && b.z >= -INSIDE_EPSILON
     }
 
@@ -729,7 +738,8 @@ impl UvFace {
     }
 
     /// 行 y の中で、三角形の中のテクセルの x の範囲（無ければ None）。範囲の端は、テクセルごとの判定と同じ式で確かめる。
-    fn span(&self, y: i32, width: i32) -> Option<(i32, i32)> {
+    #[doc(hidden)]
+    pub fn span(&self, y: i32, width: i32) -> Option<(i32, i32)> {
         let row = (y as f64 + 0.5) - self.p0.y;
         // b(X) = alpha·dx + beta、dx = x + 0.5 − p0.x
         let lines = [
@@ -775,36 +785,41 @@ impl UvFace {
 }
 
 /// 三角形ごとの印。
-const FRONT: u8 = 1;
+#[doc(hidden)]
+pub const FRONT: u8 = 1;
 const TARGET: u8 = 2;
 /// 辺 i（頂点 i → i+1）が UV アイランドの縁（にじみを出す）。
-pub(super) const SEAM0: u8 = 4;
+pub const SEAM0: u8 = 4;
 
 /// 塗るセットの UV が覆うテクセル（にじみを、ほかの三角形のテクセルへ出さないため）。行ごとに語の境目から始める（行の組ごとに
 /// 並列に埋められるように）。
-struct UvMask {
-    stride: usize,
-    words: Vec<u64>,
+#[doc(hidden)]
+pub struct UvMask {
+    pub stride: usize,
+    pub words: Vec<u64>,
 }
 
 impl UvMask {
-    fn new(width: i32, height: i32) -> UvMask {
+    #[doc(hidden)]
+    pub fn new(width: i32, height: i32) -> UvMask {
         let stride = (width as usize).div_ceil(64);
         UvMask {
             stride,
             words: vec![0; stride * height as usize],
         }
     }
-    fn bytes(&self) -> u64 {
+    #[doc(hidden)]
+    pub fn bytes(&self) -> u64 {
         self.words.len() as u64 * 8
     }
     #[inline]
-    fn get(&self, x: i32, y: i32) -> bool {
+    #[doc(hidden)]
+    pub fn get(&self, x: i32, y: i32) -> bool {
         let x = x as usize;
         self.words[y as usize * self.stride + x / 64] >> (x % 64) & 1 == 1
     }
     /// 1 行の語（row）の x0..=x1 を立てる。
-    fn fill(row: &mut [u64], x0: i32, x1: i32) {
+    pub fn fill(row: &mut [u64], x0: i32, x1: i32) {
         let (mut i, end) = (x0 as usize, x1 as usize + 1);
         while i < end {
             let bit = i % 64;
@@ -832,7 +847,8 @@ struct Candidate {
 
 /// カメラによらない、ストロークの間の一覧（対称の写しの投影の塗りと共有し、スナップショットに覚えて次のストロークでも使う）:
 /// 塗るセットの UV が覆うテクセルと、三角形ごとの UV アイランドの縁の辺。
-pub(crate) struct Shared {
+#[doc(hidden)]
+pub struct Shared {
     material: Option<MaterialSet>,
     width: i32,
     height: i32,
@@ -2261,7 +2277,8 @@ fn same_uv(a: Vec2, b: Vec2) -> bool {
 }
 
 /// 度の cos（四則だけの多項式。機械の数学の関数によらず同じ値）。0〜90 度。
-fn deterministic_cos_degrees(degrees: f64) -> f64 {
+#[doc(hidden)]
+pub fn deterministic_cos_degrees(degrees: f64) -> f64 {
     let d = degrees.clamp(0.0, 90.0);
     // cos(x) = sin(90° − x)。小さいほうの角で級数を使う
     let to_radians = std::f64::consts::PI / 180.0;
@@ -2292,151 +2309,4 @@ fn taylor_sin(x: f64) -> f64 {
         sum += term;
     }
     sum
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 区画の投影の画素は、下の行から（同じ位置は三角形・辺の番号の順に）並び、テクセルの画面の大きさも同じ順に付いてくる。
-    #[test]
-    fn a_bucket_holds_its_pixels_in_row_order_with_their_metrics_alongside() {
-        let pixel = |x: u16, y: u16, face: u32, rank: u8| ProjPixel {
-            x,
-            y,
-            face,
-            sx: x as f32,
-            sy: y as f32,
-            weight: 1.0,
-            position: Vec3::new(x as f32, y as f32, face as f32),
-            rank,
-        };
-        let given = [
-            (pixel(5, 2, 0, 0), 1.0),
-            (pixel(3, 1, 7, 0), 2.0),
-            (pixel(3, 1, 4, 2), 3.0),
-            (pixel(9, 0, 1, 0), 4.0),
-            (pixel(3, 1, 4, 1), 5.0),
-        ];
-        let sorted = Bucket {
-            pixels: given.iter().map(|p| p.0).collect(),
-            metrics: given.iter().map(|p| [p.1, 0.0, 0.0]).collect(),
-            columns: given.iter().map(|p| [p.1, 0.0, 0.0, 0.0]).collect(),
-        }
-        .sorted();
-        let order: Vec<(u16, u16, u32, u8)> = sorted
-            .pixels
-            .iter()
-            .map(|p| (p.x, p.y, p.face, p.rank))
-            .collect();
-        assert_eq!(
-            order,
-            [
-                (9, 0, 1, 0),
-                (3, 1, 4, 1),
-                (3, 1, 4, 2),
-                (3, 1, 7, 0),
-                (5, 2, 0, 0)
-            ]
-        );
-        let metrics: Vec<f32> = sorted.metrics.iter().map(|m| m[0]).collect();
-        assert_eq!(metrics, [4.0, 5.0, 3.0, 2.0, 1.0], "画面の大きさも同じ順");
-        let columns: Vec<f32> = sorted.columns.iter().map(|m| m[0]).collect();
-        assert_eq!(columns, metrics, "画面の動きも同じ順");
-        // もう並んでいれば、そのまま
-        let again = Bucket {
-            pixels: sorted.pixels.clone(),
-            metrics: sorted.metrics.clone(),
-            columns: sorted.columns.clone(),
-        }
-        .sorted();
-        assert_eq!(again.metrics, sorted.metrics);
-        assert_eq!(again.columns, sorted.columns);
-        // 画面の大きさを持たない投影の塗りは、空のまま
-        let plain = Bucket {
-            pixels: given.iter().map(|p| p.0).collect(),
-            metrics: Vec::new(),
-            columns: Vec::new(),
-        }
-        .sorted();
-        assert!(plain.metrics.is_empty() && plain.columns.is_empty());
-        assert_eq!(plain.pixels.len(), 5);
-    }
-
-    #[test]
-    fn deterministic_cos_matches_the_library_closely() {
-        for d in [0.0f64, 10.0, 45.0, 60.0, 80.0, 85.0, 90.0] {
-            let want = d.to_radians().cos();
-            assert!((deterministic_cos_degrees(d) - want).abs() < 1e-13, "{d}");
-        }
-    }
-
-    #[test]
-    fn spans_match_the_per_texel_test() {
-        let t = super::super::SurfaceTriangle::new(
-            Vec3::ZERO,
-            Vec3::X,
-            Vec3::Y,
-            Vec2::new(0.1, 0.13),
-            Vec2::new(0.83, 0.27),
-            Vec2::new(0.4, 0.9),
-        );
-        let uv = UvFace::new(&t, 64, 48).unwrap();
-        for y in 0..48 {
-            let expected: Vec<i32> = (0..64).filter(|&x| UvFace::inside(uv.bary(x, y))).collect();
-            let got: Vec<i32> = uv
-                .span(y, 64)
-                .map_or(Vec::new(), |(a, b)| (a..=b).collect());
-            assert_eq!(got, expected, "row {y}");
-        }
-    }
-
-    #[test]
-    fn the_mask_fills_whole_words_and_tails() {
-        let mut m = UvMask::new(200, 2);
-        let stride = m.stride;
-        UvMask::fill(&mut m.words[stride..2 * stride], 3, 150);
-        for x in 0..200 {
-            assert_eq!(m.get(x, 1), (3..=150).contains(&x), "{x}");
-            assert!(!m.get(x, 0));
-        }
-    }
-
-    /// 丸い筆先のアンチエイリアス: 帯は投影の画素ごとのテクセルの画面の大きさで直し（向きでも違う）、届く半径の外は 0。中心の 2 倍より
-    /// 大きく写るテクセルでは、帯を届く半径に収まる幅で止める。テクセルの大きさを持たない画素は今の式。
-    #[test]
-    fn the_round_band_follows_each_pixels_texel_and_stops_at_the_reach() {
-        use crate::brush::AntiAlias;
-        let h = 1.0;
-        let center = TexelMetric::from_columns((1.0, 0.0), (0.0, 1.0));
-        let round = RoundCover::new(10.0, h).with_anti_alias(AntiAlias::Strong, Some(center));
-        let reach = round.reach();
-        // 中心の 2 倍まで帯が収まる: 半径 10 + 帯 2 × 2 / 2 + …
-        assert!(reach > 11.9 && reach < 12.1, "{reach}");
-        // テクセルが画面で 1 点（中心と同じ）: 帯は画面の 2 点。縁の 9 点と 11 点の間を smoothstep で
-        let metric = |k: f32| [k * k, 0.0, k * k];
-        let at = |x: f64, k: f32| round.cover(x, 0.0, 0, 0, metric(k));
-        assert_eq!(at(8.9, 1.0), 1.0);
-        assert!((at(10.0, 1.0) - 0.5).abs() < 1e-6);
-        assert_eq!(at(11.0, 1.0), 0.0);
-        // テクセルが画面で 0.5 点: 帯は画面の 1 点（縁の 9.5〜10.5）
-        assert_eq!(at(9.45, 0.5), 1.0);
-        assert!(at(10.25, 0.5) > 0.0 && at(10.55, 0.5) == 0.0);
-        // 横だけ 0.5 点に縮むテクセル: 横の向きは帯 1 点、縦の向きは 2 点
-        let squashed = [0.25f32, 0.0, 1.0];
-        assert_eq!(round.cover(10.55, 0.0, 0, 0, squashed), 0.0);
-        assert!(round.cover(0.0, 10.55, 0, 0, squashed) > 0.0);
-        // 中心の 4 倍に写るテクセル: 帯は届く半径に収まる幅で止まり、届く半径の外は 0
-        assert!(at(11.5, 4.0) > 0.0);
-        assert_eq!(at(reach, 4.0), 0.0);
-        assert_eq!(round.cover(0.0, reach + 0.01, 0, 0, metric(8.0)), 0.0);
-        // テクセルの大きさを持たない画素（なし のストロークの投影の塗り）は今の式
-        let old = RoundCover::new(10.0, h);
-        for x in [0.0, 9.0, 9.99, 10.0, 10.5] {
-            assert_eq!(
-                round.cover(x, 0.0, 0, 0, [0.0; 3]),
-                old.cover(x, 0.0, 0, 0, [0.0; 3])
-            );
-        }
-    }
 }

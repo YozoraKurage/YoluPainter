@@ -18,7 +18,8 @@ use crate::surface::{Surface, Tile};
 use crate::types::{Channel, LayerKind};
 
 /// パスの一覧の入れ替え（Undo・Redo）。画素の変化は material が持つ（ラスタライズには無い）。
-pub(crate) struct PathCommand {
+#[doc(hidden)]
+pub struct PathCommand {
     pub(super) layer: LayerId,
     pub(super) old: Vec<LayerPathEntry>,
     pub(super) new: Vec<LayerPathEntry>,

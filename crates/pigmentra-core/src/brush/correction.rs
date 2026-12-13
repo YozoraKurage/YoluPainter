@@ -59,7 +59,8 @@ pub const MAX_POST_STRENGTH: f64 = 100.0;
 /// 後補正の強さ 1 あたりの許しの距離（画面の点か文書の画素）。
 const POST_TOLERANCE: f64 = 0.1;
 /// はらい 1（100%）での、筆が進んだ長さ 1 あたりの筆圧の下がり方の上限。
-const SWEEP_FALL: f64 = 0.0019;
+#[doc(hidden)]
+pub const SWEEP_FALL: f64 = 0.0019;
 /// 後補正の折れ線を刻む間隔の上限（呼び手の単位）。
 const POST_PIECE_LENGTH: f64 = 2.0;
 /// 後補正の折れ線を刻む間隔の下限（呼び手の単位）。
@@ -82,7 +83,8 @@ impl PostCorrection {
     }
 
     /// 許しの距離。`screen` は呼び手の単位が画面の点か（3D の面）、偽なら文書の画素（2D のキャンバス）。
-    pub(crate) fn tolerance(&self, screen: bool) -> f64 {
+    #[doc(hidden)]
+    pub fn tolerance(&self, screen: bool) -> f64 {
         let base = self.strength * POST_TOLERANCE;
         let scale = self.view_scale;
         match (self.by_view_scale, screen) {
@@ -95,7 +97,8 @@ impl PostCorrection {
 
 impl StrokeAssist {
     /// 直前の筆の速さ `speed` での糸の長さ（速度による調整が無ければ [`StrokeAssist::stabilizer`] そのもの）。
-    pub(crate) fn stabilizer_length(&self, speed: f64, speed_max: f64) -> f64 {
+    #[doc(hidden)]
+    pub fn stabilizer_length(&self, speed: f64, speed_max: f64) -> f64 {
         match self.stabilizer_speed {
             None => self.stabilizer,
             Some(kind) => {
@@ -118,13 +121,15 @@ impl StrokeAssist {
 
 /// はらいの進み: 直前の筆の点の筆圧（はらいの後）。
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Sweep {
+#[doc(hidden)]
+pub struct Sweep {
     held: Option<f64>,
 }
 
 impl Sweep {
     /// 筆の点の筆圧（`moved` は直前の筆の点からの距離）。はらいが 0 なら `pressure` のまま（何も計算しない）。
-    pub(crate) fn pressure(&mut self, assist: &StrokeAssist, pressure: f64, moved: f64) -> f64 {
+    #[doc(hidden)]
+    pub fn pressure(&mut self, assist: &StrokeAssist, pressure: f64, moved: f64) -> f64 {
         if assist.sweep <= 0.0 {
             return pressure;
         }
@@ -139,7 +144,8 @@ impl Sweep {
 
 /// 後補正の入力の点（2D と 3D の入力の共通の形）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct PostPoint {
+#[doc(hidden)]
+pub struct PostPoint {
     pub x: f64,
     pub y: f64,
     pub pressure: f64,
@@ -153,7 +159,8 @@ fn dist(a: &PostPoint, b: &PostPoint) -> f64 {
 }
 
 /// 線分 a→b から点 p までの距離。
-fn off_segment(p: &PostPoint, a: &PostPoint, b: &PostPoint) -> f64 {
+#[doc(hidden)]
+pub fn off_segment(p: &PostPoint, a: &PostPoint, b: &PostPoint) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let len2 = dx * dx + dy * dy;
     if len2 <= 0.0 {
@@ -206,7 +213,8 @@ fn tolerances(points: &[PostPoint], tolerance: f64, speed_max: Option<f64>) -> V
 /// 2. 折れ線を等しい間隔で刻み、許しと同じ幅の重み（四則だけの核。`exp` などの libm の関数は OS ごとにバイトがずれるので使わない）でならす（端は点で折り返すので、端の点と、まっすぐな辺はそのまま）。
 ///    折れ線の継ぎ目の折れ（滑らかな曲線を折れ線にした角）は消え、描いた角は許しほどの丸みだけ残る。
 /// 3. 筆圧・時刻・傾き・回転は、元の点を折れ線の上の同じ割合の所へ置いて、その間を直線で補う。
-pub(crate) fn smooth(
+#[doc(hidden)]
+pub fn smooth(
     points: &[PostPoint],
     tolerance: f64,
     speed_max: Option<f64>,
@@ -337,7 +345,8 @@ fn resample(
 
 /// ならしの重み。許しの 3 倍（`reach`）の外で 0 になる、四則だけの核 `(1 − (d / 3σ)²)³`（トライウェイト。標準偏差は σ）。
 /// `exp` などの libm の関数は OS ごとに最後の 1 桁がずれるので使わない（四則と sqrt は IEEE で決まる）。
-fn smooth_weight(d: f64, sigma: f64) -> f64 {
+#[doc(hidden)]
+pub fn smooth_weight(d: f64, sigma: f64) -> f64 {
     let u = d / (3.0 * sigma);
     let rest = 1.0 - u * u;
     if rest <= 0.0 {
@@ -387,7 +396,8 @@ fn blur(line: &[(PostPoint, f64)], step: f64) -> Vec<PostPoint> {
 
 /// 入力の点の列（Shift の直線の角 `breaks` で区切る。値はその角の後の最初の点の番号）を区間ごとに整えた、描き直す入力の列と、区間の終わりで
 /// 角にするか。どの区間も変わらなければ None。区間は、前の区間の最後の点から始める（その点は前の区間が描いたので、描き直しの列には入れない）。
-pub(crate) fn plan(
+#[doc(hidden)]
+pub fn plan(
     points: &[PostPoint],
     breaks: &[usize],
     tolerance: f64,
@@ -429,220 +439,4 @@ pub(crate) fn plan(
         start = end;
     }
     changed.then_some(segments)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn p(x: f64, y: f64, t: f64) -> PostPoint {
-        PostPoint {
-            x,
-            y,
-            pressure: 1.0,
-            time: t,
-            tilt: DVec2::ZERO,
-            rotation: 0.0,
-        }
-    }
-
-    #[test]
-    fn small_wobbles_are_dropped_and_the_ends_stay() {
-        let points: Vec<PostPoint> = (0..=50)
-            .map(|i| {
-                p(
-                    i as f64 * 2.0,
-                    if i % 2 == 0 { 0.3 } else { -0.3 },
-                    i as f64,
-                )
-            })
-            .collect();
-        let out = smooth(&points, 1.0, None).expect("揺れを捨てる");
-        assert_eq!((out[0].x, out[0].y), (points[0].x, points[0].y));
-        let last = out.last().unwrap();
-        assert_eq!((last.x, last.y), (100.0, 0.3));
-        // 端と端を結ぶ線の上にそろう
-        for q in &out {
-            let line = 0.3 * q.x / 100.0;
-            assert!((q.y - line).abs() < 0.32, "{q:?}");
-        }
-        // 揺れより小さな許しなら全部の点が残り、描き直さない
-        assert!(smooth(&points, 0.1, None).is_none());
-    }
-
-    #[test]
-    fn corners_beyond_the_tolerance_are_kept() {
-        let points = [p(0.0, 0.0, 0.0), p(50.0, 50.0, 1.0), p(100.0, 0.0, 2.0)];
-        assert!(smooth(&points, 1.0, None).is_none(), "角は残る");
-        let points = [
-            p(0.0, 0.0, 0.0),
-            p(25.0, 25.2, 0.5),
-            p(50.0, 50.0, 1.0),
-            p(75.0, 25.0, 1.5),
-            p(100.0, 0.0, 2.0),
-        ];
-        let out = smooth(&points, 1.0, None).unwrap();
-        // 角は許しほどの丸みだけ（角の点から許しの内）
-        let top = out.iter().map(|q| q.y).fold(f64::MIN, f64::max);
-        assert!(top > 49.0 && top <= 50.0, "{top}");
-    }
-
-    #[test]
-    fn a_zigzag_keeps_straight_sides_and_its_corners() {
-        let vertices = [(0.0, 0.0), (50.0, 40.0), (100.0, 0.0), (150.0, 40.0)];
-        let mut points = Vec::new();
-        for w in vertices.windows(2) {
-            for k in 0..10 {
-                let t = k as f64 / 10.0;
-                let wobble = if k % 2 == 0 { 0.2 } else { -0.2 };
-                points.push(p(
-                    w[0].0 + (w[1].0 - w[0].0) * t,
-                    w[0].1 + (w[1].1 - w[0].1) * t + wobble,
-                    points.len() as f64,
-                ));
-            }
-        }
-        points.push(p(150.0, 40.0, points.len() as f64));
-        let out = smooth(&points, 1.0, None).unwrap();
-        for q in &out {
-            // どの点も、いちばん近い辺から許しより離れない（辺が曲がって膨らまない）
-            let d = vertices
-                .windows(2)
-                .map(|w| {
-                    let (a, b) = (p(w[0].0, w[0].1, 0.0), p(w[1].0, w[1].1, 0.0));
-                    off_segment(q, &a, &b)
-                })
-                .fold(f64::INFINITY, f64::min);
-            assert!(d < 1.0, "{q:?} {d}");
-        }
-    }
-
-    #[test]
-    fn the_smoothing_weight_uses_only_basic_arithmetic() {
-        // 中心は 1、許しの 3 倍で 0、その外も 0。値は四則だけで決まる（(1 − (d/3σ)²)³）ので、OS によらず同じバイト
-        assert_eq!(smooth_weight(0.0, 2.0), 1.0);
-        assert_eq!(smooth_weight(6.0, 2.0), 0.0);
-        assert_eq!(smooth_weight(-9.0, 2.0), 0.0);
-        assert_eq!(smooth_weight(3.0, 2.0), 0.75 * 0.75 * 0.75);
-        assert_eq!(smooth_weight(3.0, 2.0), smooth_weight(-3.0, 2.0));
-        // 外へ向かって単調に減る
-        let mut last = 1.0;
-        for k in 1..=12 {
-            let w = smooth_weight(k as f64 * 0.5, 2.0);
-            assert!(w < last);
-            last = w;
-        }
-    }
-
-    #[test]
-    fn speed_shrinks_the_tolerance() {
-        let slow: Vec<PostPoint> = (0..=20)
-            .map(|i| p(i as f64, if i % 2 == 0 { 0.4 } else { -0.4 }, i as f64))
-            .collect();
-        // 止まった速さでは許し 1 のまま捨てる
-        assert!(smooth(&slow, 1.0, Some(3000.0)).is_some());
-        // 速さの上限では半分の許し（0.5 < 0.8 の揺れ）で、捨てない
-        let fast: Vec<PostPoint> = slow
-            .iter()
-            .map(|q| PostPoint {
-                time: q.time / 10000.0,
-                ..*q
-            })
-            .collect();
-        assert!(smooth(&fast, 1.0, Some(3000.0)).is_none());
-        assert!(smooth(&fast, 1.0, None).is_some());
-    }
-
-    #[test]
-    fn the_view_scale_converts_the_tolerance() {
-        let post = PostCorrection {
-            on: true,
-            strength: 10.0,
-            view_scale: 2.0,
-            ..PostCorrection::default()
-        };
-        assert_eq!(post.tolerance(false), 0.5);
-        assert_eq!(post.tolerance(true), 1.0);
-        let fixed = PostCorrection {
-            by_view_scale: false,
-            ..post
-        };
-        assert_eq!(fixed.tolerance(false), 1.0);
-        assert_eq!(fixed.tolerance(true), 2.0);
-        assert!(post.active() && !PostCorrection::default().active());
-        assert!(PostCorrection {
-            view_scale: 3.0,
-            ..PostCorrection::default()
-        }
-        .is_default_setting());
-    }
-
-    #[test]
-    fn the_stabilizer_length_follows_the_speed_type() {
-        let mut a = StrokeAssist {
-            stabilizer: 20.0,
-            ..StrokeAssist::default()
-        };
-        assert_eq!(a.stabilizer_length(1000.0, 3000.0), 20.0);
-        a.stabilizer_speed = Some(StabilizerSpeed::WeakenWhenFast);
-        assert_eq!(a.stabilizer_length(0.0, 3000.0), 20.0);
-        assert_eq!(a.stabilizer_length(3000.0, 3000.0), 10.0);
-        assert_eq!(a.stabilizer_length(1500.0, 3000.0), 15.0);
-        a.stabilizer_speed = Some(StabilizerSpeed::SlowOnly);
-        assert_eq!(a.stabilizer_length(0.0, 3000.0), 20.0);
-        assert_eq!(a.stabilizer_length(300.0, 3000.0), 10.0);
-        assert_eq!(a.stabilizer_length(600.0, 3000.0), 0.0);
-        assert_eq!(a.stabilizer_length(6000.0, 3000.0), 0.0);
-    }
-
-    #[test]
-    fn the_sweep_limits_how_fast_pressure_falls() {
-        let a = StrokeAssist {
-            sweep: 1.0,
-            ..StrokeAssist::default()
-        };
-        let mut s = Sweep::default();
-        assert_eq!(s.pressure(&a, 1.0, 0.0), 1.0);
-        let p = s.pressure(&a, 0.0, 100.0);
-        assert!((p - (1.0 - SWEEP_FALL * 100.0)).abs() < 1e-12);
-        // 上がるときはそのまま
-        assert_eq!(s.pressure(&a, 1.0, 1.0), 1.0);
-        // はらい 0 は何もしない
-        let mut s = Sweep::default();
-        let none = StrokeAssist::default();
-        assert_eq!(s.pressure(&none, 1.0, 0.0), 1.0);
-        assert_eq!(s.pressure(&none, 0.0, 1.0), 0.0);
-        // 半分なら下がり方は 2 倍まで
-        let half = StrokeAssist { sweep: 0.5, ..a };
-        let mut s = Sweep::default();
-        s.pressure(&half, 1.0, 0.0);
-        let p = s.pressure(&half, 0.0, 100.0);
-        assert!((p - (1.0 - 2.0 * SWEEP_FALL * 100.0)).abs() < 1e-12);
-    }
-
-    #[test]
-    fn segments_start_from_the_previous_corner() {
-        let mut points: Vec<PostPoint> = (0..=10)
-            .map(|i| {
-                p(
-                    i as f64 * 3.0,
-                    if i % 2 == 0 { 0.2 } else { -0.2 },
-                    i as f64,
-                )
-            })
-            .collect();
-        points.push(p(30.0, 30.0, 11.0));
-        let out = plan(&points, &[11], 1.0, None).unwrap();
-        assert_eq!(out.len(), 2);
-        assert!(out[0].1, "角で区切る");
-        assert!(!out[1].1);
-        assert_eq!(
-            out[1].0,
-            vec![points[11]],
-            "2 点の区間はそのまま、前の点は入れない"
-        );
-        let first = &out[0].0;
-        assert_eq!(first[0], points[0]);
-        assert!(plan(&points, &[11], 0.01, None).is_none());
-    }
 }

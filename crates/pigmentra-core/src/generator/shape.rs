@@ -104,9 +104,10 @@ pub(super) struct Local {
     plane_scale: f64,
 }
 /// `Local::eval` の形の指定（`Shape` の番号）。
-pub(super) const BOX: u8 = Shape::Box as u8;
-pub(super) const SPHERE: u8 = Shape::Sphere as u8;
-pub(super) const PLANE: u8 = Shape::Plane as u8;
+#[doc(hidden)]
+pub const BOX: u8 = Shape::Box as u8;
+pub const SPHERE: u8 = Shape::Sphere as u8;
+pub const PLANE: u8 = Shape::Plane as u8;
 impl Local {
     pub(super) fn shape(&self) -> Shape {
         self.shape

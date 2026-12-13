@@ -290,24 +290,27 @@ impl SelectionMask {
 }
 
 /// 走査線の塗りつぶしの結果。
-struct Filled {
-    selected: Bits,
+#[doc(hidden)]
+pub struct Filled {
+    pub selected: Bits,
     /// 選ばれた画素の外接の箱（x0, y0, x1, y1。右と上は含まない）。
     bounds: (i64, i64, i64, i64),
     /// 待ちの連の数の最大（試験が見積もりの上限と比べる）。
-    #[cfg_attr(not(test), allow(dead_code))]
-    peak_pending: usize,
+    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
+    pub peak_pending: usize,
 }
 
 /// 待ちの連（印は付けたが、上下の行をまだ見ていない連）の数の上限。連は行の中の合う画素の最大の並びで、横に隣り合う 2 つの連の
 /// 間には合わない画素が 1 つ以上あるので、1 行に (幅 + 1) / 2 本まで。
-fn max_pending_runs(width: usize, height: usize) -> u128 {
+#[doc(hidden)]
+pub fn max_pending_runs(width: usize, height: usize) -> u128 {
     width.div_ceil(2) as u128 * height as u128
 }
 
 /// つながる自動選択の作業の場所の見積もり（バイト）: 選んだ印（1 画素 1 ビット）・タイルごとの合うかの印（全タイルを読む最悪）・
 /// タイル 1 枚の読み込み・待ちの連の列の最悪。
-fn contiguous_bytes(width: u32, height: u32, tile_size: u32) -> u128 {
+#[doc(hidden)]
+pub fn contiguous_bytes(width: u32, height: u32, tile_size: u32) -> u128 {
     let tiles = width.div_ceil(tile_size) as u128 * height.div_ceil(tile_size) as u128;
     let ts = tile_size as u128;
     (width as u128 * height as u128).div_ceil(8)
@@ -317,7 +320,8 @@ fn contiguous_bytes(width: u32, height: u32, tile_size: u32) -> u128 {
 }
 
 /// 待ちの連の列（連の左端の画素の番号を u32 で）の最悪のバイト数。倍々に確保するので 2 倍で見る。
-fn pending_bytes(width: usize, height: usize) -> u128 {
+#[doc(hidden)]
+pub fn pending_bytes(width: usize, height: usize) -> u128 {
     max_pending_runs(width, height) * std::mem::size_of::<u32>() as u128 * 2
 }
 
@@ -325,7 +329,8 @@ fn pending_bytes(width: usize, height: usize) -> u128 {
 /// 取り出してから見る。印を付けた連は二度と見つからないので、どの連も 1 度しか入らず、列は max_pending_runs を超えない
 /// （入れるのは連の左端の画素の番号だけで、取り出すときに印のついた並びの右端を数え直す）。画素の番号は、キャンバスが 32768² までなので
 /// u32 に収まる。
-fn fill_contiguous<F: Fn(Rgba8) -> bool>(
+#[doc(hidden)]
+pub fn fill_contiguous<F: Fn(Rgba8) -> bool>(
     reader: &Reference,
     matches: &F,
     width: usize,
@@ -408,10 +413,11 @@ impl<F: Fn(Rgba8) -> bool> Flood<'_, F> {
 }
 
 /// 自動選択の基準（レイヤーの画素か、チャンネルの合成）。
-struct Reference<'a> {
-    doc: &'a Document,
-    layer: Option<&'a Layer>,
-    channel: Channel,
+#[doc(hidden)]
+pub struct Reference<'a> {
+    pub doc: &'a Document,
+    pub layer: Option<&'a Layer>,
+    pub channel: Channel,
 }
 
 impl Reference<'_> {
@@ -537,13 +543,15 @@ where
 }
 
 /// 画素ごとの印（ビットの並び）。
-struct Bits(Vec<u64>);
+#[doc(hidden)]
+pub struct Bits(Vec<u64>);
 impl Bits {
     fn new(n: usize) -> Bits {
         Bits(vec![0; n.div_ceil(64)])
     }
     #[inline]
-    fn get(&self, i: usize) -> bool {
+    #[doc(hidden)]
+    pub fn get(&self, i: usize) -> bool {
         self.0[i >> 6] >> (i & 63) & 1 != 0
     }
     #[inline]
@@ -580,130 +588,5 @@ impl<F: Fn(Rgba8) -> bool> MatchTiles<'_, F> {
         let r = bits.get(local);
         self.tiles.insert(coord, bits);
         Ok(r)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const A: Rgba8 = Rgba8::new(255, 0, 0, 255);
-    const B: Rgba8 = Rgba8::new(0, 0, 255, 255);
-
-    /// 画素 (x, y) が A（でなければ B）の画像で、(0, 0) の種からつながる A を塗りつぶす。
-    /// 返すのは、選ばれた画素の数・待ちの連の数の最大・総当たり（幅優先）の答えと同じか。
-    fn fill_pattern(
-        w: u32,
-        h: u32,
-        ts: u32,
-        is_a: impl Fn(u32, u32) -> bool,
-    ) -> (usize, usize, bool) {
-        let mut doc = Document::with_tile_size(w, h, ts).unwrap();
-        let id = doc.add_layer("a").unwrap();
-        for y in 0..h {
-            for x in 0..w {
-                doc.set_pixel(id, x, y, if is_a(x, y) { A } else { B })
-                    .unwrap();
-            }
-        }
-        let layer = doc.layer(id).unwrap();
-        let reader = Reference {
-            doc: &doc,
-            layer: Some(layer),
-            channel: Channel::Color,
-        };
-        let matches = |c: Rgba8| c == A;
-        let filled = fill_contiguous(
-            &reader,
-            &matches,
-            w as usize,
-            h as usize,
-            ts as usize,
-            (0, 0),
-        )
-        .unwrap();
-        // 総当たり: 4 近傍の幅優先
-        let (wu, hu) = (w as usize, h as usize);
-        let mut seen = vec![false; wu * hu];
-        let mut queue = std::collections::VecDeque::from([(0usize, 0usize)]);
-        seen[0] = true;
-        while let Some((x, y)) = queue.pop_front() {
-            let near = [
-                (x.wrapping_sub(1), y),
-                (x + 1, y),
-                (x, y.wrapping_sub(1)),
-                (x, y + 1),
-            ];
-            for (nx, ny) in near {
-                if nx < wu && ny < hu && !seen[ny * wu + nx] && is_a(nx as u32, ny as u32) {
-                    seen[ny * wu + nx] = true;
-                    queue.push_back((nx, ny));
-                }
-            }
-        }
-        let same = (0..wu * hu).all(|i| filled.selected.get(i) == seen[i]);
-        let count = (0..wu * hu).filter(|&i| filled.selected.get(i)).count();
-        (count, filled.peak_pending, same)
-    }
-
-    /// 縞・櫛・格子・市松の入力でも、待ちの連の列は見積もりの上限（1 行に (幅 + 1) / 2 本）を超えず、答えは総当たりと同じ。
-    /// 横線の行と櫛の行が並ぶ画像は、1 つの種から待ちの連が画素数の 1/4 以上まで溜まる形（96×80 で 1881〜2492 本。連ごとに印を付ける
-    /// 前の、画素の番号を重ねて入れる方式では、横線と櫛の交互で 3714 本まで伸びた）。
-    #[test]
-    fn the_pending_runs_stay_under_the_estimate_on_stripes_combs_and_grids() {
-        let (w, h) = (96u32, 80u32);
-        let bound = max_pending_runs(w as usize, h as usize) as usize;
-        type Pattern = Box<dyn Fn(u32, u32) -> bool>;
-        let patterns: Vec<(&str, Pattern)> = vec![
-            ("横線と櫛の交互", Box::new(|x, y| y % 2 == 0 || x % 2 == 0)),
-            (
-                "横線と縦の櫛が 3 行ごと",
-                Box::new(|x, y| y % 3 == 0 || x % 2 == 0),
-            ),
-            ("縦縞と下の 1 行", Box::new(|x, y| y == 0 || x % 2 == 0)),
-            ("横縞", Box::new(|_, y| y % 2 == 0)),
-            ("格子", Box::new(|x, y| x % 3 == 0 || y % 3 == 0)),
-            ("市松", Box::new(|x, y| (x + y) % 2 == 0)),
-            ("全部", Box::new(|_, _| true)),
-        ];
-        let mut worst = 0;
-        for (name, is_a) in &patterns {
-            let (count, peak, same) = fill_pattern(w, h, 16, is_a);
-            assert!(same, "{name}: 総当たりと違う");
-            assert!(count >= 1, "{name}");
-            assert!(
-                peak <= bound,
-                "{name}: 待ちの連 {peak} 本が上限 {bound} を超えた"
-            );
-            worst = worst.max(peak);
-        }
-        // 溜まる形は実際に溜まる（見積もりが空論でない）。上限の 1/4 以上に届く
-        assert!(worst * 4 >= bound, "最大 {worst} 本、上限 {bound}");
-    }
-
-    /// 見積もりに待ちの連の列が入っている: 画素数が同じでも、列の分だけ作業の見積もりが増え、予算で断る。
-    #[test]
-    fn the_estimate_counts_the_pending_runs() {
-        let mut doc = Document::with_tile_size(512, 512, 128).unwrap();
-        let id = doc.add_layer("a").unwrap();
-        doc.set_pixel(id, 0, 0, A).unwrap();
-        let magic = |budget| {
-            SelectionMask::magic_wand(&doc, Some(id), Channel::Color, 0, 0, 0, true, budget)
-        };
-        let stack = pending_bytes(512, 512) as u64;
-        assert_eq!(stack, 256 * 512 * 4 * 2);
-        // 印とタイルの分だけでは足りず、列の分を足すと入る
-        let base = 512u64 * 512 / 8 + 16 * (128 * 128 / 8) + 128 * 128 * 4;
-        assert_eq!(contiguous_bytes(512, 512, 128), (base + stack) as u128);
-        assert!(matches!(
-            magic(base + stack - 1),
-            Err(CoreError::WorkingBudgetExceeded)
-        ));
-        assert!(magic(base + stack).is_ok());
-        // 既定の予算（1 GiB）は 8192² を余裕で通し、16384² は通さない（選択範囲の mod の言い分と同じ）
-        let budget = crate::selection::DEFAULT_WORKING_BUDGET_BYTES as u128;
-        assert!(contiguous_bytes(8192, 8192, 128) <= budget / 3);
-        assert!(contiguous_bytes(12288, 12288, 128) <= budget);
-        assert!(contiguous_bytes(16384, 16384, 128) > budget);
     }
 }

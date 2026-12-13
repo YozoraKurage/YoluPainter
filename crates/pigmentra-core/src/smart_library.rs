@@ -411,25 +411,3 @@ fn mud_splatter() -> Vec<Part> {
             .mask(grunge(P::Stain, 0.3, 2).levels(0.55, 0.9)),
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_entry_builds_in_both_languages_with_only_values_and_masks() {
-        let mut ids = std::collections::HashSet::new();
-        for e in entries() {
-            assert!(ids.insert(e.id), "{}", e.id);
-            for ja in [true, false] {
-                let m = e.build(e.name(ja), ja).unwrap();
-                assert_eq!(m.name(), e.name(ja));
-                assert!(m.layers().len() >= 2, "{}", e.id);
-                assert_eq!((m.width(), m.height()), (SIZE, SIZE));
-                // 画素のレイヤーを持たない（値とマスクの Generator だけ）
-                assert_eq!(m.pixel_bytes(), 0, "{}: 画素が入っている", e.id);
-            }
-        }
-        assert_eq!(ids.len(), 14);
-    }
-}

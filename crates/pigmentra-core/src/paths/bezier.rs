@@ -10,7 +10,8 @@ use super::{CanvasPoint, Tangent};
 use crate::geometry::unity::magnitude;
 
 /// 区間（`p[1]` → `p[2]`）の、`p[1]` の出る側と `p[2]` の入る側の制御点（2D）。両端が滑らかなら None（Catmull–Rom で描く）。
-pub(super) fn canvas_controls(p: [CanvasPoint; 4]) -> Option<[DVec2; 4]> {
+#[doc(hidden)]
+pub fn canvas_controls(p: [CanvasPoint; 4]) -> Option<[DVec2; 4]> {
     if p[1].tangent.is_smooth() && p[2].tangent.is_smooth() {
         return None;
     }
@@ -73,7 +74,8 @@ pub(super) fn surface_controls(p: [Vec3; 4], ends: [Tangent<Vec3>; 2]) -> Option
     Some([p[1], c1, c2, p[2]])
 }
 
-pub(super) fn eval2(c: [DVec2; 4], t: f64) -> DVec2 {
+#[doc(hidden)]
+pub fn eval2(c: [DVec2; 4], t: f64) -> DVec2 {
     let s = 1.0 - t;
     c[0] * (s * s * s) + c[1] * (3.0 * s * s * t) + c[2] * (3.0 * s * t * t) + c[3] * (t * t * t)
 }
@@ -153,69 +155,4 @@ pub fn smooth_handles(
 pub fn display_eval(c: [DVec3; 4], t: f64) -> DVec3 {
     let s = 1.0 - t;
     c[0] * (s * s * s) + c[1] * (3.0 * s * s * t) + c[2] * (3.0 * s * t * t) + c[3] * (t * t * t)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn cp(x: f64, y: f64) -> CanvasPoint {
-        CanvasPoint::new(x, y, 1.0).unwrap()
-    }
-
-    /// 滑らかな端の制御点は、Catmull–Rom の曲線と同じ曲線になる（片方の端だけ角にしても、滑らかな端の向きは同じ）。
-    #[test]
-    fn a_smooth_end_has_the_catmull_rom_direction() {
-        let p = [cp(0.0, 0.0), cp(10.0, 5.0), cp(20.0, -5.0), cp(30.0, 0.0)];
-        // 両方を「滑らか」にした制御点の曲線（ここでは試しに 2 つ目の端を Handles にした制御点の c1 を見る）
-        let mut q = p;
-        q[2].tangent = Tangent::Corner;
-        let c = canvas_controls(q).unwrap();
-        // 媒介変数の小さな所で、Catmull–Rom の曲線と同じ向きに出る
-        let cr = super::super::render::curve_for_test(p, 1e-4);
-        let bz = eval2(c, 1e-4);
-        let d_cr = (DVec2::new(cr.0, cr.1) - DVec2::new(10.0, 5.0)).normalize();
-        let d_bz = (bz - DVec2::new(10.0, 5.0)).normalize();
-        assert!(d_cr.dot(d_bz) > 0.999_999, "{d_cr} {d_bz}");
-    }
-
-    #[test]
-    fn two_corners_make_a_straight_segment() {
-        let mut p = [cp(0.0, 0.0), cp(10.0, 5.0), cp(20.0, -5.0), cp(30.0, 0.0)];
-        p[1].tangent = Tangent::Corner;
-        p[2].tangent = Tangent::Corner;
-        let c = canvas_controls(p).unwrap();
-        for k in 0..=10 {
-            let q = eval2(c, k as f64 / 10.0);
-            // 10,5 → 20,-5 の直線の上
-            assert!((q.y - (5.0 - (q.x - 10.0))).abs() < 1e-9, "{q}");
-        }
-    }
-
-    #[test]
-    fn the_display_handles_of_a_smooth_point_keep_the_curve() {
-        let pts = [
-            DVec3::new(0.0, 0.0, 0.0),
-            DVec3::new(10.0, 5.0, 0.0),
-            DVec3::new(20.0, -5.0, 0.0),
-            DVec3::new(30.0, 0.0, 0.0),
-        ];
-        let w = |s: usize| {
-            [
-                pts[s.saturating_sub(1)],
-                pts[s],
-                pts[s + 1],
-                pts[(s + 2).min(3)],
-            ]
-        };
-        // 点 1 を取っ手の点にしても、点 1 の両側の区間の曲線は変わらない
-        let (incoming, outgoing) = smooth_handles(Some(w(0)), Some(w(1)));
-        let handles = Tangent::Handles { incoming, outgoing };
-        let after = display_controls(w(1), [handles, Tangent::Smooth]).unwrap();
-        let before = display_controls(w(1), [Tangent::Smooth, Tangent::Corner]).unwrap();
-        assert!(after[1].distance(before[1]) < 1e-9);
-        let after_in = display_controls(w(0), [Tangent::Smooth, handles]).unwrap();
-        let before_in = display_controls(w(0), [Tangent::Corner, Tangent::Smooth]).unwrap();
-        assert!(after_in[2].distance(before_in[2]) < 1e-9);
-    }
 }

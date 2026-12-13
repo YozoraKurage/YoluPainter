@@ -1,14 +1,13 @@
 //! 編集できる 2D/3D の筆跡。評価は独立した面を返し、文書・選択・履歴を変更しない。
 use crate::Reason;
 pub mod bezier;
-#[cfg(test)]
-mod cancellation_tests;
-mod fill;
+#[doc(hidden)]
+pub mod fill;
 mod list;
-mod rebind;
-mod render;
-mod ribbon;
-mod surface;
+pub mod rebind;
+pub mod render;
+pub mod ribbon;
+pub mod surface;
 use crate::geometry::DabRefusal;
 use crate::{BrushSettings, Channel, CoreError, PressureSwitches, Rgba8};
 pub use list::{
@@ -472,5 +471,40 @@ impl SurfacePath {
             }
         }
         Ok(())
+    }
+}
+
+/// 取消の確認の順序を試験が決める口（`tests/` だけが `test-hooks` で有効にする。配る物には入らない）。
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod cancellation_hooks {
+    use std::cell::RefCell;
+    use std::panic::Location;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    type Site = &'static Location<'static>;
+
+    pub struct Schedule {
+        pub trip: usize,
+        pub calls: Vec<Site>,
+    }
+
+    thread_local! {
+        pub static SCHEDULE: RefCell<Option<Schedule>> = const { RefCell::new(None) };
+    }
+
+    /// `Options::check` の頭で呼ばれる。確認の場所を順に記録し、`trip` 回目の確認の直前に旗を立てる
+    /// （その確認が Canceled を返す）。
+    pub fn checkpoint(cancel: Option<&AtomicBool>, site: Site) {
+        SCHEDULE.with(|schedule| {
+            if let Some(s) = schedule.borrow_mut().as_mut() {
+                s.calls.push(site);
+                if s.calls.len() == s.trip {
+                    cancel
+                        .expect("テスト用の取消旗")
+                        .store(true, Ordering::Relaxed);
+                }
+            }
+        });
     }
 }

@@ -151,9 +151,10 @@ const PIXEL_BYTES: u64 = std::mem::size_of::<SurfacePixel>() as u64;
 
 /// ダブの中心の接平面の枠（単位の右と上。モデルの空間）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct TangentFrame {
-    right: DVec3,
-    up: DVec3,
+#[doc(hidden)]
+pub struct TangentFrame {
+    pub right: DVec3,
+    pub up: DVec3,
     /// 中心の法線（単位）。
     normal: DVec3,
     /// 上の手がかりが法線と重なるときに、上を向ける側（カメラの前の向き。写しでは写したもの）。
@@ -170,7 +171,8 @@ impl TangentFrame {
 
     /// 上の手がかり up を接平面へ写して上にし、右は上と法線に直交して手がかり right と同じ側。up が接平面とほぼ直交するときは、right を
     /// 接平面へ写して右にし、上は toward の側。
-    fn new(normal: DVec3, up: DVec3, right: DVec3, toward: DVec3) -> Option<TangentFrame> {
+    #[doc(hidden)]
+    pub fn new(normal: DVec3, up: DVec3, right: DVec3, toward: DVec3) -> Option<TangentFrame> {
         let n = unit(normal)?;
         let onto = |v: DVec3| v - n * v.dot(n);
         let hint = onto(up);
@@ -195,7 +197,8 @@ impl TangentFrame {
     }
 
     /// 写しの側の枠（写した上・右・控えの向きを、写しの点の法線の接平面へ）。
-    fn mapped(&self, map: impl Fn(Vec3) -> Vec3, normal: Vec3) -> Option<TangentFrame> {
+    #[doc(hidden)]
+    pub fn mapped(&self, map: impl Fn(Vec3) -> Vec3, normal: Vec3) -> Option<TangentFrame> {
         let m = |d: DVec3| map(d.as_vec3()).as_dvec3();
         TangentFrame::new(normal.as_dvec3(), m(self.up), m(self.right), m(self.toward))
     }
@@ -213,7 +216,8 @@ impl TangentFrame {
     }
 
     /// 展開の座標の y（法線 × 展開の横軸 = 右）を、上の向きに合わせる符号。
-    fn up_sign(&self) -> f64 {
+    #[doc(hidden)]
+    pub fn up_sign(&self) -> f64 {
         if self.normal.cross(self.right).dot(self.up) >= 0.0 {
             1.0
         } else {
@@ -742,7 +746,8 @@ fn weights(p: DVec2, t: [DVec2; 3]) -> Option<DVec3> {
 }
 
 /// 多角形を正方形 [−r, r]² で切る（Sutherland–Hodgman）。
-fn clip_to_square(points: &[DVec2; 3], r: f64) -> Vec<DVec2> {
+#[doc(hidden)]
+pub fn clip_to_square(points: &[DVec2; 3], r: f64) -> Vec<DVec2> {
     let mut poly: Vec<DVec2> = points.to_vec();
     // 半平面 axis · p ≤ r（axis は ±x・±y）
     for (axis, sign) in [(0usize, 1.0f64), (0, -1.0), (1, 1.0), (1, -1.0)] {
@@ -768,7 +773,8 @@ fn clip_to_square(points: &[DVec2; 3], r: f64) -> Vec<DVec2> {
 }
 
 /// 線分 a → b のうち、正方形 [−r, r]² に入る部分の割合の区間（入らなければ None。Liang–Barsky）。
-fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
+#[doc(hidden)]
+pub fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
     let d = b - a;
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for (p, q) in [
@@ -791,58 +797,4 @@ fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
         }
     }
     (t0 <= t1 && t0.is_finite() && t1.is_finite()).then_some((t0, t1))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_frame_follows_the_camera_up_and_keeps_right_on_the_camera_right() {
-        // 正面（−Z）を向く面を、−Z の側から見る（Unity と同じ左手系: 右 X・上 Y・前 Z）
-        let f = TangentFrame::new(DVec3::NEG_Z, DVec3::Y, DVec3::X, DVec3::Z).unwrap();
-        assert!((f.up - DVec3::Y).length() < 1e-12);
-        assert!((f.right - DVec3::X).length() < 1e-12);
-        // 斜めの面でも、上は接平面の中で、右はカメラの右の側
-        let n = DVec3::new(0.0, 0.6, -0.8);
-        let f = TangentFrame::new(n, DVec3::Y, DVec3::X, DVec3::Z).unwrap();
-        assert!(f.up.dot(n).abs() < 1e-12 && f.right.dot(n).abs() < 1e-12);
-        assert!(f.up.y > 0.0 && f.right.x > 0.0);
-        // 上が法線と重なる（真上を向く面を水平に見る）: 右はカメラの右、上は奥（前の向き）
-        let f = TangentFrame::new(DVec3::Y, DVec3::Y, DVec3::X, DVec3::Z).unwrap();
-        assert!((f.right - DVec3::X).length() < 1e-12);
-        assert!((f.up - DVec3::Z).length() < 1e-12);
-    }
-
-    #[test]
-    fn a_mirrored_frame_swaps_left_and_right() {
-        let f = TangentFrame::new(DVec3::NEG_Z, DVec3::Y, DVec3::X, DVec3::Z).unwrap();
-        let mirror = |d: Vec3| Vec3::new(-d.x, d.y, d.z);
-        let m = f.mapped(mirror, Vec3::NEG_Z).unwrap();
-        assert!((m.right - DVec3::NEG_X).length() < 1e-6);
-        assert_eq!(m.up_sign(), -f.up_sign());
-    }
-
-    #[test]
-    fn clipping_keeps_the_part_inside_the_square() {
-        let t = [
-            DVec2::new(-2.0, -0.5),
-            DVec2::new(2.0, -0.5),
-            DVec2::new(0.0, 2.0),
-        ];
-        let p = clip_to_square(&t, 1.0);
-        assert!(p.len() >= 4);
-        assert!(p
-            .iter()
-            .all(|q| q.x.abs() <= 1.0 + 1e-12 && q.y.abs() <= 1.0 + 1e-12));
-        assert!(clip_to_square(&t.map(|q| q + DVec2::splat(10.0)), 1.0).is_empty());
-        assert_eq!(
-            segment_in_square(DVec2::new(-2.0, 0.0), DVec2::new(2.0, 0.0), 1.0),
-            Some((0.25, 0.75))
-        );
-        assert_eq!(
-            segment_in_square(DVec2::new(-2.0, 3.0), DVec2::new(2.0, 3.0), 1.0),
-            None
-        );
-    }
 }

@@ -212,7 +212,8 @@ impl ColorMix {
 
 /// 打点 1 つ分の混ぜの値（ダブの画素の処理が読む。ワーカーからも読む）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct MixDab {
+#[doc(hidden)]
+pub struct MixDab {
     pub mode: MixMode,
     /// 筆の荷（straight RGBA、0〜255）。アルファは描く色のもの。
     pub carry: [f64; 4],
@@ -235,7 +236,8 @@ pub(crate) struct MixDab {
 /// アルファで重みを付けた補間（straight RGBA、0〜255）: 下地 `ground` と荷 `carry` を、荷の割合 `amount` で混ぜる。重みは
 /// 下地 = アルファ × (1 − amount)、荷 = アルファ × amount。アルファは荷のまま。重みの和が 0 なら None（混ぜる色が無い）。
 #[inline]
-pub(crate) fn mix_colors(ground: [f64; 4], carry: [f64; 4], amount: f64) -> Option<[f64; 4]> {
+#[doc(hidden)]
+pub fn mix_colors(ground: [f64; 4], carry: [f64; 4], amount: f64) -> Option<[f64; 4]> {
     let wu = ground[3] * (1.0 - amount);
     let wc = carry[3] * amount;
     let w = wu + wc;
@@ -277,13 +279,15 @@ pub(crate) fn mix_colors_in(
 }
 
 #[inline]
-fn straight(c: Rgba8) -> [f64; 4] {
+#[doc(hidden)]
+pub fn straight(c: Rgba8) -> [f64; 4] {
     [c.r as f64, c.g as f64, c.b as f64, c.a as f64]
 }
 
 impl MixDab {
     /// 今の打点の値。`first` は最初の打点（筆の初めの絵の具の量が効く）。
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         mix: &ColorMix,
         carry: [f64; 4],
         (paint, density): (f64, f64),
@@ -363,7 +367,8 @@ impl MixDab {
     }
 
     /// この打点が終わった後の荷: 下地の平均色と混ぜたもの。何も拾えなかった（下地が透明）なら今の荷のまま。
-    pub(crate) fn loaded_after(&self, tally: &MixTally) -> [f64; 4] {
+    #[doc(hidden)]
+    pub fn loaded_after(&self, tally: &MixTally) -> [f64; 4] {
         if tally.cover <= 0.0 || tally.weight <= 0.0 {
             return self.carry;
         }
@@ -381,7 +386,8 @@ impl MixDab {
 }
 
 /// 次の打点の荷: 前の荷と描く色を、色延びで混ぜる（最初の打点・色延び 0 は描く色そのもの）。アルファは描く色のまま。
-pub(crate) fn next_carry(
+#[doc(hidden)]
+pub fn next_carry(
     loaded: Option<[f64; 4]>,
     draw: Rgba8,
     stretch: f64,
@@ -412,7 +418,8 @@ pub(crate) fn next_carry(
 
 /// 打点の下地の、被覆とアルファで重みを付けた合計（荷の更新の元。タイルごとに作ってタイルの順に足す）。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct MixTally {
+#[doc(hidden)]
+pub struct MixTally {
     /// 被覆の合計。
     pub cover: f64,
     /// 被覆 × 下地のアルファ（0〜1）の合計。
@@ -423,7 +430,8 @@ pub(crate) struct MixTally {
 
 impl MixTally {
     /// 別のタイルの合計を足す（呼ぶ順は経路によらずタイルの順）。
-    pub(crate) fn merge(&mut self, other: MixTally) {
+    #[doc(hidden)]
+    pub fn merge(&mut self, other: MixTally) {
         self.cover += other.cover;
         self.weight += other.weight;
         for (a, b) in self.rgb.iter_mut().zip(other.rgb) {
@@ -434,7 +442,8 @@ impl MixTally {
 
 /// ストロークが持つ混ぜの状態。
 #[derive(Debug, Default)]
-pub(crate) struct MixRun {
+#[doc(hidden)]
+pub struct MixRun {
     /// 前の打点が終わった後の荷（最初の打点の前は None）。
     pub loaded: Option<[f64; 4]>,
     /// 今の（まだ荷へ畳んでいない）打点の値。
@@ -445,189 +454,11 @@ pub(crate) struct MixRun {
 
 impl MixRun {
     /// 前の打点を荷へ畳む（次の打点を始める前に呼ぶ）。
-    pub(crate) fn settle(&mut self) {
+    #[doc(hidden)]
+    pub fn settle(&mut self) {
         if let Some(prev) = self.dab.take() {
             self.loaded = Some(prev.loaded_after(&self.tally));
         }
         self.tally = MixTally::default();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::rows::{mix_effect32, mixed32, tally32};
-    use super::*;
-
-    /// 色の混ぜの打点（混ぜる・標準の空間・最初でない打点）。
-    fn plain_dab(carry: [f64; 4], paint: f64) -> MixDab {
-        MixDab::new(
-            &ColorMix {
-                mode: MixMode::Mix,
-                ..ColorMix::default()
-            },
-            carry,
-            (paint, 1.0),
-            (0, 0),
-            0,
-            false,
-        )
-    }
-
-    #[test]
-    fn the_default_does_not_mix_and_is_valid() {
-        let m = ColorMix::default();
-        assert!(!m.is_active());
-        assert!(m.is_default());
-        assert!(m.validate().is_ok());
-        assert!(!m.wants_composite());
-    }
-
-    #[test]
-    fn ranges_are_checked() {
-        for bad in [-0.1, 1.1, f64::NAN, f64::INFINITY] {
-            for field in 0..3 {
-                let mut m = ColorMix::default();
-                match field {
-                    0 => m.paint = bad,
-                    1 => m.density = bad,
-                    _ => m.stretch = bad,
-                }
-                assert!(m.validate().is_err(), "{field} {bad}");
-            }
-        }
-        let edge = ColorMix {
-            paint: 0.0,
-            density: 1.0,
-            stretch: 1.0,
-            ..ColorMix::default()
-        };
-        assert!(edge.validate().is_ok());
-    }
-
-    #[test]
-    fn mixing_weights_by_alpha_and_keeps_the_brush_alpha() {
-        let red = [255.0, 0.0, 0.0, 255.0];
-        let blue = [0.0, 0.0, 255.0, 255.0];
-        // 量 0.5 の不透明どうし: 真ん中
-        assert_eq!(mix_colors(blue, red, 0.5), Some([127.5, 0.0, 127.5, 255.0]));
-        // 量 1 は荷そのもの、量 0 は下地そのもの（アルファは荷のまま）
-        assert_eq!(mix_colors(blue, red, 1.0), Some([255.0, 0.0, 0.0, 255.0]));
-        assert_eq!(mix_colors(blue, red, 0.0), Some([0.0, 0.0, 255.0, 255.0]));
-        // 透明な下地の色は混ざらない（量によらず荷の色）
-        let clear = [0.0, 255.0, 0.0, 0.0];
-        assert_eq!(mix_colors(clear, red, 0.2), Some([255.0, 0.0, 0.0, 255.0]));
-        // 半透明の荷は荷の重みが半分になるが、アルファは荷のまま
-        let faint = [255.0, 0.0, 0.0, 51.0];
-        let m = mix_colors(blue, faint, 0.5).unwrap();
-        assert_eq!(m[3], 51.0);
-        assert!(m[2] > m[0], "下地の重みの方が大きい {m:?}");
-        // 量 0 で透明な下地は何も混ぜる色が無い
-        assert_eq!(mix_colors(clear, red, 0.0), None);
-    }
-
-    #[test]
-    fn the_mixed_pixel_matches_the_effect_mix_on_opaque_inputs() {
-        // 効果のブラシの mix_effect（アルファ重みの補間）と、不透明どうしでは同じ重み・同じ丸め
-        for (u, c, amount) in [
-            (
-                Rgba8::new(10, 200, 30, 255),
-                Rgba8::new(250, 5, 90, 255),
-                0.37,
-            ),
-            (
-                Rgba8::new(0, 0, 0, 255),
-                Rgba8::new(255, 255, 255, 255),
-                0.5,
-            ),
-            (
-                Rgba8::new(33, 66, 99, 255),
-                Rgba8::new(99, 66, 33, 255),
-                0.9,
-            ),
-        ] {
-            let dab = plain_dab(straight(c), amount);
-            let ours = mixed32(&dab, u).unwrap();
-            let theirs = mix_effect32(u, c, amount as f32);
-            assert_eq!(ours, theirs, "{u:?} {c:?} {amount}");
-        }
-    }
-
-    #[test]
-    fn the_carry_drags_the_picked_colour_by_the_stretch() {
-        let draw = Rgba8::new(255, 0, 0, 255);
-        // 最初の打点・色延び 0 は描く色
-        assert_eq!(
-            next_carry(None, draw, 0.7, MixSpace::Standard),
-            [255.0, 0.0, 0.0, 255.0]
-        );
-        let loaded = Some([0.0, 0.0, 200.0, 255.0]);
-        assert_eq!(
-            next_carry(loaded, draw, 0.0, MixSpace::Standard),
-            [255.0, 0.0, 0.0, 255.0]
-        );
-        // 色延び 1 は前の荷のまま（アルファは描く色）
-        assert_eq!(
-            next_carry(loaded, draw, 1.0, MixSpace::Standard),
-            [0.0, 0.0, 200.0, 255.0]
-        );
-        assert_eq!(
-            next_carry(loaded, draw, 0.5, MixSpace::Standard),
-            [127.5, 0.0, 100.0, 255.0]
-        );
-    }
-
-    #[test]
-    fn the_load_becomes_the_mixed_average_and_stays_when_nothing_is_picked() {
-        let dab = plain_dab([255.0, 0.0, 0.0, 255.0], 0.5);
-        // 何も拾えない（下地が透明）
-        let mut empty = MixTally::default();
-        tally32(&mut empty, 1.0, Rgba8::new(9, 9, 9, 0));
-        tally32(&mut empty, 1.0, Rgba8::new(9, 9, 9, 0));
-        assert_eq!(dab.loaded_after(&empty), dab.carry);
-        assert_eq!(dab.loaded_after(&MixTally::default()), dab.carry);
-        // 青い不透明な下地: 荷 = 赤と青の半々
-        let mut blue = MixTally::default();
-        tally32(&mut blue, 1.0, Rgba8::new(0, 0, 255, 255));
-        tally32(&mut blue, 0.5, Rgba8::new(0, 0, 255, 255));
-        assert_eq!(dab.loaded_after(&blue), [127.5, 0.0, 127.5, 255.0]);
-        // 被覆の半分が透明なら、拾う重みも半分（青の重み 0.25、赤の重み 0.5）
-        let mut half = MixTally::default();
-        tally32(&mut half, 1.0, Rgba8::new(0, 0, 255, 255));
-        tally32(&mut half, 1.0, Rgba8::new(0, 0, 0, 0));
-        let l = dab.loaded_after(&half);
-        assert!((l[0] - 255.0 * 0.5 / 0.75).abs() < 1e-9, "{l:?}");
-        assert!((l[2] - 255.0 * 0.25 / 0.75).abs() < 1e-9, "{l:?}");
-    }
-
-    #[test]
-    fn tallies_merge_in_order_like_a_per_tile_sum() {
-        let mut a = MixTally::default();
-        tally32(&mut a, 0.3, Rgba8::new(10, 20, 30, 200));
-        let mut b = MixTally::default();
-        tally32(&mut b, 0.7, Rgba8::new(40, 50, 60, 255));
-        let mut total = MixTally::default();
-        total.merge(a);
-        total.merge(b);
-        // 積は f32、合計は f64
-        assert_eq!(total.cover, f64::from(0.3f32) + f64::from(0.7f32));
-        assert_eq!(
-            total.weight,
-            f64::from(0.3f32 * (200.0f32 / 255.0)) + f64::from(0.7f32)
-        );
-    }
-
-    #[test]
-    fn settle_folds_the_dab_into_the_load_and_clears_the_tally() {
-        let mut run = MixRun::default();
-        let dab = plain_dab([255.0, 0.0, 0.0, 255.0], 0.0);
-        run.dab = Some(dab);
-        tally32(&mut run.tally, 1.0, Rgba8::new(0, 255, 0, 255));
-        run.settle();
-        assert_eq!(run.loaded, Some([0.0, 255.0, 0.0, 255.0]));
-        assert_eq!(run.tally, MixTally::default());
-        assert!(run.dab.is_none());
-        // 打点が無ければ荷はそのまま
-        run.settle();
-        assert_eq!(run.loaded, Some([0.0, 255.0, 0.0, 255.0]));
     }
 }

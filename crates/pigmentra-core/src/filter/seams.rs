@@ -21,7 +21,8 @@ const CELL: u32 = 32;
 ///   升で並べた `order`・読んだ値 `out`
 ///
 /// で、読み終えた後の `fills`・`saved`（`items`・`keys`・値と同時に生きる）を足した姿は、これより小さい（`fill_stays_under_the_peak` が確かめる）。
-const TEXEL_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
+#[doc(hidden)]
+pub const TEXEL_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
     + POINTS
         * (2 * std::mem::size_of::<u64>()
             + std::mem::size_of::<(u64, u32)>()
@@ -29,8 +30,9 @@ const TEXEL_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
 /// 帯のテクセル 1 つが読む点の最大の数（双線形の 4 点）。
 const POINTS: usize = 4;
 /// 読み終えた後に生きている、帯のテクセル 1 つあたりのバイト数（`items`・`keys`・`fills`・`saved`・`out`）。`TEXEL_BYTES` を超えない。
-#[cfg(test)]
-const AFTER_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub const AFTER_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
     + POINTS * (2 * std::mem::size_of::<u64>() + std::mem::size_of::<[u8; 4]>())
     + std::mem::size_of::<[u8; 4]>()
     + std::mem::size_of::<(usize, [u8; 4])>()) as u64;
@@ -331,51 +333,5 @@ fn restore_outside(
             let o = ((y - next.y) as usize * nw + (x - next.x) as usize) * 4;
             out[o..o + 4].copy_from_slice(&v);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn blur(radius: u32) -> Stage {
-        Stage::new(Settings::GaussianBlur { radius })
-    }
-
-    #[test]
-    fn fill_stays_under_the_peak() {
-        // 読み終えた後の姿（fills・saved を足したもの）は、`remote_values` の間の姿を超えない
-        const { assert!(AFTER_BYTES <= TEXEL_BYTES) };
-        // 見積りの単位は型の大きさから: 項目 24 + 4 点 × (鍵 16 + 並び 16 + 値 4)
-        assert_eq!(TEXEL_BYTES, 24 + 4 * (16 + 16 + 4));
-    }
-
-    #[test]
-    fn the_estimate_follows_the_band_texels_and_the_stack() {
-        let (block, w, h) = (256, 4096, 4096);
-        let one = [blur(8)];
-        // 帯のテクセルが分からなければ、入力の画素ぜんぶが帯のテクセルになる最悪
-        let worst = seam_working_bytes(&one, block, w, h, u64::MAX);
-        let input = u64::from(block + 16) * u64::from(block + 16);
-        assert!(worst >= input * TEXEL_BYTES, "{worst}");
-        // 実際の数が小さければ、その数で見積もる（入力より多くは数えない）
-        let few = seam_working_bytes(&one, block, w, h, 1000);
-        assert!(few < worst);
-        assert_eq!(
-            seam_working_bytes(&one, block, w, h, input * 10),
-            worst,
-            "入力の画素より多い数は頭打ち"
-        );
-        // 点の段・無効な段・強さ 0 の段は足さない
-        assert_eq!(
-            seam_working_bytes(&[Stage::new(Settings::Invert)], block, w, h, u64::MAX),
-            0
-        );
-        // 近傍の段が増えれば、段の分が増える
-        let two = [blur(8), blur(8)];
-        assert!(seam_working_bytes(&two, block, w, h, u64::MAX) > worst);
-        // 画像より大きな矩形は数えない（小さな画像）
-        let tiny = seam_working_bytes(&one, block, 32, 32, u64::MAX);
-        assert!(tiny <= 32 * 32 * (TEXEL_BYTES + 32), "{tiny}");
     }
 }

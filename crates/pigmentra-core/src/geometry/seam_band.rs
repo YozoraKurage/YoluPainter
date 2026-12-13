@@ -40,7 +40,8 @@ struct StripEntries {
 
 /// 帯のテクセル 1 つ: 読む所（双線形の 4 点のうち使う点の印と重み）と、継ぎ目の縁（法線を回す向き）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct BandEntry {
+#[doc(hidden)]
+pub struct BandEntry {
     /// 行の中の x。
     pub x: u16,
     /// 双線形の左下の点に 1 を足したもの（点は −1 にもなりうる）。
@@ -121,10 +122,11 @@ impl std::fmt::Debug for SeamBand {
     }
 }
 
-#[cfg(test)]
+#[cfg(feature = "test-hooks")]
 impl SeamBand {
     /// 帯のテクセル・縁の向き・アイランドの図が同じか（作るのにかかった時間・タイルの対応の覚えは見ない）。
-    pub(crate) fn same_content(&self, other: &SeamBand) -> bool {
+    #[doc(hidden)]
+    pub fn same_content(&self, other: &SeamBand) -> bool {
         (self.width, self.height, self.band, self.texels)
             == (other.width, other.height, other.band, other.texels)
             && self.strips == other.strips
@@ -705,7 +707,8 @@ impl Inside {
 ///
 /// `parallel` なら縁ごとの展開と行の帯ごとの埋めを rayon で並べ、そうでなければ今のスレッドで順に回す（結果・断る理由は同じ。確保の見積りと
 /// 同時に動かす数の頭打ちも同じ式で、逐次のときは実際に同時に動く数が少ないだけ）。
-pub(crate) fn build(
+#[doc(hidden)]
+pub fn build(
     topology: &UvTopology,
     islands: Arc<IslandMap>,
     band: u32,

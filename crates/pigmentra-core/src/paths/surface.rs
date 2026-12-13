@@ -41,7 +41,8 @@ pub fn render_surface(
 
 /// 3D のパスを描く形: 点を置く形（`full`。パスの点の三角形の番号はこの形のもの）と、レイを当ててダブを広げる形（`Options::hidden` の
 /// 面を除いて作り直した形。除く面が無ければ `full` そのもの）。除いた形の三角形の番号は詰め直してあるので、`to_full`・`shown_of` で直す。
-pub(super) struct Target<'g> {
+#[doc(hidden)]
+pub struct Target<'g> {
     pub full: &'g SurfaceGeometry,
     cut: Option<Cut>,
 }
@@ -167,7 +168,8 @@ pub(super) fn check_model(path: &SurfacePath, g: &SurfaceGeometry) -> Result<(),
     Ok(())
 }
 /// 3D のパスの曲線の点（休みの形のモデルの空間）と、その点の法線・筆圧・面へ投影するレイの届く距離。
-pub(super) struct CurvePoint {
+#[doc(hidden)]
+pub struct CurvePoint {
     pub position: Vec3,
     pub normal: Vec3,
     pub pressure: f64,
@@ -176,7 +178,8 @@ pub(super) struct CurvePoint {
 
 /// 3D のパスの曲線を `spacing`（モデルの単位）ほどの間隔で辿った点（描くストロークと同じ曲線・法線の補間・筆圧の補間）。
 /// 点が 1 つなら、その点だけ。
-pub(super) fn surface_curve(
+#[doc(hidden)]
+pub fn surface_curve(
     path: &SurfacePath,
     g: &SurfaceGeometry,
     spacing: f32,
@@ -241,7 +244,8 @@ pub(super) fn surface_curve(
 
 /// 曲線の点を面へ投影する（描くストロークと同じレイ: 法線の上から下へ、当たらなければ下から上へ。向きが法線と 0.2 より合う面だけ）。
 /// 当てるのは `Target::hit` の形（当たりの三角形の番号もその形のもの）。
-pub(super) fn project(t: &Target<'_>, q: &CurvePoint) -> Option<SurfaceHit> {
+#[doc(hidden)]
+pub fn project(t: &Target<'_>, q: &CurvePoint) -> Option<SurfaceHit> {
     let g = t.hit()?;
     let (normal, reach) = (q.normal, q.reach);
     g.raycast(

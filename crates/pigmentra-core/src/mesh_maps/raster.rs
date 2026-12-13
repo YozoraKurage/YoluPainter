@@ -1,10 +1,11 @@
 use super::{check, MeshBakeInput, MeshBakeSettings, Result};
 use crate::Reason;
-pub(crate) struct Raster {
+#[doc(hidden)]
+pub struct Raster {
     pub triangles: Vec<RasterTriangle>,
     pub bands: Vec<Vec<usize>>,
 }
-pub(crate) struct RasterTriangle {
+pub struct RasterTriangle {
     pub original: usize,
     pub affine: [f64; 6],
     pub x0: i32,
@@ -13,13 +14,15 @@ pub(crate) struct RasterTriangle {
     pub y1: i32,
 }
 #[derive(Clone, Copy)]
-pub(crate) struct Sample {
+#[doc(hidden)]
+pub struct Sample {
     pub triangle: usize,
     pub u: f64,
     pub v: f64,
     pub overlap: bool,
 }
-pub(crate) struct RowSamples {
+#[doc(hidden)]
+pub struct RowSamples {
     owner: Vec<i32>,
     u: Vec<f64>,
     v: Vec<f64>,

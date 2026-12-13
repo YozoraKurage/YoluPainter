@@ -3,7 +3,8 @@ use crate::{
     surface::{Growth, Tile},
     CoreError, Rgba8, Surface, TileCoord,
 };
-fn axis(source: u32, target: u32, how: SmartResampling) -> Vec<Vec<(u32, f64)>> {
+#[doc(hidden)]
+pub fn axis(source: u32, target: u32, how: SmartResampling) -> Vec<Vec<(u32, f64)>> {
     let (s, t) = (source as i64, target as i64);
     (0..t)
         .map(|i| match how {
@@ -35,7 +36,8 @@ fn axis(source: u32, target: u32, how: SmartResampling) -> Vec<Vec<(u32, f64)>> 
         })
         .collect()
 }
-fn pixel(
+#[doc(hidden)]
+pub fn pixel(
     source: &Surface,
     xs: &[(u32, f64)],
     ys: &[(u32, f64)],
@@ -152,7 +154,8 @@ fn reads(source: &Surface, xs: (u32, u32), ys: (u32, u32)) -> Reads {
     }
 }
 #[allow(clippy::too_many_arguments)]
-pub(super) fn surface(
+#[doc(hidden)]
+pub fn surface(
     source: &Surface,
     w: u32,
     h: u32,
@@ -203,127 +206,4 @@ pub(super) fn surface(
         }
     }
     Ok(out)
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 全ての目標の画素を計算する素朴な版（タイルの飛ばし・一様の埋めを使わない）。
-    fn naive(
-        source: &Surface,
-        w: u32,
-        h: u32,
-        tile: u32,
-        how: SmartResampling,
-        normal: bool,
-    ) -> Surface {
-        let mut out = Surface::new(w, h, tile);
-        let xs = axis(source.width(), w, how);
-        let ys = axis(source.height(), h, how);
-        let mut bytes = vec![0; out.tile_bytes()];
-        for ty in 0..out.tile_rows() {
-            for tx in 0..out.tile_columns() {
-                bytes.fill(0);
-                for y in 0..tile.min(h - ty * tile) {
-                    for x in 0..tile.min(w - tx * tile) {
-                        let p = pixel(
-                            source,
-                            &xs[(tx * tile + x) as usize],
-                            &ys[(ty * tile + y) as usize],
-                            normal,
-                        )
-                        .unwrap();
-                        let i = ((y * tile + x) * 4) as usize;
-                        bytes[i..i + 4].copy_from_slice(&[p.r, p.g, p.b, p.a]);
-                    }
-                }
-                out.import_tile(TileCoord { x: tx, y: ty }, &bytes, Growth::UNLIMITED)
-                    .unwrap();
-            }
-        }
-        out
-    }
-    /// 一様・ばらばら・無いタイルが混ざり、端のタイルは余白が 0 の元の面。
-    fn sparse(w: u32, h: u32, tile: u32, seed: u32) -> Surface {
-        let mut s = Surface::new(w, h, tile);
-        let mut state = seed;
-        let mut next = move || {
-            state = state.wrapping_mul(1664525).wrapping_add(1013904223);
-            (state >> 16) as u8
-        };
-        for ty in 0..s.tile_rows() {
-            for tx in 0..s.tile_columns() {
-                let kind = next() % 4;
-                if kind == 0 {
-                    continue;
-                }
-                let mut bytes = vec![0u8; s.tile_bytes()];
-                let uniform = [90, 100, 110, 255];
-                for y in 0..tile {
-                    for x in 0..tile {
-                        let inside = tx * tile + x < w && ty * tile + y < h;
-                        let i = ((y * tile + x) * 4) as usize;
-                        if !inside {
-                            continue;
-                        }
-                        let p = if kind == 1 || kind == 2 {
-                            uniform
-                        } else {
-                            [next(), next(), next(), next()]
-                        };
-                        bytes[i..i + 4].copy_from_slice(&p);
-                    }
-                }
-                s.import_tile(TileCoord { x: tx, y: ty }, &bytes, Growth::UNLIMITED)
-                    .unwrap();
-            }
-        }
-        s
-    }
-    #[test]
-    fn skipping_and_uniform_fill_never_change_the_bytes() {
-        for (sw, sh, st) in [(9, 7, 2), (16, 16, 4), (13, 5, 8)] {
-            for seed in 0..4 {
-                let source = sparse(sw, sh, st, seed);
-                for (w, h, tile) in [(9, 7, 2), (5, 3, 4), (26, 20, 8), (40, 33, 16), (3, 11, 2)] {
-                    for how in [
-                        SmartResampling::Nearest,
-                        SmartResampling::Bilinear,
-                        SmartResampling::Area,
-                    ] {
-                        for normal in [false, true] {
-                            let fast = surface(&source, w, h, tile, how, normal, u64::MAX).unwrap();
-                            let slow = naive(&source, w, h, tile, how, normal);
-                            let label =
-                                format!("{sw}x{sh}/{st} -> {w}x{h}/{tile} {how:?} seed {seed}");
-                            assert_eq!(fast.to_canvas_bytes(), slow.to_canvas_bytes(), "{label}");
-                            assert_eq!(fast.allocated_bytes(), slow.allocated_bytes(), "{label}");
-                            assert_eq!(fast.tile_coords(), slow.tile_coords(), "{label}");
-                        }
-                    }
-                }
-            }
-        }
-    }
-    #[test]
-    fn target_tiles_that_read_only_missing_source_tiles_stay_empty() {
-        // 元は左下のタイルだけが塗られている。右上へ向かう目標のタイルは何も読まないので、持たない
-        let mut source = Surface::new(8, 8, 4);
-        let painted: Vec<u8> = (0..16).flat_map(|_| [7, 8, 9, 255]).collect();
-        source
-            .import_tile(TileCoord { x: 0, y: 0 }, &painted, Growth::UNLIMITED)
-            .unwrap();
-        let out = surface(
-            &source,
-            16,
-            16,
-            4,
-            SmartResampling::Nearest,
-            false,
-            u64::MAX,
-        )
-        .unwrap();
-        assert!(out.tile_coords().iter().all(|c| c.x < 2 && c.y < 2));
-        assert!(out.tile_count() > 0);
-    }
 }

@@ -16,8 +16,8 @@ use std::{sync::atomic::AtomicBool, time::Instant};
 
 /// 準備まで済んだベイク。`scene` が実行場所へ渡す平らな入力、`finish` が後始末。
 pub struct MeshBakePlan<'a> {
-    prep: Box<Prepared<'a>>,
-    control: Control<'a>,
+    pub prep: Box<Prepared<'a>>,
+    pub control: Control<'a>,
 }
 /// 準備の結果。途中で取消・時間切れ・進捗コールバックの false があれば、CPU の `bake` と同じ空の結果を返す。
 /// 1 回のベイクに 1 度だけ作る値なので、`Stopped` の大きさの差（空の結果）は気にしない。
@@ -270,7 +270,3 @@ impl<'a> MeshBakePlan<'a> {
         finish(*self.prep, raw, &self.control, &pool, progress)
     }
 }
-
-#[cfg(test)]
-#[path = "plan_tests.rs"]
-mod tests;

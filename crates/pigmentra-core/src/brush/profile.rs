@@ -186,36 +186,3 @@ mod off {
 }
 #[cfg(not(feature = "stroke-profile"))]
 pub(crate) use off::scope;
-
-#[cfg(all(test, feature = "stroke-profile"))]
-mod tests {
-    use super::*;
-    use crate::{Brush, BrushSettings, Document, Rgba8};
-    use glam::DVec2;
-
-    #[test]
-    fn a_stroke_adds_time_and_calls_to_every_stage_it_passes() {
-        reset();
-        let mut doc = Document::new(128, 128).unwrap();
-        let layer = doc.add_layer("a").unwrap();
-        let brush = Brush::from(BrushSettings {
-            radius: 8.0,
-            color: Rgba8::new(10, 20, 30, 255),
-            ..BrushSettings::default()
-        });
-        let mut stroke = doc.begin_brush_stroke(layer, &brush).unwrap();
-        for i in 0..20 {
-            stroke
-                .add_point(&mut doc, 10.0 + 5.0 * i as f64, 40.0, 1.0, DVec2::ZERO)
-                .unwrap();
-        }
-        let stamps = doc.end_stroke(stroke).unwrap().stamps;
-        let totals = take();
-        let of = |stage: Stage| totals.iter().find(|(s, _)| *s == stage).unwrap().1;
-        assert!(of(Stage::Stamp).calls >= stamps, "描点ごとに数える");
-        assert!(of(Stage::Pixels).calls > 0 && of(Stage::Pixels).nanos > 0.0);
-        assert!(of(Stage::Kernel).calls > 0);
-        assert!(of(Stage::FirstTouch).calls > 0, "最初のタイルの写し");
-        assert_eq!(of(Stage::Dual).calls, 0, "デュアルでないブラシは通らない");
-    }
-}

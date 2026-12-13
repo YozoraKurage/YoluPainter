@@ -7,9 +7,12 @@
 use super::*;
 
 /// 効果の種類（[`apply_effect_range`] の定数）。
-pub(super) const SMUDGE: u8 = 1;
-pub(super) const CLONE: u8 = 2;
-pub(super) const BLUR: u8 = 3;
+#[doc(hidden)]
+pub const SMUDGE: u8 = 1;
+#[doc(hidden)]
+pub const CLONE: u8 = 2;
+#[doc(hidden)]
+pub const BLUR: u8 = 3;
 
 /// 0〜255 に四捨五入して収める（`effects::byte255` の f32 のレーンの版）。
 #[inline(always)]
@@ -45,7 +48,8 @@ unsafe fn mix_effect_block<V: Lanes32>(
 }
 
 /// 1 画素の [`mix_effect_block`]（画素ごとの式が使う）。
-pub(in crate::brush) fn mix_effect32(start: Rgba8, sample: Rgba8, amount: f32) -> Rgba8 {
+#[doc(hidden)]
+pub fn mix_effect32(start: Rgba8, sample: Rgba8, amount: f32) -> Rgba8 {
     // SAFETY: 1 本のレーンは CPU の前提を持たない
     rgba_of(unsafe { mix_effect_block::<Scalar1>(lanes_of(start), lanes_of(sample), amount) })
 }
@@ -104,7 +108,8 @@ unsafe fn bilinear_block<V: Lanes32>(px: [[V::F; 4]; 4], fx: V::F, fy: V::F) -> 
 
 /// 画素の座標 (x, y)（整数で画素そのもの）の双線形（`EffectFrame::sample` の f32 の式。キャンバスの端の外は端の画素を延ばす）。
 /// 位置の整数部と小数部は f64 で求め、小数部を f32 へ丸める（レーンの読みと同じ値）。
-pub(in crate::brush) fn sample32(frame: &EffectFrame, x: f64, y: f64, w: i64, h: i64) -> Rgba8 {
+#[doc(hidden)]
+pub fn sample32(frame: &EffectFrame, x: f64, y: f64, w: i64, h: i64) -> Rgba8 {
     let (ix, iy) = (x.floor(), y.floor());
     let (fx, fy) = ((x - ix) as f32, (y - iy) as f32);
     let (ix, iy) = (ix as i64, iy as i64);
@@ -183,14 +188,8 @@ unsafe fn blur_block<V: Lanes32>(sums: [V::F; 4], area: V::F) -> [V::F; 4] {
 }
 
 /// (x, y) を中心に半径 radius の箱の平均（キャンバス w × h の中だけ。[`blur_block`] の 1 画素）。
-pub(in crate::brush) fn blur32(
-    frame: &EffectFrame,
-    x: i64,
-    y: i64,
-    radius: i64,
-    w: i64,
-    h: i64,
-) -> Rgba8 {
+#[doc(hidden)]
+pub fn blur32(frame: &EffectFrame, x: i64, y: i64, radius: i64, w: i64, h: i64) -> Rgba8 {
     let (sums, area) = frame.blur_box(x, y, radius, w, h);
     // SAFETY: 1 本のレーンは CPU の前提を持たない
     rgba_of(unsafe { blur_block::<Scalar1>(sums.map(|v| v as f32), area as f32) })
@@ -303,7 +302,8 @@ unsafe fn effect_block<V: Slice32, const KIND: u8>(
 /// `(row, x0)` は行の先頭の画素の番号と行の中の最初の画素の位置、`(px_first, py)` は行の最初の画素のキャンバスの座標。
 #[inline(always)]
 #[allow(clippy::too_many_arguments)]
-pub(super) unsafe fn apply_effect_range<V: Slice32, const KIND: u8>(
+#[doc(hidden)]
+pub unsafe fn apply_effect_range<V: Slice32, const KIND: u8>(
     cx: &mut PixelContext<'_>,
     held: &mut Option<StrokeTile>,
     live: &mut LiveTile,

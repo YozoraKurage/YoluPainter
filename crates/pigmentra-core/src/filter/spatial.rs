@@ -539,7 +539,8 @@ fn morphology(
 
 /// 行の 1 つの区間: 出力の列 start から len 画素。ウィンドウの左の端の列は、画素ごとに 1 つずつ進む並び（left_fixed でなければ。画像の左端で
 /// 止まれば全部同じ列）。右も同じ。level は 2 つの段の値（行の x から 2^level 画素の最大・最小）の段。
-pub(super) struct Run {
+#[doc(hidden)]
+pub struct Run {
     start: usize,
     len: usize,
     left: usize,

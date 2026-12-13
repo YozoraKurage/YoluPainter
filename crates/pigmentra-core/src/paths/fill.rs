@@ -22,21 +22,25 @@ const SUB: i64 = 4;
 const MAX_CROSSINGS: usize = 64_000_000;
 /// 多角形の点・交わり・副標本の行の覚え 1 つの見積もり（バイト）。
 const POINT_BYTES: u64 = std::mem::size_of::<DVec2>() as u64;
-const CROSSING_BYTES: u64 = std::mem::size_of::<(f64, i32)>() as u64;
-const ROW_BYTES: u64 = std::mem::size_of::<Vec<(f64, i32)>>() as u64;
+#[doc(hidden)]
+pub const CROSSING_BYTES: u64 = std::mem::size_of::<(f64, i32)>() as u64;
+#[doc(hidden)]
+pub const ROW_BYTES: u64 = std::mem::size_of::<Vec<(f64, i32)>>() as u64;
 /// 3D のアイランドの升 1 つ（鍵 (i64, i64) と三角形の番号の並び）の見積もり（バイト）。
 const GRID_CELL_BYTES: u64 =
     (std::mem::size_of::<((i64, i64), Vec<u32>)>() + std::mem::size_of::<u64>()) as u64;
 
 /// 塗りの作業の覚え（多角形・副標本の行ごとの交わり・3D の曲線とアイランドの升）の見積もり。ストロークの予算（`stroke_budget_bytes`）に数え、
 /// 超えるなら [`CoreError::StrokeBudgetExceeded`] で断る（リボンの集めた画素と同じ。実際の確保でなく、1 つあたりの大きさの見積もり）。
-pub(super) struct Memory {
+#[doc(hidden)]
+pub struct Memory {
     budget: u64,
-    used: u64,
+    pub used: u64,
 }
 
 impl Memory {
-    pub(super) fn new(budget: u64) -> Memory {
+    #[doc(hidden)]
+    pub fn new(budget: u64) -> Memory {
         Memory { budget, used: 0 }
     }
     fn add(&mut self, bytes: u64) -> Result<(), Error> {
@@ -61,7 +65,8 @@ fn fill_brush(b: BrushSettings) -> crate::Brush {
 /// 多角形（画素の座標）の内側の覆いを、画素の行を下から、行の中を左から `emit(x, y, 覆い)` へ渡す。`inside(x, y)` は副標本の点を
 /// 数えるか。キャンバスの外は渡さない。渡した画素の数を返す。`memory` に、副標本の行ごとの交わりの覚えを数える（多角形の点は呼び手が
 /// 数えてある）。取消は、画素を渡す `emit` が確かめる。
-pub(super) fn rasterize(
+#[doc(hidden)]
+pub fn rasterize(
     poly: &[DVec2],
     width: u32,
     height: u32,
@@ -274,95 +279,4 @@ pub(super) fn draw_surface(
     })?;
     painter.end()?;
     Ok((curve.len(), 0, gaps))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn run(poly: &[DVec2], w: u32, h: u32) -> Vec<(i32, i32, f64)> {
-        let mut out = Vec::new();
-        rasterize(
-            poly,
-            w,
-            h,
-            &|_, _| true,
-            &mut Memory::new(u64::MAX),
-            &mut |x, y, c| {
-                out.push((x, y, c));
-                Ok(())
-            },
-        )
-        .unwrap();
-        out
-    }
-
-    #[test]
-    fn a_square_covers_whole_and_half_pixels() {
-        // 2.0〜6.5 の正方形: 2〜5 の画素は全部、6 の画素は半分
-        let poly = [
-            DVec2::new(2.0, 2.0),
-            DVec2::new(6.5, 2.0),
-            DVec2::new(6.5, 6.5),
-            DVec2::new(2.0, 6.5),
-        ];
-        let px = run(&poly, 10, 10);
-        let at = |x: i32, y: i32| px.iter().find(|p| p.0 == x && p.1 == y).map(|p| p.2);
-        assert_eq!(at(3, 3), Some(1.0));
-        assert_eq!(at(6, 3), Some(0.5));
-        assert_eq!(at(6, 6), Some(0.25));
-        assert_eq!(at(1, 3), None);
-        assert_eq!(at(7, 3), None);
-        // 向きを逆にしても同じ（巻き数が 0 でない所）
-        let mut reversed = poly;
-        reversed.reverse();
-        assert_eq!(run(&reversed, 10, 10), px);
-    }
-
-    #[test]
-    fn the_work_memory_of_a_fill_counts_against_the_budget_to_the_byte() {
-        let poly = [
-            DVec2::new(2.0, 2.0),
-            DVec2::new(6.5, 2.0),
-            DVec2::new(6.5, 6.5),
-            DVec2::new(2.0, 6.5),
-        ];
-        let used = |budget: u64| {
-            let mut memory = Memory::new(budget);
-            let result = rasterize(&poly, 10, 10, &|_, _| true, &mut memory, &mut |_, _, _| {
-                Ok(())
-            });
-            (result, memory.used)
-        };
-        // 行 5 画素 × 4 = 20 本、縦の 2 辺がそれぞれ 18 行をまたぐので交わりは 36 個
-        let (full, needed) = used(u64::MAX);
-        assert!(full.is_ok());
-        assert_eq!(needed, 20 * ROW_BYTES + 36 * CROSSING_BYTES);
-        assert!(used(needed).0.is_ok(), "ちょうどなら通る");
-        assert_eq!(
-            used(needed - 1).0,
-            Err(Error::Core(CoreError::StrokeBudgetExceeded)),
-            "1 バイト足りなければ断る"
-        );
-        // 行の覚えだけで足りないときも、交わりを集める前に断る
-        assert_eq!(
-            used(20 * ROW_BYTES - 1).0,
-            Err(Error::Core(CoreError::StrokeBudgetExceeded))
-        );
-    }
-
-    #[test]
-    fn a_self_overlapping_loop_fills_by_nonzero_winding_and_clips_to_the_canvas() {
-        // 同じ向きに 2 周する正方形も 1 回だけ塗る（覆いは 1 まで）
-        let sq = [
-            DVec2::new(-3.0, -3.0),
-            DVec2::new(4.0, -3.0),
-            DVec2::new(4.0, 4.0),
-            DVec2::new(-3.0, 4.0),
-        ];
-        let twice: Vec<DVec2> = sq.iter().chain(sq.iter()).copied().collect();
-        let px = run(&twice, 8, 8);
-        assert!(px.iter().all(|p| p.2 <= 1.0 && p.0 >= 0 && p.1 >= 0));
-        assert_eq!(px.len(), 16);
-    }
 }

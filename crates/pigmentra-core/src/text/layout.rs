@@ -450,7 +450,8 @@ fn is_cjk(c: char) -> bool {
 }
 
 /// `prev` と `next` の間で行を分けてよいか。
-fn allows_break(prev: char, next: char) -> bool {
+#[doc(hidden)]
+pub fn allows_break(prev: char, next: char) -> bool {
     if is_space(next) {
         return false;
     }
@@ -461,22 +462,4 @@ fn allows_break(prev: char, next: char) -> bool {
         return false;
     }
     is_cjk(prev) || is_cjk(next)
-}
-
-#[cfg(test)]
-mod rules {
-    use super::*;
-
-    #[test]
-    fn breaks_follow_spaces_and_cjk_but_not_kinsoku() {
-        assert!(allows_break(' ', 'a'));
-        assert!(!allows_break('a', ' '));
-        assert!(!allows_break('a', 'b'));
-        assert!(allows_break('あ', 'い'));
-        assert!(allows_break('a', '漢'));
-        assert!(!allows_break('あ', '。'));
-        assert!(!allows_break('「', 'あ'));
-        assert!(!allows_break('か', 'ッ'));
-        assert!(allows_break('。', 'あ'));
-    }
 }

@@ -5,7 +5,8 @@
 use crate::types::Rgba8;
 
 /// ダブ 1 つの読み元（キャンバスの画素 [x, x + width) × [y, y + height)）。
-pub(crate) struct EffectFrame {
+#[doc(hidden)]
+pub struct EffectFrame {
     x: i64,
     y: i64,
     width: i64,
@@ -15,7 +16,8 @@ pub(crate) struct EffectFrame {
 }
 
 impl EffectFrame {
-    pub(crate) fn new(x: i64, y: i64, width: i64, height: i64) -> EffectFrame {
+    #[doc(hidden)]
+    pub fn new(x: i64, y: i64, width: i64, height: i64) -> EffectFrame {
         EffectFrame {
             x,
             y,
@@ -38,9 +40,10 @@ impl EffectFrame {
         self
     }
 
-    #[cfg(test)]
+    #[cfg(feature = "test-hooks")]
     #[inline]
-    pub(crate) fn set(&mut self, px: i64, py: i64, c: Rgba8) {
+    #[doc(hidden)]
+    pub fn set(&mut self, px: i64, py: i64, c: Rgba8) {
         self.pixels[((py - self.y) * self.width + px - self.x) as usize] = c;
     }
 
@@ -82,7 +85,8 @@ impl EffectFrame {
     }
 
     /// 積分画像（行ごとの累積の和を上へ足す。R·A・G·A・B·A・A の 4 つ）。
-    pub(crate) fn build_integral(&mut self) {
+    #[doc(hidden)]
+    pub fn build_integral(&mut self) {
         let stride = ((self.width + 1) * 4) as usize;
         let width = self.width as usize;
         let mut integral = std::mem::take(&mut self.integral);
@@ -153,63 +157,19 @@ impl EffectFrame {
     }
 
     /// 枠が持つバイト（予算に数える分は呼び手が C# と同じ式で見積もる）。
-    #[cfg(test)]
-    pub(crate) fn len(&self) -> usize {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn len(&self) -> usize {
         self.pixels.len()
     }
 }
 
 /// 0〜255 の値を四捨五入して収める（C# の Byte255: Math.Max(0, Math.Min(255, Math.Floor(v + .5)))）。
 #[inline]
-pub(crate) fn byte255(v: f64) -> u8 {
+#[doc(hidden)]
+pub fn byte255(v: f64) -> u8 {
     let f = (v + 0.5).floor();
     let m = if 255.0 < f { 255.0 } else { f };
     let c = if 0.0 > m { 0.0 } else { m };
     c as u8
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn blur_averages_premultiplied_and_ignores_transparent_colour() {
-        // C# BrushEffectTests.BlurLeavesZeroAlphaRgbAndIgnoresItsColorInTheAverage の式の部分
-        let mut f = EffectFrame::new(0, 0, 3, 1);
-        f.set(0, 0, Rgba8::new(200, 0, 0, 255));
-        f.set(1, 0, Rgba8::new(0, 255, 0, 0)); // 透明の RGB は平均に入らない
-        f.set(2, 0, Rgba8::new(0, 0, 100, 255));
-        f.build_integral();
-        let c = super::super::rows::blur32(&f, 1, 0, 1, 3, 1);
-        assert_eq!(c, Rgba8::new(100, 0, 50, 170));
-        assert_eq!(f.len(), 3);
-    }
-
-    #[test]
-    fn sample_is_bilinear_and_exact_on_pixels() {
-        use super::super::rows::sample32;
-        let mut f = EffectFrame::new(2, 2, 2, 1);
-        f.set(2, 2, Rgba8::new(0, 0, 0, 255));
-        f.set(3, 2, Rgba8::new(255, 255, 255, 255));
-        assert_eq!(sample32(&f, 2.0, 2.0, 4, 3), Rgba8::new(0, 0, 0, 255));
-        assert_eq!(sample32(&f, 2.5, 2.0, 4, 3).r, 128);
-        assert_eq!(sample32(&f, 3.5, 2.0, 4, 3), Rgba8::new(255, 255, 255, 255));
-        // キャンバスの端の外は端を延ばす
-    }
-
-    #[test]
-    fn byte255_rounds_and_clamps() {
-        assert_eq!(byte255(-3.0), 0);
-        assert_eq!(byte255(254.5), 255);
-        assert_eq!(byte255(300.0), 255);
-        assert_eq!(byte255(127.49), 127);
-    }
-
-    #[test]
-    fn mix_effect_keeps_rgb_when_both_are_transparent() {
-        assert_eq!(
-            super::super::rows::mix_effect32(Rgba8::new(9, 8, 7, 0), Rgba8::new(1, 2, 3, 0), 0.5),
-            Rgba8::new(9, 8, 7, 0)
-        );
-    }
 }

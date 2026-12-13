@@ -13,7 +13,8 @@ pub const MAX_CONTINUOUS_PER_INPUT: u32 = 60;
 
 /// 連続吹き付けの時計（最後にダブを置いた時刻）。まだ入力を受けていなければ None。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct ContinuousClock {
+#[doc(hidden)]
+pub struct ContinuousClock {
     last: Option<f64>,
 }
 
@@ -24,7 +25,8 @@ impl ContinuousClock {
     }
 
     /// 時刻 `time` の入力を受けた後に置く、時刻のダブの数。`placed` はこの入力で距離のダブを並べたか（並べたら時計を今へ合わせて 0）。
-    pub(crate) fn due(&mut self, time: f64, placed: bool) -> u32 {
+    #[doc(hidden)]
+    pub fn due(&mut self, time: f64, placed: bool) -> u32 {
         let Some(last) = self.last.filter(|_| !placed) else {
             self.last = Some(self.last.map_or(time, |l| l.max(time)));
             return 0;
@@ -82,26 +84,5 @@ impl StrokeState {
             )?;
         }
         Ok(any)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_clock_counts_whole_intervals_and_waits_for_time_to_move() {
-        let mut c = ContinuousClock::default();
-        assert_eq!(c.due(1.0, true), 0, "最初の入力は時計を合わせるだけ");
-        assert_eq!(c.due(1.0, false), 0, "時刻が進まなければ置かない");
-        assert_eq!(c.due(1.0 + CONTINUOUS_INTERVAL * 0.5, false), 0);
-        assert_eq!(c.due(1.0 + CONTINUOUS_INTERVAL * 2.5, false), 2);
-        assert_eq!(c.due(1.0 + CONTINUOUS_INTERVAL * 3.5, false), 1);
-        // 距離のダブを並べた入力は、時計を今へ合わせる
-        assert_eq!(c.due(2.0, true), 0);
-        assert_eq!(c.due(2.0 + CONTINUOUS_INTERVAL * 1.5, false), 1);
-        // 長く途切れた入力は上限まで
-        assert_eq!(c.due(100.0, false), MAX_CONTINUOUS_PER_INPUT);
-        assert_eq!(c.due(100.0, false), 0);
     }
 }

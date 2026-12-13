@@ -167,7 +167,8 @@ pub fn id_palette(count: usize) -> Result<Vec<u32>> {
         })
         .collect())
 }
-pub(crate) struct IdTable {
+#[doc(hidden)]
+pub struct IdTable {
     pub low: Vec<u32>,
     pub high: Vec<u32>,
     pub manual: Vec<Option<u32>>,

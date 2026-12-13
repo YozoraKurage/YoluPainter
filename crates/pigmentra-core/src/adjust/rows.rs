@@ -33,7 +33,8 @@ impl AdjustKernel {
         self.composite_row_at(simd::level(), row, amount, mode)
     }
 
-    pub(crate) fn composite_row_at(
+    #[doc(hidden)]
+    pub fn composite_row_at(
         &self,
         level: Level,
         row: &mut [u8],
@@ -111,7 +112,8 @@ pub(crate) fn color_balance_rgba(level: Level, balance: &ColorBalance, src: &[u8
 
 /// 色相/彩度の値を f32 にした物（行の核と画素ごとの式で同じ値を使う）。
 #[derive(Clone, Copy)]
-pub(super) struct HueSat32 {
+#[doc(hidden)]
+pub struct HueSat32 {
     /// 色相の回転（`hue / 360`）
     shift: f32,
     /// 彩度の倍率（`1 + saturation`）
@@ -122,7 +124,8 @@ pub(super) struct HueSat32 {
 }
 
 impl HueSat32 {
-    pub(super) fn new(hue: f64, saturation: f64, lightness: f64) -> Self {
+    #[doc(hidden)]
+    pub fn new(hue: f64, saturation: f64, lightness: f64) -> Self {
         let brighten = lightness >= 0.0;
         HueSat32 {
             shift: (hue / 360.0) as f32,
@@ -173,7 +176,8 @@ unsafe fn hue_to_rgb32<V: Lanes32>(p: V::F, q: V::F, t: V::F) -> V::F {
 /// 色相/彩度/明度: RGB → HSL（最大・最小の成分の差が 1e-12 以下なら色相・彩度 0）、色相を回し（0〜1 に折り返す）、彩度に倍率を
 /// 掛けて 0〜1 に収め、明度は 0 以上なら白へ・負なら黒へ寄せ、HSL → RGB（彩度 0 なら灰色）。入力・出力は 0〜255 の整数のレーン。
 #[inline(always)]
-unsafe fn hue_saturation32<V: Lanes32>(h: &HueSat32, rgb: [V::F; 3]) -> [V::F; 3] {
+#[doc(hidden)]
+pub unsafe fn hue_saturation32<V: Lanes32>(h: &HueSat32, rgb: [V::F; 3]) -> [V::F; 3] {
     let (zero, one, half) = (V::splat(0.0), V::splat(1.0), V::splat(0.5));
     let (r, g, b) = (V::unit(rgb[0]), V::unit(rgb[1]), V::unit(rgb[2]));
     // RGB → HSL
@@ -292,13 +296,15 @@ fn hue_rows32_at(level: Level, h: &HueSat32, src: &[u8], out: &mut [u8]) {
 
 /// カラーバランスの値を f32 にした物: 範囲（シャドウ・中間・ハイライト）ごと・成分ごとの値（−100〜100）と、輝度を保つか。
 #[derive(Clone, Copy)]
-pub(super) struct Balance32 {
+#[doc(hidden)]
+pub struct Balance32 {
     values: [[f32; 3]; 3],
     preserve: bool,
 }
 
 impl Balance32 {
-    pub(super) fn new(values: &[[f64; 3]; 3], preserve: bool) -> Self {
+    #[doc(hidden)]
+    pub fn new(values: &[[f64; 3]; 3], preserve: bool) -> Self {
         Balance32 {
             values: values.map(|r| r.map(|v| v as f32)),
             preserve,
@@ -318,7 +324,8 @@ unsafe fn luminance32<V: Lanes32>(r: V::F, g: V::F, b: V::F) -> V::F {
 /// カラーバランス: 輝度 y（Rec.709）で範囲の重み (1 − y)²・4y(1 − y)・y² を作り、成分ごとに Σ 値 × 重み ÷ 100 × 0.3 を足す。
 /// 輝度を保つなら、0〜1 に収めた色の輝度と元の輝度の差を 3 成分へ足し戻す（収める前に）。入力・出力は 0〜255 の整数のレーン。
 #[inline(always)]
-unsafe fn color_balance32<V: Lanes32>(b: &Balance32, rgb: [V::F; 3]) -> [V::F; 3] {
+#[doc(hidden)]
+pub unsafe fn color_balance32<V: Lanes32>(b: &Balance32, rgb: [V::F; 3]) -> [V::F; 3] {
     let one = V::splat(1.0);
     let (r, g, bl) = (V::unit(rgb[0]), V::unit(rgb[1]), V::unit(rgb[2]));
     let y = luminance32::<V>(r, g, bl);
@@ -421,6 +428,3 @@ pub(super) fn balance_rows_at(level: Level, b: &Balance32, src: &[u8], out: &mut
         Level::Scalar => unsafe { balance_rows_lanes::<Scalar1>(b, src, out) },
     }
 }
-
-#[cfg(test)]
-mod tests;

@@ -48,8 +48,9 @@ pub enum ImageColorSpace {
 }
 
 /// ミップマップ（C# の ImageMipChain の、変換なし・輝度なしの形）。0 段は画像そのもの。
-struct MipChain {
-    widths: Vec<usize>,
+#[doc(hidden)]
+pub struct MipChain {
+    pub widths: Vec<usize>,
     heights: Vec<usize>,
     data: Vec<Arc<Vec<u8>>>,
     bytes: u64,
@@ -186,7 +187,7 @@ pub struct StencilImage {
     height: usize,
     color_space: ImageColorSpace,
     is_grey: bool,
-    mips: MipChain,
+    pub mips: MipChain,
 }
 
 impl std::fmt::Debug for StencilImage {
@@ -719,93 +720,4 @@ fn srgb_table() -> &'static [u8; 256] {
         }
         t
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn image(w: usize, h: usize, f: impl Fn(usize, usize) -> Rgba8) -> Vec<u8> {
-        let mut v = vec![0u8; w * h * 4];
-        for y in 0..h {
-            for x in 0..w {
-                v[(y * w + x) * 4..][..4].copy_from_slice(&f(x, y).to_array());
-            }
-        }
-        v
-    }
-
-    #[test]
-    fn the_mip_budget_counts_the_levels_beyond_the_image() {
-        // C# StencilTests: 64² のミップは 32² + 16² + … + 1² = 1365 画素 = 5,460 バイト
-        let px = image(64, 64, |x, y| Rgba8::new(x as u8, y as u8, 7, 255));
-        assert!(StencilImage::new(64, 64, px.clone(), ImageColorSpace::Srgb, 5459).is_err());
-        let s = StencilImage::new(64, 64, px, ImageColorSpace::Srgb, 5460).unwrap();
-        assert_eq!(s.mip_bytes(), 5460);
-        assert_eq!(s.mips.widths.len(), 7);
-    }
-
-    #[test]
-    fn auto_reads_a_grey_image_as_a_mask() {
-        let grey = Arc::new(
-            StencilImage::new(
-                4,
-                4,
-                image(4, 4, |x, y| {
-                    let v = (x * 60) as u8;
-                    Rgba8::new(v, v, v, (y * 80) as u8)
-                }),
-                ImageColorSpace::Srgb,
-                u64::MAX,
-            )
-            .unwrap(),
-        );
-        let colour = Arc::new(
-            StencilImage::new(
-                4,
-                4,
-                image(4, 4, |x, y| {
-                    if x == 3 && y == 3 {
-                        Rgba8::new(10, 11, 10, 255)
-                    } else {
-                        Rgba8::new(255, 255, 255, 255)
-                    }
-                }),
-                ImageColorSpace::Srgb,
-                u64::MAX,
-            )
-            .unwrap(),
-        );
-        assert!(grey.is_grey());
-        assert!(!colour.is_grey(), "色の付いた画素 1 つで十分");
-        let mode = |i: &Arc<StencilImage>, m| {
-            BrushStencil::new(i.clone(), m, StencilTiling::None, false, None, &[]).mode()
-        };
-        assert_eq!(mode(&grey, StencilMode::Auto), StencilMode::Mask);
-        assert_eq!(mode(&colour, StencilMode::Auto), StencilMode::Color);
-        assert_eq!(
-            mode(&grey, StencilMode::Color),
-            StencilMode::Color,
-            "選んだモードは保つ"
-        );
-    }
-
-    #[test]
-    fn points_and_mappings_refuse_bad_values() {
-        assert!(StencilMapping::new(f64::NAN, 0.0, 0.0, 0.0, 1.0, 0.0).is_err());
-        assert!(StencilPoint::new(f64::INFINITY, 0.0, 1.0).is_err());
-        assert!(StencilPoint::new(0.0, 0.0, -1.0).is_err());
-        assert_eq!(StencilMapping::translation(2.0, 3.0).map(0, 0), (2.5, 3.5));
-        assert!(
-            (StencilMapping::new(0.6, 0.0, 0.0, 0.8, 0.5, 0.0)
-                .unwrap()
-                .footprint()
-                - 1.0)
-                .abs()
-                < 1e-12
-        );
-        assert_eq!(linear_to_srgb(0), 0);
-        assert_eq!(linear_to_srgb(255), 255);
-        assert_eq!(luminance(77, 77, 77), 77);
-    }
 }

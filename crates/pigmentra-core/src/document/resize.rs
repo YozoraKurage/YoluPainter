@@ -50,9 +50,10 @@ impl PreparedResize {
         &self.report
     }
 }
-struct Axis(Vec<Vec<(u32, f64)>>);
+#[doc(hidden)]
+pub struct Axis(Vec<Vec<(u32, f64)>>);
 impl Axis {
-    fn new(source: u32, target: u32, method: CanvasResampling) -> Self {
+    pub fn new(source: u32, target: u32, method: CanvasResampling) -> Self {
         let (s, t) = (source as i64, target as i64);
         Self(
             (0..t)
@@ -101,7 +102,8 @@ impl Axis {
 }
 
 /// 行き先のある範囲が読む元の範囲（両端を含む。元のキャンバスの中だけ）。
-struct Span {
+#[doc(hidden)]
+pub struct Span {
     lo: u32,
     hi: u32,
     /// 範囲のどの画素も元のキャンバスの中を読む（外を読む画素があると、一様な元でも外は透明なので埋められない）。
@@ -109,16 +111,18 @@ struct Span {
 }
 
 /// 行き先の画素が元のどこから来るか。
-trait Mapping: Sync {
+#[doc(hidden)]
+pub trait Mapping: Sync {
     /// 行き先の [lo, hi]（両端を含む）が読む元の範囲。全部が元の外なら None。
     fn span_x(&self, lo: u32, hi: u32) -> Option<Span>;
     fn span_y(&self, lo: u32, hi: u32) -> Option<Span>;
     fn pixel(&self, source: &mut PixelReader<'_>, normal: bool, x: u32, y: u32) -> Rgba8;
 }
 /// 整数比の重みで拡大・縮小する（resize_image）。
-struct Resampled {
-    xs: Axis,
-    ys: Axis,
+#[doc(hidden)]
+pub struct Resampled {
+    pub xs: Axis,
+    pub ys: Axis,
 }
 impl Mapping for Resampled {
     fn span_x(&self, lo: u32, hi: u32) -> Option<Span> {
@@ -137,9 +141,10 @@ impl Mapping for Resampled {
     }
 }
 /// 補間せずに整数の位置へずらす（resize_canvas）。offset は元の左下を置く先。
-struct Shifted {
-    offset: (i32, i32),
-    source: (u32, u32),
+#[doc(hidden)]
+pub struct Shifted {
+    pub offset: (i32, i32),
+    pub source: (u32, u32),
 }
 impl Shifted {
     fn span(lo: u32, hi: u32, offset: i32, size: u32) -> Option<Span> {
@@ -245,14 +250,16 @@ fn resampled_pixel(
 }
 
 /// 新しい面の格納量の合計と上限（None は数えるだけ）。
-struct Budget {
-    used: u64,
-    limit: Option<u64>,
+#[doc(hidden)]
+pub struct Budget {
+    pub used: u64,
+    pub limit: Option<u64>,
 }
 
 /// A だけの RGBA の面（[`super::transform::selection_surface`] の逆）から選択範囲を作る。作ったばかりの面でも、裏の書き手が上限を
 /// 超えた分をディスクへ逃がしていることがあるので、読めないタイルは誤りで返す（選ばれていないことにしない）。
-pub(super) fn selection_from_surface(surface: &Surface) -> Result<crate::SelectionMask, CoreError> {
+#[doc(hidden)]
+pub fn selection_from_surface(surface: &Surface) -> Result<crate::SelectionMask, CoreError> {
     let n = (surface.tile_size() * surface.tile_size()) as usize;
     let mut tiles = Vec::new();
     for coord in surface.tile_coords() {
@@ -274,7 +281,8 @@ pub(super) fn selection_from_surface(surface: &Surface) -> Result<crate::Selecti
 
 /// 元の面から、寸法の違う行き先の面を作る。行き先のタイルごとに、読む元のタイルが 1 枚も無ければ飛ばし、全部が同じ一様な
 /// 色なら計算せずその色で埋める。残りはタイルのまとまりごとに並列で計算し、まとまりごとに取消を確かめる。
-fn resample_surface(
+#[doc(hidden)]
+pub fn resample_surface(
     source: &Surface,
     width: u32,
     height: u32,
@@ -696,7 +704,8 @@ impl Document {
 /// 2D の定規の 2 点（動かしたあとの値）を、確かめ（[`Ruler::validate`]）に通る位置へ直す。通るものは変えない。範囲（±1e7）の外の点は中へ寄せ、
 /// それでも 2 点が 0.01 画素より近ければ、`a` を動かさず `b` を最小の間隔（少し余裕を見て）離す。離す向きは元の向き、その逆、範囲の中へ向かう
 /// 斜めの順に試し、範囲の中の最初のものを取る（斜めはどの角でも範囲の中に収まる）。返すのは 2 点と、直したか。
-fn fit_canvas_points(ma: DVec2, mb: DVec2) -> (DVec2, DVec2, bool) {
+#[doc(hidden)]
+pub fn fit_canvas_points(ma: DVec2, mb: DVec2) -> (DVec2, DVec2, bool) {
     let limit = DVec2::splat(MAX_CANVAS_COORD);
     let inside = |p: DVec2| p.is_finite() && p.abs().max_element() <= MAX_CANVAS_COORD;
     let fits =
@@ -734,7 +743,8 @@ fn fit_canvas_points(ma: DVec2, mb: DVec2) -> (DVec2, DVec2, bool) {
 
 /// 大きさの変更が、画素の外の設定（効果の半径・2D のパス）をどう動かすか。
 #[derive(Clone, Copy)]
-enum Fit {
+#[doc(hidden)]
+pub enum Fit {
     /// 拡大・縮小（resize_image）: 半径・パスの点と太さを倍率に合わせる。`scale` は縦横の倍率の幾何平均（C# の Resampled）。
     Scale { sx: f64, sy: f64, scale: f64 },
     /// キャンバスだけを動かす（resize_canvas）: 倍率は 1。パスの点を画素と同じだけずらす。C# に対応する操作が無い、Rust 独自の決め
@@ -833,7 +843,8 @@ impl Fit {
 
     /// 大きさに合わせた定規（2D の定規だけ。3D の定規は変えない）。点を縦横の倍率かずらしで動かす。範囲（±1e7）の外へ出た点や、近づきすぎた
     /// 2 点は、確かめに通る位置へ直し（[`fit_canvas_points`]）、直した定規の数をレイヤーごとに 1 つの知らせにまとめる。確かめに通らない値は残さない。
-    fn rulers(self, list: &[Ruler], owner: &str, notes: &mut Vec<String>) -> Vec<Ruler> {
+    #[doc(hidden)]
+    pub fn rulers(self, list: &[Ruler], owner: &str, notes: &mut Vec<String>) -> Vec<Ruler> {
         let map = |p: DVec2| match self {
             Fit::Scale { sx, sy, .. } => DVec2::new(p.x * sx, p.y * sy),
             Fit::Shift((dx, dy)) => DVec2::new(p.x + dx as f64, p.y + dy as f64),
@@ -889,389 +900,5 @@ impl Fit {
             }
         }
         next
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn next(state: &mut u64) -> u64 {
-        *state = state
-            .wrapping_mul(6364136223846793005)
-            .wrapping_add(1442695040888963407);
-        *state >> 33
-    }
-
-    /// 無い・一様（2 色のどちらか。隣と同じ色になりやすい）・画素ありのタイルが混ざった面。端のタイルは余白を 0 にする。
-    fn mixed_surface(width: u32, height: u32, ts: u32, seed: u64) -> Surface {
-        let mut state = seed;
-        let mut surface = Surface::new(width, height, ts);
-        let colors = [Rgba8::new(200, 40, 90, 255), Rgba8::new(10, 220, 30, 128)];
-        for ty in 0..height.div_ceil(ts) {
-            for tx in 0..width.div_ceil(ts) {
-                let kind = next(&mut state) % 4;
-                if kind == 0 {
-                    continue;
-                }
-                let (w, h) = (ts.min(width - tx * ts), ts.min(height - ty * ts));
-                let color = colors[(next(&mut state) % 2) as usize];
-                let mut bytes = vec![0u8; (ts * ts * 4) as usize];
-                for y in 0..h {
-                    for x in 0..w {
-                        let p = if kind == 3 {
-                            let n = next(&mut state);
-                            Rgba8::new(
-                                n as u8,
-                                (n >> 8) as u8,
-                                (n >> 16) as u8,
-                                (n >> 24) as u8 % 3 * 100,
-                            )
-                        } else {
-                            color
-                        };
-                        let at = ((y * ts + x) * 4) as usize;
-                        bytes[at..at + 4].copy_from_slice(&p.to_array());
-                    }
-                }
-                surface.restore(TileCoord::new(tx, ty), Tile::from_bytes(&bytes).as_ref());
-            }
-        }
-        surface
-    }
-
-    /// 画素ごとに計算した答え（飛ばす・埋めるの省略が無い）。
-    fn naive(
-        source: &Surface,
-        width: u32,
-        height: u32,
-        map: &dyn Mapping,
-        normal: bool,
-    ) -> Vec<u8> {
-        let mut reader = PixelReader::new(source);
-        let mut out = Vec::new();
-        for y in 0..height {
-            for x in 0..width {
-                out.extend_from_slice(&map.pixel(&mut reader, normal, x, y).to_array());
-            }
-        }
-        out
-    }
-
-    fn fast(source: &Surface, width: u32, height: u32, map: &dyn Mapping, normal: bool) -> Vec<u8> {
-        let mut budget = Budget {
-            used: 0,
-            limit: None,
-        };
-        resample_surface(
-            source,
-            width,
-            height,
-            map,
-            normal,
-            &mut || false,
-            &mut budget,
-        )
-        .unwrap()
-        .to_canvas_bytes()
-    }
-
-    /// 動かした 2 点がどこにあっても（範囲の外・角・同じ点・近すぎる）、直した 2 点は定規の確かめに通る。通る入力は変えない。
-    #[test]
-    fn fitted_ruler_points_always_pass_the_ruler_check() {
-        use crate::rulers::{RulerId, RulerKind};
-        let check = |ma: DVec2, mb: DVec2| {
-            let (a, b, changed) = fit_canvas_points(ma, mb);
-            let r = Ruler::canvas(RulerId(1), RulerKind::Line, a, b);
-            assert!(r.validate().is_ok(), "{ma:?} {mb:?} -> {a:?} {b:?}");
-            let passes = Ruler::canvas(RulerId(1), RulerKind::Line, ma, mb)
-                .validate()
-                .is_ok();
-            assert_eq!(changed, !passes, "{ma:?} {mb:?}");
-            if passes {
-                assert_eq!((a, b), (ma, mb), "通る入力は変えない");
-            }
-        };
-        let values = [
-            0.0,
-            1.0,
-            -12.3456,
-            9.0e6,
-            9.5e6,
-            9_999_999.995,
-            1e7,
-            -1e7,
-            1.8e7,
-            -1.9e7,
-            3e7,
-        ];
-        for ax in values {
-            for ay in values {
-                for bx in values {
-                    for by in values {
-                        check(DVec2::new(ax, ay), DVec2::new(bx, by));
-                    }
-                }
-            }
-        }
-        // 角のまわりの細かい点（向きも距離も変えながら）
-        let mut state = 7u64;
-        for _ in 0..20_000 {
-            let mut coord = || {
-                let sign = if next(&mut state).is_multiple_of(2) {
-                    1.0
-                } else {
-                    -1.0
-                };
-                let near = (next(&mut state) % 1_000_000) as f64 / 1e4;
-                sign * (1e7 + near - 50.0)
-            };
-            let (ax, ay, bx, by) = (coord(), coord(), coord(), coord());
-            check(DVec2::new(ax, ay), DVec2::new(bx, by));
-        }
-    }
-
-    /// 斜めに外へ出る定規（拡大で角の外へ）を、サイズ変更で動かしたあとも、レイヤーの定規の一覧が確かめに通る。知らせはレイヤーごとに 1 つ。
-    #[test]
-    fn a_ruler_pushed_past_a_corner_by_a_resize_stays_valid_with_one_note_per_layer() {
-        use crate::rulers::{RulerId, RulerKind};
-        let rulers: Vec<Ruler> = [
-            ((9e6, 9e6), (9.5e6, 8e6)),
-            ((9e6, -9e6), (8e6, -9.5e6)),
-            ((-9e6, 9e6), (-9.5e6, 9.9e6)),
-            ((-9.9e6, -9.9e6), (-9.9e6, -9.9e6 + 0.5)),
-            ((1.0, 1.0), (50.0, 30.0)),
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(k, (a, b))| {
-            Ruler::canvas(
-                RulerId(k as u128 + 1),
-                RulerKind::Line,
-                DVec2::new(a.0, a.1),
-                DVec2::new(b.0, b.1),
-            )
-        })
-        .collect();
-        for fit in [
-            Fit::Scale {
-                sx: 2.0,
-                sy: 2.0,
-                scale: 2.0,
-            },
-            Fit::Scale {
-                sx: 3.0,
-                sy: 0.5,
-                scale: 1.2,
-            },
-            Fit::Shift((2_000_000, -3_000_000)),
-        ] {
-            let mut notes = Vec::new();
-            let out = fit.rulers(&rulers, "レイヤー", &mut notes);
-            assert_eq!(out.len(), rulers.len());
-            for (r, before) in out.iter().zip(&rulers) {
-                assert!(r.validate().is_ok(), "{r:?}");
-                // 守りで動かす前の定規へ戻したのではなく、点を写して直してある
-                assert_ne!(r.place, before.place, "{r:?}");
-            }
-            assert_eq!(notes.len(), 1, "レイヤーごとに 1 つ: {notes:?}");
-            // 範囲の中に残る定規は、点だけが写る
-            assert_eq!(out[4].id, rulers[4].id);
-        }
-        // 直す物が無ければ、知らせは出ない
-        let mut notes = Vec::new();
-        let _ = Fit::Shift((1, 1)).rulers(&rulers[4..], "レイヤー", &mut notes);
-        assert!(notes.is_empty());
-    }
-
-    /// 範囲の外の点は、その側の端（±1e7）へ寄る（負の側は −1e7）。範囲の中の点と、もう一方の点は動かさない。
-    #[test]
-    fn a_point_past_the_range_is_pulled_to_the_nearest_edge_on_its_own_side() {
-        let edge = MAX_CANVAS_COORD;
-        let b = DVec2::new(5.0, -7.0);
-        for (outside, pulled) in [
-            (DVec2::new(-2.0 * edge, 3.0), DVec2::new(-edge, 3.0)),
-            (DVec2::new(4.0, -3.0 * edge), DVec2::new(4.0, -edge)),
-            (DVec2::new(2.0 * edge, 3.0), DVec2::new(edge, 3.0)),
-            (DVec2::new(-2.0 * edge, 3.0 * edge), DVec2::new(-edge, edge)),
-        ] {
-            assert_eq!(fit_canvas_points(outside, b), (pulled, b, true));
-            assert_eq!(fit_canvas_points(b, outside), (b, pulled, true));
-        }
-    }
-
-    /// 近づきすぎた 2 点は、`a` を動かさず、`b` を元の向き（`a`→`b`）に最小の間隔（少し余裕を見て）まで離す。
-    #[test]
-    fn two_points_too_close_are_separated_along_their_own_direction() {
-        let step = MIN_CANVAS_SEPARATION * 1.01;
-        let a = DVec2::new(5.0, 3.0);
-        for dir in [DVec2::Y, -DVec2::Y, DVec2::X, -DVec2::X] {
-            let (na, nb, changed) = fit_canvas_points(a, a + dir * 0.001);
-            assert_eq!(na, a);
-            assert!(changed);
-            assert!((nb - (a + dir * step)).length() < 1e-12, "{dir:?}: {nb:?}");
-        }
-    }
-
-    /// 元の向きへ離すと範囲の外へ出る（`a` が端にある）ときは、その逆の向きへ離す。
-    #[test]
-    fn two_points_too_close_at_the_edge_are_separated_the_other_way_back_into_the_range() {
-        let edge = MAX_CANVAS_COORD;
-        let step = MIN_CANVAS_SEPARATION * 1.01;
-        for (a, outward) in [
-            (DVec2::new(edge, 5.0), DVec2::X),
-            (DVec2::new(-edge, 5.0), -DVec2::X),
-            (DVec2::new(5.0, edge), DVec2::Y),
-            (DVec2::new(5.0, -edge), -DVec2::Y),
-        ] {
-            let (na, nb, changed) = fit_canvas_points(a, a + outward * 0.001);
-            assert!(changed);
-            assert_eq!(na, a);
-            assert!(
-                (nb - (a - outward * step)).length() < 1e-9,
-                "外へ向かう向きの逆へ離す（{outward:?}）: {nb:?}"
-            );
-        }
-    }
-
-    /// 2 点とも範囲の外で、同じ角へ寄ってしまい、元の向きもその逆も範囲の外へ出るときは、範囲の内へ向かう斜めに離す（`a` は角のまま）。
-    #[test]
-    fn two_points_pulled_onto_the_same_corner_are_separated_diagonally_into_the_range() {
-        let edge = MAX_CANVAS_COORD;
-        let step = MIN_CANVAS_SEPARATION * 1.01;
-        let inward = std::f64::consts::FRAC_1_SQRT_2 * step;
-        for (sx, sy) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0)] {
-            let corner = DVec2::new(sx * edge, sy * edge);
-            // a から b への向きは、x では外へ、y では内へ（その逆は x で内、y で外）。どちらの向きでも角の外へ出る
-            let a = corner * 2.0;
-            let b = a + DVec2::new(sx * 0.5 * edge, -sy * edge);
-            let (na, nb, changed) = fit_canvas_points(a, b);
-            assert!(changed);
-            assert_eq!(na, corner, "a は角のまま（{sx} {sy}）");
-            assert!(
-                (nb - (corner - DVec2::new(sx, sy) * inward)).length() < 1e-9,
-                "範囲の内へ向かう斜めに離す（{sx} {sy}）: {nb:?}"
-            );
-        }
-    }
-
-    /// 確かめに通らない定規（ID が 0 など）は、動かす前のまま残り、直した数に数えられて知らせの文に入る。
-    #[test]
-    fn a_ruler_that_cannot_pass_the_check_stays_as_it_was_and_is_counted_in_the_note() {
-        use crate::rulers::{RulerId, RulerKind};
-        let broken = Ruler::canvas(RulerId(0), RulerKind::Line, DVec2::ZERO, DVec2::X * 10.0);
-        let fine = Ruler::canvas(RulerId(2), RulerKind::Line, DVec2::ZERO, DVec2::X * 10.0);
-        let mut notes = Vec::new();
-        let out = Fit::Shift((1, 1)).rulers(&[broken.clone(), fine], "レイヤー", &mut notes);
-        assert_eq!(out[0], broken, "動かす前のまま");
-        assert_eq!(
-            out[1].place,
-            RulerPlace::Canvas {
-                a: DVec2::ONE,
-                b: DVec2::new(11.0, 1.0)
-            }
-        );
-        assert_eq!(notes.len(), 1);
-        assert!(notes[0].contains("定規 1 個"), "{notes:?}");
-
-        // 範囲の外へ出た定規 2 つ（寄せて直す）と通らない定規 1 つ: 3 個
-        let past = |id: u128| {
-            Ruler::canvas(
-                RulerId(id),
-                RulerKind::Line,
-                DVec2::new(9e6, 9e6),
-                DVec2::new(9.5e6, 8e6),
-            )
-        };
-        let mut notes = Vec::new();
-        let _ =
-            Fit::Shift((2_000_000, 0)).rulers(&[past(3), broken, past(4)], "レイヤー", &mut notes);
-        assert!(notes[0].contains("定規 3 個"), "{notes:?}");
-    }
-
-    #[test]
-    fn skipping_and_filling_tiles_equal_computing_every_pixel() {
-        let sizes = [
-            (17, 13),
-            (40, 31),
-            (8, 6),
-            (5, 3),
-            (1, 1),
-            (23, 9),
-            (64, 64),
-        ];
-        for (case, &(sw, sh)) in sizes.iter().enumerate() {
-            for ts in [1, 2, 4, 8] {
-                let source = mixed_surface(sw, sh, ts, 1 + case as u64 * 31 + ts as u64);
-                for &(tw, th) in &sizes {
-                    for method in [
-                        CanvasResampling::Nearest,
-                        CanvasResampling::Bilinear,
-                        CanvasResampling::Area,
-                    ] {
-                        let map = Resampled {
-                            xs: Axis::new(sw, tw, method),
-                            ys: Axis::new(sh, th, method),
-                        };
-                        for normal in [false, true] {
-                            assert!(
-                                fast(&source, tw, th, &map, normal)
-                                    == naive(&source, tw, th, &map, normal),
-                                "{sw}×{sh} → {tw}×{th} タイル {ts} {method:?} normal={normal}"
-                            );
-                        }
-                    }
-                }
-                for &(tw, th) in &sizes {
-                    for offset in [(0, 0), (3, -2), (-5, 4), (30, 20), (-40, -40), (1, 1)] {
-                        let map = Shifted {
-                            offset,
-                            source: (sw, sh),
-                        };
-                        assert!(
-                            fast(&source, tw, th, &map, false)
-                                == naive(&source, tw, th, &map, false),
-                            "{sw}×{sh} → {tw}×{th} タイル {ts} offset={offset:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn a_sparse_surface_renders_only_tiles_that_read_something() {
-        // 1 タイルだけ描いた 8192² を半分へ: 取消の確認はタイルのまとまりごとなので、確認の回数が計算したまとまりの数になる
-        let mut source = Surface::new(8192, 8192, 128);
-        source.restore(
-            TileCoord::new(0, 0),
-            Tile::from_bytes(&[9u8; 128 * 128 * 4]).as_ref(),
-        );
-        let map = Resampled {
-            xs: Axis::new(8192, 4096, CanvasResampling::Area),
-            ys: Axis::new(8192, 4096, CanvasResampling::Area),
-        };
-        let mut checks = 0;
-        let mut budget = Budget {
-            used: 0,
-            limit: None,
-        };
-        let out = resample_surface(
-            &source,
-            4096,
-            4096,
-            &map,
-            false,
-            &mut || {
-                checks += 1;
-                false
-            },
-            &mut budget,
-        )
-        .unwrap();
-        // 面の初めの 1 回と、計算した 1 まとまりの 1 回。画素ごとに計算すると 4096 タイル ÷ (並列度 × 4) 回になる
-        assert_eq!(checks, 2);
-        assert_eq!(out.tile_count(), 1);
-        assert_eq!(out.pixel(0, 0).unwrap(), Rgba8::from_slice(&[9; 4]));
     }
 }

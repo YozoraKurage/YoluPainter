@@ -100,7 +100,7 @@ pub fn created_files() -> Vec<PathBuf> {
     lock(&global().store).created.clone()
 }
 
-const FILE_PREFIX: &str = "pigmentra-cache-";
+pub const FILE_PREFIX: &str = "pigmentra-cache-";
 
 /// `pigmentra-cache-<数字>-<16 桁の 16 進>.bin` か。
 fn is_cache_file_name(name: &str) -> bool {
@@ -119,14 +119,16 @@ fn is_cache_file_name(name: &str) -> bool {
         && random.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+#[doc(hidden)]
+pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 // ───────── cell ─────────
 
 /// 1 枚のタイルの中身の持ち主。
-pub(crate) struct TileCell {
+#[doc(hidden)]
+pub struct TileCell {
     len: usize,
     /// 最後に使った時刻（`Cache::clock` の値）。
     last_used: AtomicU64,
@@ -175,11 +177,16 @@ impl TileCell {
         Self::build(global(), bytes, false).0
     }
 
-    fn new_in(cache: &'static Cache, bytes: Vec<u8>) -> (Arc<TileCell>, Arc<Vec<u8>>) {
+    #[doc(hidden)]
+    pub fn new_in(cache: &'static Cache, bytes: Vec<u8>) -> (Arc<TileCell>, Arc<Vec<u8>>) {
         Self::build(cache, bytes, true)
     }
 
-    fn build(cache: &'static Cache, bytes: Vec<u8>, listed: bool) -> (Arc<TileCell>, Arc<Vec<u8>>) {
+    pub fn build(
+        cache: &'static Cache,
+        bytes: Vec<u8>,
+        listed: bool,
+    ) -> (Arc<TileCell>, Arc<Vec<u8>>) {
         let len = bytes.len();
         let mem = Arc::new(bytes);
         let cell = Arc::new(TileCell {
@@ -216,7 +223,8 @@ impl TileCell {
     }
 
     /// 中身を読む（メモリに無ければディスクから読み戻す）。返した参照を持っている間は逃がさない。
-    pub(crate) fn bytes(&self) -> Result<Arc<Vec<u8>>, CoreError> {
+    #[doc(hidden)]
+    pub fn bytes(&self) -> Result<Arc<Vec<u8>>, CoreError> {
         self.touch();
         if let Some(m) = &self.state.read().unwrap_or_else(|e| e.into_inner()).mem {
             return Ok(m.clone());
@@ -226,7 +234,8 @@ impl TileCell {
 
     /// 中身を借りて f に渡す（メモリにあれば参照を増やさない。1 画素を読む口向け）。
     #[inline]
-    pub(crate) fn with<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Result<R, CoreError> {
+    #[doc(hidden)]
+    pub fn with<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Result<R, CoreError> {
         self.touch();
         {
             let s = self.state.read().unwrap_or_else(|e| e.into_inner());
@@ -268,7 +277,8 @@ impl TileCell {
 
     /// 書くための中身。この cell をほかが持っていなければ中身を取り出し（複製しない）、共有していれば複製する
     /// （今までの写しで書く決まりと同じ結果）。`pinned` はこの cell から読んだ中身。
-    pub(crate) fn detach(cell: Arc<TileCell>, pinned: Arc<Vec<u8>>) -> Vec<u8> {
+    #[doc(hidden)]
+    pub fn detach(cell: Arc<TileCell>, pinned: Arc<Vec<u8>>) -> Vec<u8> {
         if Arc::strong_count(&cell) == 1 {
             let mut s = cell.state.write().unwrap_or_else(|e| e.into_inner());
             if let Some(m) = s.mem.take() {
@@ -284,25 +294,29 @@ impl TileCell {
     }
 
     /// 書くための中身（`detach` の、まだ読んでいない cell の形）。
-    #[cfg(test)]
-    pub(crate) fn into_vec(cell: Arc<TileCell>) -> Result<Vec<u8>, CoreError> {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn into_vec(cell: Arc<TileCell>) -> Result<Vec<u8>, CoreError> {
         let pinned = cell.bytes()?;
         Ok(Self::detach(cell, pinned))
     }
 
     /// ディスクから読めなかったことがあるか（読み直して読めたら消える）。
-    pub(crate) fn is_lost(&self) -> bool {
+    #[doc(hidden)]
+    pub fn is_lost(&self) -> bool {
         self.state.read().unwrap_or_else(|e| e.into_inner()).lost
     }
 
     /// メモリにあるか・ディスクにあるか（試験と計測の口）。
-    pub(crate) fn residency(&self) -> (bool, bool) {
+    #[doc(hidden)]
+    pub fn residency(&self) -> (bool, bool) {
         let s = self.state.read().unwrap_or_else(|e| e.into_inner());
         (s.mem.is_some(), s.disk.is_some())
     }
 
     /// 試験: これから先、ディスクから読むのを失敗させる。
-    pub(crate) fn fail_reads_for_test(&self) {
+    #[doc(hidden)]
+    pub fn fail_reads_for_test(&self) {
         self.state
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -310,7 +324,8 @@ impl TileCell {
     }
 
     /// 今すぐ逃がす（読んでいる最中なら何もしない）。逃がしたら true。
-    pub(crate) fn evict(&self) -> bool {
+    #[doc(hidden)]
+    pub fn evict(&self) -> bool {
         self.cache.evict_cell(self, true).unwrap_or(false)
     }
 
@@ -369,24 +384,26 @@ impl DiskCopy {
     }
 }
 
-struct CacheFile {
+#[doc(hidden)]
+pub struct CacheFile {
     file: Arc<File>,
     /// ファイルの末尾（新しい区画はここに足す）。
-    end: u64,
+    pub end: u64,
     /// 空いた区画（大きさごと）。
     free: HashMap<usize, Vec<u64>>,
     /// 使っている区画の数。
     live: u64,
 }
 
-struct Store {
-    folder: PathBuf,
-    disk_limit: u64,
+#[doc(hidden)]
+pub struct Store {
+    pub folder: PathBuf,
+    pub disk_limit: u64,
     /// 使っている区画のバイト数の合計。
-    used: u64,
-    files: Vec<Option<CacheFile>>,
+    pub used: u64,
+    pub files: Vec<Option<CacheFile>>,
     /// 新しい区画を置くファイル（今のフォルダの物）。
-    current: Option<usize>,
+    pub current: Option<usize>,
     /// 書けなかった（満杯・外れた）。設定を入れ直すまで逃がさない。
     failed: bool,
     /// 作ったファイルの道（試験の口）。
@@ -481,24 +498,26 @@ impl Store {
 
 /// 逃がす作業 1 回の結果。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) struct Pass {
+#[doc(hidden)]
+pub struct Pass {
     pub evicted: usize,
     /// ディスクが満杯・書けなかった cell があった（その cell は残し、ディスクに写しのある cell だけを続けて手放した）。
     pub full: bool,
 }
 
-pub(crate) struct Cache {
-    resident: AtomicU64,
+#[doc(hidden)]
+pub struct Cache {
+    pub resident: AtomicU64,
     /// 時計（入の間は `CLOCK_TICK` ごとと、逃がす作業の回ごとに 1 進む）。cell の最後に使った時刻はこの値。
-    clock: AtomicU64,
+    pub clock: AtomicU64,
     /// メモリの上限（切なら u64::MAX）。
     limit: AtomicU64,
     shards: Vec<Mutex<Shard>>,
     next_shard: AtomicUsize,
-    store: Mutex<Store>,
+    pub store: Mutex<Store>,
     /// 逃がす作業は 1 度に 1 つ。
     pass: Mutex<()>,
-    read_failures: AtomicU64,
+    pub read_failures: AtomicU64,
     /// 裏の書き手を起こす印。
     wake: (Mutex<bool>, Condvar),
     /// 起こすのを頼んで、まだ書き手が受けていない。
@@ -518,7 +537,8 @@ thread_local! {
 }
 
 impl Cache {
-    fn new() -> Cache {
+    #[doc(hidden)]
+    pub fn new() -> Cache {
         Cache {
             resident: AtomicU64::new(0),
             clock: AtomicU64::new(1),
@@ -666,7 +686,8 @@ impl Cache {
     }
 
     /// メモリにある中身を、合計が target 以下になるまで古い順に逃がす。
-    fn evict_pass(&self, target: u64) -> Pass {
+    #[doc(hidden)]
+    pub fn evict_pass(&self, target: u64) -> Pass {
         let _one = lock(&self.pass);
         let mut pass = Pass::default();
         if self.resident.load(Relaxed) <= target {
@@ -775,7 +796,8 @@ impl Cache {
 }
 
 /// フォルダに新しいキャッシュのファイルを作る（Unix は作ったらすぐ名前を消す。Windows は閉じたら消える印で開く）。
-fn open_cache_file(folder: &Path) -> io::Result<(File, PathBuf)> {
+#[doc(hidden)]
+pub fn open_cache_file(folder: &Path) -> io::Result<(File, PathBuf)> {
     let mut last = io::Error::other("キャッシュのファイルを作れない");
     for attempt in 0..8u64 {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -827,7 +849,8 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+#[doc(hidden)]
+pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
     use std::os::unix::fs::FileExt;
     file.write_all_at(buf, offset)
 }
@@ -847,7 +870,8 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+#[doc(hidden)]
+pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
     use std::os::windows::fs::FileExt;
     let mut done = 0;
     while done < buf.len() {
@@ -858,292 +882,4 @@ fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
         done += n;
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 試験ごとの係（全体の係と分ける。裏の書き手は持たず、逃がすのは試験が呼ぶ）。
-    fn cache(disk_limit: u64) -> &'static Cache {
-        let c: &'static Cache = Box::leak(Box::new(Cache::new()));
-        lock(&c.store).disk_limit = disk_limit;
-        c
-    }
-
-    fn cell(c: &'static Cache, value: u8) -> Arc<TileCell> {
-        TileCell::new_in(c, vec![value; 64]).0
-    }
-
-    #[test]
-    fn evicted_contents_come_back_from_disk_byte_for_byte() {
-        let c = cache(1 << 20);
-        let a = cell(c, 7);
-        let mut pattern: Vec<u8> = (0..64).map(|i| (i * 13 + 5) as u8).collect();
-        let b = TileCell::new_in(c, pattern.clone()).0;
-        assert_eq!(c.resident.load(Relaxed), 128);
-        assert_eq!(c.evict_pass(0).evicted, 2);
-        assert_eq!(c.resident.load(Relaxed), 0);
-        assert_eq!(
-            (a.residency(), b.residency()),
-            ((false, true), (false, true))
-        );
-        assert_eq!(*b.bytes().unwrap(), pattern);
-        assert_eq!(
-            b.residency(),
-            (true, true),
-            "読み戻した後もディスクの写しは残す"
-        );
-        assert_eq!(*a.bytes().unwrap(), vec![7u8; 64]);
-        assert_eq!(c.resident.load(Relaxed), 128);
-        // 2 度目は書かずに手放すだけ（中身は変えないので写しは正しい）
-        let used = lock(&c.store).used;
-        assert_eq!(c.evict_pass(0).evicted, 2);
-        assert_eq!(lock(&c.store).used, used);
-        pattern[0] ^= 0xFF;
-        assert_ne!(*b.bytes().unwrap(), pattern);
-    }
-
-    #[test]
-    fn contents_being_read_are_not_evicted() {
-        let c = cache(1 << 20);
-        let a = cell(c, 1);
-        let held = a.bytes().unwrap();
-        assert_eq!(c.evict_pass(0).evicted, 0, "読んでいる間は逃がさない");
-        assert_eq!(a.residency(), (true, false));
-        drop(held);
-        assert_eq!(c.evict_pass(0).evicted, 1);
-    }
-
-    #[test]
-    fn the_oldest_contents_go_first_and_eviction_stops_at_the_target() {
-        let c = cache(1 << 20);
-        let cells: Vec<_> = (0..4).map(|i| cell(c, i)).collect();
-        // 0 と 2 を今使う: 1 と 3 が古い
-        cells[0].bytes().unwrap();
-        cells[2].bytes().unwrap();
-        c.clock.fetch_add(1, Relaxed);
-        cells[0].bytes().unwrap();
-        cells[2].bytes().unwrap();
-        assert_eq!(c.evict_pass(128).evicted, 2);
-        let resident: Vec<bool> = cells.iter().map(|x| x.residency().0).collect();
-        assert_eq!(resident, vec![true, false, true, false]);
-    }
-
-    #[test]
-    fn a_full_disk_stops_eviction_and_keeps_the_contents_in_memory() {
-        let c = cache(64 * 2);
-        let cells: Vec<_> = (0..3).map(|i| cell(c, i)).collect();
-        let pass = c.evict_pass(0);
-        assert_eq!(
-            pass,
-            Pass {
-                evicted: 2,
-                full: true
-            }
-        );
-        assert_eq!(c.resident.load(Relaxed), 64);
-        for (i, x) in cells.iter().enumerate() {
-            assert_eq!(*x.bytes().unwrap(), vec![i as u8; 64]);
-        }
-        // 区画を手放せば次は書ける
-        drop(cells);
-        assert_eq!(lock(&c.store).used, 0);
-        let d = cell(c, 9);
-        assert_eq!(c.evict_pass(0).evicted, 1);
-        assert_eq!(*d.bytes().unwrap(), vec![9u8; 64]);
-    }
-
-    #[test]
-    fn after_the_disk_is_full_cells_read_back_are_still_released() {
-        let c = cache(64 * 2);
-        let cells: Vec<_> = (0..3).map(|i| cell(c, i)).collect();
-        // 先に使った 0・1 がディスクへ出て、最後の 2 は満杯で書けずメモリに残る
-        assert_eq!(
-            c.evict_pass(0),
-            Pass {
-                evicted: 2,
-                full: true
-            }
-        );
-        assert_eq!(c.resident.load(Relaxed), 64);
-        // 読み戻すと 0・1 はメモリとディスクの両方に（新しく使った）。書けない 2 が一番古い候補になる
-        for (i, x) in cells.iter().enumerate().take(2) {
-            assert_eq!(*x.bytes().unwrap(), vec![i as u8; 64]);
-        }
-        assert_eq!(c.resident.load(Relaxed), 192);
-        let used = lock(&c.store).used;
-        // 2 は書けないので飛ばす。それでも写しのある 0・1 は書かずに手放す（満杯で先頭が止まって、残さない）
-        assert_eq!(
-            c.evict_pass(0),
-            Pass {
-                evicted: 2,
-                full: true
-            }
-        );
-        assert_eq!(c.resident.load(Relaxed), 64);
-        assert_eq!(lock(&c.store).used, used, "書き直さない");
-        let state: Vec<_> = cells.iter().map(|x| x.residency()).collect();
-        assert_eq!(state, vec![(false, true), (false, true), (true, false)]);
-        for (i, x) in cells.iter().enumerate() {
-            assert_eq!(*x.bytes().unwrap(), vec![i as u8; 64]);
-        }
-    }
-
-    #[test]
-    fn freed_slots_are_reused_and_dropped_cells_release_memory() {
-        let c = cache(1 << 20);
-        let a = cell(c, 1);
-        let b = cell(c, 2);
-        c.evict_pass(0);
-        let end = lock(&c.store).files[0].as_ref().unwrap().end;
-        assert_eq!(end, 128);
-        drop(a);
-        let e = cell(c, 3);
-        c.evict_pass(0);
-        assert_eq!(
-            lock(&c.store).files[0].as_ref().unwrap().end,
-            128,
-            "空いた区画を使い回す"
-        );
-        assert_eq!(*e.bytes().unwrap(), vec![3u8; 64]);
-        assert_eq!(*b.bytes().unwrap(), vec![2u8; 64]);
-        drop((b, e));
-        assert_eq!(c.resident.load(Relaxed), 0);
-        assert_eq!(lock(&c.store).used, 0);
-    }
-
-    #[test]
-    fn an_unreadable_slot_is_an_error_not_a_blank_tile() {
-        let c = cache(1 << 20);
-        let a = cell(c, 5);
-        c.evict_pass(0);
-        a.fail_reads_for_test();
-        assert_eq!(a.bytes(), Err(CoreError::TileUnreadable));
-        assert_eq!(a.with(|b| b[0]), Err(CoreError::TileUnreadable));
-        assert!(a.is_lost());
-        assert_eq!(c.read_failures.load(Relaxed), 2);
-    }
-
-    #[test]
-    fn writing_a_shared_cell_copies_and_an_unshared_one_moves() {
-        let c = cache(1 << 20);
-        let (a, pinned) = TileCell::new_in(c, vec![4u8; 64]);
-        let ptr = pinned.as_ptr();
-        let other = a.clone();
-        let copied = TileCell::detach(a, pinned);
-        assert_ne!(copied.as_ptr(), ptr, "共有していれば複製");
-        assert_eq!(*other.bytes().unwrap(), vec![4u8; 64]);
-        let pinned = other.bytes().unwrap();
-        let ptr = pinned.as_ptr();
-        let moved = TileCell::detach(other, pinned);
-        assert_eq!(moved.as_ptr(), ptr, "自分だけなら取り出す");
-        // 逃がした cell も、書くときは読み戻して取り出す
-        let d = TileCell::new_in(c, vec![8u8; 64]).0;
-        c.evict_pass(0);
-        assert_eq!(TileCell::into_vec(d).unwrap(), vec![8u8; 64]);
-        drop((copied, moved));
-        assert_eq!(c.resident.load(Relaxed), 0);
-        assert_eq!(lock(&c.store).used, 0);
-    }
-
-    #[test]
-    fn kept_cells_are_neither_counted_nor_evicted() {
-        let c = cache(1 << 20);
-        let kept = TileCell::build(c, vec![6u8; 64], false).0;
-        let listed = cell(c, 7);
-        assert_eq!(c.resident.load(Relaxed), 64);
-        assert!(!kept.evict());
-        assert_eq!(c.evict_pass(0).evicted, 1);
-        assert_eq!(kept.residency(), (true, false));
-        drop((kept, listed));
-        assert_eq!(c.resident.load(Relaxed), 0);
-    }
-
-    #[test]
-    fn only_cache_files_from_other_processes_are_removed() {
-        let dir = std::env::temp_dir().join(format!(
-            "pigmentra-cache-stale-{}-{:x}",
-            std::process::id(),
-            std::collections::hash_map::RandomState::new()
-                .build_hasher()
-                .finish()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        let own = format!("{FILE_PREFIX}{}-0123456789abcdef.bin", std::process::id());
-        for name in [
-            "pigmentra-cache-1-0123456789abcdef.bin",
-            "pigmentra-cache-999999999-fedcba9876543210.bin",
-            own.as_str(),
-            "pigmentra-cache-1-short.bin",
-            "pigmentra-cache-x-0123456789abcdef.bin",
-            "other.bin",
-        ] {
-            std::fs::write(dir.join(name), b"x").unwrap();
-        }
-        assert_eq!(remove_stale_files(&dir), 2);
-        let mut left: Vec<String> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().into_string().unwrap())
-            .collect();
-        left.sort();
-        let mut want = vec![
-            own,
-            "other.bin".to_string(),
-            "pigmentra-cache-1-short.bin".to_string(),
-            "pigmentra-cache-x-0123456789abcdef.bin".to_string(),
-        ];
-        want.sort();
-        assert_eq!(left, want);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_cache_file_has_no_name_while_it_is_open() {
-        let c = cache(1 << 20);
-        let a = cell(c, 1);
-        c.evict_pass(0);
-        let created = lock(&c.store).created.clone();
-        assert_eq!(created.len(), 1);
-        assert!(!created[0].exists(), "開いたらすぐ名前を消す");
-        assert_eq!(*a.bytes().unwrap(), vec![1u8; 64]);
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn the_cache_file_disappears_when_it_is_closed() {
-        let dir =
-            std::env::temp_dir().join(format!("pigmentra-cache-close-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (file, path) = open_cache_file(&dir).unwrap();
-        write_at(&file, &[1, 2, 3, 4], 0).unwrap();
-        assert!(path.exists(), "開いている間は名前がある");
-        drop(file);
-        assert!(!path.exists(), "閉じたら消える");
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn a_new_folder_takes_new_slots_and_the_old_file_closes_when_empty() {
-        let c = cache(1 << 20);
-        let a = cell(c, 1);
-        c.evict_pass(0);
-        {
-            let mut store = lock(&c.store);
-            store.folder = std::env::temp_dir().join(".");
-            store.current = None;
-        }
-        let b = cell(c, 2);
-        c.evict_pass(0);
-        assert_eq!(lock(&c.store).files.iter().flatten().count(), 2);
-        assert_eq!(*a.bytes().unwrap(), vec![1u8; 64]);
-        drop(a);
-        assert_eq!(
-            lock(&c.store).files.iter().flatten().count(),
-            1,
-            "古いファイルは閉じる"
-        );
-        assert_eq!(*b.bytes().unwrap(), vec![2u8; 64]);
-    }
 }

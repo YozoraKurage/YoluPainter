@@ -18,7 +18,8 @@ use std::f64::consts::PI;
 use super::*;
 
 /// 散布の乱数の列の種へ混ぜる値。
-pub(crate) const SPRAY_STREAM: i32 = 0x1F83_D9AB;
+#[doc(hidden)]
+pub const SPRAY_STREAM: i32 = 0x1F83_D9AB;
 
 /// 粒子密度 1 あたりの、描点 1 つの粒子の数。
 ///
@@ -99,7 +100,8 @@ impl SprayDirection {
 
 impl Spray {
     /// 範囲を確かめる（有限で範囲の中）。
-    pub(crate) fn validate(&self) -> Result<(), CoreError> {
+    #[doc(hidden)]
+    pub fn validate(&self) -> Result<(), CoreError> {
         let mut checks = vec![
             (self.density, 1.0, 100.0),
             (self.bias, -1.0, 1.0),
@@ -124,13 +126,15 @@ impl Spray {
 
 /// 一様乱数 u（[0, 1)）から、粒子の中心からの距離（R を 1 とした割合）。`u^(0.5 × 4^bias)`: bias 0 で円の中に一様（面積で一様）、
 /// +1 で中心に寄り（指数 2）、−1 で縁に寄る（指数 1/8）。
-pub(crate) fn spray_distance(u: f64, bias: f64) -> f64 {
+#[doc(hidden)]
+pub fn spray_distance(u: f64, bias: f64) -> f64 {
     u.powf(0.5 * 4f64.powf(bias))
 }
 
 /// 粒子の置き方を呼び手の枠へ直す値（ダブの半径 R、つまり [`DabPlan::radius`] 1 あたり。位置と大きさの単位が違う呼び手のため）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SprayFrame {
+#[doc(hidden)]
+pub struct SprayFrame {
     /// [`DabPlan::radius`] 1 あたりの、届く半径（位置の単位）。
     pub reach: f64,
     /// [`DabPlan::radius`] 1 あたりの、そのダブの直径 ÷ 設定のブラシの直径（ブラシサイズに連動の係数）。
@@ -143,7 +147,8 @@ pub(crate) struct SprayFrame {
 
 impl SprayFrame {
     /// 位置も大きさも文書の画素の枠（2D の描点）。`radius` は設定のブラシの半径、`min_radius` は粒子の半径の下限。
-    pub(crate) fn document(radius: f64, min_radius: f64) -> SprayFrame {
+    #[doc(hidden)]
+    pub fn document(radius: f64, min_radius: f64) -> SprayFrame {
         SprayFrame {
             reach: 1.0,
             ratio: 1.0 / radius,
@@ -156,7 +161,8 @@ impl SprayFrame {
 /// 粒子を置くときに読む設定: 散布の設定、筆圧・傾き・速度の係数（[`StampControls::spray`] の値。使わなければ 1）と影響元（ランダムを
 /// 引くか）、散布全体の向き（度。[`SprayDirection::Whole`] が足す筆先の角度）。主のブラシと 2 つ目の筆先が同じ関数に渡す。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct SprayUse<'a> {
+#[doc(hidden)]
+pub struct SprayUse<'a> {
     pub spray: &'a Spray,
     pub factor: f64,
     pub influence: &'a Influence,
@@ -177,7 +183,8 @@ impl SprayUse<'_> {
 
 /// ストロークの散布の進み（2D のストロークと 3D の面のストロークが 1 つずつ持つ）。
 #[derive(Clone, Debug, Default)]
-pub(crate) struct SprayRun {
+#[doc(hidden)]
+pub struct SprayRun {
     /// 散布の乱数の列（散布が入ったブラシだけ）。
     random: Option<NetRandom>,
 }
@@ -195,7 +202,8 @@ impl SprayRun {
     }
 
     /// 描点 1 つに置くダブの数（散布が無ければ [`Jitter::count`]、あれば粒子の数）。
-    pub(crate) fn count(&mut self, brush: &Brush, c: &StampControls) -> u32 {
+    #[doc(hidden)]
+    pub fn count(&mut self, brush: &Brush, c: &StampControls) -> u32 {
         let main = brush.spray.as_ref().map(|spray| SprayUse {
             spray,
             factor: c.spray[1],
@@ -206,7 +214,8 @@ impl SprayRun {
     }
 
     /// 散布 `on`（無ければ None）の、描点 1 つの粒子の数。密度の係数は `on.factor`（とランダムの影響元）。
-    pub(crate) fn particles(&mut self, on: Option<SprayUse<'_>>) -> Option<u32> {
+    #[doc(hidden)]
+    pub fn particles(&mut self, on: Option<SprayUse<'_>>) -> Option<u32> {
         let (Some(on), Some(r)) = (on, self.random.as_mut()) else {
             return None;
         };
@@ -221,7 +230,8 @@ impl SprayRun {
 
     /// 粒子 1 つの置き方: `plan`（今のダブの置き方）の位置・大きさ・角度を、粒子のものへ差し替える。散布が無ければ `plan` のまま。
     /// 大きさが 0 以下の粒子は None。
-    pub(crate) fn place<'a>(
+    #[doc(hidden)]
+    pub fn place<'a>(
         &mut self,
         brush: &Brush,
         c: &StampControls,
@@ -287,290 +297,5 @@ impl SprayRun {
             angle,
             ..plan
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn pending(direction: f64) -> PendingDab {
-        PendingDab {
-            x: 100.0,
-            y: 50.0,
-            pressure: 1.0,
-            arc: 0.0,
-            direction,
-            tilt_x: 0.0,
-            tilt_y: 0.0,
-            rotation: 0.0,
-            speed: 0.0,
-        }
-    }
-
-    /// 半径 8 の丸いブラシに散布を入れたもの。
-    fn sprayed(spray: Spray) -> Brush {
-        let mut b = Brush::simple(
-            BrushSettings {
-                radius: 8.0,
-                ..BrushSettings::default()
-            },
-            PressureSwitches::NONE,
-        );
-        b.spray = Some(spray);
-        b.seed = 3;
-        b
-    }
-
-    fn pressure_use() -> InputUse {
-        InputUse {
-            on: true,
-            response: InputResponse::new(0.0, vec![]).unwrap(),
-        }
-    }
-
-    /// 描点を `stamps` 個置いたときの粒子の列（2D の枠。ダブの半径はブラシの半径）。
-    fn particles(brush: &Brush, dab: &PendingDab, stamps: usize) -> Vec<(f64, f64, f64, f64)> {
-        let mut random = NetRandom::new(brush.seed);
-        let mut tips = TipRun::new(brush);
-        let frame = SprayFrame::document(brush.base.radius, 0.0);
-        let mut out = Vec::new();
-        for i in 0..stamps {
-            let c = brush.stamp_controls(dab, i as u64, 1.0, None);
-            for _ in 0..tips.spray.count(brush, &c) {
-                let Some(plan) = brush.next_dab(
-                    &c,
-                    dab,
-                    brush.base.radius * c.size_pressure,
-                    0.0,
-                    brush.base.radius,
-                    &mut random,
-                    &mut tips,
-                ) else {
-                    continue;
-                };
-                if let Some(p) = tips.spray.place(brush, &c, dab, plan, frame) {
-                    out.push((p.x, p.y, p.radius, p.angle));
-                }
-            }
-        }
-        out
-    }
-
-    fn mean_distance(brush: &Brush) -> f64 {
-        let dab = pending(0.0);
-        let p = particles(brush, &dab, 400);
-        p.iter()
-            .map(|(x, y, ..)| (x - dab.x).hypot(y - dab.y))
-            .sum::<f64>()
-            / p.len() as f64
-    }
-
-    #[test]
-    fn the_count_follows_the_density_and_its_influence_and_zero_places_nothing() {
-        let b = sprayed(Spray {
-            density: 7.0,
-            ..Spray::default()
-        });
-        let dab = pending(0.0);
-        assert_eq!(particles(&b, &dab, 10).len(), 70);
-        let mut half = b.clone();
-        half.influences.spray_density.pressure = pressure_use();
-        let soft = PendingDab {
-            pressure: 0.5,
-            ..dab
-        };
-        // 7 × 0.5 = 3.5 → 4（四捨五入）
-        assert_eq!(particles(&half, &soft, 10).len(), 40);
-        let none = PendingDab {
-            pressure: 0.0,
-            ..dab
-        };
-        assert!(particles(&half, &none, 10).is_empty());
-        // 散布の無いブラシは数のゆらぎの数のまま
-        let mut plain = b.clone();
-        plain.spray = None;
-        plain.jitter.count = 3;
-        let c = plain.stamp_controls(&dab, 0, 1.0, None);
-        assert_eq!(TipRun::new(&plain).spray.count(&plain, &c), 3);
-    }
-
-    #[test]
-    fn particles_stay_in_the_circle_and_the_bias_pulls_them_in_or_out() {
-        for bias in [-1.0, 0.0, 1.0] {
-            let b = sprayed(Spray {
-                density: 20.0,
-                bias,
-                ..Spray::default()
-            });
-            let dab = pending(0.0);
-            for (x, y, ..) in particles(&b, &dab, 50) {
-                assert!((x - dab.x).hypot(y - dab.y) <= 8.0 + 1e-9, "偏向 {bias}");
-            }
-        }
-        let at = |bias| {
-            mean_distance(&sprayed(Spray {
-                bias,
-                ..Spray::default()
-            }))
-        };
-        let (inner, even, outer) = (at(1.0), at(0.0), at(-1.0));
-        // 一様（指数 0.5）の平均は 2R/3、指数 2 は R/3、指数 1/8 は R/9 × 8 = 8R/9
-        assert!((even - 8.0 * 2.0 / 3.0).abs() < 0.3, "{even}");
-        assert!((inner - 8.0 / 3.0).abs() < 0.3, "{inner}");
-        assert!((outer - 8.0 * 8.0 / 9.0).abs() < 0.3, "{outer}");
-        assert_eq!(spray_distance(0.25, 0.0), 0.5);
-    }
-
-    #[test]
-    fn the_particle_size_follows_its_influence_and_the_brush_size_when_linked() {
-        let b = sprayed(Spray {
-            size: 6.0,
-            ..Spray::default()
-        });
-        let dab = pending(0.0);
-        assert!(particles(&b, &dab, 3).iter().all(|p| p.2 == 3.0));
-        let mut soft = b.clone();
-        soft.influences.spray_size.pressure = pressure_use();
-        let half = PendingDab {
-            pressure: 0.5,
-            ..dab
-        };
-        assert!(particles(&soft, &half, 3).iter().all(|p| p.2 == 1.5));
-        // 連動: 筆圧で半分になったブラシの粒子は半分
-        let mut linked = b.clone();
-        linked.spray.as_mut().unwrap().link_size = true;
-        linked.influences.size.pressure = pressure_use();
-        assert!(particles(&linked, &dab, 3).iter().all(|p| p.2 == 3.0));
-        assert!(particles(&linked, &half, 3).iter().all(|p| p.2 == 1.5));
-        // 連動していなければ、ブラシの大きさが変わっても粒子は同じ
-        let mut unlinked = linked.clone();
-        unlinked.spray.as_mut().unwrap().link_size = false;
-        assert!(particles(&unlinked, &half, 3).iter().all(|p| p.2 == 3.0));
-        // 最低 1 ピクセルの下限
-        let tiny = sprayed(Spray {
-            size: 0.2,
-            ..Spray::default()
-        });
-        let mut random = NetRandom::new(0);
-        let mut tips = TipRun::new(&tiny);
-        let c = tiny.stamp_controls(&dab, 0, 1.0, None);
-        let plan = tiny
-            .next_dab(&c, &dab, 8.0, 0.5, 8.0, &mut random, &mut tips)
-            .unwrap();
-        let p = tips
-            .spray
-            .place(&tiny, &c, &dab, plan, SprayFrame::document(8.0, 0.5))
-            .unwrap();
-        assert_eq!(p.radius, 0.5);
-    }
-
-    #[test]
-    fn a_stamp_with_a_zero_brush_radius_places_no_particles_until_the_radius_returns() {
-        let mut b = sprayed(Spray::default());
-        b.influences.size.pressure = pressure_use();
-        let dab = pending(0.0);
-        let none = PendingDab {
-            pressure: 0.0,
-            ..dab
-        };
-        assert!(particles(&b, &none, 5).is_empty());
-        assert_eq!(particles(&b, &dab, 5).len(), 25);
-    }
-
-    #[test]
-    fn the_particle_direction_follows_the_choice_and_the_random_strength() {
-        let line = 0.7;
-        let dab = pending(line);
-        let angles = |direction, random_angle| {
-            let mut b = sprayed(Spray {
-                angle: 30.0,
-                direction,
-                random_angle,
-                ..Spray::default()
-            });
-            b.tip.angle = 45.0;
-            particles(&b, &dab, 4)
-        };
-        let base = 30f64.to_radians();
-        assert!(angles(SprayDirection::None, None)
-            .iter()
-            .all(|p| p.3 == base));
-        assert!(angles(SprayDirection::Line, None)
-            .iter()
-            .all(|p| (p.3 - base - line).abs() < 1e-12));
-        assert!(angles(SprayDirection::Whole, None).iter().all(|p| (p.3
-            - base
-            - 45f64.to_radians())
-        .abs()
-            < 1e-12));
-        for (x, y, _, a) in angles(SprayDirection::Center, None) {
-            let toward = (dab.y - y).atan2(dab.x - x);
-            assert!((a - base - toward).abs() < 1e-12);
-        }
-        let spread = angles(SprayDirection::Line, Some(0.5));
-        let turns: Vec<f64> = spread.iter().map(|p| p.3 - base - line).collect();
-        assert!(turns.iter().all(|t| t.abs() <= PI * 0.5));
-        assert!(turns.iter().any(|t| t.abs() > PI * 0.25), "{turns:?}");
-        // ランダムを足しても、最初の粒子の位置は同じ（向きの乱数は粒子の最後に引く）
-        let (a, b) = (angles(SprayDirection::Line, None), spread);
-        assert_eq!(a.len(), b.len());
-        assert!(a
-            .iter()
-            .zip(&b)
-            .take(1)
-            .all(|(p, q)| p.0 == q.0 && p.1 == q.1));
-    }
-
-    #[test]
-    fn the_same_seed_makes_the_same_particles_and_another_seed_others() {
-        let b = sprayed(Spray::default());
-        let dab = pending(0.0);
-        assert_eq!(particles(&b, &dab, 8), particles(&b, &dab, 8));
-        let mut other = b.clone();
-        other.seed = 4;
-        assert_ne!(particles(&b, &dab, 8), particles(&other, &dab, 8));
-    }
-
-    #[test]
-    fn out_of_range_or_non_finite_values_are_refused() {
-        let ok = Spray::default();
-        assert!(ok.validate().is_ok());
-        for bad in [
-            Spray { size: 0.0, ..ok },
-            Spray {
-                size: MAX_SPRAY_SIZE + 1.0,
-                ..ok
-            },
-            Spray {
-                size: f64::NAN,
-                ..ok
-            },
-            Spray { density: 0.5, ..ok },
-            Spray {
-                density: 101.0,
-                ..ok
-            },
-            Spray { bias: 1.5, ..ok },
-            Spray {
-                bias: f64::INFINITY,
-                ..ok
-            },
-            Spray { angle: 400.0, ..ok },
-            Spray {
-                random_angle: Some(1.5),
-                ..ok
-            },
-            Spray {
-                random_angle: Some(f64::NAN),
-                ..ok
-            },
-        ] {
-            let b = Brush {
-                spray: Some(bad),
-                ..Brush::default()
-            };
-            assert!(b.validate().is_err(), "{bad:?}");
-        }
     }
 }

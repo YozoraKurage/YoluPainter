@@ -7,7 +7,8 @@ use super::*;
 
 /// 描点 1 つの、ダブの組（数）で共通の値。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct StampControls {
+#[doc(hidden)]
+pub struct StampControls {
     /// フェードと、影響元の傾き・速度・ランダムの、大きさ・不透明度・流量への係数（使わなければ 1）。
     pub size: f64,
     pub opacity: f64,
@@ -38,7 +39,8 @@ pub(crate) struct StampControls {
 
 /// ダブ 1 つの置き方。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct DabPlan<'a> {
+#[doc(hidden)]
+pub struct DabPlan<'a> {
     /// 中心（散布の後）。
     pub x: f64,
     pub y: f64,
@@ -58,8 +60,9 @@ pub(crate) struct DabPlan<'a> {
 }
 
 /// ランダムな反転の乱数の列と、並べ替えの乱数の列の種へ混ぜる値（ゆらぎ・色・影響元・デュアルの列と重ならない）。
-pub(crate) const FLIP_STREAM: i32 = 0x27D4_EB2F;
-pub(crate) const SHUFFLE_STREAM: i32 = 0x1656_67B1;
+#[doc(hidden)]
+pub const FLIP_STREAM: i32 = 0x27D4_EB2F;
+pub const SHUFFLE_STREAM: i32 = 0x1656_67B1;
 
 /// 筆先の反転のしかた（左右・上下ごと）。主の筆先（[`TipShape`]）と 2 つ目の筆先（[`DualBrush`]）が同じ形で渡す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +90,8 @@ impl TipShape {
 /// 筆先の選びと反転と散布の、ストロークごとの進み（2D のストロークと 3D の面のストロークが 1 つずつ持つ）。
 /// 今までの乱数の列（ゆらぎ・色・影響元・デュアル・筆先の乱数選び）は引かない。ランダムな反転と並べ替えは、自分の列だけを引く。
 #[derive(Clone, Debug)]
-pub(crate) struct TipRun {
+#[doc(hidden)]
+pub struct TipRun {
     /// 順に選ぶ方法で筆先を選んだダブの数（次のダブが並びの何番目か）。
     k: u64,
     seed: i32,
@@ -102,7 +106,8 @@ pub(crate) struct TipRun {
 }
 
 impl TipRun {
-    pub(crate) fn new(brush: &Brush) -> TipRun {
+    #[doc(hidden)]
+    pub fn new(brush: &Brush) -> TipRun {
         let mut run = TipRun::seeded(brush.seed, brush.tip.flip_rules(), SprayRun::new(brush));
         if brush.ribbon_active() {
             run.ribbon = Some(super::ribbon::RibbonRun::new(brush.seed));
@@ -230,7 +235,8 @@ impl Brush {
     /// 描点 1 つ（ストロークの index 番目）の係数（C# の Stamp の前半）。フェード（何番目の描点か）と影響元（[`Influences`]）を
     /// 項目ごとに掛け合わせる。`taper` は入り抜きの係数（0〜1。[`StrokeAssist::taper`]。範囲の外は 1）で、大きさ以外の掛ける項目
     /// （[`StrokeAssist::taper_item`]）には、影響元の係数の後ろへ掛ける（大きさへは呼び手が半径に掛ける）。`random` は影響元の乱数の列（どの項目もランダムを使わなければ None。使う項目ごとに、項目の並びの順に 1 つ引く）。
-    pub(crate) fn stamp_controls(
+    #[doc(hidden)]
+    pub fn stamp_controls(
         &self,
         dab: &PendingDab,
         index: u64,
@@ -332,7 +338,8 @@ impl Brush {
     /// `min_radius` は呼び手の単位での大きさの下限（最低 1 ピクセル。0 は下限なし）: フェード・傾き・速さの係数とゆらぎで細くなった後に
     /// 下から押さえるので、大きさ 0 のダブも残る（下限なしのときは今までと同じ）。
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn next_dab<'a>(
+    #[doc(hidden)]
+    pub fn next_dab<'a>(
         &'a self,
         c: &StampControls,
         dab: &PendingDab,
@@ -441,7 +448,8 @@ impl Brush {
     }
 
     /// 置き方からダブの形（筆先の反転・紙の質感・デュアルの合わせ方を付け、画像の縦横比を当てる）。
-    pub(crate) fn dab_shape<'a>(&'a self, plan: &DabPlan<'a>, c: &StampControls) -> DabShape<'a> {
+    #[doc(hidden)]
+    pub fn dab_shape<'a>(&'a self, plan: &DabPlan<'a>, c: &StampControls) -> DabShape<'a> {
         let (cos, sin) = cos_sin(plan.angle);
         DabShape {
             x: plan.x,
@@ -744,100 +752,4 @@ pub(super) fn dual_shape<'a>(
         shape.edge = cover.edge;
     }
     shape
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn speed_flow_multiplies_the_flow_control() {
-        let mut brush = Brush::default();
-        brush.influences.flow.speed.on = true;
-        brush.influences.speed_max = 3000.0;
-        let dab = PendingDab {
-            x: 0.0,
-            y: 0.0,
-            pressure: 1.0,
-            arc: 0.0,
-            direction: 0.0,
-            tilt_x: 0.0,
-            tilt_y: 0.0,
-            rotation: 0.0,
-            speed: 1500.0,
-        };
-        let c = brush.stamp_controls(&dab, 0, 1.0, None);
-        // 速さ 1500 / 上限 3000 → 1 − clamp01(0.5) = 0.5 を流量の係数に掛ける（足さない）
-        assert!((c.flow - 0.5).abs() < 1e-12, "{}", c.flow);
-    }
-
-    fn still_dab() -> PendingDab {
-        PendingDab {
-            x: 0.0,
-            y: 0.0,
-            pressure: 1.0,
-            arc: 0.0,
-            direction: 0.0,
-            tilt_x: 0.0,
-            tilt_y: 0.0,
-            rotation: 0.0,
-            speed: 0.0,
-        }
-    }
-
-    /// ブラシの最初の描点の計画（大きさ 4）。
-    fn first_plan<'a>(brush: &'a Brush, dab: &PendingDab) -> (StampControls, DabPlan<'a>) {
-        let c = brush.stamp_controls(dab, 0, 1.0, None);
-        let mut random = NetRandom::new(0);
-        let mut tips = TipRun::new(brush);
-        let plan = brush
-            .next_dab(&c, dab, 4.0, 0.0, 4.0, &mut random, &mut tips)
-            .expect("大きさは正");
-        (c, plan)
-    }
-
-    #[test]
-    fn the_pen_rotation_turns_the_dab_the_same_way() {
-        // ペンの軸の回転は筆先の角度に足す（回した向きに回る）
-        let mut brush = Brush::default();
-        brush.controls.rotation_angle = true;
-        let dab = PendingDab {
-            rotation: 0.25,
-            ..still_dab()
-        };
-        let (_, plan) = first_plan(&brush, &dab);
-        assert!((plan.angle - 0.25).abs() < 1e-15, "{}", plan.angle);
-    }
-
-    #[test]
-    fn a_texture_with_no_depth_is_not_applied() {
-        // 深さ 0 の質感は「無し」と同じで当てない。深さがあれば当てる
-        let applied = |depth: f64| {
-            let brush = Brush {
-                texture: Some(PaperTexture::new(builtin_tip("grain").unwrap(), depth)),
-                ..Brush::default()
-            };
-            let (c, plan) = first_plan(&brush, &still_dab());
-            brush.dab_shape(&plan, &c).texture.is_some()
-        };
-        assert!(!applied(0.0));
-        assert!(applied(0.5));
-    }
-
-    #[test]
-    fn the_tilt_turns_the_dab_only_when_the_angle_follows_the_tilt() {
-        // 傾きで大きさだけを変えるブラシは、ペンを倒した向きへ筆先を回さない
-        let dab = PendingDab {
-            tilt_x: 0.3,
-            tilt_y: 0.4,
-            ..still_dab()
-        };
-        let mut brush = Brush::default();
-        brush.influences.size.tilt.on = true;
-        assert_eq!(brush.stamp_controls(&dab, 0, 1.0, None).tilt_turn, 0.0);
-        // 角度を傾きに沿わせると、倒した向きだけ回す
-        brush.controls.tilt_angle = true;
-        let turn = brush.stamp_controls(&dab, 0, 1.0, None).tilt_turn;
-        assert!((turn - pen_tilt::azimuth(0.3, 0.4)).abs() < 1e-15, "{turn}");
-    }
 }

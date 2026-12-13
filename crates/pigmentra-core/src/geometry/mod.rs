@@ -11,29 +11,35 @@
 //! - 三角形の番号は入力の並びのまま変わらない。`revision`（スナップショットの世代）が違う当たりでダブは作らない。
 //! - BVH は読むだけなので、レイは並列に撃てる（ダブの遮蔽のレイ）。並列でも結果・数・断る理由は逐次と同じ。
 
-mod build;
-mod camera;
+#[doc(hidden)]
+pub mod build;
+#[doc(hidden)]
+pub mod camera;
 mod cover;
-mod dab;
-mod materials;
+pub mod dab;
+pub mod materials;
 mod model;
-mod paint;
-mod project;
-mod query;
-mod refit;
-mod regions;
-mod restrict;
-mod sampling;
-mod screen;
-pub(crate) mod seam_band;
-mod stencil;
-mod stroke;
-mod symmetry;
-mod tangent_dab;
-pub(crate) mod unity;
-mod uv_grid;
-mod uv_symmetry;
-mod uv_topology;
+pub mod paint;
+#[doc(hidden)]
+pub mod project;
+pub mod query;
+pub mod refit;
+pub mod regions;
+pub mod restrict;
+pub mod sampling;
+#[doc(hidden)]
+pub mod screen;
+#[doc(hidden)]
+pub mod seam_band;
+pub mod stencil;
+pub mod stroke;
+pub mod symmetry;
+pub mod tangent_dab;
+pub mod unity;
+#[doc(hidden)]
+pub mod uv_grid;
+pub mod uv_symmetry;
+pub mod uv_topology;
 
 use std::sync::atomic::AtomicBool;
 
@@ -243,7 +249,7 @@ pub struct SurfaceGeometry {
     pub(crate) adjacency: Vec<u32>,
     /// BVH の葉が指す三角形の番号の並び。
     pub(crate) indices: Vec<u32>,
-    pub(crate) nodes: Vec<build::BvhNode>,
+    pub nodes: Vec<build::BvhNode>,
     pub(crate) visibility_epsilon: f32,
     pub(crate) seam_tolerance: f32,
     pub(crate) revision: u32,
@@ -361,8 +367,3 @@ impl SurfaceGeometry {
         }
     }
 }
-
-#[cfg(test)]
-mod tests;
-#[cfg(test)]
-mod uv_parallel_tests;

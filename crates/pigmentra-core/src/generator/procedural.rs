@@ -316,7 +316,8 @@ impl Procedural {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(super) enum Mode {
+#[doc(hidden)]
+pub enum Mode {
     Space3,
     Triplanar,
     Uv,
@@ -437,15 +438,16 @@ struct Slots {
 }
 
 /// 評価の計画。設定とマップから束縛のときに作る。
-pub(super) struct Plan {
+#[doc(hidden)]
+pub struct Plan {
     pub p: Procedural,
     pub kind: Kind,
     pub mode: Mode,
     /// 位置のマップが使えなくて UV に落としている理由。
     pub fallback: Option<Inactive>,
     rot: [f64; 9],
-    unit: [f64; 3],
-    counts: [i32; 2],
+    pub unit: [f64; 3],
+    pub counts: [i32; 2],
     seed: u32,
     layers: Vec<LayerPlan>,
     cells: Vec<OctavePlan>,
@@ -753,7 +755,8 @@ impl Plan {
     /// 三角面の向きが定まらない画素（`value` が `None` を返す画素）が 1 つでもあれば `None`（呼び手が 1 画素ずつ引く）。
     #[inline(always)]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    pub(super) unsafe fn value_lanes<V: GenLanes>(
+    #[doc(hidden)]
+    pub unsafe fn value_lanes<V: GenLanes>(
         &self,
         x: u32,
         y: u32,
@@ -870,7 +873,8 @@ impl Plan {
     }
 
     /// Position の生の値を、モデルの大きさに依らない模様の単位（1 = 基本のセル）の回転した座標に。
-    fn rotated(&self, p: [f64; 3]) -> [f64; 3] {
+    #[doc(hidden)]
+    pub fn rotated(&self, p: [f64; 3]) -> [f64; 3] {
         let w = [
             p[0] * self.unit[0],
             p[1] * self.unit[1],
@@ -884,7 +888,8 @@ impl Plan {
         ]
     }
 
-    fn recipe(&self, b: [f64; 3], set: &mut CellSet) -> f64 {
+    #[doc(hidden)]
+    pub fn recipe(&self, b: [f64; 3], set: &mut CellSet) -> f64 {
         let mut cx = Ctx { plan: self, set };
         let b = cx.warp(b);
         match self.kind {
@@ -933,7 +938,8 @@ unsafe fn shift_lanes<V: Lanes>(layer: V::F, a: V::F) -> V::F {
 /// ここで道ごとに `#[target_feature]` 付きの展開しない関数を 1 つずつ置き、呼び出しの側は関数の呼び出しになる（式も演算の順も
 /// 変わらないので、値は同じ bit）。呼び出しは 1 回で N 画素ぶん（AVX2 は 4、SSE4.1・NEON は 2）。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-pub(super) trait GenLanes: Lanes {
+#[doc(hidden)]
+pub trait GenLanes: Lanes {
     unsafe fn layer(cx: &mut Ctx<'_>, b: [Self::F; 3], index: usize) -> Self::F;
     unsafe fn recipe(plan: &Plan, b: [Self::F; 3], set: &mut CellSet) -> Self::F;
     /// グランジの模様（模様ごとに 1 つの展開しない関数）。
@@ -986,17 +992,19 @@ gen_lanes!(Sse41, "sse4.1", sse41);
 gen_lanes!(Neon, "neon", neon);
 
 /// 1 組の格子の覚え（基底ごとに、レイヤーのオクターブ・セルの枠の数だけ）。
-pub(super) struct CellSet {
+#[doc(hidden)]
+pub struct CellSet {
     value: Vec<ValueCell>,
     perlin: Vec<PerlinCell>,
     worley: Vec<WorleyCell>,
     pub(super) segments: Vec<grunge::SegCell>,
 }
 /// `Plan::value` が使う作業領域。同じ計画の `Plan::scratch` から作り、隣の画素へ進むあいだ使い回す。
-pub(super) struct PlanScratch {
+#[doc(hidden)]
+pub struct PlanScratch {
     /// 作った計画の番号。
     plan: u64,
-    sets: Vec<CellSet>,
+    pub sets: Vec<CellSet>,
 }
 impl PlanScratch {
     /// この計画のために作ったものか（覚えた格子は計画の乱数で引いたものなので、別の計画では使えない）。
@@ -1006,7 +1014,8 @@ impl PlanScratch {
 }
 
 /// 式を評価する間の文脈（計画と、その軸の格子の覚え）。
-pub(super) struct Ctx<'a> {
+#[doc(hidden)]
+pub struct Ctx<'a> {
     pub(super) plan: &'a Plan,
     set: &'a mut CellSet,
 }
@@ -1194,333 +1203,5 @@ impl Ctx<'_> {
                 b[2] + (self.layer(b, w + 2) - 0.5) * a
             },
         ]
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::generator::Settings;
-
-    fn every_setting() -> Vec<(String, Settings)> {
-        let mut v = Vec::new();
-        for basis in [NoiseBasis::Value, NoiseBasis::Perlin, NoiseBasis::Worley] {
-            for fractal in [
-                FractalMode::Fbm,
-                FractalMode::Ridged,
-                FractalMode::Turbulence,
-            ] {
-                for cell in [CellOutput::F1, CellOutput::F2, CellOutput::F2MinusF1] {
-                    let mut s = Settings::new(Kind::Noise);
-                    s.procedural.basis = basis;
-                    s.procedural.fractal = fractal;
-                    s.procedural.cell_output = cell;
-                    s.procedural.seed = 7;
-                    v.push((format!("noise-{basis:?}-{fractal:?}-{cell:?}"), s));
-                }
-            }
-        }
-        for preset in GrungePreset::ALL {
-            let mut s = Settings::grunge(preset);
-            s.procedural.seed = 7;
-            v.push((format!("grunge-{}", preset.id()), s));
-        }
-        v
-    }
-
-    /// 格子の覚えを使わずに（呼ぶたびに空の領域で）式を評価する。
-    fn recipe(plan: &Plan, b: [f64; 3]) -> f64 {
-        let mut scratch = plan.scratch();
-        plan.recipe(b, &mut scratch.sets[0])
-    }
-
-    fn uv_plan(s: &Settings, dimensions: (u32, u32)) -> Plan {
-        let mut s = s.clone();
-        s.procedural.space = ProceduralSpace::Uv;
-        let plan = Plan::new(&s, &[None; 10], dimensions).unwrap();
-        assert!(plan.is_uv() && plan.fallback.is_none());
-        plan
-    }
-
-    /// UV の模様は周期が `counts`（長い辺に 1/scale 個）で、x にも y にも 1 周期ずらすと同じ値になる（継ぎ目が出ない）。
-    /// 画素の差の平均で見ると、細かい模様では巻き忘れが「もともと大きい差」に埋もれるので、式の値そのものを比べる。
-    #[test]
-    fn every_recipe_is_periodic_over_the_uv_counts_for_every_basis_and_preset() {
-        let mut state = 0x2545_f491u32;
-        let mut next = move || {
-            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-            (state >> 8) as f64 / (1u32 << 24) as f64
-        };
-        for (name, base) in every_setting() {
-            // 比べる相手: 半周期ずらすと、どこかでは大きく違う値になる（式が定数や、周期より短い繰り返しではない）
-            let mut most_different = 0f64;
-            for scale in [0.07, 0.1, 0.25, 0.5] {
-                for bleed in [0., 0.5] {
-                    for dimensions in [(64u32, 64u32), (96, 40), (40, 96)] {
-                        let mut s = base.clone();
-                        s.procedural.scale = scale;
-                        s.procedural.bleed = bleed;
-                        let plan = uv_plan(&s, dimensions);
-                        let (nx, ny) = (plan.counts[0] as f64, plan.counts[1] as f64);
-                        for _ in 0..40 {
-                            let b = [next() * nx, next() * ny, 0.];
-                            let here = recipe(&plan, b);
-                            let across_x = recipe(&plan, [b[0] + nx, b[1], 0.]);
-                            let across_y = recipe(&plan, [b[0], b[1] + ny, 0.]);
-                            let across_both = recipe(&plan, [b[0] + nx, b[1] + ny, 0.]);
-                            for (what, v) in [("x", across_x), ("y", across_y), ("xy", across_both)]
-                            {
-                                // 足し算の丸めで小数部が 1 ULP ずれ得るので、ビットでなく近さで比べる
-                                assert!(
-                                    (here - v).abs() < 1e-6,
-                                    "{name} scale {scale} bleed {bleed} {dimensions:?}: {what} に 1 周期ずらすと {here} が {v} になる（{b:?}）"
-                                );
-                            }
-                            for half in [[nx * 0.5, 0.], [0., ny * 0.5]] {
-                                let moved = recipe(&plan, [b[0] + half[0], b[1] + half[1], 0.]);
-                                most_different = most_different.max((here - moved).abs());
-                            }
-                        }
-                    }
-                }
-            }
-            assert!(
-                most_different > 0.2,
-                "{name}: 半周期ずらしても変わらない（{most_different}）"
-            );
-        }
-    }
-
-    /// 隣の画素へ進めながら格子の覚えを使い回した値は、画素ごとに空の領域で評価した値とビットまで同じ（覚えが違う格子の値を返さない）。
-    /// 位置・向き・UV の座標が、同じ格子に居続ける・隣の格子へ越える・飛ぶ、のどれもを通る。
-    #[test]
-    fn reusing_the_cells_along_a_scanline_never_changes_a_value() {
-        const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        let data = [0u16; 16 * 16 * 3];
-        let cover = [1u8; 16 * 16];
-        let map = |kind| Map {
-            kind,
-            width: 16,
-            height: 16,
-            data: &data,
-            coverage: &cover,
-            bounds_min: [-1., -2., -3.],
-            bounds_max: [2., 3., 1.],
-            condition_key: KEY,
-            state: MapState::Current,
-        };
-        let (position, normal) = (map(MapKind::Position), map(MapKind::WorldNormal));
-        let mut maps: [Option<&Map<'_>>; 10] = [None; 10];
-        maps[MapKind::Position as usize] = Some(&position);
-        maps[MapKind::WorldNormal as usize] = Some(&normal);
-        let mut checked = 0;
-        let settings = every_setting();
-        for (name, base) in &settings {
-            for space in [
-                ProceduralSpace::Position,
-                ProceduralSpace::Triplanar,
-                ProceduralSpace::Uv,
-            ] {
-                for bleed in [0., 0.4] {
-                    let mut s = base.clone();
-                    s.procedural.space = space;
-                    s.procedural.bleed = bleed;
-                    s.procedural.rotation = [13., -27., 41.];
-                    s.procedural.scale = 0.03;
-                    let plan = Plan::new(&s, &maps, (16, 16)).unwrap();
-                    let mut shared = plan.scratch();
-                    for i in 0..400u32 {
-                        let t = i as f64;
-                        // 3 つの区間: ゆっくり進む（同じ格子が続く）・速く進む（毎画素ちがう格子）・向きが回って重みが入れ替わる
-                        let (pos, n) = match i / 100 {
-                            0 => (
-                                [10000. + 9. * t, 20000. + 3. * t, 30000. + t],
-                                [0.2, 0.9, 0.3],
-                            ),
-                            1 => (
-                                [5000. + 631. * t, 40000. - 377. * t, 700. * t],
-                                [0.9, 0.1, 0.2],
-                            ),
-                            _ => (
-                                [30000. + t, 31000. + 2. * t, 32000. + 3. * t],
-                                [(t * 0.07).cos(), (t * 0.05).sin(), 0.3 + (t * 0.03).sin()],
-                            ),
-                        };
-                        let n = n.map(|v: f64| (v * 0.5 + 0.5) * 65535.);
-                        let (x, y) = (i % 16, i / 16 % 16);
-                        let mut fresh = plan.scratch();
-                        let a = plan.value(x, y, (16, 16), Some(pos), Some(n), &mut shared);
-                        let b = plan.value(x, y, (16, 16), Some(pos), Some(n), &mut fresh);
-                        assert_eq!(
-                            a.map(f64::to_bits),
-                            b.map(f64::to_bits),
-                            "{name} {space:?} bleed {bleed} i {i}"
-                        );
-                        checked += 1;
-                    }
-                }
-            }
-        }
-        assert_eq!(checked, settings.len() * 3 * 2 * 400);
-    }
-
-    /// SIMD の道（AVX2・SSE4.1・NEON）の N 画素ぶんの値は、1 画素ずつ（`Plan::value`）の値とビットまで同じ。全部のノイズの種類・プリセット・空間・
-    /// にじみ・回転で、位置・向き・UV の座標が同じ格子に居続ける・隣の格子へ越える・飛ぶ、のどれもを通り、向きの定まらない画素
-    /// （`None`）の組は、1 つでも `None` があれば組全体が `None` になる。
-    #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    #[test]
-    fn lane_values_equal_single_pixel_values_on_every_simd_level() {
-        const KEY: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-        #[inline(never)]
-        unsafe fn value_lanes<V: GenLanes>(
-            plan: &Plan,
-            x: u32,
-            y: u32,
-            position: [V::F; 3],
-            normal: [V::F; 3],
-            scratch: &mut PlanScratch,
-        ) -> Option<V::F> {
-            plan.value_lanes::<V>(x, y, (16, 16), position, normal, scratch)
-        }
-        #[allow(clippy::needless_range_loop)]
-        unsafe fn check<V: GenLanes>() {
-            let data = [0u16; 16 * 16 * 3];
-            let cover = [1u8; 16 * 16];
-            let map = |kind| Map {
-                kind,
-                width: 16,
-                height: 16,
-                data: &data,
-                coverage: &cover,
-                bounds_min: [-1., -2., -3.],
-                bounds_max: [2., 3., 1.],
-                condition_key: KEY,
-                state: MapState::Current,
-            };
-            let (position, normal) = (map(MapKind::Position), map(MapKind::WorldNormal));
-            let mut maps: [Option<&Map<'_>>; 10] = [None; 10];
-            maps[MapKind::Position as usize] = Some(&position);
-            maps[MapKind::WorldNormal as usize] = Some(&normal);
-            let mut lanes_used = 0;
-            for (name, base) in every_setting() {
-                for space in [
-                    ProceduralSpace::Position,
-                    ProceduralSpace::Triplanar,
-                    ProceduralSpace::Uv,
-                ] {
-                    for bleed in [0., 0.4] {
-                        let mut s = base.clone();
-                        s.procedural.space = space;
-                        s.procedural.bleed = bleed;
-                        s.procedural.rotation = [13., -27., 41.];
-                        s.procedural.scale = 0.03;
-                        let plan = Plan::new(&s, &maps, (16, 16)).unwrap();
-                        let mut shared = plan.scratch();
-                        for i in 0..150u32 {
-                            let mut pos = [[0.; 4]; 3];
-                            let mut nrm = [[0.; 4]; 3];
-                            for k in 0..V::N {
-                                let t = (i * V::N as u32 + k as u32) as f64;
-                                let (p, n) = match i / 50 {
-                                    0 => (
-                                        [10000. + 9. * t, 20000. + 3. * t, 30000. + t],
-                                        [0.2, 0.9, 0.3],
-                                    ),
-                                    1 => (
-                                        [5000. + 631. * t, 40000. - 377. * t, 700. * t],
-                                        [0.9, 0.1, 0.2],
-                                    ),
-                                    _ => (
-                                        [30000. + t, 31000. + 2. * t, 32000. + 3. * t],
-                                        [
-                                            (t * 0.07).cos(),
-                                            (t * 0.05).sin(),
-                                            0.3 + (t * 0.03).sin(),
-                                        ],
-                                    ),
-                                };
-                                for axis in 0..3 {
-                                    pos[axis][k] = p[axis];
-                                    nrm[axis][k] = (n[axis] * 0.5 + 0.5) * 65535.;
-                                }
-                            }
-                            let x = i % 8 * 2;
-                            let y = i / 8 % 16;
-                            let lanes = |a: &[[f64; 4]; 3]| {
-                                [V::load_f64(&a[0]), V::load_f64(&a[1]), V::load_f64(&a[2])]
-                            };
-                            let got = value_lanes::<V>(
-                                &plan,
-                                x,
-                                y,
-                                lanes(&pos),
-                                lanes(&nrm),
-                                &mut shared,
-                            );
-                            let mut want = [None; 4];
-                            for k in 0..V::N {
-                                let mut fresh = plan.scratch();
-                                want[k] = plan.value(
-                                    x + k as u32,
-                                    y,
-                                    (16, 16),
-                                    Some([pos[0][k], pos[1][k], pos[2][k]]),
-                                    Some([nrm[0][k], nrm[1][k], nrm[2][k]]),
-                                    &mut fresh,
-                                );
-                            }
-                            match got {
-                                Some(v) => {
-                                    let mut out = [0.; 4];
-                                    V::store_f64(&mut out, v);
-                                    for k in 0..V::N {
-                                        assert_eq!(
-                                            Some(out[k].to_bits()),
-                                            want[k].map(f64::to_bits),
-                                            "{name} {space:?} bleed {bleed} i {i} lane {k}"
-                                        );
-                                    }
-                                    lanes_used += 1;
-                                }
-                                None => assert!(
-                                    want[..V::N].iter().any(Option::is_none),
-                                    "{name} {space:?}: 組が None なのに、どの画素も値を持つ"
-                                ),
-                            }
-                        }
-                    }
-                }
-            }
-            assert!(lanes_used > 1000, "{lanes_used}");
-        }
-        crate::math::simd::on_each_level!(check);
-    }
-
-    /// 位置の空間の回転は、R = Rz · Ry · Rx。z まわりに 90 度で x と y が入れ替わる（x' = −y、y' = x）。360 度は 0 度と同じ。
-    #[test]
-    fn rotation_by_90_degrees_around_z_swaps_x_and_y() {
-        let plan = |rotation: [f64; 3]| {
-            let mut s = Settings::new(Kind::Noise);
-            s.procedural.rotation = rotation;
-            let mut plan = uv_plan(&s, (32, 32));
-            // UV の計画は位置の単位を持たない（0）ので、回転だけを見られるように 1 にする
-            plan.unit = [1.; 3];
-            plan
-        };
-        let samples = [[0.3, -1.2, 2.5], [4.0, 0.5, -0.75], [-2.0, 3.0, 1.0]];
-        let (turned, back, same) = (
-            plan([0., 0., 90.]),
-            plan([0., 0., 360.]),
-            plan([0., 0., 0.]),
-        );
-        for p in samples {
-            let r = turned.rotated(p);
-            for (got, want) in r.iter().zip([-p[1], p[0], p[2]]) {
-                assert!((got - want).abs() < 1e-12, "{p:?} → {r:?}");
-            }
-            for (got, want) in back.rotated(p).iter().zip(same.rotated(p)) {
-                assert!((got - want).abs() < 1e-12, "{p:?}");
-            }
-        }
     }
 }

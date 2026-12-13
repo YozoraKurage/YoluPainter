@@ -28,9 +28,10 @@
 //! ```
 
 use crate::Reason;
-mod modify;
+#[doc(hidden)]
+pub mod modify;
 pub(crate) use modify::disk_half_heights;
-mod shapes;
+pub mod shapes;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -64,7 +65,8 @@ pub enum SelectionCombine {
 
 /// 1 枚のタイルの量。全部 0 のタイルは持たない（無いタイル）。
 #[derive(Clone, Debug)]
-pub(crate) enum Amounts {
+#[doc(hidden)]
+pub enum Amounts {
     /// 全画素（キャンバスの外の余白も）が同じ量（0 でない）。
     Uniform(u8),
     /// TileSize² バイト（行優先、下の行から。キャンバスの外の余白は 0）。
@@ -638,7 +640,8 @@ impl SelectionMask {
 
 /// キャンバスの中の画素のウィンドウ（左下の画素と大きさ）。
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct Window {
+#[doc(hidden)]
+pub struct Window {
     pub x: i64,
     pub y: i64,
     pub width: i64,
@@ -646,7 +649,8 @@ pub(crate) struct Window {
 }
 
 /// 作業の場所の見積もりを予算と比べる。
-pub(crate) fn ensure_working(bytes: u128, budget: u64) -> Result<(), CoreError> {
+#[doc(hidden)]
+pub fn ensure_working(bytes: u128, budget: u64) -> Result<(), CoreError> {
     if bytes > budget as u128 {
         Err(CoreError::WorkingBudgetExceeded)
     } else {

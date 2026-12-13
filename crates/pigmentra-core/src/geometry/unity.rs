@@ -14,12 +14,14 @@ use glam::{Vec2, Vec3};
 pub(crate) const K_EPSILON: f32 = 0.00001;
 
 #[inline(always)]
-pub(crate) fn dot(a: Vec3, b: Vec3) -> f32 {
+#[doc(hidden)]
+pub fn dot(a: Vec3, b: Vec3) -> f32 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
 
 #[inline(always)]
-pub(crate) fn cross(a: Vec3, b: Vec3) -> Vec3 {
+#[doc(hidden)]
+pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(
         a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
@@ -34,13 +36,15 @@ pub(crate) fn sqr_magnitude(a: Vec3) -> f32 {
 
 /// `(float)Math.Sqrt(x*x + y*y + z*z)`。和は単精度で、倍精度の平方根を単精度に丸めた値は f32 の平方根と同じ（正しく丸めた値同士）。
 #[inline(always)]
-pub(crate) fn magnitude(a: Vec3) -> f32 {
+#[doc(hidden)]
+pub fn magnitude(a: Vec3) -> f32 {
     sqr_magnitude(a).sqrt()
 }
 
 /// `Vector3.normalized`（長さが kEpsilon 以下なら 0。逆数を掛けずに長さで割る）。
 #[inline]
-pub(crate) fn normalized(a: Vec3) -> Vec3 {
+#[doc(hidden)]
+pub fn normalized(a: Vec3) -> Vec3 {
     let m = magnitude(a);
     if m > K_EPSILON {
         Vec3::new(a.x / m, a.y / m, a.z / m)
@@ -56,7 +60,8 @@ pub(crate) fn v2_magnitude(a: Vec2) -> f32 {
 
 /// `Mathf.Min`。
 #[inline(always)]
-pub(crate) fn fmin(a: f32, b: f32) -> f32 {
+#[doc(hidden)]
+pub fn fmin(a: f32, b: f32) -> f32 {
     if a < b {
         a
     } else {
@@ -66,7 +71,8 @@ pub(crate) fn fmin(a: f32, b: f32) -> f32 {
 
 /// `Mathf.Max`。
 #[inline(always)]
-pub(crate) fn fmax(a: f32, b: f32) -> f32 {
+#[doc(hidden)]
+pub fn fmax(a: f32, b: f32) -> f32 {
     if a > b {
         a
     } else {
@@ -75,12 +81,14 @@ pub(crate) fn fmax(a: f32, b: f32) -> f32 {
 }
 
 #[inline(always)]
-pub(crate) fn vmin(a: Vec3, b: Vec3) -> Vec3 {
+#[doc(hidden)]
+pub fn vmin(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(fmin(a.x, b.x), fmin(a.y, b.y), fmin(a.z, b.z))
 }
 
 #[inline(always)]
-pub(crate) fn vmax(a: Vec3, b: Vec3) -> Vec3 {
+#[doc(hidden)]
+pub fn vmax(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(fmax(a.x, b.x), fmax(a.y, b.y), fmax(a.z, b.z))
 }
 
@@ -96,7 +104,8 @@ pub(crate) fn v2max(a: Vec2, b: Vec2) -> Vec2 {
 
 /// `Mathf.Clamp01`。
 #[inline(always)]
-pub(crate) fn clamp01(v: f32) -> f32 {
+#[doc(hidden)]
+pub fn clamp01(v: f32) -> f32 {
     if v < 0.0 {
         0.0
     } else if v > 1.0 {
@@ -108,7 +117,8 @@ pub(crate) fn clamp01(v: f32) -> f32 {
 
 /// `Mathf.SmoothStep(from, to, t)`。
 #[inline]
-pub(crate) fn smooth_step(from: f32, to: f32, t: f32) -> f32 {
+#[doc(hidden)]
+pub fn smooth_step(from: f32, to: f32, t: f32) -> f32 {
     let t = clamp01(t);
     let t = -2.0 * t * t * t + 3.0 * t * t;
     to * t + from * (1.0 - t)
@@ -120,12 +130,13 @@ pub(crate) fn finite(v: f32) -> bool {
 }
 
 #[inline(always)]
-pub(crate) fn finite2(v: Vec2) -> bool {
+#[doc(hidden)]
+pub fn finite2(v: Vec2) -> bool {
     v.x.is_finite() && v.y.is_finite()
 }
 
 #[inline(always)]
-pub(crate) fn finite3(v: Vec3) -> bool {
+pub fn finite3(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
@@ -228,41 +239,5 @@ impl Ray {
     /// `GetPoint`。
     pub fn point(&self, distance: f32) -> Vec3 {
         self.origin + self.direction * distance
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[allow(clippy::excessive_precision)] // 同梱の Mono が "R" で書いた値をそのまま
-    fn single_precision_like_mono() {
-        // 同梱の Mono で求めた値（0.1f × 0.2f + 0.3f を FMA に縮めない）
-        let (x, y, z) = (0.1f32, 0.2f32, 0.3f32);
-        assert_eq!((x * y + z).to_bits(), 0x3ea3d70b);
-        assert_eq!(normalized(Vec3::new(x, y, z)).x, 0.2672612);
-        assert_eq!(smooth_step(0.0, 1.0, x), 0.028);
-        let mut b = Bounds::point(Vec3::new(x, y, z));
-        b.encapsulate_point(Vec3::new(1.1, -2.3, 0.7));
-        assert_eq!(b.min(), Vec3::new(0.100000024, -2.3, 0.3));
-        assert_eq!(b.max(), Vec3::new(1.1, 0.200000048, 0.7));
-        let r = Ray::new(Vec3::new(x, y, z), Vec3::new(1.0, 2.0, 3.0));
-        assert_eq!(r.direction(), Vec3::new(0.267261237, 0.5345225, 0.8017837));
-        assert_eq!(r.point(2.0), Vec3::new(0.6345225, 1.269045, 1.90356731));
-    }
-
-    #[test]
-    fn sqr_distance_is_zero_inside_and_squared_outside() {
-        let b = Bounds::new(Vec3::ZERO, Vec3::splat(2.0));
-        assert_eq!(b.sqr_distance(Vec3::new(0.5, -0.5, 1.0)), 0.0);
-        assert_eq!(b.sqr_distance(Vec3::new(3.0, 0.0, 0.0)), 4.0);
-        assert_eq!(b.sqr_distance(Vec3::new(2.0, -2.0, 0.0)), 2.0);
-    }
-
-    #[test]
-    fn min_max_keep_the_first_on_ties_like_mathf() {
-        assert_eq!(fmin(-0.0, 0.0).to_bits(), 0.0f32.to_bits());
-        assert_eq!(fmax(0.0, -0.0).to_bits(), (-0.0f32).to_bits());
     }
 }

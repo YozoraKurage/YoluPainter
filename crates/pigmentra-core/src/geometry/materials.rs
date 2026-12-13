@@ -52,22 +52,3 @@ impl MaterialSet {
 pub fn admits(set: Option<&MaterialSet>, material: i32) -> bool {
     set.is_none_or(|s| s.contains(material))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_set_is_sorted_without_repeats_and_none_admits_every_material() {
-        let set = MaterialSet::new([3, 1, 3, 2]);
-        assert_eq!(set.as_slice(), [1, 2, 3]);
-        assert!(set.contains(2) && !set.contains(0));
-        assert!(MaterialSet::one(5).contains(5) && !MaterialSet::one(5).contains(4));
-        assert!(
-            !MaterialSet::default().contains(0),
-            "空の組はどの面にも当たらない"
-        );
-        assert!(admits(None, -7));
-        assert!(admits(Some(&set), 1) && !admits(Some(&set), 4));
-    }
-}
