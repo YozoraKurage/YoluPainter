@@ -48,9 +48,9 @@ def make_zip(files):
 
 def make_artifact_files(target, tree=TREE, key=KEY, version='1.2.3', extra=None, tamper=None):
     """目録つきの成果物の中身（ファイル名 → バイト列）。"""
-    payload = {f'yolupainter-{version}-{target}.zip': b'zip-bytes-' + target.encode()}
+    payload = {f'pigmentra-{version}-{target}.zip': b'zip-bytes-' + target.encode()}
     if target == WINDOWS:
-        payload[f'yolupainter-{version}-{target}-setup.exe'] = b'setup-bytes'
+        payload[f'pigmentra-{version}-{target}-setup.exe'] = b'setup-bytes'
     catalog = {
         'schema': 1, 'tree': tree, 'commit': 'd' * 40, 'version': version, 'target': target, 'update_public_key': key,
         'files': {name: {'sha256': hashlib.sha256(data).hexdigest(), 'size': len(data)} for name, data in payload.items()},
@@ -169,7 +169,7 @@ class Catalog(Scratch):
     def test_catalog_lists_every_file_with_sha256_and_not_itself(self):
         (self.tmp / 'a.zip').write_bytes(b'one')
         (self.tmp / 'b-setup.exe').write_bytes(b'two')
-        env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_RUN_ID': '9', 'YOLUPAINTER_UPDATE_PUBLIC_KEY': f' {KEY}\n', 'RUSTC_VERSION': 'rustc 1.0'}
+        env = {'GITHUB_REPOSITORY': REPO, 'GITHUB_RUN_ID': '9', 'PIGMENTRA_UPDATE_PUBLIC_KEY': f' {KEY}\n', 'RUSTC_VERSION': 'rustc 1.0'}
         catalog = dist.build_catalog(self.tmp, WINDOWS, TREE, 'e' * 40, '1.2.3', env)
         self.assertEqual(catalog['files']['a.zip'], {'sha256': hashlib.sha256(b'one').hexdigest(), 'size': 3})
         self.assertEqual(set(catalog['files']), {'a.zip', 'b-setup.exe'})
@@ -222,11 +222,11 @@ class Revision(Scratch):
             dist.git = original
             os.environ.clear()
             os.environ.update(old)
-        self.assertEqual(env_file.read_text().splitlines(), ['YOLU_GIT_REV=1234567', f'YOLU_REVISION={self.PR_HEAD}'])
+        self.assertEqual(env_file.read_text().splitlines(), ['PIGMENTRA_GIT_REV=1234567', f'PIGMENTRA_REVISION={self.PR_HEAD}'])
 
     def test_the_catalog_records_where_the_embedded_id_came_from(self):
         (self.tmp / 'a.zip').write_bytes(b'one')
-        catalog = dist.build_catalog(self.tmp, WINDOWS, TREE, self.HEAD, '1.2.3', {'YOLU_REVISION': self.PR_HEAD})
+        catalog = dist.build_catalog(self.tmp, WINDOWS, TREE, self.HEAD, '1.2.3', {'PIGMENTRA_REVISION': self.PR_HEAD})
         self.assertEqual((catalog['commit'], catalog['revision']), (self.HEAD, self.PR_HEAD))
         # 手元・古い呼び出しなど、元の ID が渡されないときは commit と同じ
         self.assertEqual(dist.build_catalog(self.tmp, WINDOWS, TREE, self.HEAD, '1.2.3', {})['revision'], self.HEAD)
@@ -261,7 +261,7 @@ class Verify(Scratch):
                 self.assertTrue(any(text in p for p in problems), problems)
 
     def test_tampered_missing_extra_and_catalog_problems(self):
-        zip_name = f'yolupainter-1.2.3-{WINDOWS}.zip'
+        zip_name = f'pigmentra-1.2.3-{WINDOWS}.zip'
         directory = self.folder(tamper=zip_name)
         self.assertTrue(any('SHA-256' in p for p in dist.verify_catalog(directory, TREE, WINDOWS)))
         (directory / zip_name).unlink()
@@ -451,7 +451,7 @@ class Find(Scratch):
         self.assertFalse(self.promoted(gh).promote)
         gh = FakeGh()
         gh.add_run(1)
-        gh.add_artifact(10, 1, WINDOWS, tamper=f'yolupainter-1.2.3-{WINDOWS}.zip')
+        gh.add_artifact(10, 1, WINDOWS, tamper=f'pigmentra-1.2.3-{WINDOWS}.zip')
         decision = self.promoted(gh)
         self.assertFalse(decision.promote)
         self.assertTrue(any('SHA-256' in reason for reason in decision.reasons))
@@ -490,7 +490,7 @@ class Install(Scratch):
 
     def test_copies_the_assets_without_the_catalog(self):
         copied = dist.install(self.received(), TREE, [WINDOWS], self.tmp / 'dist', '1.2.3', KEY)
-        self.assertEqual(sorted(copied), [f'yolupainter-1.2.3-{WINDOWS}-setup.exe', f'yolupainter-1.2.3-{WINDOWS}.zip'])
+        self.assertEqual(sorted(copied), [f'pigmentra-1.2.3-{WINDOWS}-setup.exe', f'pigmentra-1.2.3-{WINDOWS}.zip'])
         self.assertEqual(sorted(p.name for p in (self.tmp / 'dist').iterdir()), sorted(copied))
 
     def test_two_targets_are_collected_and_a_missing_one_is_refused(self):
@@ -503,7 +503,7 @@ class Install(Scratch):
 
     def test_nothing_is_copied_when_any_target_does_not_match(self):
         received = self.received((WINDOWS, LINUX))
-        (received / f'dist-{TREE}-{LINUX}' / f'yolupainter-1.2.3-{LINUX}.zip').write_bytes(b'tampered')
+        (received / f'dist-{TREE}-{LINUX}' / f'pigmentra-1.2.3-{LINUX}.zip').write_bytes(b'tampered')
         with self.assertRaises(dist.DistError):
             dist.install(received, TREE, [WINDOWS, LINUX], self.tmp / 'dist', '1.2.3', KEY)
         self.assertFalse((self.tmp / 'dist').exists())
@@ -632,8 +632,8 @@ class Workflows(unittest.TestCase):
                 (root / '.github/workflows').mkdir(parents=True)
                 (root / 'tools').mkdir()
                 shutil.copy(ROOT / 'tools/dist-targets.json', root / 'tools/dist-targets.json')
-                (root / 'crates/yolu-update/src').mkdir(parents=True)
-                shutil.copy(ROOT / 'crates/yolu-update/src/lib.rs', root / 'crates/yolu-update/src/lib.rs')
+                (root / 'crates/pigmentra-update/src').mkdir(parents=True)
+                shutil.copy(ROOT / 'crates/pigmentra-update/src/lib.rs', root / 'crates/pigmentra-update/src/lib.rs')
                 for path in (ROOT / '.github/workflows').glob('*.yml'):
                     shutil.copy(path, root / '.github/workflows' / path.name)
                 target = root / '.github/workflows' / file
@@ -650,15 +650,15 @@ class Workflows(unittest.TestCase):
         import shutil
         for name, remove, text in [
             ('no workflow', '.github/workflows/beta-channel.yml', 'beta-channel.yml がありません'),
-            ('no library', 'crates/yolu-update/src/lib.rs', 'BETA_CHANNEL_TAG・UPDATER_FILE が読めません'),
+            ('no library', 'crates/pigmentra-update/src/lib.rs', 'BETA_CHANNEL_TAG・UPDATER_FILE が読めません'),
         ]:
             with self.subTest(name), tempfile.TemporaryDirectory() as d:
                 root = Path(d)
                 (root / '.github/workflows').mkdir(parents=True)
                 (root / 'tools').mkdir()
-                (root / 'crates/yolu-update/src').mkdir(parents=True)
+                (root / 'crates/pigmentra-update/src').mkdir(parents=True)
                 shutil.copy(ROOT / 'tools/dist-targets.json', root / 'tools/dist-targets.json')
-                shutil.copy(ROOT / 'crates/yolu-update/src/lib.rs', root / 'crates/yolu-update/src/lib.rs')
+                shutil.copy(ROOT / 'crates/pigmentra-update/src/lib.rs', root / 'crates/pigmentra-update/src/lib.rs')
                 for path in (ROOT / '.github/workflows').glob('*.yml'):
                     shutil.copy(path, root / '.github/workflows' / path.name)
                 (root / remove).unlink()

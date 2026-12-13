@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""csbindgen が作った P/Invoke の宣言（crates/yolu-bridge/generated/LiveLinkNative.g.cs）を、関数ポインターで呼ぶ形に書き換える。
+"""csbindgen が作った P/Invoke の宣言（crates/pigmentra-bridge/generated/LiveLinkNative.g.cs）を、関数ポインターで呼ぶ形に書き換える。
 
 [DllImport] の宣言は、Unity が一度読んだネイティブのライブラリをエディタが終わるまで手放さないため、パッケージの中のファイルが
 Windows では差し替え・削除できなくなる。呼び手が自分でライブラリを（コピーから）読み、関数の番地を渡す形にすると、
@@ -58,7 +58,7 @@ def transform(source):
     body, count = EXTERN.subn(wrap, source)
     if count == 0 or 'DllImport' in body:
         raise ValueError('宣言を全部は書き換えられなかった')
-    body = body.replace('        const string __DllName = "yolu_bridge";\n', '')
+    body = body.replace('        const string __DllName = "pigmentra_bridge";\n', '')
     binding = ['', '        /// <summary>ライブラリの関数の番地を結ぶ（<paramref name="symbol"/> は、名前から番地を引く。無い関数があれば EntryPointNotFoundException）。</summary>',
                '        internal static void Bind(Func<string, IntPtr> symbol)', '        {']
     binding += [f'            p_{n} = Resolve(symbol, "{n}");' for n in entries]

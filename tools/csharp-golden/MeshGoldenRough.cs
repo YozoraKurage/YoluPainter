@@ -8,7 +8,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using Yozolab.YoluPainter.Core.MeshMaps;
+using Puetsua.Pigmentra.Core.MeshMaps;
 
 static partial class MeshGolden
 {

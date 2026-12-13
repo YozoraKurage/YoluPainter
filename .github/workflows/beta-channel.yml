@@ -23,7 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # crates/yolu-update/src/lib.rs の BETA_CHANNEL_TAG と同じ（tools/check-workflows.py が突き合わせる）
+  # crates/pigmentra-update/src/lib.rs の BETA_CHANNEL_TAG と同じ（tools/check-workflows.py が突き合わせる）
   CHANNEL_TAG: updater-beta
 
 jobs:
@@ -75,7 +75,7 @@ jobs:
       - name: 署名と配布物を確かめて、置き場に置く更新情報を作る
         env:
           VERSION_TAG: ${{ github.event.release.tag_name }}
-          PUBLIC_KEY: ${{ vars.YOLUPAINTER_UPDATE_PUBLIC_KEY }}
+          PUBLIC_KEY: ${{ vars.PIGMENTRA_UPDATE_PUBLIC_KEY }}
         shell: bash
         run: |
           set -euo pipefail
@@ -96,8 +96,8 @@ jobs:
           fi
           if [ "$EXISTS" != true ]; then
             gh release create "$CHANNEL_TAG" target/channel/updater-v1.json --target "$GITHUB_SHA" \
-              --title 'YoluPainter beta update information' --prerelease --latest=false \
-              --notes 'Update information for the pre-release versions of YoluPainter. Please do not delete or edit.'
+              --title 'Pigmentra beta update information' --prerelease --latest=false \
+              --notes 'Update information for the pre-release versions of Pigmentra. Please do not delete or edit.'
           else
             gh release upload "$CHANNEL_TAG" target/channel/updater-v1.json --clobber
           fi

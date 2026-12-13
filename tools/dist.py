@@ -121,7 +121,7 @@ def workspace_version():
                                        cwd=ROOT, text=True, encoding='utf-8')
     except (OSError, subprocess.CalledProcessError) as exc:
         raise DistError(f'版を取得できません: {exc}') from exc
-    return next(p['version'] for p in json.loads(text)['packages'] if p['name'] == 'yolu-app')
+    return next(p['version'] for p in json.loads(text)['packages'] if p['name'] == 'pigmentra-app')
 
 
 # ───────── plan ─────────
@@ -171,7 +171,7 @@ def embedded_revision(environment, head):
 
 def cmd_revision(args):
     full, short = embedded_revision(os.environ, git('rev-parse', 'HEAD'))
-    lines = [f'YOLU_GIT_REV={short}', f'YOLU_REVISION={full}']
+    lines = [f'PIGMENTRA_GIT_REV={short}', f'PIGMENTRA_REVISION={full}']
     path = os.environ.get('GITHUB_ENV')
     if path:
         with open(path, 'a', encoding='utf-8') as stream:
@@ -196,7 +196,7 @@ def build_catalog(assets, target, tree, commit, version, environment):
         'tree': tree,
         'commit': commit,
         # アプリに埋めた診断用の ID の元の commit（PR の CI では PR の先頭。commit は merge の commit で、履歴に入らない）。
-        'revision': environment.get('YOLU_REVISION') or commit,
+        'revision': environment.get('PIGMENTRA_REVISION') or commit,
         'version': version,
         'target': target,
         'repository': environment.get('GITHUB_REPOSITORY', ''),
@@ -208,7 +208,7 @@ def build_catalog(assets, target, tree, commit, version, environment):
                                          environment.get('ImageVersion', '')])),
         'rustc': environment.get('RUSTC_VERSION', ''),
         # 公開鍵は秘密ではない。昇格のとき、いまの変数と同じ鍵を組み込んだ物だけを受け取る。
-        'update_public_key': environment.get('YOLUPAINTER_UPDATE_PUBLIC_KEY', '').strip(),
+        'update_public_key': environment.get('PIGMENTRA_UPDATE_PUBLIC_KEY', '').strip(),
         'files': files,
     }
 
@@ -433,7 +433,7 @@ def cmd_find(args):
     rebuild = {'true': True, 'false': False}[args.rebuild]
     try:
         decision = find(Gh(), args.repo, args.tree, targets, args.work,
-                        os.environ.get('YOLUPAINTER_UPDATE_PUBLIC_KEY', ''), rebuild)
+                        os.environ.get('PIGMENTRA_UPDATE_PUBLIC_KEY', ''), rebuild)
     except (DistError, OSError, ValueError, KeyError) as exc:
         # 探す段の失敗で配布を止めない（組み直せば足りる）。理由は Summary に残る。
         decision = Decision(False, None, [f'探す段で失敗したので組む: {exc}'])
@@ -477,7 +477,7 @@ def install(received, tree, targets, out, version, update_public_key):
 
 def cmd_install(args):
     targets = [t for t in args.targets.split(',') if t]
-    key = args.update_public_key if args.update_public_key is not None else os.environ.get('YOLUPAINTER_UPDATE_PUBLIC_KEY', '')
+    key = args.update_public_key if args.update_public_key is not None else os.environ.get('PIGMENTRA_UPDATE_PUBLIC_KEY', '')
     copied = install(args.received, args.tree, targets, args.out, args.version, key)
     write_summary(['### 受け取った配る物（目録の SHA-256 を確認済み）', '', *[f'- {name}' for name in copied]])
 

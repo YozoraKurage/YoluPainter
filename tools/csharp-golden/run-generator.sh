@@ -3,8 +3,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-core="${YOLUPAINTER_UNITY_SOURCE:-/workspace}/Runtime/Core"
-unity="${YOLUPAINTER_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
+core="${PIGMENTRA_UNITY_SOURCE:-/workspace}/Runtime/Core"
+unity="${PIGMENTRA_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
 api="$unity/UnityReferenceAssemblies/unity-4.8-api"
 build="$repo/target/csharp-generator"
 mkdir -p "$build"

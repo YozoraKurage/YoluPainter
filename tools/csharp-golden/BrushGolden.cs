@@ -11,8 +11,8 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Brushes;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Brushes;
 
 static class BrushGolden
 {

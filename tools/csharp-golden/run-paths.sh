@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # run-paths.sh [出力先]。人工パスを C# の評価器へ通す。ビルドの生成物は target/csharp-paths/ 内。
-# 出力先の既定は target/csharp-paths/golden。試験が読む正解（crates/yolu-core/tests/golden/paths）を作り直すときは、そこを出力先に渡す。
+# 出力先の既定は target/csharp-paths/golden。試験が読む正解（crates/pigmentra-core/tests/golden/paths）を作り直すときは、そこを出力先に渡す。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-source_dir="${YOLUPAINTER_UNITY_SOURCE:-/workspace}"
-unity="${YOLUPAINTER_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
+source_dir="${PIGMENTRA_UNITY_SOURCE:-/workspace}"
+unity="${PIGMENTRA_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
 build="$repo/target/csharp-paths"
 out="${1:-$build/golden}"
 mkdir -p "$build/src" "$out"

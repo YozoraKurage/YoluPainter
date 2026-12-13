@@ -4,9 +4,9 @@ using System.IO;
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Tasks;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.MeshMaps;
-using Yozolab.YoluPainter.Core.Shelf;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.MeshMaps;
+using Puetsua.Pigmentra.Core.Shelf;
 static class FillGolden
 {
     static byte[] Picture(int w, int h, bool shape=false)

@@ -1,37 +1,37 @@
 #!/usr/bin/env bash
-# Unity 版の C# の Core から yolu-core の正解のファイルを作る・C# の速さを測る。
-#   run.sh [golden]            台本（crates/yolu-core/tests/golden/cases.txt）を走らせ、同じフォルダへ index.txt と .rgba を書く
+# Unity 版の C# の Core から pigmentra-core の正解のファイルを作る・C# の速さを測る。
+#   run.sh [golden]            台本（crates/pigmentra-core/tests/golden/cases.txt）を走らせ、同じフォルダへ index.txt と .rgba を書く
 #   run.sh docops-bench       人工二層・512² と 1024² の変形・面積縮小・結合を各 3 回計測
 #   run.sh docops             層のロック・結合・複数操作・変形・画像サイズ変更の正解を生成
 #   run.sh clipboard          層の画素のコピー・カット・結合してコピー・ペースト・置き換え・まとめ（Batch）の正解を生成
-#                             （台本 crates/yolu-core/tests/golden/clipboard/cases.txt。事例ごとの出力の SHA-256 を index.txt へ。
+#                             （台本 crates/pigmentra-core/tests/golden/clipboard/cases.txt。事例ごとの出力の SHA-256 を index.txt へ。
 #                             食い違ったときは GOLDEN_FULL=フォルダ で出力そのものを書く）
 #   run.sh bench [回数]         4096² の合成と半径 40・200 のストローク、M2 のブラシ（ゆらぎ・筆先・質感・デュアル・色・全部・
 #                               ぼかし・指先）の時間（Mono。BENCH_ONLY=種類 で M2 の 1 種類だけ）
 #   run.sh selection-bench [回数]  選択範囲（4096²・楕円を作る・拡張・縮小・境界・ぼかし・鋭く）の時間（Mono。BENCH_THREADS=並列数）
-#   run.sh selbin              yolu-io の試験の正解（selection.bin と量の生の並び）を crates/yolu-io/tests/fixtures/selection/ へ書く
+#   run.sh selbin              pigmentra-io の試験の正解（selection.bin と量の生の並び）を crates/pigmentra-io/tests/fixtures/selection/ へ書く
 #   run.sh filter              非破壊フィルターの正解を生成（Generator の事例は、実 FilterEngine が解決した値も <名前>.s<段> へ書く）
 #   run.sh filter-bench        4096² のフィルターごとの時間（Mono）
-#   run.sh surface             面の計算の台本（crates/yolu-core/tests/golden/surface/cases.txt）を Unity 版の SurfaceGeometry に通し、
+#   run.sh surface             面の計算の台本（crates/pigmentra-core/tests/golden/surface/cases.txt）を Unity 版の SurfaceGeometry に通し、
 #                              同じフォルダへ index.txt を書く（Editor/Preview の原文を、本物の UnityEngine.CoreModule.dll と組む。
 #                              ネイティブの Bounds.SqrDistance の呼び出しだけを SurfaceGolden.cs の写しに置き換える）
 #   run.sh surface-bench [回数]  7 万三角形の球で組み立て・レイ・ダブの時間（Mono）
-#   run.sh export              書き出しの台本（crates/yolu-core/tests/golden/export/cases.txt）を Unity 版の ExportTemplates・TexturePadding に通し、
+#   run.sh export              書き出しの台本（crates/pigmentra-core/tests/golden/export/cases.txt）を Unity 版の ExportTemplates・TexturePadding に通し、
 #                              同じフォルダへ index.txt と <事例>.bin を書く
 #   run.sh export-bench [回数]  4096² のテンプレートの Build とパディングの覆い・塗り広げの時間（Mono）
 #   run.sh psd                 PSD の写し（PsdBridge の書き出しと取り込み。マスク・グループ・塗りつぶし・調整・ロック・チャンネルごとの合成）の
-#                              台本を実 C# に通し、crates/yolu-io/tests/golden/psd/ へ <事例>.psd・.snap・.refused と index.txt を書く
+#                              台本を実 C# に通し、crates/pigmentra-io/tests/golden/psd/ へ <事例>.psd・.snap・.refused と index.txt を書く
 #                              （C# が最後まで走ってから出力先へ移し、前の回の index.txt が挙げる事例のファイルだけを置き換える）
 # オプション:
-#   --source DIR   Unity 版のリポジトリ（Runtime/Core を読む。既定 /workspace か $YOLUPAINTER_UNITY_SOURCE）
+#   --source DIR   Unity 版のリポジトリ（Runtime/Core を読む。既定 /workspace か $PIGMENTRA_UNITY_SOURCE）
 #   --out DIR      golden の出力先（既定は台本と同じフォルダ）
 #   --release      Release で組む（既定は Unity のエディタの既定と同じ Debug。浮動小数の結果は変わらないはず）
-# 要るもの: Unity 2022.3 のエディタ（同梱の .NET・Roslyn・Mono・参照アセンブリ）。$YOLUPAINTER_CORE_UNITY_DATA で場所を変えられる。
+# 要るもの: Unity 2022.3 のエディタ（同梱の .NET・Roslyn・Mono・参照アセンブリ）。$PIGMENTRA_CORE_UNITY_DATA で場所を変えられる。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-source_dir="${YOLUPAINTER_UNITY_SOURCE:-/workspace}"
-unity="${YOLUPAINTER_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
+source_dir="${PIGMENTRA_UNITY_SOURCE:-/workspace}"
+unity="${PIGMENTRA_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
 optimize="-optimize-"; flavor="debug"
 mode="golden"; out=""; extra=()
 while [[ $# -gt 0 ]]; do
@@ -44,14 +44,14 @@ while [[ $# -gt 0 ]]; do
     *) extra+=("$1"); shift ;;
   esac
 done
-cases="$repo/crates/yolu-core/tests/golden/cases.txt"
-[[ "$mode" == surface* ]] && cases="$repo/crates/yolu-core/tests/golden/surface/cases.txt"
-[[ "$mode" == selbin && -z "$out" ]] && out="$repo/crates/yolu-io/tests/fixtures/selection"
-[[ "$mode" == filter* ]] && cases="$repo/crates/yolu-core/tests/golden/filter/cases.txt"
-[[ "$mode" == export* ]] && cases="$repo/crates/yolu-core/tests/golden/export/cases.txt"
-[[ "$mode" == docops* ]] && cases="$repo/crates/yolu-core/tests/golden/docops/cases.txt"
-[[ "$mode" == psd && -z "$out" ]] && out="$repo/crates/yolu-io/tests/golden/psd"
-[[ "$mode" == clipboard ]] && cases="$repo/crates/yolu-core/tests/golden/clipboard/cases.txt"
+cases="$repo/crates/pigmentra-core/tests/golden/cases.txt"
+[[ "$mode" == surface* ]] && cases="$repo/crates/pigmentra-core/tests/golden/surface/cases.txt"
+[[ "$mode" == selbin && -z "$out" ]] && out="$repo/crates/pigmentra-io/tests/fixtures/selection"
+[[ "$mode" == filter* ]] && cases="$repo/crates/pigmentra-core/tests/golden/filter/cases.txt"
+[[ "$mode" == export* ]] && cases="$repo/crates/pigmentra-core/tests/golden/export/cases.txt"
+[[ "$mode" == docops* ]] && cases="$repo/crates/pigmentra-core/tests/golden/docops/cases.txt"
+[[ "$mode" == psd && -z "$out" ]] && out="$repo/crates/pigmentra-io/tests/golden/psd"
+[[ "$mode" == clipboard ]] && cases="$repo/crates/pigmentra-core/tests/golden/clipboard/cases.txt"
 [[ -n "$out" ]] || out="$(dirname "$cases")"
 core="$source_dir/Runtime/Core"
 [[ -d "$core" ]] || { echo "Core のソースが無い: $core" >&2; exit 3; }
@@ -75,7 +75,7 @@ if [[ "$mode" == export* ]]; then
   commit="$(git -C "$source_dir" rev-parse --short=12 HEAD 2>/dev/null || echo 不明)"
   dirty="$(git -C "$source_dir" status --porcelain -- Runtime/Core 2>/dev/null | head -1)"
   fingerprint="$(cd "$core" && find . -name '*.cs' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"
-  export GOLDEN_SOURCE="YoluPainter $commit${dirty:+（Runtime/Core に未コミットの変更あり）} Runtime/Core=$fingerprint $flavor"
+  export GOLDEN_SOURCE="Pigmentra $commit${dirty:+（Runtime/Core に未コミットの変更あり）} Runtime/Core=$fingerprint $flavor"
   "$mono" "$build/export.exe" golden "$cases" "$out"
   echo "書いた: $out/index.txt（$(grep -c '^case ' "$out/index.txt") 事例、$(ls "$out"/*.bin | wc -l) 個の .bin、$(du -sh "$out" | cut -f1)）"
   exit 0
@@ -96,7 +96,7 @@ if [[ "$mode" == psd ]]; then
   commit="$(git -C "$source_dir" rev-parse --short=12 HEAD 2>/dev/null || echo 不明)"
   dirty="$(git -C "$source_dir" status --porcelain -- Runtime/Core 2>/dev/null | head -1)"
   fingerprint="$(cd "$core" && find . -name '*.cs' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"
-  export GOLDEN_SOURCE="YoluPainter $commit${dirty:+（Runtime/Core に未コミットの変更あり）} Runtime/Core=$fingerprint $flavor"
+  export GOLDEN_SOURCE="Pigmentra $commit${dirty:+（Runtime/Core に未コミットの変更あり）} Runtime/Core=$fingerprint $flavor"
   # 先にビルドの下の作業場へ書き、C# が最後まで走ってから出力先へ移す（途中で落ちても出力先は変わらない）。出力先で消すのは、前の
   # 回の index.txt が挙げる事例のファイルだけ（--out に既存のフォルダーを渡しても、ほかのファイルは触らない）
   stage="$build/stage"; rm -rf "$stage"; mkdir -p "$stage" "$out"
@@ -140,7 +140,7 @@ if [[ "$mode" == surface* ]]; then
   commit="$(git -C "$source_dir" rev-parse --short=12 HEAD 2>/dev/null || echo 不明)"
   dirty="$(git -C "$source_dir" status --porcelain -- Editor/Preview Runtime/Core 2>/dev/null | head -1)"
   fingerprint="$(cd "$preview" && sha256sum SurfaceGeometry.cs SurfaceGeometry.Sampling.cs SurfaceRegions.cs | sha256sum | cut -c1-16)"
-  export GOLDEN_SOURCE="YoluPainter $commit${dirty:+（未コミットの変更あり）} Editor/Preview/Surface*=$fingerprint UnityEngine.CoreModule $flavor"
+  export GOLDEN_SOURCE="Pigmentra $commit${dirty:+（未コミットの変更あり）} Editor/Preview/Surface*=$fingerprint UnityEngine.CoreModule $flavor"
   run_mono golden "$cases" "$out"
   echo "書いた: $out/index.txt（$(grep -c '^case ' "$out/index.txt") 事例）"
   exit 0
@@ -181,6 +181,6 @@ fi
 commit="$(git -C "$source_dir" rev-parse --short=12 HEAD 2>/dev/null || echo 不明)"
 dirty="$(git -C "$source_dir" status --porcelain -- Runtime/Core 2>/dev/null | head -1)"
 fingerprint="$(cd "$core" && find . -name '*.cs' | LC_ALL=C sort | xargs sha256sum | sha256sum | cut -c1-16)"
-export GOLDEN_SOURCE="YoluPainter $commit${dirty:+（Runtime/Core に未コミットの変更あり）} Runtime/Core=$fingerprint $flavor"
+export GOLDEN_SOURCE="Pigmentra $commit${dirty:+（Runtime/Core に未コミットの変更あり）} Runtime/Core=$fingerprint $flavor"
 "$mono" "$build/golden.exe" golden "$cases" "$out"
 echo "書いた: $out（$(du -sh "$out" | cut -f1)）"

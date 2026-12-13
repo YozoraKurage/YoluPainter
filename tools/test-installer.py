@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""NSIS のインストーラー（installer/yolupainter.nsi）を、Wine で無音のまま端から端まで通して確かめる。
+"""NSIS のインストーラー（installer/pigmentra.nsi）を、Wine で無音のまま端から端まで通して確かめる。
 
-本物の yolupainter.exe・yolupainter-cli.exe の代わりに、起動した印を残すだけの小さな exe（mingw でこの場で作る。2 つとも同じ物）を入れる。
-確かめること: 無音のインストール（入れ先・ショートカット・アンインストールの登録）、.ylp の関連付けの
+本物の pigmentra.exe・pigmentra-cli.exe の代わりに、起動した印を残すだけの小さな exe（mingw でこの場で作る。2 つとも同じ物）を入れる。
+確かめること: 無音のインストール（入れ先・ショートカット・アンインストールの登録）、.pgt の関連付けの
 有無と更新での引き継ぎ、上書きの更新、/RUN での起こし直し、exe を書き込みで開けない間は待ち、上限を超えたら
 何も変えずに終了コード 5 で終わること（アプリの exe でも、MCP のクライアントが動かし続けることがあるコマンドラインの exe でも。
 待ちの上限は試験用に短くしたインストーラーで、書き込めない exe を使って確かめる。
@@ -32,21 +32,21 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 WORK = ROOT / 'target/test-installer'
-PRODUCT_KEY = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\YoluPainter'
-SCRIPT = ROOT / 'installer/yolupainter.nsi'
+PRODUCT_KEY = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pigmentra'
+SCRIPT = ROOT / 'installer/pigmentra.nsi'
 # 入れる実行ファイル（アプリと、コマンドライン・MCP サーバー）
-EXES = ['yolupainter.exe', 'yolupainter-cli.exe']
+EXES = ['pigmentra.exe', 'pigmentra-cli.exe']
 ROOT_FILES = ['LICENSE', 'README.md', 'README.en.md', 'THIRD_PARTY.md', 'DEPENDENCIES.md', 'THIRD_PARTY_LICENSES.txt']
-# アプリが %APPDATA%\YoluPainter（設定のフォルダ）と %LOCALAPPDATA%\YoluPainter に作る物。どれがどちらかは docs/INSTALL.md の表と同じ。
+# アプリが %APPDATA%\Pigmentra（設定のフォルダ）と %LOCALAPPDATA%\Pigmentra に作る物。どれがどちらかは docs/INSTALL.md の表と同じ。
 # 作り直せる物（/DELETEDATA で消える）
 REBUILDABLE_ROAMING = ['settings.conf', 'recovery.conf', 'update.conf', 'layout.json', 'settings.4242.pending', 'layout.json.4242.pending',
                        'recovery/session-a/generation-1/data.bin', 'recovery/session.lock', 'logs/crash-1.log', 'logs/session-1.log']
 REBUILDABLE_LOCAL = ['thumbnails/ab/cd.png', 'LiveLink/link.sock']
 # 利用者が作った物と、知らないファイル（どちらの答えでも消えない）
-USER_MADE = ['Library/picture.png', 'Library/sub/material.ylsmart', 'brushes/mine.ylbrush', 'subtools/mine.ylsubtool',
-             'gradients/mine.ylgradients', 'hide_presets/mine.ylhide', 'pose_presets/mine.ylpose', 'colorsets/mine.ylcolors']
+USER_MADE = ['Library/picture.png', 'Library/sub/material.pgsmart', 'brushes/mine.pgbrush', 'subtools/mine.pgsubtool',
+             'gradients/mine.pggradients', 'hide_presets/mine.pghide', 'pose_presets/mine.pgpose', 'colorsets/mine.ylcolors']
 UNKNOWN = ['future-folder/thing.bin', 'notes.txt']
-STAGED_UPDATE = 'updates/yolupainter-0.9.0-x86_64-pc-windows-msvc-setup.exe'
+STAGED_UPDATE = 'updates/pigmentra-0.9.0-x86_64-pc-windows-msvc-setup.exe'
 FAKE_APP = r'''
 #include <stdio.h>
 #include <stdlib.h>
@@ -169,8 +169,8 @@ def build_installer(version, numeric, name, wait_steps=None, extra_docs=()):
     stage.mkdir(parents=True)
     source = WORK / 'fake-app.c'
     source.write_text(FAKE_APP)
-    subprocess.run(['x86_64-w64-mingw32-gcc', '-O1', '-o', stage / 'yolupainter.exe', source], check=True)
-    shutil.copy(stage / 'yolupainter.exe', stage / 'yolupainter-cli.exe')
+    subprocess.run(['x86_64-w64-mingw32-gcc', '-O1', '-o', stage / 'pigmentra.exe', source], check=True)
+    shutil.copy(stage / 'pigmentra.exe', stage / 'pigmentra-cli.exe')
     # 版ごとに exe の中身を変える（上書きされたかを見分ける）。
     for exe_name in EXES:
         with open(stage / exe_name, 'ab') as exe:
@@ -197,7 +197,7 @@ def build_installer(version, numeric, name, wait_steps=None, extra_docs=()):
     output = WORK / name
     command = ['makensis', '-INPUTCHARSET', 'UTF8', '-WX', '-V2', f'-DVERSION={version}',
                f'-DVERSION_NUMERIC={numeric}', f'-DSTAGE={stage}', f'-DOUTFILE={output}']
-    command.append(f'-DICON={ROOT / "crates/yolu-app/assets/logo/yolupainter.ico"}')
+    command.append(f'-DICON={ROOT / "crates/pigmentra-app/assets/logo/pigmentra.ico"}')
     if wait_steps is not None:
         command.append(f'-DWAIT_STEPS={wait_steps}')
     subprocess.run([*command, script], check=True, cwd=ROOT)
@@ -284,14 +284,14 @@ def run(args):
     def shortcut():
         # スタートメニューの場所は Windows と Wine で違うので、ユーザーの領域の中から探す
         users = WORK / 'prefix/drive_c/users'
-        return next(iter(users.rglob('YoluPainter.lnk')), None)
+        return next(iter(users.rglob('Pigmentra.lnk')), None)
 
     # 1. 初めての無音のインストール: 入れ先は既定、関連付けは付けない
     code, _ = run_silent(v1)
     check(code == 0, f'初めての無音のインストールが終わる（終了コード {code}）')
     location = registry(PRODUCT_KEY, 'InstallLocation')
-    check(bool(location) and location.lower().endswith(r'\programs\yolupainter'),
-          f'既定の入れ先は %LOCALAPPDATA%\\Programs\\YoluPainter（{location}）')
+    check(bool(location) and location.lower().endswith(r'\programs\pigmentra'),
+          f'既定の入れ先は %LOCALAPPDATA%\\Programs\\Pigmentra（{location}）')
     install = to_unix(location) if location else WORK / 'missing'
     for name in [*EXES, *ROOT_FILES, 'uninstall.exe']:
         check((install / name).is_file(), f'入る: {name}')
@@ -306,14 +306,14 @@ def run(args):
     working = shortcut_working_dir(shortcut()) if shortcut() else None
     check(bool(working) and bool(location) and working.rstrip('\\').lower() == location.lower(),
           f'ショートカットの作業フォルダは入れ先（{working}）')
-    check(registry(PRODUCT_KEY, 'DisplayName') == 'YoluPainter', 'アンインストールの登録: 製品名')
+    check(registry(PRODUCT_KEY, 'DisplayName') == 'Pigmentra', 'アンインストールの登録: 製品名')
     check(registry(PRODUCT_KEY, 'DisplayVersion') == '0.1.0', 'アンインストールの登録: 版')
     check(bool(registry(PRODUCT_KEY, 'Publisher')), 'アンインストールの登録: 作者')
     check('uninstall.exe' in (registry(PRODUCT_KEY, 'QuietUninstallString') or ''), '無音のアンインストールの口がある')
-    check(registry(r'HKCU\Software\Classes\.ylp') is None, '無音で省略すると、初めてなら関連付けを付けない')
+    check(registry(r'HKCU\Software\Classes\.pgt') is None, '無音で省略すると、初めてなら関連付けを付けない')
 
     # 2. 更新（無音・関連付けの指定なし・/RUN）: 上書き・関連付けなしのまま・起こし直す
-    exe = install / 'yolupainter.exe'
+    exe = install / 'pigmentra.exe'
     before = exe.read_bytes()
     ran = Path(str(exe) + '.ran')
     ran.unlink(missing_ok=True)
@@ -322,14 +322,14 @@ def run(args):
     code, _ = run_silent(v2, '/RUN')
     check(code == 0, f'更新の無音のインストールが終わる（終了コード {code}）')
     check(exe.read_bytes() != before and exe.read_bytes().endswith(b'build 0.2.0-rc.1'), 'exe が新しい版に置き換わる')
-    check((install / 'yolupainter-cli.exe').read_bytes().endswith(b'build 0.2.0-rc.1'), 'コマンドラインの exe も、同じ版に置き換わる')
+    check((install / 'pigmentra-cli.exe').read_bytes().endswith(b'build 0.2.0-rc.1'), 'コマンドラインの exe も、同じ版に置き換わる')
     check(registry(PRODUCT_KEY, 'DisplayVersion') == '0.2.0-rc.1', '登録の版が新しくなる')
     check(registry(PRODUCT_KEY, 'InstallLocation') == location, '更新で入れ先が変わらない')
     check(wait_for(ran), '/RUN で入れ終わったあとにアプリが起きる')
     started_in = cwd_record.read_text().strip() if cwd_record.exists() else None
     check(bool(started_in) and bool(location) and started_in.rstrip('\\').lower() == location.lower(),
           f'/RUN で起きたアプリの作業フォルダは入れ先（{started_in}）')
-    check(registry(r'HKCU\Software\Classes\.ylp') is None, '更新で、無かった関連付けを勝手に付けない')
+    check(registry(r'HKCU\Software\Classes\.pgt') is None, '更新で、無かった関連付けを勝手に付けない')
     check((install / 'docs/GUIDE.md').read_text() == 'docs\\GUIDE.md 0.2.0-rc.1\n'
           and (install / 'README.en.md').read_text() == 'README.en.md 0.2.0-rc.1\n', '更新で、文書も新しい版の中身に置き換わる')
 
@@ -355,14 +355,14 @@ def run(args):
     # 3. 関連付けを付ける（/ASSOC=1）と、次の更新（指定なし）でも保たれる。/ASSOC=0 で外れはしない
     code, _ = run_silent(v1, '/ASSOC=1')
     check(code == 0, '/ASSOC=1 の無音のインストールが終わる')
-    check(registry(r'HKCU\Software\Classes\.ylp') == 'YoluPainter.Project', '.ylp が YoluPainter.Project に結び付く')
-    command = registry(r'HKCU\Software\Classes\YoluPainter.Project\shell\open\command') or ''
-    check('yolupainter.exe' in command and '%1' in command, f'開く命令に exe と引数が入る（{command}）')
+    check(registry(r'HKCU\Software\Classes\.pgt') == 'Pigmentra.Project', '.pgt が Pigmentra.Project に結び付く')
+    command = registry(r'HKCU\Software\Classes\Pigmentra.Project\shell\open\command') or ''
+    check('pigmentra.exe' in command and '%1' in command, f'開く命令に exe と引数が入る（{command}）')
     code, _ = run_silent(v2)
-    check(code == 0 and registry(r'HKCU\Software\Classes\.ylp') == 'YoluPainter.Project',
+    check(code == 0 and registry(r'HKCU\Software\Classes\.pgt') == 'Pigmentra.Project',
           '更新（指定なし）が、付けてある関連付けを保つ')
     code, _ = run_silent(v2, '/ASSOC=0')
-    check(code == 0 and registry(r'HKCU\Software\Classes\.ylp') == 'YoluPainter.Project',
+    check(code == 0 and registry(r'HKCU\Software\Classes\.pgt') == 'Pigmentra.Project',
           '/ASSOC=0 は付けないだけで、付けてあるものを外さない')
 
     # 4. 動いている exe があっても、終わるまで待って入れ終わる。Wine が動いている exe の上書きを断るときだけ、待ったことを確かめる
@@ -381,7 +381,7 @@ def run(args):
     # 4b. 待ちの上限: exe を書き込みで開けない間は待ち、上限を超えたら何も変えずに終了コード 5 で終わる。
     #     開けない状態は読み取り専用で作る（Windows の「使用中」と同じく、書き込みで開くのが失敗する）。上限は試験用に 3 秒。
     #     開けるようになれば、同じインストーラーで入る。
-    cli = install / 'yolupainter-cli.exe'
+    cli = install / 'pigmentra-cli.exe'
     snapshot = {name: (install / name).read_bytes() for name in
                 [*EXES, 'README.md', 'docs/GUIDE.md', 'docs/en/GUIDE.md', 'docs/CLI.md', 'docs/.installed', 'uninstall.exe']}
     version_before = registry(PRODUCT_KEY, 'DisplayVersion')
@@ -443,8 +443,8 @@ def run(args):
     check(code == 0 and cli.read_bytes().endswith(b'build 0.1.0'), '元の版へ戻して、以降の試験へ進む')
 
     # 5. アンインストール: 入れたファイルだけを消し、利用者のデータは残す
-    data = appdata / 'YoluPainter'
-    local = localdata / 'YoluPainter'
+    data = appdata / 'Pigmentra'
+    local = localdata / 'Pigmentra'
     lay_out_data(data, local)
     (install / 'my-notes.txt').write_text('利用者のファイル')
     (install / 'docs/en/mine.txt').write_text('利用者のファイル')
@@ -458,7 +458,7 @@ def run(args):
     check((install / 'my-notes.txt').exists(), '入れていないファイルは消さない（入れ先も残る）')
     check(shortcut() is None, 'ショートカットが消える')
     check(registry(PRODUCT_KEY, 'DisplayName') is None, '登録が消える')
-    check(registry(r'HKCU\Software\Classes\.ylp') is None, '自分が付けた関連付けが外れる')
+    check(registry(r'HKCU\Software\Classes\.pgt') is None, '自分が付けた関連付けが外れる')
     check(all_exist(data, [*REBUILDABLE_ROAMING, *USER_MADE, *UNKNOWN]) and all_exist(local, REBUILDABLE_LOCAL),
           '無音のアンインストールは、設定・復旧・利用者が作った物・知らないファイルを全部残す')
     check(not (local / STAGED_UPDATE).exists() and not (local / 'updates').exists(),
@@ -470,7 +470,7 @@ def run(args):
     Path(str(exe) + '.cwd').unlink(missing_ok=True)
     Path(str(exe) + '.ran').unlink(missing_ok=True)  # 試験用の exe が残した印（入れたファイルではないので、アンインストールは消さない）
     code, _ = run_silent(v1, '/ASSOC=1')
-    wine('reg', 'add', r'HKCU\Software\Classes\.ylp', '/ve', '/d', 'OtherApp.File', '/f')
+    wine('reg', 'add', r'HKCU\Software\Classes\.pgt', '/ve', '/d', 'OtherApp.File', '/f')
     code, gone = uninstall(install, '/DELETEDATA')
     check(code == 0 and gone, '/DELETEDATA の無音のアンインストールが終わる')
     gone_roaming = [name for name in REBUILDABLE_ROAMING if (data / name).exists()]
@@ -479,12 +479,12 @@ def run(args):
         check(not (data / folder).exists(), f'/DELETEDATA で {folder} のフォルダごと消える')
     check(not any((local / name).exists() for name in REBUILDABLE_LOCAL) and not (local / 'thumbnails').exists()
           and not (local / 'LiveLink').exists(), '/DELETEDATA で、サムネイルのキャッシュと Live Link の置き場が消える')
-    check(not local.exists(), '/DELETEDATA で、%LOCALAPPDATA%\\YoluPainter は空になって消える')
+    check(not local.exists(), '/DELETEDATA で、%LOCALAPPDATA%\\Pigmentra は空になって消える')
     # 利用者が作った物と知らないファイルは、/DELETEDATA でも消えない（持ち主のいるフォルダも残る）。
     missing = [name for name in [*USER_MADE, *UNKNOWN] if not (data / name).is_file()]
     check(not missing, f'/DELETEDATA でも、個人のライブラリ・ブラシ・サブツール・グラデーション・カラーセット・表示のプリセット・ポーズのプリセットと、知らないファイルは残る（無い物 {missing}）')
-    check((data / 'brushes/mine.ylbrush').read_text() == 'brushes/mine.ylbrush', '残った利用者の物の中身が変わらない')
-    check(registry(r'HKCU\Software\Classes\.ylp') == 'OtherApp.File', '他のアプリに替えられた関連付けには触らない')
+    check((data / 'brushes/mine.pgbrush').read_text() == 'brushes/mine.pgbrush', '残った利用者の物の中身が変わらない')
+    check(registry(r'HKCU\Software\Classes\.pgt') == 'OtherApp.File', '他のアプリに替えられた関連付けには触らない')
     check(wait_gone(install), '入れ先が空になれば消える')
 
     # 6b. 作り直せる物しか無ければ、/DELETEDATA でフォルダごと消える（空のフォルダを残さない）
@@ -493,7 +493,7 @@ def run(args):
     code, _ = run_silent(v1)
     code, gone = uninstall(install, '/DELETEDATA')
     check(code == 0 and gone, '作り直せる物だけのとき、/DELETEDATA の無音のアンインストールが終わる')
-    check(not data.exists() and not local.exists(), '作り直せる物しか無ければ、設定のフォルダも %LOCALAPPDATA%\\YoluPainter も消える')
+    check(not data.exists() and not local.exists(), '作り直せる物しか無ければ、設定のフォルダも %LOCALAPPDATA%\\Pigmentra も消える')
 
 
 if __name__ == '__main__':

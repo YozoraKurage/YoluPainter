@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-yolu-update = { path = "../yolu-update" }
+pigmentra-update = { path = "../pigmentra-update" }
 ed25519-dalek = "2.2"
 getrandom = "0.3"
 hex = "0.4"

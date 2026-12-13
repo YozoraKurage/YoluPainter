@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # run-seam.sh [dump <事例名> <出力>]。効果と層のロック・層の操作のつなぎ目の正解（事例ごとの SHA-256）を作る。
-# 既定の生成先は crates/yolu-core/tests/golden/seam.txt。生成物の途中経過は target/csharp-seam/ に置く。
+# 既定の生成先は crates/pigmentra-core/tests/golden/seam.txt。生成物の途中経過は target/csharp-seam/ に置く。
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-core="${YOLUPAINTER_UNITY_SOURCE:-/workspace}/Runtime/Core"
-unity="${YOLUPAINTER_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
+core="${PIGMENTRA_UNITY_SOURCE:-/workspace}/Runtime/Core"
+unity="${PIGMENTRA_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
 api="$unity/UnityReferenceAssemblies/unity-4.8-api"
 build="$repo/target/csharp-seam"
 mkdir -p "$build"
@@ -21,7 +21,7 @@ fingerprint="$(cd "$core" && find . -name '*.cs' | LC_ALL=C sort | xargs sha256s
 export GOLDEN_SOURCE="C# Runtime/Core=$fingerprint Mono Release"
 mono="$unity/MonoBleedingEdge/bin/mono"
 if [[ "${1:-}" == "dump" ]]; then exec "$mono" "$build/seam.exe" dump "$2" "$3"; fi
-out="${1:-$repo/crates/yolu-core/tests/golden/seam.txt}"
+out="${1:-$repo/crates/pigmentra-core/tests/golden/seam.txt}"
 "$mono" "$build/seam.exe" > "$build/index.txt"
 cp "$build/index.txt" "$out"
 echo "書いた: $out（$(grep -vc '^#' "$out") 事例）"

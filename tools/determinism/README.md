@@ -14,7 +14,7 @@ tools/wine-tests.sh --compat-bcrypt  # 既知の pen_tilt の失敗はそのま�
 python3 tools/determinism/run.py
 ```
 
-Unity 同梱 .NET・Roslyn・Mono が必要（既定 `/opt/unity/Editor/Data`、`YOLUPAINTER_CORE_UNITY_DATA` で変更）。
+Unity 同梱 .NET・Roslyn・Mono が必要（既定 `/opt/unity/Editor/Data`、`PIGMENTRA_CORE_UNITY_DATA` で変更）。
 `run.py` は Linux Math と f64、Wine の Windows GNU f64 を測る。MathF は以下の明示的な別測定にする。
 `rust-wine.tsv` は相違のある入力すべて、`.json` は件数・最大 ULP・異なるビットの個数・最初の入力。`*-stages.*` は傾きの sqrt/atan/atan2 の分離測定。
 `environment.json` に Rust・Mono・Wine の版を記録する。NaN のペイロード・符号付きゼロの意味を評価する道具ではない。

@@ -5,7 +5,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Diagnostics;
-using Yozolab.YoluPainter.Core;
+using Puetsua.Pigmentra.Core;
 static class DocOpsGolden
 {
     static Rgba32 Pattern(int x,int y,int c,int seed) {

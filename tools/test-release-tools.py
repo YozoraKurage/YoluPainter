@@ -166,43 +166,43 @@ class LicenseChecks(unittest.TestCase):
         self.assertIn('--no-dedupe', arguments)
 
     def test_built_with_needs_another_single_product(self):
-        for arguments in (['--built-with', 'yolu-app'], ['--package', 'yolu-cli', '--built-with', 'yolu-cli']):
+        for arguments in (['--built-with', 'pigmentra-app'], ['--package', 'pigmentra-cli', '--built-with', 'pigmentra-cli']):
             with patch('sys.argv', ['third-party.py', *arguments]), patch('sys.stderr', io.StringIO()), self.assertRaises(SystemExit):
                 licenses.main()
 
     def test_update_dependencies_are_explicitly_included(self):
         with patch.object(licenses, 'dependency_keys', side_effect=[set(), set(), {'fixture@1.0.0'}, {'fixture@1.0.0'}]):
-            records, _, errors = licenses.inventory('yolu-app', self.metadata, self.config, True, True)
+            records, _, errors = licenses.inventory('pigmentra-app', self.metadata, self.config, True, True)
         self.assertFalse(errors)
         self.assertEqual(records[0]['crate'], 'fixture')
 
     def test_target_failure_does_not_remove_other_target_bundle(self):
         target = 'x86_64-pc-windows-msvc'
-        failed = self.root / target / 'yolu-app/THIRD_PARTY_LICENSES.txt'
-        other = self.root / 'x86_64-unknown-linux-gnu/yolu-app/THIRD_PARTY_LICENSES.txt'
+        failed = self.root / target / 'pigmentra-app/THIRD_PARTY_LICENSES.txt'
+        other = self.root / 'x86_64-unknown-linux-gnu/pigmentra-app/THIRD_PARTY_LICENSES.txt'
         for bundle in [failed, other]:
             bundle.parent.mkdir(parents=True)
             bundle.write_text('前回の成功')
-        with patch.object(licenses, 'OUT', self.root), patch.object(licenses, 'CONFIG', self.root / 'missing.json'), patch.object(licenses, 'TARGET', licenses.TARGET), patch('sys.argv', ['third-party.py', '--package', 'yolu-app', '--target', target, '--bundle']):
+        with patch.object(licenses, 'OUT', self.root), patch.object(licenses, 'CONFIG', self.root / 'missing.json'), patch.object(licenses, 'TARGET', licenses.TARGET), patch('sys.argv', ['third-party.py', '--package', 'pigmentra-app', '--target', target, '--bundle']):
             with self.assertRaises(OSError):
                 licenses.main()
         self.assertFalse(failed.exists())
         self.assertTrue(other.exists())
 
     def test_stale_bundle_removed_before_config_failure(self):
-        bundle = self.root / 'yolu-bridge/THIRD_PARTY_LICENSES.txt'
+        bundle = self.root / 'pigmentra-bridge/THIRD_PARTY_LICENSES.txt'
         bundle.parent.mkdir()
         bundle.write_text('前回の成功')
-        with patch.object(licenses, 'OUT', self.root), patch.object(licenses, 'CONFIG', self.root / 'missing.json'), patch('sys.argv', ['third-party.py', '--package', 'yolu-bridge', '--bundle']):
+        with patch.object(licenses, 'OUT', self.root), patch.object(licenses, 'CONFIG', self.root / 'missing.json'), patch('sys.argv', ['third-party.py', '--package', 'pigmentra-bridge', '--bundle']):
             with self.assertRaises(OSError):
                 licenses.main()
         self.assertFalse(bundle.exists())
 
     def test_stale_bundle_removed_before_metadata_failure(self):
-        bundle = self.root / 'yolu-bridge/THIRD_PARTY_LICENSES.txt'
+        bundle = self.root / 'pigmentra-bridge/THIRD_PARTY_LICENSES.txt'
         bundle.parent.mkdir()
         bundle.write_text('前回の成功')
-        with patch.object(licenses, 'OUT', self.root), patch.object(licenses, 'cargo', side_effect=OSError('失敗')), patch('sys.argv', ['third-party.py', '--package', 'yolu-bridge', '--bundle']):
+        with patch.object(licenses, 'OUT', self.root), patch.object(licenses, 'cargo', side_effect=OSError('失敗')), patch('sys.argv', ['third-party.py', '--package', 'pigmentra-bridge', '--bundle']):
             with self.assertRaises(OSError):
                 licenses.main()
         self.assertFalse(bundle.exists())
@@ -325,7 +325,7 @@ class BundledAuditChecks(unittest.TestCase):
     def test_notice_hashes_survive_autocrlf_checkout(self):
         # 本番の属性・原文・登録ハッシュを使い、Git 自身の CRLF 変換を通す。
         config = json.loads((ROOT / 'tools/licenses-reviewed.json').read_text(encoding='utf-8'))
-        notices = [item['license_file'] for item in config['bundled']['yolu-app']]
+        notices = [item['license_file'] for item in config['bundled']['pigmentra-app']]
         (self.root / '.gitattributes').write_bytes((ROOT / '.gitattributes').read_bytes())
         for spec in notices:
             path = self.root / spec['path']

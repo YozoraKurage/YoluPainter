@@ -23,7 +23,7 @@ PINNED = re.compile(r'^[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+@[0-9a-f]{40}$')
 DIST_BUILD = './.github/workflows/dist-build.yml'
 # 試験版の更新情報を固定のタグの Release へ置くワークフロー。アプリが取る場所の定数は更新クレートが持つ。
 BETA_CHANNEL = 'beta-channel.yml'
-UPDATE_LIBRARY = 'crates/yolu-update/src/lib.rs'
+UPDATE_LIBRARY = 'crates/pigmentra-update/src/lib.rs'
 
 
 def triggers(document):

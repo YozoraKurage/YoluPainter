@@ -1,30 +1,30 @@
-# Command line (yolupainter-cli)
+# Command line (pigmentra-cli)
 
 [日本語](../CLI.md)
 
-`yolupainter-cli` is a small console program that operates YoluPainter `.ylp` projects from commands, either without showing a window or against the app that is running.
+`pigmentra-cli` is a small console program that operates Pigmentra `.pgt` projects from commands, either without showing a window or against the app that is running.
 Scripts and AI assistants can use it to read and change layers, masks and effects, get preview images, export and save. The MCP server for AI assistants is the same program
-(`yolupainter-cli mcp`) and is described in [the MCP document](MCP.md).
+(`pigmentra-cli mcp`) and is described in [the MCP document](MCP.md).
 
-With the installer it is placed next to the app (by default `%LOCALAPPDATA%\Programs\YoluPainter\yolupainter-cli.exe`). In the zip and tar.gz it is next to the app too.
+With the installer it is placed next to the app (by default `%LOCALAPPDATA%\Programs\Pigmentra\pigmentra-cli.exe`). In the zip and tar.gz it is next to the app too.
 The installer does not change PATH, so from Command Prompt or PowerShell go to that folder or call it by its full path.
 It has the same version as the app and is replaced together with it on updates.
 
 ## Usage
 
 ```
-yolupainter-cli <command> [--name value ...] [--file project.ylp [--save]] [--pretty]
-yolupainter-cli batch [file|-] --file project.ylp [--save]
-yolupainter-cli commands            list every command
-yolupainter-cli schema [command]    JSON Schema of the commands (--tools: MCP tool definitions)
-yolupainter-cli mcp                 MCP server on stdio
+pigmentra-cli <command> [--name value ...] [--file project.pgt [--save]] [--pretty]
+pigmentra-cli batch [file|-] --file project.pgt [--save]
+pigmentra-cli commands            list every command
+pigmentra-cli schema [command]    JSON Schema of the commands (--tools: MCP tool definitions)
+pigmentra-cli mcp                 MCP server on stdio
 ```
 
 ### Choosing the target
 
-- `--file project.ylp`: opens that `.ylp` without the app and applies one command. The file is unchanged unless you save. With `--save` the `.ylp` is saved in place after the command succeeded
+- `--file project.pgt`: opens that `.pgt` without the app and applies one command. The file is unchanged unless you save. With `--save` the `.pgt` is saved in place after the command succeeded
   (the previous version stays in the `<file name>-backups~` folder next to it).
-- Without `--file` the target is the running YoluPainter. Turn on "Accept external commands" in the app's settings first (it is off by default).
+- Without `--file` the target is the running Pigmentra. Turn on "Accept external commands" in the app's settings first (it is off by default).
   The command runs inside the app, and each command is one undo step of the app. If the app is not accepting commands you get an error that says how to fix it (exit code 3).
 
 ### Passing arguments
@@ -33,11 +33,11 @@ Commands are named like `layer.set` (the MCP tool name `layer_set` works too). P
 (`123` for a string field stays a string, a number field is a number).
 
 ```
-yolupainter-cli layer.set --file work.ylp --layer Base --opacity 0.5 --blend-mode Multiply --save
-yolupainter-cli effect.add --file work.ylp --layer Base --kind blur --values.radius 4
-yolupainter-cli layer.add --file work.ylp --kind fill --name Wash --fill.Color "#336699"
-yolupainter-cli layer.delete --file work.ylp --layer Tint --confirm
-yolupainter-cli export.channels --file work.ylp --dir out --channels Color,Normal
+pigmentra-cli layer.set --file work.pgt --layer Base --opacity 0.5 --blend-mode Multiply --save
+pigmentra-cli effect.add --file work.pgt --layer Base --kind blur --values.radius 4
+pigmentra-cli layer.add --file work.pgt --kind fill --name Wash --fill.Color "#336699"
+pigmentra-cli layer.delete --file work.pgt --layer Tint --confirm
+pigmentra-cli export.channels --file work.pgt --dir out --channels Color,Normal
 ```
 
 - Boolean fields: `--confirm` (true), `--visible false`, `--no-confirm`. Array fields: repeat the option (`--channels Color --channels Normal`), separate with commas, or pass a JSON array.
@@ -48,10 +48,10 @@ yolupainter-cli export.channels --file work.ylp --dir out --channels Color,Norma
 
 ### Running several commands (batch)
 
-Apply several commands in one run without opening and closing the `.ylp` each time. The input is a JSON array, or one command per line (blank lines and lines starting with `#` are skipped).
+Apply several commands in one run without opening and closing the `.pgt` each time. The input is a JSON array, or one command per line (blank lines and lines starting with `#` are skipped).
 
 ```
-yolupainter-cli batch commands.jsonl --file work.ylp --save
+pigmentra-cli batch commands.jsonl --file work.pgt --save
 ```
 
 ```json
@@ -68,7 +68,7 @@ The reply is `{"replies": [...], "saved": {...}}` (`saved` with `--save`).
 The reply is JSON on standard output (`--pretty` formats it). The PNG of a preview (`preview`) is included as base64; with `--out preview.png` the PNG is written to that file and the JSON gives `png_file`.
 
 On failure, standard output has `{"error": {"code": "...", "message": {"ja": "...", "en": "..."}, "data": {...}}}` and standard error has one line.
-The language of that line is chosen with `--lang ja|en` (or the environment variables `YOLUPAINTER_LANG`, `LANG`); when it cannot be decided both languages are printed.
+The language of that line is chosen with `--lang ja|en` (or the environment variables `PIGMENTRA_LANG`, `LANG`); when it cannot be decided both languages are printed.
 
 | Exit code | Meaning |
 |---:|---|
@@ -78,7 +78,7 @@ The language of that line is chosen with `--lang ja|en` (or the environment vari
 | 3 | The running app cannot be reached (not running, or the setting is off) |
 | 4 | A destructive command lacks confirmation (`--confirm`) |
 
-The list of error `code`s is in [the command reference](https://github.com/YozoraKurage/YoluPainter/blob/main/crates/yolu-ops/README.md).
+The list of error `code`s is in [the command reference](https://github.com/puetsua/Pigmentra/blob/main/crates/pigmentra-ops/README.md).
 
 ## Commands
 
@@ -109,17 +109,17 @@ The list of error `code`s is in [the command reference](https://github.com/Yozor
 | `export.channels` | `set`, `channels`, `dir`, `name`, `confirm` | Replace |
 | `export.textures` | `set`, `template`, `dir`, `name`, `confirm` | Replace |
 | `export.psd` | `set`, `path`, `channel`, `mode`, `confirm` | Replace |
-| `save` | `confirm` | Destructive (overwrites the open `.ylp`) |
+| `save` | `confirm` | Destructive (overwrites the open `.pgt`) |
 | `save_as` | `path`, `confirm` | Replace |
 
-Field types, ranges and descriptions are printed by `yolupainter-cli schema <command>`. The effect kinds and the ranges of their values are returned by `effect.list_kinds`.
+Field types, ranges and descriptions are printed by `pigmentra-cli schema <command>`. The effect kinds and the ranges of their values are returned by `effect.list_kinds`.
 Painting operations (strokes, fills, selections) are not commands yet.
 
 ## Safety
 
 - Destructive operations (deleting, saving over a file, replacing an existing file) are refused without changing anything unless `--confirm` is given. `--save` counts as asking for the overwrite.
 - Saving is committed by one replacement from a verified temporary file. If the file was changed outside after it was opened it is not overwritten (`conflict`), and the previous version stays in the backups folder next to it.
-- There is no command that runs arbitrary code. The files touched are the `.ylp` of `--file` and the paths named by the export and save commands.
+- There is no command that runs arbitrary code. The files touched are the `.pgt` of `--file` and the paths named by the export and save commands.
 - Commands to the app are accepted only from programs of the same user on the same PC (see "Safety" in [the MCP document](MCP.md)).
 - Without the app, Generators that read baked mesh maps or the model have no effect (their settings are kept, but they are not in previews, exports or the composite PNGs of a saved file; the reply's `notes` and `inactive_effects` say so).
   A set that uses Rust-only effects (noise, grunge, gradient map and so on) is saved in a newer format that the Unity package (0.2.0) cannot open; the `notes` of the save reply tell which set.

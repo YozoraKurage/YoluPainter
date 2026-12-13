@@ -1,0 +1,56 @@
+[package]
+name = "pigmentra-app"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[lib]
+name = "pigmentra_app"
+path = "src/lib.rs"
+
+[[bin]]
+name = "pigmentra"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.36", default-features = false, features = ["wgpu", "default_fonts", "x11", "wayland", "accesskit"] }
+egui = "0.36"
+egui_dock = { version = "0.21", features = ["serde"] }   # ドックの並びの保存（`layout`。egui_dock が持つ serde の対応）
+pigmentra-core.workspace = true
+pigmentra-gpu.workspace = true
+pigmentra-io.workspace = true
+pigmentra-model.workspace = true
+pigmentra-ops.workspace = true   # 外からの操作（CLI・MCP）の命令。起動中のアプリのホストは `ops_host`
+pigmentra-protocol.workspace = true
+pigmentra-update.workspace = true   # 更新の確かめ（署名・版・SHA-256・大きさ）。通信は `update/http.rs`
+serde = "1"   # MIT OR Apache-2.0（ドックのタブの名前の保存。pigmentra-io・pigmentra-update が既に使っている）
+serde_json = "1"   # MIT OR Apache-2.0（ドックの並びと窓の位置の保存。pigmentra-io が既に使っている）
+half = "2.7"   # MIT OR Apache-2.0（環境のキューブを half float で上げる。wgpu の naga が既に使っている版）
+rayon = "1.12"   # MIT OR Apache-2.0（環境の畳み込みを並べる。pigmentra-core が既に使っている）
+bevy_mikktspace = "1.0"   # Zlib AND (MIT OR Apache-2.0)（接線。Unity の RecalculateTangents と同じ MikkTSpace。依存なし・unsafe なし）
+image = { version = "0.25", default-features = false, features = ["png"] }
+png = "0.18"   # MIT OR Apache-2.0（取り込んだ筆先の画像を、名前つきの灰色の PNG で置く。pigmentra-io が既に使っている版）
+sha2 = "0.10"   # MIT OR Apache-2.0（筆先の画像を内容の SHA-256 で名づける。pigmentra-io が既に使っている版）
+arboard = { version = "3.6", default-features = false, features = ["image-data", "wayland-data-control"] }
+interprocess = "2.4"   # 0BSD OR Apache-2.0（Live Link の待ち受け）
+rfd = { version = "0.17", default-features = false, features = ["xdg-portal"] }   # MIT（ファイルを選ぶ窓。Windows は OS の窓、Linux は xdg-desktop-portal）
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"           # MIT OR Apache-2.0（落ちたときのシグナルの記録。新しい crate ではなく、pigmentra-protocol も使う）
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_Pointer", "Win32_UI_Shell", "Win32_Graphics_Gdi", "Win32_Graphics_Dwm", "Win32_Graphics_Dxgi", "Win32_UI_HiDpi", "Win32_System_SystemInformation", "Win32_Networking_WinHttp", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_Storage_FileSystem", "Win32_System_ProcessStatus", "Win32_System_Shutdown", "Win32_System_Threading"] }
+
+[dev-dependencies]
+pollster = "1"   # 既存の許諾確認済み依存。試験用の描画器選択で非同期の wgpu 初期化を待つ
+egui_kittest = { version = "0.36", features = ["wgpu", "snapshot", "eframe"] }
+ed25519-dalek = "2.2"   # 試験で、使い捨ての鍵で更新情報に署名する（本物の鍵は使わない）
+hex = "0.4"
+rusqlite = { version = "0.40", default-features = false, features = ["bundled", "serialize"] }   # MIT。試験で、合成の CLIP STUDIO のブラシ（.sut。SQLite）を一から組む（pigmentra-io が読み取りに使う版と同じ）
+pigmentra-bridge = { path = "../pigmentra-bridge" }   # 試験で Unity の役（本物のブリッジの C の口）を別のプロセスで動かす
+pigmentra-cli = { path = "../pigmentra-cli" }   # 試験で、外からの操作の客（CLI・MCP が使う起動中のアプリへの道）を本物の受け口へつなぐ
+
+[build-dependencies]
+winresource = "0.1.31"

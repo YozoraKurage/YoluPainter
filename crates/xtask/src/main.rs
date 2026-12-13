@@ -10,16 +10,16 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use yolu_update::{
+use pigmentra_update::{
     asset_name, asset_url, check_public_key, is_archive_target, is_beta_version, sha256, Asset,
     Envelope, Manifest, Transport, UpdateClient, MAX_ASSET, MAX_METADATA, RELEASE_BASE, TARGETS,
     UPDATER_FILE, UPDATER_SCHEMA, WINDOWS_ARCHIVE, WINDOWS_INSTALLER,
 };
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const PRIVATE_KEY_ENV: &str = "YOLUPAINTER_UPDATE_PRIVATE_KEY";
-const PUBLIC_KEY_ENV: &str = "YOLUPAINTER_UPDATE_PUBLIC_KEY";
+const PRIVATE_KEY_ENV: &str = "PIGMENTRA_UPDATE_PRIVATE_KEY";
+const PUBLIC_KEY_ENV: &str = "PIGMENTRA_UPDATE_PUBLIC_KEY";
 /// exe とインストーラーのアイコン（ロゴ。build.rs も同じファイルを読む）。
-const LOGO_ICON: &str = "crates/yolu-app/assets/logo/yolupainter.ico";
+const LOGO_ICON: &str = "crates/pigmentra-app/assets/logo/pigmentra.ico";
 const USAGE: &str = "命令: preflight [--target T]... [--kind stable|prerelease] [--only 確かめ,...] [--installer] [--offline] / build --target T --release [--require-update-key] / bundle --target T / installer --target T / mcpb --target T / symbols --target T / updater-json --version V --assets DIR [--sign] [--key-file PATH] / verify --version V --assets DIR --public-key HEX / beta-channel --version V --assets DIR --public-key HEX --output DIR [--existing PATH] / keygen --output PATH / pubkey --key-file PATH";
 /// リポジトリの根（`crates/xtask` の 2 つ上）。`canonicalize` は使わない: Windows では `\\?\C:\…` の形になり、
 /// makensis や Python に渡す道が、その形に対応しているとは限らないため。
@@ -179,7 +179,7 @@ fn workspace_version() -> Result<Version> {
         .as_array()
         .ok_or("packages がありません")?
         .iter()
-        .find(|p| p["name"] == "yolu-app")
+        .find(|p| p["name"] == "pigmentra-app")
         .ok_or("アプリがありません")?;
     Ok(Version::parse(
         package["version"].as_str().ok_or("版がありません")?,
@@ -217,10 +217,10 @@ fn build(target: &str, require_update_key: bool) -> Result<()> {
         "build",
         "--locked",
         "-p",
-        "yolu-app",
-        // コマンドライン（yolupainter-cli）と MCP サーバーも同じ配布物に入るので、同じ版・同じ組みで作る
+        "pigmentra-app",
+        // コマンドライン（pigmentra-cli）と MCP サーバーも同じ配布物に入るので、同じ版・同じ組みで作る
         "-p",
-        "yolu-cli",
+        "pigmentra-cli",
         "--target",
         target,
         "--release",
@@ -233,7 +233,7 @@ fn build(target: &str, require_update_key: bool) -> Result<()> {
     run(&mut command)
 }
 /// 配布物に入れる使う人向けの文書（リポジトリの根からの相対。配布物の中でも同じ場所に入るので、README からの相対のリンクがそのまま効く）。
-/// インストーラーの `installer/yolupainter.nsi` の `DocFiles` も同じ一覧で、試験が突き合わせる。
+/// インストーラーの `installer/pigmentra.nsi` の `DocFiles` も同じ一覧で、試験が突き合わせる。
 const BUNDLED_DOCS: &[&str] = &[
     "docs/GUIDE.md",
     "docs/CLI.md",
@@ -250,7 +250,7 @@ const BUNDLED_DOCS: &[&str] = &[
     "docs/RECOVERY.md",
     "docs/WINDOW.md",
     "docs/SAVE_FOR_DISTRIBUTION.md",
-    "docs/YLP_FORMAT.md",
+    "docs/PGT_FORMAT.md",
     "docs/en/GUIDE.md",
     "docs/en/CLI.md",
     "docs/en/MCP.md",
@@ -272,17 +272,17 @@ const ROOT_FILES: &[&str] = &[
 ];
 fn exe_name(target: &str) -> &'static str {
     if target.contains("windows") {
-        "yolupainter.exe"
+        "pigmentra.exe"
     } else {
-        "yolupainter"
+        "pigmentra"
     }
 }
 /// コマンドラインと MCP サーバーの実行ファイル（アプリと同じ配布物・同じ版。Windows ではコンソールの実行ファイル）。
 fn cli_exe_name(target: &str) -> &'static str {
     if target.contains("windows") {
-        "yolupainter-cli.exe"
+        "pigmentra-cli.exe"
     } else {
-        "yolupainter-cli"
+        "pigmentra-cli"
     }
 }
 /// 配布物の根に入れる実行ファイル（アプリ・コマンドライン）。
@@ -389,9 +389,9 @@ fn third_party(root: &Path, target: &str) -> Command {
     command.args([
         "tools/third-party.py",
         "--package",
-        "yolu-app",
+        "pigmentra-app",
         "--include-update",
-        // 同じ配布物に入るコマンドライン（yolu-cli）の依存も、同じ照合・同じ全文束に入れる
+        // 同じ配布物に入るコマンドライン（pigmentra-cli）の依存も、同じ照合・同じ全文束に入れる
         "--include-cli",
         "--target",
         target,
@@ -406,7 +406,7 @@ fn payload(root: &Path, target: &str) -> Result<Vec<(String, PathBuf)>> {
     let license_dir = root
         .join("target/third-party")
         .join(target)
-        .join("yolu-app");
+        .join("pigmentra-app");
     let entries = payload_entries(root, target, &license_dir);
     require_sources(&entries)?;
     Ok(entries)
@@ -430,10 +430,10 @@ fn bundle(target: &str) -> Result<()> {
 /// 更新の対象ではない: 署名つきの更新情報には載せず（アプリは取りに行かない）、`updater-json` はこの名前だけを知って読み飛ばし、
 /// `verify` は中身の形だけを見る。
 fn symbols_name(version: &Version) -> String {
-    format!("yolupainter-{version}-{WINDOWS_ARCHIVE}-pdb.zip")
+    format!("pigmentra-{version}-{WINDOWS_ARCHIVE}-pdb.zip")
 }
 /// PDB の、付属物の zip の中での名前。実行ファイルが指す名前と同じ（デバッガーが探す名前）。
-const PDB_FILE: &str = "yolupainter.pdb";
+const PDB_FILE: &str = "pigmentra.pdb";
 /// 配布物のビルド（`build`）が作った PDB を、`target/dist` の付属物にする。
 fn symbols(target: &str) -> Result<()> {
     if target != WINDOWS_ARCHIVE {
@@ -474,14 +474,14 @@ fn symbols_archive(pdb: &Path, destination: &Path) -> Result<()> {
 /// Claude Desktop に入れる拡張（.mcpb）の名前。Windows の配布物と同じ版・対象で、Release の付属物にする。PDB の付属物と同じく、
 /// 更新の対象ではない（署名つきの更新情報に載せず、アプリは取りに行かない。`updater-json` はこの名前だけを知って読み飛ばし、`verify` は中身の形だけを見る）。
 fn mcpb_name(version: &Version) -> String {
-    format!("yolupainter-{version}-{WINDOWS_ARCHIVE}.mcpb")
+    format!("pigmentra-{version}-{WINDOWS_ARCHIVE}.mcpb")
 }
 /// .mcpb の中の実行ファイル（`server.entry_point`）。
-const MCPB_SERVER: &str = "server/yolupainter-cli.exe";
+const MCPB_SERVER: &str = "server/pigmentra-cli.exe";
 /// .mcpb の中のアイコン。アプリのロゴ（PNG）をそのまま入れる。差し替えるときは `MCPB_LOGO` を替える。
 const MCPB_ICON: &str = "icon.png";
-const MCPB_LOGO: &str = "crates/yolu-app/assets/logo/yolupainter-1024.png";
-/// .mcpb の中のファイルの名前（`/` 区切り）。許諾の全文は、コマンドライン（アプリと同じ組みでの `yolu-cli` の部分木）のもの。
+const MCPB_LOGO: &str = "crates/pigmentra-app/assets/logo/pigmentra-1024.png";
+/// .mcpb の中のファイルの名前（`/` 区切り）。許諾の全文は、コマンドライン（アプリと同じ組みでの `pigmentra-cli` の部分木）のもの。
 const MCPB_FILES: &[&str] = &[
     "manifest.json",
     MCPB_ICON,
@@ -491,18 +491,18 @@ const MCPB_FILES: &[&str] = &[
     MCPB_SERVER,
 ];
 /// 配布物の GitHub の置き場（マニフェストの作者・文書のリンク）。インストーラーの `HOMEPAGE` と同じ。
-const HOMEPAGE: &str = "https://github.com/YozoraKurage/YoluPainter";
+const HOMEPAGE: &str = "https://github.com/puetsua/Pigmentra";
 /// .mcpb の `manifest.json`（mcpb の manifest_version 0.3。`server.type` は binary）。ツールの一覧は書かず（`tools_generated`）、
 /// 実行ファイルが `tools/list` で返す物が正本になる（命令を足しても、manifest との食い違いが起きない）。
 fn mcpb_manifest(version: &Version) -> serde_json::Value {
     serde_json::json!({
         "manifest_version": "0.3",
-        "name": "yolupainter",
-        "display_name": "YoluPainter",
+        "name": "pigmentra",
+        "display_name": "Pigmentra",
         "version": version.to_string(),
-        "description": "Read and edit YoluPainter texture projects (.ylp): layers, masks, effects, previews and exports. Runs locally on this PC.",
-        "long_description": "Lets an AI assistant work with YoluPainter texture projects. It can open a .ylp file directly, or operate the running YoluPainter app when \"Accept external commands\" is turned on in the app's settings. Reading, previewing and editing layers, masks and effects are available; deleting, saving over a file and replacing exported files need an explicit confirmation. Nothing is sent over the network.",
-        "author": {"name": "Yozolab", "url": HOMEPAGE},
+        "description": "Read and edit Pigmentra texture projects (.pgt): layers, masks, effects, previews and exports. Runs locally on this PC.",
+        "long_description": "Lets an AI assistant work with Pigmentra texture projects. It can open a .pgt file directly, or operate the running Pigmentra app when \"Accept external commands\" is turned on in the app's settings. Reading, previewing and editing layers, masks and effects are available; deleting, saving over a file and replacing exported files need an explicit confirmation. Nothing is sent over the network.",
+        "author": {"name": "Puetsua", "url": HOMEPAGE},
         "repository": {"type": "git", "url": HOMEPAGE},
         "homepage": HOMEPAGE,
         "documentation": format!("{HOMEPAGE}/blob/main/docs/en/MCP.md"),
@@ -529,8 +529,8 @@ fn check_mcpb_manifest(manifest: &serde_json::Value, version: &Version) -> Resul
     if text("/manifest_version") != Some("0.3") {
         problems.push("manifest_version が 0.3 ではありません".to_owned());
     }
-    if text("/name") != Some("yolupainter") {
-        problems.push("name が yolupainter ではありません".to_owned());
+    if text("/name") != Some("pigmentra") {
+        problems.push("name が pigmentra ではありません".to_owned());
     }
     if text("/version") != Some(version.to_string().as_str()) {
         problems.push(format!("version が {version} ではありません"));
@@ -601,17 +601,17 @@ fn check_mcpb_archive(bytes: &[u8], version: &Version) -> Result<()> {
         serde_json::from_str(&text).map_err(|e| format!("manifest.json を読めません: {e}"))?;
     check_mcpb_manifest(&manifest, version)
 }
-/// コマンドラインの許諾の照合と全文束（`target/third-party/<target>/yolu-cli/`）。.mcpb に入れる。事前確認 `preflight` も同じ命令を使う。
-/// `build` は `-p yolu-app -p yolu-cli` の 1 回の組みで、2 つのクレートの機能が合わさる（単独の木に無い依存が入る）ので、
-/// 数えるのは、その組みでの yolu-cli の部分木（`--built-with yolu-app`）。単独の木で数えると、詰めた exe に入る依存を載せ落とす。
+/// コマンドラインの許諾の照合と全文束（`target/third-party/<target>/pigmentra-cli/`）。.mcpb に入れる。事前確認 `preflight` も同じ命令を使う。
+/// `build` は `-p pigmentra-app -p pigmentra-cli` の 1 回の組みで、2 つのクレートの機能が合わさる（単独の木に無い依存が入る）ので、
+/// 数えるのは、その組みでの pigmentra-cli の部分木（`--built-with pigmentra-app`）。単独の木で数えると、詰めた exe に入る依存を載せ落とす。
 fn third_party_cli(root: &Path, target: &str) -> Command {
     let mut command = python(root);
     command.args([
         "tools/third-party.py",
         "--package",
-        "yolu-cli",
+        "pigmentra-cli",
         "--built-with",
-        "yolu-app",
+        "pigmentra-app",
         "--target",
         target,
         "--bundle",
@@ -634,7 +634,7 @@ fn mcpb(target: &str) -> Result<()> {
     let license_dir = root
         .join("target/third-party")
         .join(target)
-        .join("yolu-cli");
+        .join("pigmentra-cli");
     let manifest = mcpb_manifest(&version);
     check_mcpb_manifest(&manifest, &version)?;
     let stage = root.join("target/mcpb").join(target);
@@ -741,7 +741,7 @@ fn installer(target: &str) -> Result<()> {
             run(makensis()
                 .current_dir(&root)
                 .args(args)
-                .arg(root.join("installer/yolupainter.nsi")))
+                .arg(root.join("installer/pigmentra.nsi")))
         })
         .and_then(|_| Ok(fs::rename(&temporary, &destination)?));
     if let Err(error) = built {
@@ -788,7 +788,7 @@ fn archive(path: &Path, entries: &[(String, PathBuf)], windows: bool) -> Result<
             let mut file = File::open(source)?;
             let mut header = tar::Header::new_gnu();
             header.set_size(file.metadata()?.len());
-            header.set_mode(if name == "yolupainter" || name == "yolupainter-cli" {
+            header.set_mode(if name == "pigmentra" || name == "pigmentra-cli" {
                 0o755
             } else {
                 0o644
@@ -818,7 +818,7 @@ fn signing_key_from(file: Option<&Path>, environment: Option<String>) -> Result<
 fn public_key_bytes(text: &str) -> Result<[u8; 32]> {
     if text.trim().is_empty() {
         return Err(
-            "公開鍵が空です。リポジトリ変数 YOLUPAINTER_UPDATE_PUBLIC_KEY を設定してください"
+            "公開鍵が空です。リポジトリ変数 PIGMENTRA_UPDATE_PUBLIC_KEY を設定してください"
                 .into(),
         );
     }
@@ -921,8 +921,8 @@ struct DirectoryTransport {
     version: Version,
 }
 impl Transport for DirectoryTransport {
-    fn get(&self, url: &str, max_bytes: usize) -> std::result::Result<Vec<u8>, yolu_update::Error> {
-        let fail = |message: &str| yolu_update::Error(message.into());
+    fn get(&self, url: &str, max_bytes: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
+        let fail = |message: &str| pigmentra_update::Error(message.into());
         let prefix = format!("{RELEASE_BASE}/v{}/", self.version);
         let name = if url == VERIFY_URL {
             UPDATER_FILE
@@ -1173,7 +1173,7 @@ fn keygen(output: &Path) -> Result<String> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use yolu_update::LINUX_ARCHIVE;
+    use pigmentra_update::LINUX_ARCHIVE;
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     struct Scratch(PathBuf);
     impl Scratch {
@@ -1227,12 +1227,12 @@ mod tests {
         let exe = d.0.join("exe");
         fs::write(&exe, b"fixture").unwrap();
         let p = d.0.join("test.tar.gz");
-        archive(&p, &[("yolupainter".into(), exe)], false).unwrap();
+        archive(&p, &[("pigmentra".into(), exe)], false).unwrap();
         let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(File::open(p).unwrap()));
         let mut entries = tar.entries().unwrap();
         let mut entry = entries.next().unwrap().unwrap();
         assert_eq!(entry.header().mode().unwrap(), 0o755);
-        assert_eq!(entry.path().unwrap(), Path::new("yolupainter"));
+        assert_eq!(entry.path().unwrap(), Path::new("pigmentra"));
         let mut content = Vec::new();
         entry.read_to_end(&mut content).unwrap();
         assert_eq!(content, b"fixture");
@@ -1302,8 +1302,8 @@ mod tests {
         struct Fake {
             metadata: Vec<u8>,
         }
-        impl yolu_update::Transport for Fake {
-            fn get(&self, url: &str, _: usize) -> std::result::Result<Vec<u8>, yolu_update::Error> {
+        impl pigmentra_update::Transport for Fake {
+            fn get(&self, url: &str, _: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
                 Ok(if url.ends_with(UPDATER_FILE) {
                     self.metadata.clone()
                 } else {
@@ -1324,7 +1324,7 @@ mod tests {
         fs::write(&path, hex::encode([42; 32])).unwrap();
         updater(v, &d.0, true, || signing_key_from(Some(&path), None)).unwrap();
         let key = disposable_key();
-        let c = yolu_update::UpdateClient::with_public_key(
+        let c = pigmentra_update::UpdateClient::with_public_key(
             Fake {
                 metadata: fs::read(d.0.join(UPDATER_FILE)).unwrap(),
             },
@@ -1511,14 +1511,14 @@ mod tests {
             assert_no_metadata(&d.0);
         }
     }
-    /// 付属物の PDB の zip の組み立て: PDB だけを `yolupainter.pdb` の名前で持ち、無い・空・大きすぎる PDB は、何も置かずに断る。
+    /// 付属物の PDB の zip の組み立て: PDB だけを `pigmentra.pdb` の名前で持ち、無い・空・大きすぎる PDB は、何も置かずに断る。
     #[test]
     fn the_symbols_archive_holds_only_the_pdb_and_refuses_a_missing_or_empty_one() {
         let d = Scratch::new();
         let v = Version::new(0, 3, 1);
         assert_eq!(
             symbols_name(&v),
-            "yolupainter-0.3.1-x86_64-pc-windows-msvc-pdb.zip"
+            "pigmentra-0.3.1-x86_64-pc-windows-msvc-pdb.zip"
         );
         // 更新の対象の名前とは別（更新情報の鍵にも、更新の対象の配布物の名前にもならない）
         assert!(TARGETS
@@ -1581,8 +1581,8 @@ mod tests {
         assert!(manifest.assets.iter().all(|a| !a.name.contains("pdb")));
         // 別の版の PDB・名前の違うファイルは、今までどおり「予期しない配布物」
         for stranger in [
-            "yolupainter-9.9.9-x86_64-pc-windows-msvc-pdb.zip",
-            "yolupainter.pdb",
+            "pigmentra-9.9.9-x86_64-pc-windows-msvc-pdb.zip",
+            "pigmentra.pdb",
             "notes.txt",
         ] {
             fs::write(d.0.join(stranger), b"x").unwrap();
@@ -1685,11 +1685,11 @@ mod tests {
         assert_eq!(manifest["server"]["type"], "binary");
         assert_eq!(
             manifest["server"]["entry_point"],
-            "server/yolupainter-cli.exe"
+            "server/pigmentra-cli.exe"
         );
         assert_eq!(
             manifest["server"]["mcp_config"]["command"],
-            "${__dirname}/server/yolupainter-cli.exe"
+            "${__dirname}/server/pigmentra-cli.exe"
         );
         assert_eq!(
             manifest["server"]["mcp_config"]["args"],
@@ -1705,7 +1705,7 @@ mod tests {
         );
         assert_eq!(
             mcpb_name(&v),
-            "yolupainter-0.4.0-rc.1-x86_64-pc-windows-msvc.mcpb"
+            "pigmentra-0.4.0-rc.1-x86_64-pc-windows-msvc.mcpb"
         );
         // 更新の対象の名前とは別（更新情報の鍵にも、更新の対象の配布物の名前にもならない）
         assert!(TARGETS
@@ -1718,7 +1718,7 @@ mod tests {
             ("/server/entry_point", serde_json::json!("server/other.exe")),
             (
                 "/server/mcp_config/command",
-                serde_json::json!("yolupainter-cli.exe"),
+                serde_json::json!("pigmentra-cli.exe"),
             ),
             ("/server/mcp_config/args", serde_json::json!(["serve"])),
             (
@@ -1771,9 +1771,9 @@ mod tests {
         assert!(manifest.assets.iter().all(|a| !a.name.contains("mcpb")));
         assert_eq!(manifest.assets.len(), 2);
         for stranger in [
-            "yolupainter-9.9.9-x86_64-pc-windows-msvc.mcpb",
-            "yolupainter.mcpb",
-            "yolupainter-1.2.3-x86_64-unknown-linux-gnu.mcpb",
+            "pigmentra-9.9.9-x86_64-pc-windows-msvc.mcpb",
+            "pigmentra.mcpb",
+            "pigmentra-1.2.3-x86_64-unknown-linux-gnu.mcpb",
         ] {
             fs::write(d.0.join(stranger), b"x").unwrap();
             assert!(
@@ -1829,11 +1829,11 @@ mod tests {
     fn both_executables_are_listed_and_the_cli_keeps_its_executable_mode_in_a_tar() {
         assert_eq!(
             executables(WINDOWS_ARCHIVE),
-            ["yolupainter.exe", "yolupainter-cli.exe"]
+            ["pigmentra.exe", "pigmentra-cli.exe"]
         );
         assert_eq!(
             executables(LINUX_ARCHIVE),
-            ["yolupainter", "yolupainter-cli"]
+            ["pigmentra", "pigmentra-cli"]
         );
         let d = Scratch::new();
         let exe = d.0.join("exe");
@@ -1842,7 +1842,7 @@ mod tests {
         archive(
             &p,
             &[
-                ("yolupainter-cli".into(), exe.clone()),
+                ("pigmentra-cli".into(), exe.clone()),
                 ("docs/CLI.md".into(), exe),
             ],
             false,
@@ -1863,7 +1863,7 @@ mod tests {
         assert_eq!(
             modes,
             [
-                ("yolupainter-cli".to_owned(), 0o755),
+                ("pigmentra-cli".to_owned(), 0o755),
                 ("docs/CLI.md".to_owned(), 0o644)
             ]
         );
@@ -1871,10 +1871,12 @@ mod tests {
     /// ビルドはアプリとコマンドラインを同じ命令で組み、許諾の照合はコマンドラインの依存を含める。
     #[test]
     fn the_build_and_the_license_check_cover_the_cli_too() {
-        let build = fs::read_to_string(root().join("crates/xtask/src/main.rs")).unwrap();
+        let build = fs::read_to_string(root().join("crates/xtask/src/main.rs"))
+            .unwrap()
+            .replace("\r\n", "\n");
         assert!(
-            build.contains("\"-p\",\n        \"yolu-cli\","),
-            "build が yolu-cli を組む"
+            build.contains("\"-p\",\n        \"pigmentra-cli\","),
+            "build が pigmentra-cli を組む"
         );
         let command = third_party(&root(), WINDOWS_ARCHIVE);
         let args: Vec<String> = command
@@ -1888,13 +1890,13 @@ mod tests {
             .map(|a| a.to_string_lossy().into_owned())
             .collect();
         assert!(
-            args.windows(2).any(|w| w == ["--package", "yolu-cli"])
+            args.windows(2).any(|w| w == ["--package", "pigmentra-cli"])
                 && args.contains(&"--bundle".to_owned()),
             "{args:?}"
         );
-        // .mcpb の exe は `-p yolu-app -p yolu-cli` の組みの物なので、その組みの木で数える
+        // .mcpb の exe は `-p pigmentra-app -p pigmentra-cli` の組みの物なので、その組みの木で数える
         assert!(
-            args.windows(2).any(|w| w == ["--built-with", "yolu-app"]),
+            args.windows(2).any(|w| w == ["--built-with", "pigmentra-app"]),
             "{args:?}"
         );
     }
@@ -1971,7 +1973,7 @@ mod tests {
         let v = Version::new(1, 0, 0);
         let d = Scratch::new();
         fs::write(asset_path(&d.0, &v, 2), b"setup").unwrap();
-        fs::write(d.0.join("yolupainter-1.0.0-setup.exe"), b"x").unwrap();
+        fs::write(d.0.join("pigmentra-1.0.0-setup.exe"), b"x").unwrap();
         assert!(updater(v, &d.0, false, no_key).is_err());
     }
     #[test]
@@ -2048,13 +2050,13 @@ mod tests {
         // xtask の一覧のとおりの段（スクリプトが一覧に無いファイルを入れようとすると、makensis が断る）。
         stage_payload(&fake_payload(&d.0, WINDOWS_ARCHIVE), &stage).unwrap();
         fs::copy(root().join("LICENSE"), stage.join("LICENSE")).unwrap();
-        let output = d.0.join("yolupainter-test.exe.tmp");
+        let output = d.0.join("pigmentra-test.exe.tmp");
         let version = Version::parse("1.2.3-rc.1").unwrap();
         let args = nsis_args(&version, &stage, &output, &root().join(LOGO_ICON)).unwrap();
         let status = makensis()
             .current_dir(root())
             .args(args)
-            .arg(root().join("installer/yolupainter.nsi"))
+            .arg(root().join("installer/pigmentra.nsi"))
             .status()
             .unwrap();
         assert!(status.success());
@@ -2062,7 +2064,7 @@ mod tests {
         assert_eq!(&bytes[..2], b"MZ");
         // 製品名と版のバージョン情報（UTF-16）が入っている。
         let find = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
-        let product: Vec<u8> = "YoluPainter"
+        let product: Vec<u8> = "Pigmentra"
             .encode_utf16()
             .flat_map(|u| u.to_le_bytes())
             .collect();
@@ -2245,11 +2247,11 @@ mod tests {
             assert!(name.is_ascii() && name.starts_with("docs/"), "{name}");
         }
         // 入れる文書は全部 .md。インストーラーの更新は、前の版にだけあった文書を .md の名前で消す（RemoveOldDocs）ので、
-        // .md でない物（画像など）を入れる必要が出たら、installer/yolupainter.nsi の掃除の絞り込みも直す。
+        // .md でない物（画像など）を入れる必要が出たら、installer/pigmentra.nsi の掃除の絞り込みも直す。
         for name in BUNDLED_DOCS {
             assert!(
                 name.ends_with(".md"),
-                "{name}: .md 以外は installer/yolupainter.nsi の RemoveOldDocs も直してから入れる"
+                "{name}: .md 以外は installer/pigmentra.nsi の RemoveOldDocs も直してから入れる"
             );
         }
         // 開発・リリースの手順は配布物に入れない。英語の文書（docs/en/ の .md）は全部入る。
@@ -2302,8 +2304,8 @@ mod tests {
     #[test]
     fn payload_lists_root_files_and_docs_for_each_target() {
         for (target, exe, cli) in [
-            (WINDOWS_ARCHIVE, "yolupainter.exe", "yolupainter-cli.exe"),
-            (LINUX_ARCHIVE, "yolupainter", "yolupainter-cli"),
+            (WINDOWS_ARCHIVE, "pigmentra.exe", "pigmentra-cli.exe"),
+            (LINUX_ARCHIVE, "pigmentra", "pigmentra-cli"),
         ] {
             let names = payload_names(target);
             let mut sorted = names.clone();
@@ -2639,7 +2641,7 @@ mod tests {
     #[test]
     fn installer_script_installs_and_removes_exactly_the_payload() {
         use std::collections::BTreeSet;
-        let script = fs::read_to_string(root().join("installer/yolupainter.nsi")).unwrap();
+        let script = fs::read_to_string(root().join("installer/pigmentra.nsi")).unwrap();
         let script = script.trim_start_matches('\u{feff}');
         let (mut installed, mut deleted, mut docs, mut folders) = (
             BTreeSet::new(),
@@ -2649,8 +2651,8 @@ mod tests {
         );
         let name = |rest: &str| {
             rest.trim_end_matches('"')
-                .replace("${EXE}", "yolupainter.exe")
-                .replace("${CLI_EXE}", "yolupainter-cli.exe")
+                .replace("${EXE}", "pigmentra.exe")
+                .replace("${CLI_EXE}", "pigmentra-cli.exe")
                 .replace("${UNINSTALLER}", "uninstall.exe")
         };
         for line in script.lines().map(str::trim) {
@@ -2738,11 +2740,11 @@ mod tests {
         // 写した物を試験版の置き場の URL で返す偽の口に置くと、同じ鍵で検証を通り、試験版が見つかる
         struct Place(Vec<u8>);
         impl Transport for Place {
-            fn get(&self, url: &str, _: usize) -> std::result::Result<Vec<u8>, yolu_update::Error> {
-                if url == yolu_update::BETA_UPDATER_URL {
+            fn get(&self, url: &str, _: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
+                if url == pigmentra_update::BETA_UPDATER_URL {
                     Ok(self.0.clone())
                 } else {
-                    Err(yolu_update::Error("通信できません".into()))
+                    Err(pigmentra_update::Error("通信できません".into()))
                 }
             }
         }
@@ -2753,8 +2755,8 @@ mod tests {
         .unwrap();
         let found = client
             .check_channels(
-                yolu_update::UPDATER_URL,
-                Some(yolu_update::BETA_UPDATER_URL),
+                pigmentra_update::UPDATER_URL,
+                Some(pigmentra_update::BETA_UPDATER_URL),
                 &Version::new(1, 1, 0),
                 TARGETS[0],
             )
@@ -2769,7 +2771,7 @@ mod tests {
         .unwrap();
         assert!(other
             .check(
-                yolu_update::BETA_UPDATER_URL,
+                pigmentra_update::BETA_UPDATER_URL,
                 &Version::new(1, 1, 0),
                 TARGETS[0],
                 true

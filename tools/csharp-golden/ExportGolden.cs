@@ -1,8 +1,8 @@
-// YoluPainter-rs の書き出し（テンプレートとパディング）の正解のファイルを、Unity 版の C# の Core（ExportTemplates・TexturePadding）に
+// Pigmentra-rs の書き出し（テンプレートとパディング）の正解のファイルを、Unity 版の C# の Core（ExportTemplates・TexturePadding）に
 // 同じ入力を通して作る（Core と一緒に組んで Mono で走らせる）。
 //   golden <cases.txt> <出力のフォルダ>   台本の事例を走らせ、index.txt と <事例>.bin を書く
 //   bench [回数]                          4096² のテンプレートの Build とパディング（覆い・塗り広げ）の時間を測る
-// 台本の読み方・乱数・出力の書き方は crates/yolu-core/tests/export_golden.rs と揃えてある（片方を変えたら両方を変える）。
+// 台本の読み方・乱数・出力の書き方は crates/pigmentra-core/tests/export_golden.rs と揃えてある（片方を変えたら両方を変える）。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -10,9 +10,9 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Yozolab.YoluPainter.Core;
+using Puetsua.Pigmentra.Core;
 
-namespace YoluPainterRs.ExportGolden
+namespace PigmentraRs.ExportGolden
 {
     /// <summary>splitmix64。色の成分は 1/8 で 0、1/8 で 255、ほかは一様。アルファは 1/4 で 0、1/4 で 255、ほかは一様。</summary>
     sealed class SplitMix

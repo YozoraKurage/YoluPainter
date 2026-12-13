@@ -3,10 +3,10 @@
 
   python3 tools/bench-profiles.py [--app] [--cold] [--runs 5] [--rounds 3] [--cpu N] [--clean]
 
-組む: sccache なし・インクリメンタルなしで、各 profile の yolu-core の examples と yolu-io の io_bench（保存・PSD。tools/profile-bench/ から一時的に
-yolu-io/examples/ へ写して組み、終わったら消す）を組む。`--app` は yolu-app（exe の大きさと、依存を含む全部の組み時間）も組む。`--cold` は組む前に
+組む: sccache なし・インクリメンタルなしで、各 profile の pigmentra-core の examples と pigmentra-io の io_bench（保存・PSD。tools/profile-bench/ から一時的に
+pigmentra-io/examples/ へ写して組み、終わったら消す）を組む。`--app` は pigmentra-app（exe の大きさと、依存を含む全部の組み時間）も組む。`--cold` は組む前に
 target/<profile> を消す（ほかの profile・worktree には触れない）。
-測る: 1 つの CPU に固定（taskset）・rayon 1 スレッドで、yolu-core の bench（合成・ブラシ）と export_bench（書き出し）、io_bench（保存・PSD）を、
+測る: 1 つの CPU に固定（taskset）・rayon 1 スレッドで、pigmentra-core の bench（合成・ブラシ）と export_bench（書き出し）、io_bench（保存・PSD）を、
 profile を交互に、`--rounds` 回まわす。各行は、回ごとの中央値の中央値。profile ごとの比（release ÷ dist。1 より大きいほど dist が速い）を、操作の種類ごとの
 幾何平均と行ごとに出す。機械・負荷・回数を一緒に出すので、数は「その機械・その負荷の範囲」の値として読む。Windows の runner の時間は測れない（比で見積もる）。
 """
@@ -22,7 +22,7 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-INJECT = [(ROOT / 'tools/profile-bench/io_bench.rs', ROOT / 'crates/yolu-io/examples/io_bench.rs')]
+INJECT = [(ROOT / 'tools/profile-bench/io_bench.rs', ROOT / 'crates/pigmentra-io/examples/io_bench.rs')]
 BENCHES = ['bench', 'export_bench', 'io_bench']
 LINE = re.compile(r'^\s*(.+?): 最小 ([\d.]+) ms / 中央 ([\d.]+) ms（(\d+) 回）')
 GROUPS = [('合成', ('合成', 'Normal の出力')), ('ブラシ', ('ストローク', 'M2 ')), ('書き出し', ('unity-', 'liltoon/', '覆い', '塗り広げ')),
@@ -67,11 +67,11 @@ def build(profiles, app, cold, env):
             shutil.rmtree(ROOT / 'target' / profile, ignore_errors=True)
         row = {}
         if app:
-            row['app'] = timed(['cargo', 'build', '--locked', '-p', 'yolu-app', *cargo_profile(profile)], env)
-            exe = ROOT / 'target' / profile / 'yolupainter'
+            row['app'] = timed(['cargo', 'build', '--locked', '-p', 'pigmentra-app', *cargo_profile(profile)], env)
+            exe = ROOT / 'target' / profile / 'pigmentra'
             row['exe'] = exe.stat().st_size
-        row['examples'] = timed(['cargo', 'build', '--locked', '-p', 'yolu-core', '--examples', *cargo_profile(profile)], env)
-        row['io'] = timed(['cargo', 'build', '--locked', '-p', 'yolu-io', '--example', 'io_bench', *cargo_profile(profile)], env)
+        row['examples'] = timed(['cargo', 'build', '--locked', '-p', 'pigmentra-core', '--examples', *cargo_profile(profile)], env)
+        row['io'] = timed(['cargo', 'build', '--locked', '-p', 'pigmentra-io', '--example', 'io_bench', *cargo_profile(profile)], env)
         report[profile] = row
     return report
 
@@ -100,7 +100,7 @@ def main():
     parser.add_argument('--runs', type=int, default=5)
     parser.add_argument('--rounds', type=int, default=3)
     parser.add_argument('--cpu', type=int, default=sorted(os.sched_getaffinity(0))[-1])
-    parser.add_argument('--app', action='store_true', help='yolu-app も組む（exe の大きさ・全部の組み時間）')
+    parser.add_argument('--app', action='store_true', help='pigmentra-app も組む（exe の大きさ・全部の組み時間）')
     parser.add_argument('--cold', action='store_true', help='組む前に target/<profile> を消す')
     parser.add_argument('--no-build', action='store_true')
     parser.add_argument('--clean', action='store_true', help='終わったら target/<profile> を消す（ディスクのため）')
@@ -135,7 +135,7 @@ def main():
           f'各行は {args.runs} 回の中央値を {args.rounds} 回まわした中央値（profile を交互に）。比 = {base} ÷ {other}（1 より大きいほど {other} が速い）。\n')
     if built:
         print('## 組む（sccache なし・インクリメンタルなし。この機械の cargo jobs と負荷つき）\n')
-        print(f'| profile | yolu-app 全部 | yolu-core examples | io_bench | exe の大きさ |\n|---|---:|---:|---:|---:|')
+        print(f'| profile | pigmentra-app 全部 | pigmentra-core examples | io_bench | exe の大きさ |\n|---|---:|---:|---:|---:|')
         for profile in profiles:
             row = built[profile]
             app = f'{row["app"]:.0f} s' if 'app' in row else '—'

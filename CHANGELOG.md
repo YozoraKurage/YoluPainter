@@ -1,5 +1,7 @@
 # Changelog
 
+> Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (v0.4.0). Versions 0.4.0 and earlier below document the upstream YoluPainter history.
+
 ## 0.4.0
 
 ### 日本語

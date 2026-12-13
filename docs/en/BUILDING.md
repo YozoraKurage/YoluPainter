@@ -6,15 +6,15 @@ You need the stable Rust toolchain and a C/C++ build environment. See the [Rust 
 
 The display requires a GPU and compatible driver. Rendering uses [wgpu](https://docs.rs/wgpu/30.0.1/wgpu/struct.Backends.html): Direct3D 12 or Vulkan on Windows, Metal on Mac, and Vulkan or other backends on Linux. Unity is not required to run the application on its own.
 
-To use the command line and MCP server (`yolupainter-cli`; [usage](CLI.md)) as well, build it the same way with `-p yolu-cli` in place of `-p yolu-app` (it does not use the graphics libraries, so it builds quickly).
+To use the command line and MCP server (`pigmentra-cli`; [usage](CLI.md)) as well, build it the same way with `-p pigmentra-cli` in place of `-p pigmentra-app` (it does not use the graphics libraries, so it builds quickly).
 
 ## Windows
 
 Prepare 64-bit Windows, Visual Studio Build Tools with “Desktop development with C++” (including the Windows SDK), and Rust's MSVC toolchain. Run in PowerShell:
 
 ```powershell
-cargo build --release -p yolu-app --locked --target x86_64-pc-windows-msvc
-.\target\x86_64-pc-windows-msvc\release\yolupainter.exe
+cargo build --release -p pigmentra-app --locked --target x86_64-pc-windows-msvc
+.\target\x86_64-pc-windows-msvc\release\pigmentra.exe
 ```
 
 For pen tablets, enable Windows Ink in the tablet driver too. The pen buttons in the brush's Tool Properties select which settings respond to pressure. If the pen's pressure is too strong or too weak, adjust it in View → Pen Pressure….
@@ -24,8 +24,8 @@ For pen tablets, enable Windows Ink in the tablet driver too. The pen buttons in
 Install Xcode Command Line Tools and Rust, and run on a system with Metal support.
 
 ```sh
-cargo build --release -p yolu-app --locked
-./target/release/yolupainter
+cargo build --release -p pigmentra-app --locked
+./target/release/pigmentra
 ```
 
 There is no dedicated pen input handling equivalent to Windows Ink. Mouse operation is the baseline; pressure input depends on the OS and input device. The current Unity bridge build tool does not generate a Mac library.
@@ -37,8 +37,8 @@ Prepare a C/C++ compiler, `pkg-config`, an X11 or Wayland desktop, and a GPU dri
 Example package names on Debian/Ubuntu are `build-essential`, `pkg-config`, `libxkbcommon-dev`, `libwayland-dev`, `libvulkan1`, `xdg-desktop-portal`, `xdg-desktop-portal-gtk`, and `zenity`. Use the appropriate GPU driver for your hardware.
 
 ```sh
-cargo build --release -p yolu-app --locked
-./target/release/yolupainter
+cargo build --release -p pigmentra-app --locked
+./target/release/pigmentra
 ```
 
 You can paint with a mouse. Pressure input depends on the desktop environment and input device.

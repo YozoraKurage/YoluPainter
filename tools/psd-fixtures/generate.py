@@ -49,7 +49,7 @@ rsp.write_text('\n'.join(lines) + '\n')
 shutil.copyfile(a.nunit, build / 'nunit.framework.dll')
 subprocess.run([str(a.unity_data / 'NetCoreRuntime/dotnet'), 'exec', str(a.unity_data / 'DotNetSdkRoslyn/csc.dll'), '/noconfig', '@' + str(rsp)], check=True)
 subprocess.run([str(a.unity_data / 'MonoBleedingEdge/bin/mono'), str(build / 'Capture.exe'), str(build / 'corpus.bin')], check=True)
-out = root / 'crates/yolu-io/tests/fixtures/psd'
+out = root / 'crates/pigmentra-io/tests/fixtures/psd'
 out.mkdir(exist_ok=True)
 (out / 'csharp.bin.gz').write_bytes(gzip.compress((build / 'corpus.bin').read_bytes(), mtime=0))
 fingerprint = hashlib.sha256(b''.join(x.read_bytes() for x in sources)).hexdigest()

@@ -1,4 +1,4 @@
-# egui_kittest のスナップショットの決まり（cargo test は crates/yolu-app で走るので、出力はその tests/snapshots）。
+# egui_kittest のスナップショットの決まり（cargo test は crates/pigmentra-app で走るので、出力はその tests/snapshots）。
 # 正解の PNG は手元の既定（wgpu の Vulkan と Mesa の lavapipe、ソフトの描画）で撮ったもの。
 # 測ったこと:
 #   - Vulkan（lavapipe）は、手元の Mesa 23.2 でも CI の Ubuntu 24.04 の Mesa 25.2 でも、全 194 枚で閾値を越える画素が 0（許す画素を 0 にして通った）。

@@ -1,7 +1,7 @@
 # 第三者の許諾
 
-Windows MSVC・Windows GNU・Linux GNU 向けの `yolu-app`（スタンドアロン、更新依存とコマンドライン `yolu-cli` の依存を含む）と
-`yolu-cli`（Claude Desktop 用の `.mcpb`。アプリと同じ組みでの部分木）、`yolu-bridge`（Unity に入れるライブラリ）、開発用 `xtask` の依存一覧。既定の機能、下表に記録した Cargo.lock が対象。
+Windows MSVC・Windows GNU・Linux GNU 向けの `pigmentra-app`（スタンドアロン、更新依存とコマンドライン `pigmentra-cli` の依存を含む）と
+`pigmentra-cli`（Claude Desktop 用の `.mcpb`。アプリと同じ組みでの部分木）、`pigmentra-bridge`（Unity に入れるライブラリ）、開発用 `xtask` の依存一覧。既定の機能、下表に記録した Cargo.lock が対象。
 依存を更新したときや別のターゲット・機能で配るときは、一覧と全文束を更新する。
 各対象の依存と、Linux の配布を止めている条件を分けて記載する。
 
@@ -12,7 +12,7 @@ Windows MSVC・Windows GNU・Linux GNU 向けの `yolu-app`（スタンドアロ
 クレートに原文が無い場合は、そのクレートの発行時コミットにある上流の原文を取得する。
 単に同じ種類の一般的な許諾文で代用せず、著作権表記と NOTICE も保持する。
 
-生成方法は [開発用の手順](https://github.com/YozoraKurage/YoluPainter/blob/main/docs/DEVELOPMENT.md#配布用の許諾全文) を参照。
+生成方法は [開発用の手順](https://github.com/puetsua/Pigmentra/blob/main/docs/DEVELOPMENT.md#配布用の許諾全文) を参照。
 一覧の JSON と Markdown、成功した製品の `THIRD_PARTY_LICENSES.txt` は `target/third-party/<target>/<クレート>/` にできる（`--target` を省くと Windows GNU 用を `target/third-party/<クレート>/` に出力）。
 生成物は Git に入れない。この文書は確認済みの依存構成の記録で、配布には生成した全文を同梱する。
 
@@ -22,12 +22,12 @@ Windows MSVC・Windows GNU・Linux GNU 向けの `yolu-app`（スタンドアロ
   `egui-winit → arboard → clipboard-win → error-code` から入る。
   出典: [clipboard-win の原文](https://github.com/DoumanAsh/clipboard-win/blob/3b27cf2bfd1adcfa6e0264eb51c1025ddaf0f342/LICENSE)、
   [error-code の原文](https://github.com/DoumanAsh/error-code/blob/e4615e514db3ff64f5f1b328b4865b20a3dcdbc3/LICENSE)。
-- `yolu-app` は OS のクリップボードの画像のために `arboard 3.6.1` を `image-data` と `wayland-data-control`（Wayland の data-control を先に試し、
+- `pigmentra-app` は OS のクリップボードの画像のために `arboard 3.6.1` を `image-data` と `wayland-data-control`（Wayland の data-control を先に試し、
   使えなければ X11）で直接使う。`arboard` 自体は `egui-winit` 経由で入っていたもので、増えるのは Linux だけの `wl-clipboard-rs 0.9.4`
   （MIT OR Apache-2.0 から MIT）と、その依存の `os_pipe`・`tree_magic_mini`・`nom`（いずれも MIT）、`petgraph`・`fixedbitset`・
   `hashbrown 0.15.5`（MIT OR Apache-2.0 から MIT）、`foldhash 0.1.5`（Zlib）。Windows の依存は変わらない。`tree_magic_mini` の GPL のデータ
   （別クレート `tree_magic_db`、`with-gpl-data` 機能）は有効にしていない。有効にすると GPL が入るので、機能を足さないこと。
-- `yolu-app` は画面の並び（ドックのタブの組・分け方・窓の大きさ）の保存のために、`egui_dock` の `serde` 機能を有効にしている。
+- `pigmentra-app` は画面の並び（ドックのタブの組・分け方・窓の大きさ）の保存のために、`egui_dock` の `serde` 機能を有効にしている。
   `egui`・`epaint`・`emath`・`ecolor`・`accesskit` などが既に使っている `serde` を使うだけで、増えるクレートは `accesskit` の `serde` 機能が引く
   手続きマクロの `enumn 0.1.14`（MIT OR Apache-2.0 から MIT。原文は `LICENSE-MIT`）の 1 件だけ。
 - egui の標準書体に含まれる Hack の原文には **Bitstream Vera** の条件もある。
@@ -39,11 +39,11 @@ Windows MSVC・Windows GNU・Linux GNU 向けの `yolu-app`（スタンドアロ
 - `bevy_mikktspace 1.0.0`（3D ビューの法線マップの接線）は **Zlib AND (MIT OR Apache-2.0)**。MikkTSpace の参照実装（Morten S. Mikkelsen）を
   Rust に書き直したもので、Zlib の注意書きは独立した許諾ファイルが無くクレートの `src/lib.rs` の冒頭にある。MIT の `LICENSE-MIT` とともに
   その原文（`lib.rs`）を全文束へ含める。選ぶのは MIT で、Zlib の条件（出所を偽らない・改変を明示する・注意書きを消さない）は残す。
-- `yolu-ops`（外から文書を操作する命令の型と、画面なしのホスト。`yolu-cli` とアプリが使う）は、命令・返事・誤りの JSON Schema を型から作るために
+- `pigmentra-ops`（外から文書を操作する命令の型と、画面なしのホスト。`pigmentra-cli` とアプリが使う）は、命令・返事・誤りの JSON Schema を型から作るために
   `schemars 1.2.2`（MIT。原文はクレートの `LICENSE`）を使う。増えるクレートは `schemars_derive 1.2.2`（手続きマクロ。MIT）と、`serde_derive_internals 0.30.0`・
   `dyn-clone 1.0.20`・`ref-cast 1.0.27`・`ref-cast-impl 1.0.27`（いずれも MIT OR Apache-2.0 から MIT。原文は `LICENSE-MIT`）の計 6 件で、どれも各クレートに同梱の原文を
-  SHA-256 で照合する。アプリは外からの操作を受けるために `yolu-ops` を直接使い、同じ配布物に入る `yolu-cli` も使うので、この 6 件は `yolu-app` の一覧に入る。
-- `yolu-cli`（コマンドライン `yolupainter-cli` と MCP サーバー。アプリと同じ配布物・同じ版で配り、Claude Desktop 用の `.mcpb` にも入る）は、MCP のために公式の Rust SDK
+  SHA-256 で照合する。アプリは外からの操作を受けるために `pigmentra-ops` を直接使い、同じ配布物に入る `pigmentra-cli` も使うので、この 6 件は `pigmentra-app` の一覧に入る。
+- `pigmentra-cli`（コマンドライン `pigmentra-cli` と MCP サーバー。アプリと同じ配布物・同じ版で配り、Claude Desktop 用の `.mcpb` にも入る）は、MCP のために公式の Rust SDK
   `rmcp 3.5.1` と `tokio`（MIT。標準入出力と実行基盤の機能だけ）を使う。`rmcp` の宣言は **Apache-2.0** で、クレートの配布物には許諾の全文が無い。MCP の project は MIT から
   Apache-2.0 へ移行する途中で、再許諾の同意を得ていない寄稿は MIT のままなので、上流の `LICENSE`（Apache-2.0 の全文・MIT・文書だけに適用する CC-BY-4.0 の注記）を、
   発行時の commit（`79437f291b2c44053d00dcd5db969fd0cca7c887`）の固定 URL から取り、SHA-256 で照合して Apache-2.0 と MIT の両方を選ぶ（CC-BY-4.0 は文書だけで、コードには適用しない）。
@@ -75,18 +75,18 @@ Windows MSVC・Windows GNU・Linux GNU 向けの `yolu-app`（スタンドアロ
 標準書体の OFL-1.1 と Ubuntu Font Licence は、各書体の著作権・名称・条件を原文のまま全文束に含める。
 書体を変更して配る場合は、予約された書体名などの条件を再確認する。
 Fluent UI System Icons と Phosphor Icons は MIT。
-[既存のアイコンの表記](https://github.com/YozoraKurage/YoluPainter/blob/main/crates/yolu-app/assets/icons/THIRD-PARTY-NOTICES.md) も app の全文束に含める。
+[既存のアイコンの表記](https://github.com/puetsua/Pigmentra/blob/main/crates/pigmentra-app/assets/icons/THIRD-PARTY-NOTICES.md) も app の全文束に含める。
 アイコン 102 個は下表のクレート件数には含めない。各 PNG と Fluent・Phosphor の元の名前・太さの対応は上の表記に記載する。
 Phosphor はブラシ・グラデーション・楕円選択・多角形選択・ID 選択・アンカーに使っている。
 
 ### 同梱の画面の書体（BIZ UDPGothic）
 
-`yolu-app` は画面の書体として **BIZ UDPGothic**（Regular と Bold。モリサワの BIZ UD ゴシックを Google Fonts が公開したもの）を実行ファイルに
+`pigmentra-app` は画面の書体として **BIZ UDPGothic**（Regular と Bold。モリサワの BIZ UD ゴシックを Google Fonts が公開したもの）を実行ファイルに
 埋め込み、全 OS で同じ書体を使う。許諾は **SIL Open Font License 1.1**。
 配布元は [googlefonts/morisawa-biz-ud-gothic](https://github.com/googlefonts/morisawa-biz-ud-gothic) のリリース v1.051
-（コミット `18934af56b9c003ca58c54bffbf226848cb11032`）の TTF で、加工せずに `crates/yolu-app/assets/fonts/` へ置く。
+（コミット `18934af56b9c003ca58c54bffbf226848cb11032`）の TTF で、加工せずに `crates/pigmentra-app/assets/fonts/` へ置く。
 許諾の全文は同じ場所の `OFL.txt`（配布元の同じコミットの原文）と
-[書体の第三者表記](https://github.com/YozoraKurage/YoluPainter/blob/main/crates/yolu-app/assets/fonts/THIRD-PARTY-NOTICES.md) に保持し、app の全文束にも含める。書体はクレートではないので、上の件数には含めない
+[書体の第三者表記](https://github.com/puetsua/Pigmentra/blob/main/crates/pigmentra-app/assets/fonts/THIRD-PARTY-NOTICES.md) に保持し、app の全文束にも含める。書体はクレートではないので、上の件数には含めない
 （アイコンと同じ扱い）。
 
 | 同梱ファイル | SHA-256 |
@@ -105,16 +105,16 @@ Linux 専用の `rfd` バックエンドにある window_identifier の MIT 原�
 
 ## lilToon の再現（式の移植）
 
-3D ビューの lilToon の見た目（`crates/yolu-app/src/view3d/shaders/liltoon.wgsl`）と、見た目の欄のプロパティの名前・既定値
-（`crates/yolu-app/src/look/liltoon.rs`）は、[lilToon](https://github.com/lilxyzw/lilToon) 2.3.4（**MIT**、Copyright (c) 2020-present lilxyzw）の
+3D ビューの lilToon の見た目（`crates/pigmentra-app/src/view3d/shaders/liltoon.wgsl`）と、見た目の欄のプロパティの名前・既定値
+（`crates/pigmentra-app/src/look/liltoon.rs`）は、[lilToon](https://github.com/lilxyzw/lilToon) 2.3.4（**MIT**、Copyright (c) 2020-present lilxyzw）の
 シェーダーとインスペクターから式と値を移したもの。lilToon のファイル・テクスチャは同梱しない。光の式は lilToon に同梱の
 OpenLit Library 1.0.2（**CC0 1.0**）から移した。ラメの乱数は lilToon の `lilHashRGB4` からで、その元は Shadertoy の
-「Simplest Fastest 2D Hash」（MdcfDj、**Unlicense**。原文の先頭の表記で確認）。MIT の原文と出どころは [再現の第三者表記](https://github.com/YozoraKurage/YoluPainter/blob/main/crates/yolu-app/src/view3d/shaders/THIRD-PARTY-NOTICES.md)
+「Simplest Fastest 2D Hash」（MdcfDj、**Unlicense**。原文の先頭の表記で確認）。MIT の原文と出どころは [再現の第三者表記](https://github.com/puetsua/Pigmentra/blob/main/crates/pigmentra-app/src/view3d/shaders/THIRD-PARTY-NOTICES.md)
 にあり、`tools/licenses-reviewed.json` の `bundled` で照合して app の全文束に含める。クレートではないので、上の件数には含めない。
 
 ## グラデーションの混色（Oklab）
 
-グラデーションマップの「知覚的」な混色（`crates/yolu-core/src/generator/mixing.rs`）は、色空間 Oklab（Björn Ottosson、2020）の sRGB との変換の式
+グラデーションマップの「知覚的」な混色（`crates/pigmentra-core/src/generator/mixing.rs`）は、色空間 Oklab（Björn Ottosson、2020）の sRGB との変換の式
 （<https://bottosson.github.io/posts/oklab/>。著者は式と参照コードを **MIT**（Copyright (c) 2020 Björn Ottosson）で公開している）の係数を使う。
 変換の行列の係数だけを使い、参照コードは移していない。クレートではないので、上の件数には含めない。輝度の補正の式（彩度の落ちた量に比例して明るさを持ち上げる）はこのアプリのもの。
 
@@ -136,12 +136,12 @@ Windows 配布物や Unity の Plugins に入れない。Wine や Windows の DL
 
 ## 同梱の筆先とブラシ形式
 
-`crates/yolu-brush-sets/data/krita4/brushes/` は、Krita の `Krita_4_Default_Resources.bundle` の筆先 76 個（`.png`・`.gih`・`.gbr`）を
+`crates/pigmentra-brush-sets/data/krita4/brushes/` は、Krita の `Krita_4_Default_Resources.bundle` の筆先 76 個（`.png`・`.gih`・`.gbr`）を
 1 バイトも変えずに持つ。束の原本の `meta.xml`（許諾 **CC0 1.0** の宣言）と、取り込み時に作成した
-`SHA256SUMS`・出どころと束の SHA-256 を書いた `README.md` は `crates/yolu-brush-sets/data/krita4/` にある。
+`SHA256SUMS`・出どころと束の SHA-256 を書いた `README.md` は `crates/pigmentra-brush-sets/data/krita4/` にある。
 作者の表記（CC0 では不要）: David Revoy（Deevad）と、Ramon Miranda・Razvanc・Radian・Wolthera・Storm・Scottyp ほかの派生、Krita プロジェクト。
 Krita のプリセット（`.kpp`）・SVG の筆先・パターンは入れていない。このアプリでの設定（半径・間隔など）は独自のもの。
-[筆先の第三者表記](https://github.com/YozoraKurage/YoluPainter/blob/main/crates/yolu-app/assets/brushes/THIRD-PARTY-NOTICES.md) に出典・作者・元の許諾宣言と CC0 の全文をまとめ、app の全文束にも含める。
+[筆先の第三者表記](https://github.com/puetsua/Pigmentra/blob/main/crates/pigmentra-app/assets/brushes/THIRD-PARTY-NOTICES.md) に出典・作者・元の許諾宣言と CC0 の全文をまとめ、app の全文束にも含める。
 `tools/licenses-reviewed.json` で筆先 76 個・元の宣言・取り込み記録・表記のハッシュを照合する。
 ロゴを除くアプリの同梱画像はこの筆先と前述のアイコンであり、試験の fixtures・snapshots は配布へ含めない。
 
@@ -170,7 +170,7 @@ SQLite の C のコンパイルでクリーンビルドが重くなる: この�
 
 ## FBX の読み込み（ufbx）
 
-`yolu-model` が使う `ufbx 0.11.5` は `MIT OR Unlicense` から **MIT** を選ぶ。
+`pigmentra-model` が使う `ufbx 0.11.5` は `MIT OR Unlicense` から **MIT** を選ぶ。
 クレートに LICENSE は含まれないため、`.cargo_vcs_info.json` が示す発行時コミット
 `856c76840977cd504f053bf17ab4948b675b981a` の
 [ufbx-rust の原文](https://github.com/ufbx/ufbx-rust/blob/856c76840977cd504f053bf17ab4948b675b981a/LICENSE) を使う。
@@ -193,26 +193,26 @@ Rust と C の著作権表記（2020 Samuli Raivio）を全文束に含め、C �
 ## 配布対象別の照合
 
 `cargo xtask bundle` と同じく app は `--include-update --include-cli` を付けた集合を記載する。
-`yolu-update` はアプリの自動更新として組み込み済みで、その依存も app の一覧に含まれる。
-`yolu-cli`（`yolupainter-cli`）は app と同じ配布物（zip・tar.gz・インストーラー）に入るので、その依存も app の一覧と全文束に含め、
-`.mcpb` には `yolu-cli` の一覧と全文束（`--package yolu-cli --built-with yolu-app`）を入れる。実行ファイルは `-p yolu-app -p yolu-cli` の 1 回の組みで作り、2 つのクレートの機能が合わさって、`yolu-cli` 単独の木に無い依存（`libm`・`foldhash`）が入るので、数えるのはその組みでの `yolu-cli` の部分木。
+`pigmentra-update` はアプリの自動更新として組み込み済みで、その依存も app の一覧に含まれる。
+`pigmentra-cli`（`pigmentra-cli`）は app と同じ配布物（zip・tar.gz・インストーラー）に入るので、その依存も app の一覧と全文束に含め、
+`.mcpb` には `pigmentra-cli` の一覧と全文束（`--package pigmentra-cli --built-with pigmentra-app`）を入れる。実行ファイルは `-p pigmentra-app -p pigmentra-cli` の 1 回の組みで作り、2 つのクレートの機能が合わさって、`pigmentra-cli` 単独の木に無い依存（`libm`・`foldhash`）が入るので、数えるのはその組みでの `pigmentra-cli` の部分木。
 bridge は更新・コマンドラインの依存を加えず別に照合し、開発用 `xtask` の依存は後段に分ける。
 同名でも別版のクレートは別件として数える。製品間・対象間の件数は重複する。
 
 ```sh
-python3 tools/third-party.py --target x86_64-pc-windows-msvc --package yolu-app --include-update --include-cli --bundle
-python3 tools/third-party.py --target x86_64-pc-windows-gnu --package yolu-app --include-update --include-cli --bundle
-python3 tools/third-party.py --target x86_64-pc-windows-msvc --package yolu-cli --built-with yolu-app --bundle
-python3 tools/third-party.py --target x86_64-pc-windows-msvc --package yolu-bridge --bundle
-python3 tools/third-party.py --target x86_64-pc-windows-gnu --package yolu-bridge --bundle
+python3 tools/third-party.py --target x86_64-pc-windows-msvc --package pigmentra-app --include-update --include-cli --bundle
+python3 tools/third-party.py --target x86_64-pc-windows-gnu --package pigmentra-app --include-update --include-cli --bundle
+python3 tools/third-party.py --target x86_64-pc-windows-msvc --package pigmentra-cli --built-with pigmentra-app --bundle
+python3 tools/third-party.py --target x86_64-pc-windows-msvc --package pigmentra-bridge --bundle
+python3 tools/third-party.py --target x86_64-pc-windows-gnu --package pigmentra-bridge --bundle
 # Linux の app は下記の条件が未承認のため終了 1。全文束を作らない。
-python3 tools/third-party.py --target x86_64-unknown-linux-gnu --package yolu-app --include-update --include-cli --bundle
+python3 tools/third-party.py --target x86_64-unknown-linux-gnu --package pigmentra-app --include-update --include-cli --bundle
 ```
 
 原文取得後は `--offline` でも同じ照合ができる。
 配布物には対象ごとの `THIRD_PARTY.md` を `DEPENDENCIES.md`、全文を `THIRD_PARTY_LICENSES.txt` として同梱する。
 `LICENSE`・この `THIRD_PARTY.md`・`README.md`・`README.en.md` と、使う人向けの `docs/`（日英。開発とリリースの手順は入れない）も同梱する。
-zip・tar.gz とインストーラーは `xtask` の共通の梱包一覧を使い、NSIS でも同じ文書を入れる。[配布の手順](https://github.com/YozoraKurage/YoluPainter/blob/main/docs/RELEASING.md) と一致する。
+zip・tar.gz とインストーラーは `xtask` の共通の梱包一覧を使い、NSIS でも同じ文書を入れる。[配布の手順](https://github.com/puetsua/Pigmentra/blob/main/docs/RELEASING.md) と一致する。
 別の対象の一覧を流用しない。結果は `target/third-party/<target>/<クレート>/` に出力する。
 
 | 対象 | app（更新・コマンドライン込み） | cli（app と同じ組み） | bridge | update 単独 | xtask | app の全文束 |
@@ -278,7 +278,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 ## Windows MSVC の製品別一覧
 
-### yolu-app（yolu-update と yolu-cli の依存を含む） の依存一覧
+### pigmentra-app（pigmentra-update と pigmentra-cli の依存を含む） の依存一覧
 
 対象: `x86_64-pc-windows-msvc`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -535,7 +535,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 | zeroize | 1.9.0 | 実行時 | Apache-2.0 OR MIT | MIT | 確認済み |
 | zmij | 1.0.23 | 実行時 | MIT | MIT | 確認済み |
 
-### yolu-cli の依存一覧
+### pigmentra-cli の依存一覧
 
 対象: `x86_64-pc-windows-msvc`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -543,7 +543,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 ビルド用・手続きマクロ用も取りこぼしを避けて全文束に含める。試験用の依存は除く。
 
-`yolu-app` と同じ cargo の組み（`-p yolu-app -p yolu-cli`）で機能が合わさった、`yolu-cli` の部分木。
+`pigmentra-app` と同じ cargo の組み（`-p pigmentra-app -p pigmentra-cli`）で機能が合わさった、`pigmentra-cli` の部分木。
 
 | 選択した許諾（追加条件を含む） | 件数 |
 |---|---:|
@@ -655,7 +655,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 | windows-sys | 0.61.2 | 実行時 | MIT OR Apache-2.0 | MIT | 確認済み |
 | zmij | 1.0.23 | 実行時 | MIT | MIT | 確認済み |
 
-### yolu-bridge の依存一覧
+### pigmentra-bridge の依存一覧
 
 対象: `x86_64-pc-windows-msvc`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -705,7 +705,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 ## Windows GNU の製品別一覧
 
-### yolu-app（yolu-update と yolu-cli の依存を含む） の依存一覧
+### pigmentra-app（pigmentra-update と pigmentra-cli の依存を含む） の依存一覧
 
 対象: `x86_64-pc-windows-gnu`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -962,7 +962,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 | zeroize | 1.9.0 | 実行時 | Apache-2.0 OR MIT | MIT | 確認済み |
 | zmij | 1.0.23 | 実行時 | MIT | MIT | 確認済み |
 
-### yolu-cli の依存一覧
+### pigmentra-cli の依存一覧
 
 対象: `x86_64-pc-windows-gnu`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -970,7 +970,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 ビルド用・手続きマクロ用も取りこぼしを避けて全文束に含める。試験用の依存は除く。
 
-`yolu-app` と同じ cargo の組み（`-p yolu-app -p yolu-cli`）で機能が合わさった、`yolu-cli` の部分木。
+`pigmentra-app` と同じ cargo の組み（`-p pigmentra-app -p pigmentra-cli`）で機能が合わさった、`pigmentra-cli` の部分木。
 
 | 選択した許諾（追加条件を含む） | 件数 |
 |---|---:|
@@ -1082,7 +1082,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 | windows-sys | 0.61.2 | 実行時 | MIT OR Apache-2.0 | MIT | 確認済み |
 | zmij | 1.0.23 | 実行時 | MIT | MIT | 確認済み |
 
-### yolu-bridge の依存一覧
+### pigmentra-bridge の依存一覧
 
 対象: `x86_64-pc-windows-gnu`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -1132,7 +1132,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 ## Linux GNU の製品別一覧
 
-### yolu-app（yolu-update と yolu-cli の依存を含む） の依存一覧
+### pigmentra-app（pigmentra-update と pigmentra-cli の依存を含む） の依存一覧
 
 対象: `x86_64-unknown-linux-gnu`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -1455,7 +1455,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 | zvariant_derive | 5.15.0 | ビルド・マクロ用 | MIT | MIT | 確認済み |
 | zvariant_utils | 4.2.0 | 実行時 | MIT | MIT | 確認済み |
 
-### yolu-cli の依存一覧
+### pigmentra-cli の依存一覧
 
 対象: `x86_64-unknown-linux-gnu`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -1463,7 +1463,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 ビルド用・手続きマクロ用も取りこぼしを避けて全文束に含める。試験用の依存は除く。
 
-`yolu-app` と同じ cargo の組み（`-p yolu-app -p yolu-cli`）で機能が合わさった、`yolu-cli` の部分木。
+`pigmentra-app` と同じ cargo の組み（`-p pigmentra-app -p pigmentra-cli`）で機能が合わさった、`pigmentra-cli` の部分木。
 
 | 選択した許諾（追加条件を含む） | 件数 |
 |---|---:|
@@ -1573,7 +1573,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 | version_check | 0.9.5 | ビルド・マクロ用 | MIT/Apache-2.0 | MIT | 確認済み |
 | zmij | 1.0.23 | 実行時 | MIT | MIT | 確認済み |
 
-### yolu-bridge の依存一覧
+### pigmentra-bridge の依存一覧
 
 対象: `x86_64-unknown-linux-gnu`、通常の機能。Cargo.lock SHA-256: `97023e7a3b7bf79308a55cb91715906a16381295287d46ca6fd2b872cb5d4862`。
 
@@ -1622,7 +1622,7 @@ AGPL の表記は検出しなかった。文字列検索だけで許諾の不存
 
 `cargo xtask` 自体は製品に同梱しない。通常依存とビルド依存を含み、試験用依存を除いた集合。
 各対象で `python3 tools/third-party.py --target <target> --package xtask` を実行して照合した。
-`yolu-update` 単独も同じ指定の `--package yolu-update` で各 31 件を照合済み（その全件は上の app の集合に含まれる）。
+`pigmentra-update` 単独も同じ指定の `--package pigmentra-update` で各 31 件を照合済み（その全件は上の app の集合に含まれる）。
 「○」は対象に含まれ原文の照合が成功したもの、「—」は対象外。
 
 | クレート | 版 | 選択する許諾 | Windows MSVC | Windows GNU | Linux GNU |

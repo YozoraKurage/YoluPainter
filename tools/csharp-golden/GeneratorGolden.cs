@@ -7,8 +7,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Reflection;
 using System.Security.Cryptography;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.MeshMaps;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.MeshMaps;
 class GeneratorGolden
 {
     static readonly MethodInfo Generate=typeof(FilterEngine).GetMethod("Generate",BindingFlags.Instance|BindingFlags.NonPublic);

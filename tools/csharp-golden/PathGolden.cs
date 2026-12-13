@@ -5,9 +5,9 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Diagnostics;
 using UnityEngine;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Paths;
-using Yozolab.YoluPainter.Editor.Preview;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Paths;
+using Puetsua.Pigmentra.Editor.Preview;
 static class PathGolden
 {
  public static Vector3 ParallelSlerp(Vector3 a,Vector3 b,float t) {

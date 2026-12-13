@@ -3,8 +3,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Persistence;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Persistence;
 
 /// 復旧用の世代の置き場（`GenerationStore`）を、Unity 版の実際のコードで書き・読む。
 /// - `--generation <出力>`: 世代を 2 つ（確定を 2 回。変わらない中身は共有）積んだ置き場を書く。Rust の `GenerationStore` が
@@ -36,8 +36,8 @@ static class GenerationFixture
         var shared = new byte[4096]; for (int i = 0; i < shared.Length; i++) shared[i] = (byte)(i % 7);
         return new Dictionary<string, byte[]>(StringComparer.Ordinal)
         {
-            [YlpFormat.SetEntry(SetId, YlpArchive.NativeName)] = Native(layerName, opacity),
-            [YlpFormat.SetEntry(SetId, SelectionBinary.EntryName)] = shared,
+            [PgtFormat.SetEntry(SetId, PgtArchive.NativeName)] = Native(layerName, opacity),
+            [PgtFormat.SetEntry(SetId, SelectionBinary.EntryName)] = shared,
             ["resources/" + new string('a', 64) + ".png"] = new byte[] { 1, 2, 3, 4 },
             ["recovery.json"] = Encoding.UTF8.GetBytes("{\"title\":\"" + title + "\",\"projectPath\":\"\",\"projectToken\":\"\",\"unchanged\":false}"),
         };

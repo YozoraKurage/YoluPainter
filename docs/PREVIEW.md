@@ -2,7 +2,7 @@
 
 3D ビュー（スタンドアロンの Rust 版の自前の描画。wgpu）は、描いたチャンネルをそのままモデルに貼って見せます。見た目の式は Unity 版のプレビューのシェーダー
 （`PreviewSurfaceLit`・`PreviewSurface`・`PreviewEnvironment`・`PreviewToneMap`）と、そのもとの Unity の Standard の BRDF（`UnityStandardBRDF.cginc` の
-`BRDF1_Unity_PBS`、リニアのカラースペース）を WGSL に移したものです。同じ式を CPU でも書き（`crates/yolu-app/src/view3d/brdf.rs`）、試験が既知の値と
+`BRDF1_Unity_PBS`、リニアのカラースペース）を WGSL に移したものです。同じ式を CPU でも書き（`crates/pigmentra-app/src/view3d/brdf.rs`）、試験が既知の値と
 GPU の絵を照らします。見た目の種類を lilToon にしたテクスチャセットは、lilToon の式で描きます（[lilToon の見た目](#liltoon-の見た目)）。
 
 ## 表示の切り替え
@@ -112,7 +112,7 @@ Height → Normal の設定は層の合成を変えないので、設定が変�
   （今のセットだけ別の解像度）ので大きさをそろえて作り直す手間と、層の数の上限が要り、得られるのは下の呼び出し数の分だけなので採りませんでした。
 - メッシュマップだけの表示は、今のセットの面だけに貼ります（ほかのセットの面は絵の無い描き方）。
 
-計測（2026-10-05、`cargo test -p yolu-app --test gui_view3d view3d_sets::measure_frames -- --ignored --nocapture`。カメラを回すだけ・絵は同じ・影なし・マテリアル表示・環境はスタジオ。
+計測（2026-10-05、`cargo test -p pigmentra-app --test gui_view3d view3d_sets::measure_frames -- --ignored --nocapture`。カメラを回すだけ・絵は同じ・影なし・マテリアル表示・環境はスタジオ。
 球を n 個のマテリアルに分け、n 個のセットすべてに Color・Roughness の絵を置く。1 フレームを回して GPU の完了まで待った時間（全体）と `prepare` の CPU の時間、
 同じ実行の 40 フレームの平均、実行 2 回の範囲）。n = 1 は 1 回の描き（従来と同じ）です。セット 64 のときは今のセットのほかに 63 を持ちます（予算に収まる）。
 
@@ -133,7 +133,7 @@ Height → Normal の設定は層の合成を変えないので、設定が変�
   全体の時間は三角形の数（ピクセルの描き）が決め、セットの数による差は実行ごとのばらつきの中です。
 - Windows の D3D12・Vulkan では呼び出し 1 回の手間はこれより小さいはずですが、未確認です。
 
-切り替えのフレーム（2026-10-05、`cargo test -p yolu-app --test gui_view3d view3d_sets::measure_switching -- --ignored --nocapture`。4096² の 3 セット、Color・Roughness・Emission・Normal の
+切り替えのフレーム（2026-10-05、`cargo test -p pigmentra-app --test gui_view3d view3d_sets::measure_switching -- --ignored --nocapture`。4096² の 3 セット、Color・Roughness・Emission・Normal の
 4 チャンネル、各セットに絵のあるタイルも少し）。今のセットを 9 回替え（1・2・0・1・0・2・1・2・0 の順）、1 フレームを回して GPU の完了まで待った時間（全体）、そのうち絵の同期の時間、
 同期の途中で GPU に持っていた絵の最大。実行 2 回（1 回に 9 フレーム）の平均と、全フレームの最小〜最大。「ほかのセットを見せない」は今のセットの絵だけを同期する形で、
 同じ実行の中で同じ順に測ります。
@@ -153,7 +153,7 @@ Height → Normal の設定は層の合成を変えないので、設定が変�
 柔らかさや光の強さを変えるときは、できている深さをそのまま読みます。一度作ったマップは、影を切っても持ち続けます（入れ直すたびに作り直さない）。影を一度も入れていないあいだは
 1 × 1 の深さを束ねるだけで、16 MiB は要りません。
 
-計測（2026-10-04、71148 三角形の球、4096² の文書、6 チャンネルすべてを使う。`cargo test -p yolu-app --test gui_view3d -- --ignored --nocapture view3d_look::measure`）。
+計測（2026-10-04、71148 三角形の球、4096² の文書、6 チャンネルすべてを使う。`cargo test -p pigmentra-app --test gui_view3d -- --ignored --nocapture view3d_look::measure`）。
 影なし・影ありは、同じ仕事・同じ量を、同じ実行の中で交互に 3 回ずつ測ります（1 回は 20 フレーム）。表は、実行 2 回（3 回ずつ）の平均と、その回ごとの平均の最小〜最大です。
 「全体」は 1 フレームを回して GPU の完了まで待った時間、「CPU」はそのうち `prepare` の CPU の時間（GPU の実行は含まない）です。
 
@@ -222,14 +222,14 @@ Height → Normal の設定は層の合成を変えないので、設定が変�
 
 テクスチャセットごとに、プロパティの「マテリアル」のタブの「見た目」で種類を「標準（PBR）」か「lilToon」にします。lilToon のセットは、3D ビューの
 「マテリアル (PBR)」の表示で lilToon 2.3.4 の式で描きます（中立・チャンネルだけ・メッシュマップだけの表示は種類によらず同じ）。式は lilToon（MIT）の
-シェーダーから WGSL（`crates/yolu-app/src/view3d/shaders/liltoon.wgsl`）に移したもので、出どころと許諾は [第三者の許諾](../THIRD_PARTY.md#liltoon-の再現式の移植)。
-見た目の設定はセットの .ylp の `look.json` に入ります（形式は [YLP_FORMAT.md](YLP_FORMAT.md) の「look.json」）。
+シェーダーから WGSL（`crates/pigmentra-app/src/view3d/shaders/liltoon.wgsl`）に移したもので、出どころと許諾は [第三者の許諾](../THIRD_PARTY.md#liltoon-の再現式の移植)。
+見た目の設定はセットの .pgt の `look.json` に入ります（形式は [PGT_FORMAT.md](PGT_FORMAT.md) の「look.json」）。
 
 ### 既定の見た目
 
 新しいプロジェクト・新しいテクスチャセット・モデル（FBX・試しの人形）や Live Link のマテリアルから作るセットは、lilToon で始まります（lilToon のシェーダーの
 既定の値。影は切。メインカラー・ノーマルマップ・発光は同じ名前のチャンネルに割り当てる）。既定を入れることは Undo に入らず、「保存していない変更」にも
-なりません。`look.json` の無い今までの `.ylp` は、開いても標準のまま（見た目を変えない）で、標準の設定は `look.json` を書きません。
+なりません。`look.json` の無い今までの `.pgt` は、開いても標準のまま（見た目を変えない）で、標準の設定は `look.json` を書きません。
 
 - Live Link で Unity から受けたテクスチャがあるスロットは、割り当てが「どのレイヤーも使っていない標準のチャンネル」（新しいセットの既定の割り当て）なら、
   受けたテクスチャで描きます。書き出しも使っていないチャンネルの画像を書かないので、Unity の元のテクスチャで描くのが Unity の見え方と同じです。
@@ -307,7 +307,7 @@ Live Link でつないだ Unity のマテリアルが確かめた lilToon（Unit
 持たない相手とは今までどおりです（値が来ないだけ）。Unity は読むだけで、マテリアル・テクスチャ・インポート設定を変えません。
 
 - 送るもの: シェーダーの名前、プロパティの全部（色・数・ベクトル・トグル。テクスチャのタイリングとオフセットは `<名前>_ST`）とキーワード、
-  描いていないスロット（YoluPainter が描いた絵を Unity で見せるプロパティでない、上の表のスロット）のテクスチャ。テクスチャは辺 2048 まで縮め、
+  描いていないスロット（Pigmentra が描いた絵を Unity で見せるプロパティでない、上の表のスロット）のテクスチャ。テクスチャは辺 2048 まで縮め、
   1 回の送り（モデルを送ったとき・値が変わったとき）で 64 MiB まで（超えた分は送らず、欄のスロットの行に理由が出ます）。同じテクスチャは
   モデルを送り直すまで送り直しません。Unity でインスペクターの値を変えると（0.2 秒ごとに見て）変わったマテリアルの値だけを送り直します。
 - どちらの値で描くか: Unity から来た値は「Unity の値」として、利用者の設定とは別に持ちます（Undo の段は増えません）。描くのは Unity の値の上に、
@@ -334,7 +334,7 @@ Live Link でつないだ Unity のマテリアルが確かめた lilToon（Unit
     デカールのメインカラー 2nd が全面に重なる）、「Unity の値」の行のツールチップとスロットの行で、そのスロットは「読めない」です。欄で
     機能を入にすれば描きます。
 - 切ったとき: 最後に受けた値とテクスチャを残します（「Unity の値」の行は「最後の値」）。
-- 保存: 設定の「Unity から受けたマテリアルの値を保存する」（既定は入）で、`.ylp` の `look.json` に Unity の値を入れます。テクスチャの画素は
+- 保存: 設定の「Unity から受けたマテリアルの値を保存する」（既定は入）で、`.pgt` の `look.json` に Unity の値を入れます。テクスチャの画素は
   入れません（Unity のアセットで、つなぎ直せば届きます）。開き直すと Unity の値で描き、受けたテクスチャのスロットは割り当てのない既定で描きます。
   切ると次の保存で外します。受け取りは編集ではないので、受けただけでは「保存していない変更」になりません。
 
@@ -398,7 +398,7 @@ Unity の値だけで描いた比べ（2026-10-05。下の「Unity の lilToon �
 Unity のモデルを開くと、スタンドアロンはマテリアルごとにテクスチャセットを作ります。空のセットを Unity が見せると、元のテクスチャを置き換えて
 アバターが黒く（髪は白く）なるので、Unity は Color の流し込み先（スタンドアロンが描いた絵を見せるプロパティ。メインカラーなど）に入っている
 元のテクスチャを送り、スタンドアロンは新しく作ったセットの一番下に「元の絵」のレイヤーとして入れます。つないだ直後は見た目が変わらず、その上に描けます。
-書き出し（PNG・PSD）と `.ylp` には、普通のピクセルレイヤーとして入ります。両方がこの機能を持つとき（機能の印「元のテクスチャ」、命令 `MaterialOriginal`）だけで、
+書き出し（PNG・PSD）と `.pgt` には、普通のピクセルレイヤーとして入ります。両方がこの機能を持つとき（機能の印「元のテクスチャ」、命令 `MaterialOriginal`）だけで、
 持たない相手とは今までどおりです（元の絵は来ず、セットはすぐ Unity に出ます）。
 
 - 入れるセット: Live Link のモデルを受けたときに新しく作ったセットと、何も触っていない最初のセット（開いた・保存したファイルが無く、描いていない
@@ -429,28 +429,28 @@ Unity のモデルを開くと、スタンドアロンはマテリアルごと�
   （原本のファイルのそのままの値には付きません）。印はそのセッションの間だけで、保存しません（開き直すと普通の層です）。
 - 上限: 辺 8192 まで（Unity の画像の上限と同じ。超えれば縮めずに「大きすぎます」）、Unity の 1 回の送りで 1 GiB まで。入れるのを待つ絵（描いている最中など）は
   512 MiB まで。文書の層の画素・1 回の操作の予算を超えるときは（最初のセットは、今の大きさに縮めても入らないときは）入れずに、その理由（予算）を知らせます。
-- 保存と復元: 形式は変えません（元の絵も白も普通のピクセルレイヤーで、`.ylp` の版は上げません）。Unity 版（0.2.0）も普通のレイヤーとして開けます。
+- 保存と復元: 形式は変えません（元の絵も白も普通のピクセルレイヤーで、`.pgt` の版は上げません）。Unity 版（0.2.0）も普通のレイヤーとして開けます。
 
 ### Unity の lilToon との比べ
 
-`crates/yolu-app/tests/gui_view3d/liltoon_reference.rs` の手で回す試験が、合成の素材（球・板・試しの人形）の場面ごとに 3D ビューの絵と、Unity で同じ場面を組む記述
+`crates/pigmentra-app/tests/gui_view3d/liltoon_reference.rs` の手で回す試験が、合成の素材（球・板・試しの人形）の場面ごとに 3D ビューの絵と、Unity で同じ場面を組む記述
 （カメラ・光・環境光の SH・メッシュ・テクスチャ・プロパティ）を書き、`tools/liltoon-reference.cs` を Unity（2022.3.22f1・lilToon 2.3.4）で回して
 同じ場面を lilToon で描き、両方の差を数えます。`tools/liltoon-reference.cs` は回すあいだだけプロジェクトのカラースペースを Linear にし（VRChat と同じリニアの色空間。Unity はその場で
 リニアに替わり（`QualitySettings.activeColorSpace`）、2026-10-05 に撮り直した 34 場面の絵は前の絵と全画素が同じ。同じ道具でガンマのまま撮ると、
 全場面で 95 % 以上の画素が違う）、場面が使うテクスチャを読む
 lilToon の機能だけを入れ（エディタの OpenGL はシェーダーのテクスチャの数に上限があり、全部を入れるとシェーダーが壊れる。場面を `LILTOON_REF_ONLY` で分けて回す）、
 終わったら両方を元に戻します。lilToon の設定のファイル（`ProjectSettings/lilToonSetting.json`）が無いプロジェクトでは、元に戻せないので何も変えずに断ります。
-撮った Unity の絵（合成の素材だけ）は `crates/yolu-app/tests/liltoon_unity/` に置き、普段の試験（`the_view_stays_within_the_measured_difference_from_unity_liltoon`）が
+撮った Unity の絵（合成の素材だけ）は `crates/pigmentra-app/tests/liltoon_unity/` に置き、普段の試験（`the_view_stays_within_the_measured_difference_from_unity_liltoon`）が
 場面ごとの差を上限と照らします。上限は下の表の値に余裕を足したもので、平均だけは、ソフトの描画（llvmpipe）と GPU で分けます（llvmpipe は
 sRGB のテクスチャを読むときのリニアへの直し方が近似で、一様な色の所でも 1 ずれるので、llvmpipe にだけ大きい上限を許す。GPU の上限は、
 下の表の「実 GPU の GL」の値に余裕を足したもの）。GL の半透明はガンマで重ねるので別の上限です。
 
 ```sh
-LILTOON_REF_DIR=<フォルダ> [LILTOON_REF_ONLY=<場面,…>] cargo test -p yolu-app --test gui_view3d liltoon_reference::export_and_render -- --ignored --nocapture
+LILTOON_REF_DIR=<フォルダ> [LILTOON_REF_ONLY=<場面,…>] cargo test -p pigmentra-app --test gui_view3d liltoon_reference::export_and_render -- --ignored --nocapture
 # Unity で tools/liltoon-reference.cs を回す（`__DIR__` をそのフォルダにする）
-LILTOON_REF_DIR=<フォルダ> cargo test -p yolu-app --test gui_view3d liltoon_reference::compare -- --ignored --nocapture
+LILTOON_REF_DIR=<フォルダ> cargo test -p pigmentra-app --test gui_view3d liltoon_reference::compare -- --ignored --nocapture
 # Live Link の値だけで描いて比べる（上の Live Link の節の表）
-LILTOON_REF_DIR=<フォルダ> cargo test -p yolu-app --test gui_view3d liltoon_reference::compare_through_live_link -- --ignored --nocapture
+LILTOON_REF_DIR=<フォルダ> cargo test -p pigmentra-app --test gui_view3d liltoon_reference::compare_through_live_link -- --ignored --nocapture
 ```
 
 結果（2026-10-05、リニアの色空間で撮り直した Unity の絵と比べて測り直した値。Rust 版は llvmpipe（Vulkan）、Unity は Linux 版のエディタの OpenGL
@@ -533,7 +533,7 @@ LILTOON_REF_DIR=<フォルダ> cargo test -p yolu-app --test gui_view3d liltoon_
 
 ### 速さ
 
-計測（2026-10-05、`cargo test -p yolu-app --test gui_view3d liltoon::measure -- --ignored --nocapture`。1280 × 800 の窓、2048² の文書に Color・Roughness・Normal の塗りつぶし、
+計測（2026-10-05、`cargo test -p pigmentra-app --test gui_view3d liltoon::measure -- --ignored --nocapture`。1280 × 800 の窓、2048² の文書に Color・Roughness・Normal の塗りつぶし、
 球（三角形の数は表）、環境はスタジオ、影なし。カメラを回すだけの 1 フレームを回して GPU の完了まで待った時間。同じ実行の中で見た目を交互に 3 回ずつ（1 回は 20 フレーム）
 測り、表は llvmpipe は実行 3 回・実 GPU は実行 2 回の、回ごとの平均の範囲）。「lilToon（全部）」は影・ノーマルマップ・マットキャップ 2 つ・リム・発光 2 つ・輪郭線と、ひな形が作るマスクのユーザーチャンネル 9 枚。
 llvmpipe の「CPU 時間」は、プロセスの CPU 時間（全部のスレッドの合計）の 1 フレームあたりです（ソフトの描画は CPU の仕事なので、混んだ機械でも揺れの小さい比べになります）。
@@ -564,11 +564,11 @@ llvmpipe の「CPU 時間」は、プロセスの CPU 時間（全部のスレ�
 ## 試験
 
 ```sh
-cargo test -p yolu-app --lib view3d::                 # 式・環境・接線・矩形の決め方（GPU なし）
-cargo test -p yolu-app --test gui_view3d view3d_look::  # 見た目・上げ方・表示の切り替え（スナップショットは llvmpipe）
-cargo test -p yolu-app --test gui_view3d view3d_sets::  # 全部のテクスチャセットの絵（切り替え・文書への追従・予算と切り替えの途中の最大・縮め・チャンネル・法線マップ・面隠し・マテリアルの付き直し・64 セット・一覧の印）
-cargo test -p yolu-app --test gui_view3d liltoon::  # lilToon の再現を CPU で書いた lilToon の式と照らす（光・影・ユーザーチャンネルのマスクとそのミップ・カットアウト・半透明・アルファマスク・輪郭線・Undo）、ソフトの描画のパイプラインの作り分けと持つ数、配列と予算、ほかのセットの lilToon
-cargo test -p yolu-app --test gui_view3d liltoon_reference::  # Unity の lilToon の絵（tests/liltoon_unity/）との差を場面ごとの上限と照らす
-cargo test -p yolu-app --test gui_view3d liltoon_panel::  # 見た目の欄（種類・節の並び・スライダーの Undo・ひな形・スロット・描く口・2 つの節の同じ値・PowerSlider・17 個目の印・全部の機能を入れた節、新しいセットの既定、日英のスナップショット）
-cargo test -p yolu-app --test headless liltoon_io::  # 見た目の設定の保存と開き直し・look.json の無い文書は標準・読めない look.json（上書きの知らせ・読むだけのセット）・復旧・書き出しの lilToon の詰め方・ひな形の失敗・描いている間
+cargo test -p pigmentra-app --lib view3d::                 # 式・環境・接線・矩形の決め方（GPU なし）
+cargo test -p pigmentra-app --test gui_view3d view3d_look::  # 見た目・上げ方・表示の切り替え（スナップショットは llvmpipe）
+cargo test -p pigmentra-app --test gui_view3d view3d_sets::  # 全部のテクスチャセットの絵（切り替え・文書への追従・予算と切り替えの途中の最大・縮め・チャンネル・法線マップ・面隠し・マテリアルの付き直し・64 セット・一覧の印）
+cargo test -p pigmentra-app --test gui_view3d liltoon::  # lilToon の再現を CPU で書いた lilToon の式と照らす（光・影・ユーザーチャンネルのマスクとそのミップ・カットアウト・半透明・アルファマスク・輪郭線・Undo）、ソフトの描画のパイプラインの作り分けと持つ数、配列と予算、ほかのセットの lilToon
+cargo test -p pigmentra-app --test gui_view3d liltoon_reference::  # Unity の lilToon の絵（tests/liltoon_unity/）との差を場面ごとの上限と照らす
+cargo test -p pigmentra-app --test gui_view3d liltoon_panel::  # 見た目の欄（種類・節の並び・スライダーの Undo・ひな形・スロット・描く口・2 つの節の同じ値・PowerSlider・17 個目の印・全部の機能を入れた節、新しいセットの既定、日英のスナップショット）
+cargo test -p pigmentra-app --test headless liltoon_io::  # 見た目の設定の保存と開き直し・look.json の無い文書は標準・読めない look.json（上書きの知らせ・読むだけのセット）・復旧・書き出しの lilToon の詰め方・ひな形の失敗・描いている間
 ```

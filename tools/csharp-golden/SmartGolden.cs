@@ -4,18 +4,18 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Shelf;
-using Yozolab.YoluPainter.Core.Persistence;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Shelf;
+using Puetsua.Pigmentra.Core.Persistence;
 static class SmartGolden {
  static byte[] CanvasBytes(SparseTileSurface surface,int w,int h){var pixels=new byte[w*h*4];for(int y=0;y<h;y++)for(int x=0;x<w;x++){var p=surface.GetPixel(x,y);int o=(y*w+x)*4;pixels[o]=p.R;pixels[o+1]=p.G;pixels[o+2]=p.B;pixels[o+3]=p.A;}return pixels;}
  static void Main(string[] args) {
   string output=args[0];Directory.CreateDirectory(output);
-  var writer=new YlpWriterInfo("YoluPainter","test","none");
+  var writer=new PgtWriterInfo("Pigmentra","test","none");
   var d=new PaintDocument(3,2,8);var l=d.AddLayer("画素");
   for(int y=0;y<2;y++)for(int x=0;x<3;x++)l.GetChannel(PaintChannel.Color).SetPixel(x,y,new Rgba32((byte)(x*71+y*13),(byte)(x*9+y*81),(byte)(x*37+y*11),(byte)((x+y)%3==0?0:50+x*60+y*20)));
   var material=d.CaptureSmartMaterial(new[]{l.Id},"試験素材");
-  File.WriteAllBytes(Path.Combine(output,"raster.ylsmart"),SmartMaterialFile.Write(material,writer));
+  File.WriteAllBytes(Path.Combine(output,"raster.pgsmart"),SmartMaterialFile.Write(material,writer));
   foreach(var size in new[]{new[]{3,2},new[]{7,5},new[]{2,1},new[]{2,5}})
    foreach(CanvasResampling how in Enum.GetValues(typeof(CanvasResampling))) {
     var t=new PaintDocument(size[0],size[1],16);var placed=t.PlaceSmartMaterial(material,new SmartPlacement {Resampling=how});
@@ -24,27 +24,27 @@ static class SmartGolden {
     File.WriteAllBytes(Path.Combine(output,$"resize-{size[0]}-{size[1]}-{(int)how}.bin"),pixels);
    }
   d.AddLayerMask(l.Id);l.Mask.Surface.SetPixel(1,1,new Rgba32(0,0,0,178));
-  var mask=d.CaptureSmartMask(l.Id,"マスク");File.WriteAllBytes(Path.Combine(output,"mask.ylsmart"),SmartMaterialFile.Write(mask,writer));
+  var mask=d.CaptureSmartMask(l.Id,"マスク");File.WriteAllBytes(Path.Combine(output,"mask.pgsmart"),SmartMaterialFile.Write(mask,writer));
   var rich=d.AddFillLayer("塗り",new Dictionary<PaintChannel,Rgba32>{{PaintChannel.Color,new Rgba32(30,70,110,255)},{PaintChannel.Roughness,new Rgba32(70,70,70,255)}});
-  var multi=d.CaptureSmartMaterial(new[]{l.Id,rich.Id},"複数層");File.WriteAllBytes(Path.Combine(output,"multi.ylsmart"),SmartMaterialFile.Write(multi,writer));
+  var multi=d.CaptureSmartMaterial(new[]{l.Id,rich.Id},"複数層");File.WriteAllBytes(Path.Combine(output,"multi.pgsmart"),SmartMaterialFile.Write(multi,writer));
   var project=new ProjectResources();var image=ImageContent.FromPixels(new byte[]{42,3,9,0,4,5,6,200},2,1);
   project.Add("透明画像",image,ResourceOrigin.Library("test.png",new string('a',64),12),ResourceColorSpace.Srgb,out _,new Guid("10000000-0000-0000-0000-000000000001"));
   project.Add("参照",ImageContent.FromPixels(new byte[]{1,2,3,4},1,1),ResourceOrigin.UnityAsset(new string('b',32),"Assets/Test.png","stamp",false,123),ResourceColorSpace.Linear,out _,new Guid("10000000-0000-0000-0000-000000000002"));
   var files=new Dictionary<string,byte[]>();ResourceIndex.AddTo(files,project);
   foreach(var f in files){string path=Path.Combine(output,f.Key);Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllBytes(path,f.Value);}
   var withImages=d.CaptureSmartMaterial(new[]{l.Id},"画像付き",project,_=>project.Images.Select(i=>i.Id));
-  File.WriteAllBytes(Path.Combine(output,"images.ylsmart"),SmartMaterialFile.Write(withImages,writer));
+  File.WriteAllBytes(Path.Combine(output,"images.pgsmart"),SmartMaterialFile.Write(withImages,writer));
   var filtered=d.CaptureSmartMaterial(new[]{rich.Id},"未対応属性");
   d.AddFilter(rich.Id,FilterTarget.Content,FilterSettings.GaussianBlur(2),new[]{PaintChannel.Color});
   filtered=d.CaptureSmartMaterial(new[]{rich.Id},"フィルター付き");
-  File.WriteAllBytes(Path.Combine(output,"filtered.ylsmart"),SmartMaterialFile.Write(filtered,writer));
+  File.WriteAllBytes(Path.Combine(output,"filtered.pgsmart"),SmartMaterialFile.Write(filtered,writer));
   foreach(var item in new[]{Tuple.Create(material,"raster",ResourceKind.SmartMaterial),Tuple.Create(mask,"mask",ResourceKind.SmartMask),Tuple.Create(multi,"multi",ResourceKind.Material)}) {
-   var bytes=File.ReadAllBytes(Path.Combine(output,item.Item2+".ylsmart"));
+   var bytes=File.ReadAllBytes(Path.Combine(output,item.Item2+".pgsmart"));
    project.AddSmart(item.Item2,bytes,item.Item1,ResourceOrigin.BuiltIn("test",1),out _,new Guid("20000000-0000-0000-0000-"+((int)item.Item3).ToString("D12")),item.Item3);
   }
   var brush=BrushResourceFile.Write(new Dictionary<string,byte[]>{{"state.json",Encoding.UTF8.GetBytes("{\"schema\":3}")},{"tip-0.png",image.EncodePng()}});
-  File.WriteAllBytes(Path.Combine(output,"brush.ylbrush"),brush);
-  project.AddBrush("ブラシ",brush,ResourceOrigin.File("/synthetic/brush.ylbrush",GenerationStore.Hash(brush),brush.Length),out _,new Guid("30000000-0000-0000-0000-000000000001"));
+  File.WriteAllBytes(Path.Combine(output,"brush.pgbrush"),brush);
+  project.AddBrush("ブラシ",brush,ResourceOrigin.File("/synthetic/brush.pgbrush",GenerationStore.Hash(brush),brush.Length),out _,new Guid("30000000-0000-0000-0000-000000000001"));
   files.Clear();ResourceIndex.AddTo(files,project);
   foreach(var f in files){string path=Path.Combine(output,"all",f.Key);Directory.CreateDirectory(Path.GetDirectoryName(path));File.WriteAllBytes(path,f.Value);}
   File.WriteAllText(Path.Combine(output,"used.txt"),project.UsedBytes.ToString(),new UTF8Encoding(false));

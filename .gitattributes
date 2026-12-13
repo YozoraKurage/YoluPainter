@@ -2,14 +2,14 @@
 *.rgba binary
 *.bin binary
 *.png binary
-*.ylp binary
+*.pgt binary
 crates/*/tests/golden/** -text
 crates/*/tests/fixtures/** -text
 *.ttf binary
-crates/yolu-app/assets/fonts/OFL.txt -text
-crates/yolu-brush-sets/data/** -text
+crates/pigmentra-app/assets/fonts/OFL.txt -text
+crates/pigmentra-brush-sets/data/** -text
 
 # 許諾表記は SHA-256 で照合するため、Windows のチェックアウトも LF に固定する
 **/THIRD-PARTY-NOTICES.md text eol=lf
-# .ylp の形式の仕様は yolu-io の試験（tests/format_doc.rs）が見出しの行で節を探すため、Windows のチェックアウトも LF に固定する
-docs/YLP_FORMAT.md text eol=lf
+# .pgt の形式の仕様は pigmentra-io の試験（tests/format_doc.rs）が見出しの行で節を探すため、Windows のチェックアウトも LF に固定する
+docs/PGT_FORMAT.md text eol=lf

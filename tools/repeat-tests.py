@@ -5,7 +5,7 @@
     tools/repeat-tests.py --rounds 20 --out /tmp/repeat --test gui_canvas --test gui_shell --test gui_view3d
 `--shuffle` を付けると、回ごとに違う種で試験の順を混ぜる（試験どうしが順序に頼っていないかの確かめ。libtest の不安定な機能なので、
 `RUSTC_BOOTSTRAP` は試験の実行のときだけ付ける。組み直しにはならない）。
-`--test` を省くと、yolu-app の `tests/` の全部（束と、直下の 1 ファイル 1 本の実行ファイル）。
+`--test` を省くと、pigmentra-app の `tests/` の全部（束と、直下の 1 ファイル 1 本の実行ファイル）。
 各回は `cargo test -p <クレート> --test …` と同じ形で回す（`.cargo/config.toml` の環境と実行先の設定が本番の試験と揃う）。
 """
 import argparse
@@ -36,7 +36,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--rounds', type=int, default=20)
     parser.add_argument('--out', type=Path, required=True)
-    parser.add_argument('--package', default='yolu-app')
+    parser.add_argument('--package', default='pigmentra-app')
     parser.add_argument('--test', action='append', help='回す試験の実行ファイル（複数可。省略は全部）')
     parser.add_argument('--stop-file', type=Path)
     parser.add_argument('--test-threads', type=int, help='試験の並列の数（既定は cargo の環境のまま）')
@@ -60,7 +60,7 @@ def main():
     if args.shuffle:
         # 実行のときだけ RUSTC_BOOTSTRAP を付ける実行先（cargo が rustc にも同じ環境を渡すので、環境変数で直に付けると依存まで組み直しになる）
         runner = out / 'shuffle-runner.sh'
-        runner.write_text('#!/bin/sh\nexe="$1"; shift\nRUSTC_BOOTSTRAP=1 exec "$exe" "$@" -Zunstable-options --shuffle --shuffle-seed "$YOLU_SHUFFLE_SEED"\n')
+        runner.write_text('#!/bin/sh\nexe="$1"; shift\nRUSTC_BOOTSTRAP=1 exec "$exe" "$@" -Zunstable-options --shuffle --shuffle-seed "$PIGMENTRA_SHUFFLE_SEED"\n')
         runner.chmod(runner.stat().st_mode | stat.S_IXUSR)
         env['CARGO_TARGET_' + host_triple().upper().replace('-', '_') + '_RUNNER'] = str(runner)
     command = ['cargo', 'test', '-p', args.package, '--no-fail-fast']
@@ -83,7 +83,7 @@ def main():
                 return 2
             log_path = out / f'{round_number:02}.log'
             if args.shuffle:
-                env['YOLU_SHUFFLE_SEED'] = str(round_number)
+                env['PIGMENTRA_SHUFFLE_SEED'] = str(round_number)
             started = time.monotonic()
             with log_path.open('w') as log:
                 run = subprocess.run(run_command, cwd=repo, env=env, stdout=log, stderr=subprocess.STDOUT)

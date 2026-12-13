@@ -6,7 +6,7 @@ using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using NUnit.Framework;
-using Yozolab.YoluPainter.Core.Psd;
+using Puetsua.Pigmentra.Core.Psd;
 
 // 試験だけの採取口。製品コードや Unity の作業木は変更しない。
 public static class Capture
@@ -38,7 +38,7 @@ public static class Capture
     {
         using (output = new BinaryWriter(File.Create(args[0])))
         {
-            foreach (var type in Assembly.GetExecutingAssembly().GetTypes().Where(t => t.Namespace == "Yozolab.YoluPainter.Tests").OrderBy(t => t.Name))
+            foreach (var type in Assembly.GetExecutingAssembly().GetTypes().Where(t => t.Namespace == "Puetsua.Pigmentra.Tests").OrderBy(t => t.Name))
             foreach (var method in type.GetMethods().OrderBy(m => m.Name))
             {
                 var cases = method.GetCustomAttributes(typeof(TestCaseAttribute), false).Cast<TestCaseAttribute>().Select(a => a.Arguments).ToList();

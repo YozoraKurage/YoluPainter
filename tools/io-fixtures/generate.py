@@ -7,7 +7,7 @@ import hashlib
 import shutil
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument('--verify', action='store_true', help='既存の27件の.ylpをC#とRustの例で合成しPNG全バイトを比較')
+parser.add_argument('--verify', action='store_true', help='既存の27件の.pgtをC#とRustの例で合成しPNG全バイトを比較')
 parser.add_argument('--m1', action='store_true', help='形式7とM1合成の正解データを生成')
 parser.add_argument('--m2', action='store_true', help='M2の層の正本5件と全チャンネルの合成を生成')
 parser.add_argument('--locks', action='store_true', help='層のロック（版12の属性の印のビット1）の正本（locks-v21.utpaint）と全チャンネルの合成を生成')
@@ -44,14 +44,14 @@ response.write_text('\n'.join(lines) + '\n')
 subprocess.run([str(args.unity_data / 'NetCoreRuntime/dotnet'), 'exec',
                 str(args.unity_data / 'DotNetSdkRoslyn/csc.dll'), '/noconfig', '@' + str(response)], check=True)
 mono = [str(args.unity_data / 'MonoBleedingEdge/bin/mono'), str(out / 'Generate.exe')]
-fixtures = root / 'crates/yolu-io/tests/fixtures'
+fixtures = root / 'crates/pigmentra-io/tests/fixtures'
 if args.verify:
     cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
-    subprocess.run([cargo, 'build', '-p', 'yolu-io', '--example', 'composite_png'], cwd=root, check=True)
+    subprocess.run([cargo, 'build', '-p', 'pigmentra-io', '--example', 'composite_png'], cwd=root, check=True)
     comparison = out / 'comparison'
     comparison.mkdir(exist_ok=True)
     for name in [f'm1-mode-{mode:02}' for mode in range(26)] + ['m1-pattern']:
-        source = fixtures / (name + '.ylp')
+        source = fixtures / (name + '.pgt')
         csharp = comparison / (name + '-csharp.png')
         rust = comparison / (name + '-rust.png')
         rust.unlink(missing_ok=True)  # この道具が作った出力だけを再生成する。
@@ -63,7 +63,7 @@ if args.verify:
         if expected != (fixtures / (name + '.png')).read_bytes():
             raise SystemExit(f'C#の出力が既存の正解データと不一致: {name}')
         print(f'{name}: {len(actual)} bytes / SHA-256 {hashlib.sha256(actual).hexdigest()}', flush=True)
-    print('同じ.ylp 27件のC#・Rust合成PNGは、全ファイルで全バイト一致しました')
+    print('同じ.pgt 27件のC#・Rust合成PNGは、全ファイルで全バイト一致しました')
 elif args.m2:
     subprocess.run(mono + ['--m2', str(fixtures)], check=True)
 elif args.locks:
@@ -95,10 +95,10 @@ elif args.rust_written:
 elif args.generation:
     subprocess.run(mono + ['--generation', str(fixtures / 'unity-generation')], check=True)
     cargo = shutil.which('cargo') or str(Path.home() / '.cargo/bin/cargo')
-    subprocess.run([cargo, 'build', '-p', 'yolu-io', '--example', 'write_generation'], cwd=root, check=True)
+    subprocess.run([cargo, 'build', '-p', 'pigmentra-io', '--example', 'write_generation'], cwd=root, check=True)
     rust_stores = out / 'rust-generation'
     shutil.rmtree(rust_stores, ignore_errors=True)  # この道具が作った出力だけを再生成する。
-    subprocess.run([str(root / 'target/debug/examples/write_generation'), str(fixtures / 'format6.ylp'), str(rust_stores)],
+    subprocess.run([str(root / 'target/debug/examples/write_generation'), str(fixtures / 'format6.pgt'), str(rust_stores)],
                    cwd=root, check=True)
     subprocess.run(mono + ['--generation-reads', str(rust_stores), str(fixtures / 'rust-generation.unity.txt')], check=True)
 else:

@@ -3,10 +3,10 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-source_dir="${YOLUPAINTER_UNITY_SOURCE:-/workspace}"
-unity="${YOLUPAINTER_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
+source_dir="${PIGMENTRA_UNITY_SOURCE:-/workspace}"
+unity="${PIGMENTRA_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
 build="$repo/target/csharp-golden/mesh"
-out="${1:-$repo/crates/yolu-io/tests/golden/mesh}"
+out="${1:-$repo/crates/pigmentra-io/tests/golden/mesh}"
 mkdir -p "$build"
 [[ "$out" == bench ]] || mkdir -p "$out"
 api="$unity/UnityReferenceAssemblies/unity-4.8-api"

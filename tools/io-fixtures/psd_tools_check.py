@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Rust が書いた PSD の調整レイヤー（YOLU_PSD_DUMP で出した adjust0〜5.psd）を psd-tools で読み直して値を確かめる（開発用）。
+"""Rust が書いた PSD の調整レイヤー（PIGMENTRA_PSD_DUMP で出した adjust0〜5.psd）を psd-tools で読み直して値を確かめる（開発用）。
 
-  YOLU_PSD_DUMP=<ディレクトリ> cargo test -p yolu-io --test psd_adjust dump_psd_for_psd_tools
+  PIGMENTRA_PSD_DUMP=<ディレクトリ> cargo test -p pigmentra-io --test psd_adjust dump_psd_for_psd_tools
   python3 tools/io-fixtures/psd_tools_check.py <ディレクトリ>
 
 psd-tools（MIT）は開発用の scratch の venv に入れる（`python3 -m venv <scratch>/venv && <scratch>/venv/bin/pip install psd-tools`）。

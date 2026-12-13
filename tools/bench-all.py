@@ -43,7 +43,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--runs',type=int,default=5)
     p.add_argument('--threads',type=int,default=1)
-    p.add_argument('--source',default=os.environ.get('YOLUPAINTER_UNITY_SOURCE','/workspace'))
+    p.add_argument('--source',default=os.environ.get('PIGMENTRA_UNITY_SOURCE','/workspace'))
     p.add_argument('--out',type=Path,default=ROOT/'target/bench-all')
     p.add_argument('--timeout',type=int,default=1800,help='各コマンドの上限秒')
     p.add_argument('--only',choices=['round','jitter','tip','texture','dual','color','all','blur','smudge'],help='M2 ブラシだけを絞る（合成・通常ブラシ・面は常に測る）')
@@ -73,7 +73,7 @@ def main():
     meta['source_hashes']=source_hashes()
     meta['cpu_model']=next((line.split(':',1)[1].strip() for line in Path('/proc/cpuinfo').read_text().splitlines() if line.startswith('model name')),'不明')
     meta['rustflags']={k:os.environ.get(k,'') for k in ['RUSTFLAGS','CARGO_ENCODED_RUSTFLAGS']}
-    unity=Path(env.get('YOLUPAINTER_CORE_UNITY_DATA','/opt/unity/Editor/Data'))
+    unity=Path(env.get('PIGMENTRA_CORE_UNITY_DATA','/opt/unity/Editor/Data'))
     meta['mono']=subprocess.check_output([str(unity/'MonoBleedingEdge/bin/mono'),'--version'],text=True).strip()
     def run(name,cmd,measure=True):
         command=(['taskset','-c',','.join(map(str,cpus))]+cmd) if measure else cmd
@@ -83,7 +83,7 @@ def main():
             subprocess.run(command,cwd=ROOT,env=env,stdout=stream,stderr=subprocess.STDOUT,check=True,timeout=a.timeout)
         return (out/f'{name}.log').read_text()
     try:
-        run('build',['cargo','build','--locked','--release','-p','yolu-core','--examples'],False)
+        run('build',['cargo','build','--locked','--release','-p','pigmentra-core','--examples'],False)
         core=['tools/csharp-golden/run.sh','--source',a.source,'--release']
         rust_log=run('rust-core',['target/release/examples/bench',str(a.runs)]+([a.only] if a.only else []))
         csharp_log=run('csharp-core',core+['bench',str(a.runs)])

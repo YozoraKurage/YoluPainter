@@ -1,0 +1,16 @@
+{
+  "resources": [
+    { "id": "10000000-0000-0000-0000-000000000001", "kind": "image", "name": "透明画像", "content": "cc8015f69d21006285123248b4b71b85d0b70f76d123e6d2feb5a1b8f7f44284", "width": 2, "height": 1, "colorSpace": "srgb",
+      "origin": { "type": "library", "file": "test.png", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "length": 12 } },
+    { "id": "10000000-0000-0000-0000-000000000002", "kind": "image", "name": "参照", "content": "2114840807319742b4a7f100fdd72cb9cbd17069aa61767963ddf00d6376c411", "width": 1, "height": 1, "colorSpace": "linear",
+      "origin": { "type": "unityAsset", "guid": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "localFileID": 123, "path": "Assets/Test.png", "stamp": "stamp", "readThroughGpu": false } },
+    { "id": "20000000-0000-0000-0000-000000000001", "kind": "smartMaterial", "name": "raster", "content": "694d7a2e29bf4034af8f1ca79f1f3368b03eecb68e44e28d072af81366de7d69", "length": 884,
+      "origin": { "type": "builtIn", "key": "test", "version": 1 } },
+    { "id": "20000000-0000-0000-0000-000000000002", "kind": "smartMask", "name": "mask", "content": "74bbc595ea5114748d29b0c734c3df042100a1eea74c70cd6bf6c530e90e7a97", "length": 859,
+      "origin": { "type": "builtIn", "key": "test", "version": 1 } },
+    { "id": "20000000-0000-0000-0000-000000000004", "kind": "material", "name": "multi", "content": "3c8c30c0597b90704e692da0bef2b50c09c70041306c202e28c8e30aece7374b", "length": 952,
+      "origin": { "type": "builtIn", "key": "test", "version": 1 } },
+    { "id": "30000000-0000-0000-0000-000000000001", "kind": "brush", "name": "ブラシ", "content": "976277803d21d60daf1c202639f2bb373a795012a0f9e6b1fd41af3279337d14", "length": 670,
+      "origin": { "type": "file", "path": "/synthetic/brush.pgbrush", "sha256": "976277803d21d60daf1c202639f2bb373a795012a0f9e6b1fd41af3279337d14", "length": 675 } }
+  ]
+}

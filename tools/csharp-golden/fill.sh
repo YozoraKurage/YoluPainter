@@ -3,8 +3,8 @@
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo="$(cd "$here/../.." && pwd)"
-source_dir="${YOLUPAINTER_UNITY_SOURCE:-/workspace}"
-unity="${YOLUPAINTER_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
+source_dir="${PIGMENTRA_UNITY_SOURCE:-/workspace}"
+unity="${PIGMENTRA_CORE_UNITY_DATA:-/opt/unity/Editor/Data}"
 build="$repo/target/csharp-golden/fill"
 mkdir -p "$build"
 api="$unity/UnityReferenceAssemblies/unity-4.8-api"
@@ -19,7 +19,7 @@ api="$unity/UnityReferenceAssemblies/unity-4.8-api"
 if [[ "${1:-golden}" == bench ]]; then
   "$unity/MonoBleedingEdge/bin/mono" "$build/fill.exe" bench "${2:-3}" "${3:-4}"
 else
-  out="${2:-$repo/crates/yolu-core/tests/golden/fill-image}"
+  out="${2:-$repo/crates/pigmentra-core/tests/golden/fill-image}"
   "$unity/MonoBleedingEdge/bin/mono" "$build/fill.exe" golden "$out"
   git -C "$source_dir" rev-parse HEAD > "$out/source.txt"
   (cd "$source_dir/Runtime/Core" && sha256sum FillProjection.cs FillImageSampler.cs ShapeGradient.cs) >> "$out/source.txt"

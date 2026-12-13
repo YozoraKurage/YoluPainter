@@ -12,7 +12,7 @@ import compare
 
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'target/determinism'
-UNITY=Path(os.environ.get('YOLUPAINTER_CORE_UNITY_DATA','/opt/unity/Editor/Data'))
+UNITY=Path(os.environ.get('PIGMENTRA_CORE_UNITY_DATA','/opt/unity/Editor/Data'))
 
 def main():
     os.chdir(ROOT); OUT.mkdir(parents=True,exist_ok=True)

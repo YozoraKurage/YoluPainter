@@ -1,30 +1,30 @@
-# コマンドライン（yolupainter-cli）
+# コマンドライン（pigmentra-cli）
 
 [English](en/CLI.md)
 
-`yolupainter-cli` は、YoluPainter の `.ylp` を、画面を出さずに、またはいま起動しているアプリに対して、コマンドから操作する小さなコンソールのプログラムです。
-スクリプトや AI から、レイヤー・マスク・効果の読み書き、見本の画像、書き出し、保存を呼べます。AI のアシスタントにつなぐ MCP サーバーも同じプログラム（`yolupainter-cli mcp`）で、
+`pigmentra-cli` は、Pigmentra の `.pgt` を、画面を出さずに、またはいま起動しているアプリに対して、コマンドから操作する小さなコンソールのプログラムです。
+スクリプトや AI から、レイヤー・マスク・効果の読み書き、見本の画像、書き出し、保存を呼べます。AI のアシスタントにつなぐ MCP サーバーも同じプログラム（`pigmentra-cli mcp`）で、
 [MCP の文書](MCP.md)にあります。
 
-インストーラーで入れたときは、アプリと同じフォルダ（既定は `%LOCALAPPDATA%\Programs\YoluPainter\yolupainter-cli.exe`）に入ります。zip と tar.gz でも、アプリの隣にあります。
+インストーラーで入れたときは、アプリと同じフォルダ（既定は `%LOCALAPPDATA%\Programs\Pigmentra\pigmentra-cli.exe`）に入ります。zip と tar.gz でも、アプリの隣にあります。
 インストーラーは PATH を変えないので、コマンドプロンプトや PowerShell からは、そのフォルダへ移るか、フルパスで呼びます。
 アプリと同じ版が入り、更新もいっしょに入れ替わります。
 
 ## 使い方
 
 ```
-yolupainter-cli <命令> [--名前 値 ...] [--file project.ylp [--save]] [--pretty]
-yolupainter-cli batch [ファイル|-] --file project.ylp [--save]
-yolupainter-cli commands            命令の一覧
-yolupainter-cli schema [命令]       命令の JSON Schema（--tools は MCP のツールの定義）
-yolupainter-cli mcp                 MCP サーバー（stdio）
+pigmentra-cli <命令> [--名前 値 ...] [--file project.pgt [--save]] [--pretty]
+pigmentra-cli batch [ファイル|-] --file project.pgt [--save]
+pigmentra-cli commands            命令の一覧
+pigmentra-cli schema [命令]       命令の JSON Schema（--tools は MCP のツールの定義）
+pigmentra-cli mcp                 MCP サーバー（stdio）
 ```
 
 ### 相手を選ぶ
 
-- `--file project.ylp`: アプリを使わずに、その `.ylp` を開いて命令を 1 つ当てます。保存しなければファイルは変わりません。`--save` を付けると、命令が成功したあとにその `.ylp` へ上書き保存します
+- `--file project.pgt`: アプリを使わずに、その `.pgt` を開いて命令を 1 つ当てます。保存しなければファイルは変わりません。`--save` を付けると、命令が成功したあとにその `.pgt` へ上書き保存します
   （前の版は隣の `<ファイル名>-backups~` フォルダに残ります）。
-- `--file` を付けないと、いま起動している YoluPainter が相手です。アプリの設定「外からの操作を受ける」を入れておきます（既定は切です）。
+- `--file` を付けないと、いま起動している Pigmentra が相手です。アプリの設定「外からの操作を受ける」を入れておきます（既定は切です）。
   命令はアプリの中で実行され、1 つの命令が画面の取り消しの 1 段になります。アプリが受けていなければ、直し方を言う誤りを返します（終了コード 3）。
 
 ### 引数の渡し方
@@ -33,11 +33,11 @@ yolupainter-cli mcp                 MCP サーバー（stdio）
 （文字列の欄に `123` と書いても文字列、数の欄は数）。
 
 ```
-yolupainter-cli layer.set --file work.ylp --layer Base --opacity 0.5 --blend-mode Multiply --save
-yolupainter-cli effect.add --file work.ylp --layer Base --kind blur --values.radius 4
-yolupainter-cli layer.add --file work.ylp --kind fill --name Wash --fill.Color "#336699"
-yolupainter-cli layer.delete --file work.ylp --layer Tint --confirm
-yolupainter-cli export.channels --file work.ylp --dir out --channels Color,Normal
+pigmentra-cli layer.set --file work.pgt --layer Base --opacity 0.5 --blend-mode Multiply --save
+pigmentra-cli effect.add --file work.pgt --layer Base --kind blur --values.radius 4
+pigmentra-cli layer.add --file work.pgt --kind fill --name Wash --fill.Color "#336699"
+pigmentra-cli layer.delete --file work.pgt --layer Tint --confirm
+pigmentra-cli export.channels --file work.pgt --dir out --channels Color,Normal
 ```
 
 - 真偽の欄は `--confirm`（真）・`--visible false`・`--no-confirm`。配列の欄は、繰り返す（`--channels Color --channels Normal`）か、コンマで区切るか、JSON の配列で渡します。
@@ -48,10 +48,10 @@ yolupainter-cli export.channels --file work.ylp --dir out --channels Color,Norma
 
 ### まとめて当てる（batch）
 
-`.ylp` を開いて閉じるのを繰り返さずに、複数の命令を 1 回の起動で当てます。入力は JSON の配列か、1 行 1 命令（空行と `#` の行は読み飛ばす）です。
+`.pgt` を開いて閉じるのを繰り返さずに、複数の命令を 1 回の起動で当てます。入力は JSON の配列か、1 行 1 命令（空行と `#` の行は読み飛ばす）です。
 
 ```
-yolupainter-cli batch commands.jsonl --file work.ylp --save
+pigmentra-cli batch commands.jsonl --file work.pgt --save
 ```
 
 ```json
@@ -68,7 +68,7 @@ yolupainter-cli batch commands.jsonl --file work.ylp --save
 返事は標準出力の JSON です（`--pretty` で整形）。見本（`preview`）の PNG は base64 で入ります。`--out 見本.png` を付けると、PNG をそのファイルへ書き、JSON には `png_file` の道を出します。
 
 失敗のときは、標準出力に `{"error": {"code": "...", "message": {"ja": "...", "en": "..."}, "data": {...}}}`、標準エラーに 1 行の文を出します。
-文の言語は `--lang ja|en`（環境変数 `YOLUPAINTER_LANG`・`LANG` でも）で選び、決まらなければ日本語と英語を並べます。
+文の言語は `--lang ja|en`（環境変数 `PIGMENTRA_LANG`・`LANG` でも）で選び、決まらなければ日本語と英語を並べます。
 
 | 終了コード | 意味 |
 |---:|---|
@@ -78,7 +78,7 @@ yolupainter-cli batch commands.jsonl --file work.ylp --save
 | 3 | 起動中のアプリにつなげない（アプリが起きていない・設定が切） |
 | 4 | 壊す操作に確認（`--confirm`）が無い |
 
-誤りの `code` の一覧は、[命令の仕様](https://github.com/YozoraKurage/YoluPainter/blob/main/crates/yolu-ops/README.md)にあります。
+誤りの `code` の一覧は、[命令の仕様](https://github.com/puetsua/Pigmentra/blob/main/crates/pigmentra-ops/README.md)にあります。
 
 ## 命令の一覧
 
@@ -109,17 +109,17 @@ yolupainter-cli batch commands.jsonl --file work.ylp --save
 | `export.channels` | `set`・`channels`・`dir`・`name`・`confirm` | 置き換え |
 | `export.textures` | `set`・`template`・`dir`・`name`・`confirm` | 置き換え |
 | `export.psd` | `set`・`path`・`channel`・`mode`・`confirm` | 置き換え |
-| `save` | `confirm` | 壊す（開いている `.ylp` を上書き） |
+| `save` | `confirm` | 壊す（開いている `.pgt` を上書き） |
 | `save_as` | `path`・`confirm` | 置き換え |
 
-欄の型・範囲・説明は `yolupainter-cli schema <命令>` で出せます。効果の種類と値の範囲は `effect.list_kinds` が返します。
+欄の型・範囲・説明は `pigmentra-cli schema <命令>` で出せます。効果の種類と値の範囲は `effect.list_kinds` が返します。
 描く操作（ストローク・塗りつぶし・選択）はまだ命令にありません。
 
 ## 安全のこと
 
 - 壊す操作（削除・上書き保存・既にあるファイルの置き換え）は、`--confirm` が無ければ何も変えずに断ります。`--save` は、付けた時点で上書きを頼んだものとして扱います。
 - 保存は、検証した一時ファイルからの 1 回の置き換えで確定します。開いたあとに外でファイルが書き換えられていれば上書きせず（`conflict`）、前の版は隣の退避のフォルダに残します。
-- 任意のコードを実行する命令はありません。扱うファイルは、`--file` の `.ylp` と、書き出し・保存の命令が指した道だけです。
+- 任意のコードを実行する命令はありません。扱うファイルは、`--file` の `.pgt` と、書き出し・保存の命令が指した道だけです。
 - アプリへの命令は、同じ PC の同じユーザーのプログラムからだけ受けます（[MCP の文書](MCP.md)の「安全」）。
 - 画面なしでは、焼いたメッシュマップやモデルを読む Generator は効きません（設定は残り、見本・書き出し・保存した合成の PNG には入りません。返事の `notes`・`inactive_effects` に出ます）。
   Rust 版だけの効果（ノイズ・グランジ・グラデーションマップなど）を使ったセットは、新しい形式で保存され、Unity 版（0.2.0）は開けません。保存の返事の `notes` がそのセットを知らせます。

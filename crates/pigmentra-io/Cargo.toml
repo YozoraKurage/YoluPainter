@@ -1,0 +1,23 @@
+[package]
+name = "pigmentra-io"
+version.workspace = true
+license.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[features]
+# ストロークの段ごとの時間の計測（examples/stroke_bench_imported.rs）
+stroke-profile = ["pigmentra-core/stroke-profile"]
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["zlib"] }
+crc32fast = "1"
+sha2 = "0.10"
+rayon = "1.12"   # MIT OR Apache-2.0（保存の確かめ・1 回目の数えを、エントリごとに並べる。pigmentra-core・pigmentra-app が既に使っている版）
+serde = "1"
+serde_json = "1"
+png = "0.18"
+# CLIP STUDIO のブラシ（.sut）は SQLite。読み取り専用・メモリ上で開く（bundled の SQLite はパブリックドメイン、rusqlite は MIT）
+rusqlite = { version = "0.40", default-features = false, features = ["bundled", "serialize", "limits", "hooks"] }
+pigmentra-core.workspace = true
+pigmentra-brush-sets.workspace = true

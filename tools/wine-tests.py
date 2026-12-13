@@ -34,7 +34,7 @@ def main():
                         help='古い Wine 用の乱数 API 互換 DLL を試験専用に作る')
     parser.add_argument('--timeout', type=int, default=180, help='実行ごとの上限秒数')
     parser.add_argument('--package', action='append', metavar='NAME',
-                        help='試すクレートを絞る（何度でも指定できる。既定は全部。例: --package yolu-protocol --package yolu-bridge）')
+                        help='試すクレートを絞る（何度でも指定できる。既定は全部。例: --package pigmentra-protocol --package pigmentra-bridge）')
     args = parser.parse_args()
     if args.timeout <= 0:
         parser.error('--timeout は正の整数が必要')
@@ -67,7 +67,7 @@ def main():
     else:
         # 同じ prefix で前回互換モードを使っていても、DLL 自体は prefix に置かない。
         env.pop('WINEPATH', None)
-    packages = args.package or ['yolu-core', 'yolu-io', 'yolu-protocol', 'yolu-bridge', 'yolu-ops', 'yolu-cli', 'yolu-app']
+    packages = args.package or ['pigmentra-core', 'pigmentra-io', 'pigmentra-protocol', 'pigmentra-bridge', 'pigmentra-ops', 'pigmentra-cli', 'pigmentra-app']
     cmd = ['cargo', 'test', '--locked', '--target', TARGET, '--no-run',
            '--lib', '--tests', '--message-format=json']
     for package in packages:
@@ -91,7 +91,7 @@ def main():
     errors = 0
     for executable, item in sorted(artifacts.items()):
         name = item['target']['name']
-        is_app = Path(item['manifest_path']).parent.name == 'yolu-app'
+        is_app = Path(item['manifest_path']).parent.name == 'pigmentra-app'
         if 'bin' in item['target']['kind']:
             result['excluded'].append({'target': name, 'reason': 'アプリ起動用バイナリの試験ハーネス'})
             continue

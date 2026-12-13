@@ -35,17 +35,17 @@ cargo xtask updater-json --version 0.1.0-rc.1 --assets target/dist
 
 `bundle` と `installer` は直前に同じコミットからビルドした release 実行ファイルを使います。古いビルドを使わないでください。
 `bundle` と `installer` は `target/dist` に過去の版を残すので、手元で出すときは `target/dist` を空にしてから作ります。
-違う版や余分なファイルが残っていると `updater-json` が拒否します（PDB の付属物 `yolupainter-<版>-x86_64-pc-windows-msvc-pdb.zip` の名前だけは例外。CI は毎回まっさらです）。
-出力は `target/dist/yolupainter-<版>-<target>.zip`（または `.tar.gz`）と、Windows の `yolupainter-<版>-x86_64-pc-windows-msvc-setup.exe`、`symbols` を走らせたときの PDB の付属物、`mcpb` を走らせたときの `.mcpb`。
-実行ファイル（アプリの `yolupainter` と、コマンドラインと MCP サーバーの `yolupainter-cli`。`build` が同じ命令で組みます）、LICENSE、操作・動作環境を含む README（日英）、THIRD_PARTY.md、対象別の DEPENDENCIES.md と許諾全文、使う人向けの `docs/`（`docs/en/` を含む）を
+違う版や余分なファイルが残っていると `updater-json` が拒否します（PDB の付属物 `pigmentra-<版>-x86_64-pc-windows-msvc-pdb.zip` の名前だけは例外。CI は毎回まっさらです）。
+出力は `target/dist/pigmentra-<版>-<target>.zip`（または `.tar.gz`）と、Windows の `pigmentra-<版>-x86_64-pc-windows-msvc-setup.exe`、`symbols` を走らせたときの PDB の付属物、`mcpb` を走らせたときの `.mcpb`。
+実行ファイル（アプリの `pigmentra` と、コマンドラインと MCP サーバーの `pigmentra-cli`。`build` が同じ命令で組みます）、LICENSE、操作・動作環境を含む README（日英）、THIRD_PARTY.md、対象別の DEPENDENCIES.md と許諾全文、使う人向けの `docs/`（`docs/en/` を含む）を
 同梱します（インストーラーも同じ物を入れます）。文書は配布物の中でもフォルダつきの `docs/GUIDE.md`・`docs/en/GUIDE.md` の名前で入るので、README からの相対のリンクがそのまま効きます。
 開発の手順（`docs/DEVELOPMENT.md`・`docs/RELEASING.md`）は入れません。入れる物の一覧は `crates/xtask/src/main.rs` の `BUNDLED_DOCS` と `LEFT_OUT_DOCS` の 1 か所で、
 `docs/` に足したファイルは、そのどちらかへ必ず載せます（載せ忘れると `bundle`・`installer` が止まり、`cargo test -p xtask` も落ちます）。
-入れる物は `.md` の文書だけで、画像など `.md` でない物は `LEFT_OUT_DOCS` へ載せて入れません（更新で前の版にだけあった文書を消すインストーラーの掃除が `.md` だけを対象にするため。入れる必要が出たら、`installer/yolupainter.nsi` の `RemoveOldDocs` も直します。試験が断ります）。
+入れる物は `.md` の文書だけで、画像など `.md` でない物は `LEFT_OUT_DOCS` へ載せて入れません（更新で前の版にだけあった文書を消すインストーラーの掃除が `.md` だけを対象にするため。入れる必要が出たら、`installer/pigmentra.nsi` の `RemoveOldDocs` も直します。試験が断ります）。
 入れる文書の相対のリンクが配布物の中で切れないことも試験が確かめるので、入れない物（`docs/DEVELOPMENT.md`・`CHANGELOG.md`・`crates/` の README など）へは GitHub の URL で張ります。
-インストーラーのスクリプト `installer/yolupainter.nsi` の `DocFiles` にも同じ一覧があり、試験が突き合わせます（文書を足したら両方に足します）。
+インストーラーのスクリプト `installer/pigmentra.nsi` の `DocFiles` にも同じ一覧があり、試験が突き合わせます（文書を足したら両方に足します）。
 `tools/third-party.py` が対象ごとに許諾を照合し、未確認の依存や原文の不一致では束ねません。
-更新クレート（`yolu-update`）はアプリに組み込まれ、コマンドライン（`yolu-cli`）は同じ配布物に入るので、その依存の許諾全文も含めます（`--include-update --include-cli`）。
+更新クレート（`pigmentra-update`）はアプリに組み込まれ、コマンドライン（`pigmentra-cli`）は同じ配布物に入るので、その依存の許諾全文も含めます（`--include-update --include-cli`）。
 `xtask` 自体は配りません。独自の `CARGO_TARGET_DIR` は使わず、出力を `target/` に揃えてください。
 
 `updater-json` の入力は、その版の配布物だけを置いた専用フォルダです。違う版や余分なファイルは拒否します
@@ -53,8 +53,8 @@ cargo xtask updater-json --version 0.1.0-rc.1 --assets target/dist
 Windows の zip があるのにインストーラーが無い版も拒否します（インストーラーで入れたアプリは、更新にインストーラーを使うので、並べて出します）。
 更新情報（schema 1）には、zip・tar.gz を対象の三つ組み（`x86_64-pc-windows-msvc` など）で、インストーラーを別の鍵 `x86_64-pc-windows-msvc-setup` で載せます。
 ファイル名は `updater-v1.json`（schema の番号入り。[更新情報の互換](#更新情報の互換)を参照）。
-URL は `https://github.com/YozoraKurage/YoluPainter/releases/download/v<版>/<配布物名>` に固定です。アプリが更新情報を取る場所は
-`https://github.com/YozoraKurage/YoluPainter/releases/latest/download/updater-v1.json`（GitHub の「最新の Release」。下書き・プレリリースは含みません）です。
+URL は `https://github.com/puetsua/Pigmentra/releases/download/v<版>/<配布物名>` に固定です。アプリが更新情報を取る場所は
+`https://github.com/puetsua/Pigmentra/releases/latest/download/updater-v1.json`（GitHub の「最新の Release」。下書き・プレリリースは含みません）です。
 設定「試験版を使う」を入れたアプリは、これに加えて固定のタグの置き場（`releases/download/updater-beta/updater-v1.json`）も見ます。
 フォークから配る場合は、更新クレートの `RELEASE_BASE`・`UPDATER_URL` も変更してビルドします。
 署名なしの JSON は検査専用で、更新クレートは受理しません。
@@ -63,17 +63,17 @@ URL は `https://github.com/YozoraKurage/YoluPainter/releases/download/v<版>/<�
 
 クラッシュの記録は各フレームの番地と実行ファイルの基底の番地（`Image base`）を書くので、配布物の PDB があれば、同じ版の関数名・行へ引けます。
 `.github/workflows/release.yml` の Windows の組みは、`cargo xtask build` の前に `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`・`CARGO_PROFILE_RELEASE_STRIP=none` を環境に置き
-（命令は変えず、行番号つきの PDB を実行ファイルとは別に作る）、`cargo xtask installer` のあとに `cargo xtask symbols` で `yolupainter.pdb` だけを入れた
-`yolupainter-<版>-x86_64-pc-windows-msvc-pdb.zip` を `target/dist` に作ります。Release の付属物としては載りますが、zip・インストーラーには入らず、
-更新の対象ではありません（署名つきの更新情報に載せず、アプリは取りに行きません）。`verify` は、通常のファイルで、空でなく、大きさの上限内で、中身が `yolupainter.pdb` だけであることを見ます。
+（命令は変えず、行番号つきの PDB を実行ファイルとは別に作る）、`cargo xtask installer` のあとに `cargo xtask symbols` で `pigmentra.pdb` だけを入れた
+`pigmentra-<版>-x86_64-pc-windows-msvc-pdb.zip` を `target/dist` に作ります。Release の付属物としては載りますが、zip・インストーラーには入らず、
+更新の対象ではありません（署名つきの更新情報に載せず、アプリは取りに行きません）。`verify` は、通常のファイルで、空でなく、大きさの上限内で、中身が `pigmentra.pdb` だけであることを見ます。
 `symbols` は PDB を調べる前に前回の付属物を消すので、組み直しに失敗したあとで古い PDB が残りません。
 
 ### Claude Desktop の拡張（.mcpb）
 
-`cargo xtask mcpb --target x86_64-pc-windows-msvc` が、`target/dist/yolupainter-<版>-x86_64-pc-windows-msvc.mcpb` を作ります（`build` のあとに。`yolupainter-cli.exe` を使います）。
-中身は zip で、`manifest.json`（mcpb の manifest_version 0.3。`server.type` は `binary`、実行ファイルは `server/yolupainter-cli.exe`、引数は `mcp`、対象は `win32` だけ。ツールの一覧は書かず `tools_generated` にして、
+`cargo xtask mcpb --target x86_64-pc-windows-msvc` が、`target/dist/pigmentra-<版>-x86_64-pc-windows-msvc.mcpb` を作ります（`build` のあとに。`pigmentra-cli.exe` を使います）。
+中身は zip で、`manifest.json`（mcpb の manifest_version 0.3。`server.type` は `binary`、実行ファイルは `server/pigmentra-cli.exe`、引数は `mcp`、対象は `win32` だけ。ツールの一覧は書かず `tools_generated` にして、
 実行ファイルが `tools/list` で返す物を正本にします）・アイコン（アプリのロゴの PNG）・`LICENSE`・コマンドラインの許諾の全文（`DEPENDENCIES.md`・`THIRD_PARTY_LICENSES.txt`。
-`tools/third-party.py --package yolu-cli --built-with yolu-app --bundle`。実行ファイルはアプリと 1 回の組みで作り機能が合わさるので、その組みでの `yolu-cli` の部分木で数えます）・実行ファイル 1 つです。ロゴを替えるときは `crates/xtask/src/main.rs` の `MCPB_LOGO` を替えます。
+`tools/third-party.py --package pigmentra-cli --built-with pigmentra-app --bundle`。実行ファイルはアプリと 1 回の組みで作り機能が合わさるので、その組みでの `pigmentra-cli` の部分木で数えます）・実行ファイル 1 つです。ロゴを替えるときは `crates/xtask/src/main.rs` の `MCPB_LOGO` を替えます。
 
 PDB の付属物と同じく、Release に載せるだけで、更新の対象ではありません。署名つきの更新情報には載せず（アプリは取りに行かず、インストールした拡張は、新しい `.mcpb` を入れ直して替えます）、
 `updater-json` はこの名前（版と対象が今の版と一致する 1 つ）だけを知って読み飛ばし、`verify` は中身の形（一覧のファイルだけで、manifest が今の版・実行ファイルを指す）を見ます。
@@ -82,18 +82,18 @@ manifest は公式の検証（`npx @anthropic-ai/mcpb validate manifest.json`）
 
 ### Windows のインストーラー
 
-NSIS のスクリプトは `installer/yolupainter.nsi` です。利用者ごとのインストール（`%LOCALAPPDATA%\Programs\YoluPainter`、管理者権限なし、64 ビット）で、
-スタートメニューのショートカットとアンインストーラー（「設定 → アプリ」に登録）を置きます。`.ylp` の関連付けは、画面では選べます。
+NSIS のスクリプトは `installer/pigmentra.nsi` です。利用者ごとのインストール（`%LOCALAPPDATA%\Programs\Pigmentra`、管理者権限なし、64 ビット）で、
+スタートメニューのショートカットとアンインストーラー（「設定 → アプリ」に登録）を置きます。`.pgt` の関連付けは、画面では選べます。
 
 | 引数 | 動き |
 |---|---|
 | `/S` | 画面を出さない |
-| `/ASSOC=1` / `/ASSOC=0` | `.ylp` の関連付けを付ける・付けない（無音のとき。省略は今の状態のまま、初めてなら付けない） |
+| `/ASSOC=1` / `/ASSOC=0` | `.pgt` の関連付けを付ける・付けない（無音のとき。省略は今の状態のまま、初めてなら付けない） |
 | `/RUN` | 入れ終わったらアプリを起こす（アプリの更新が使います）。待ちの上限で何も変えずに終わるときも、今入っているアプリを起こし直します |
 | `/D=<パス>` | 入れ先（最後に置く。省略は前の入れ先） |
-| アンインストーラーの `/S` `/DELETEDATA` | 無音。アプリが作り直せるデータ（設定・窓の配置・復旧・クラッシュの記録・サムネイルのキャッシュ。`%APPDATA%\YoluPainter` と `%LOCALAPPDATA%\YoluPainter` の名指しした物）は、画面では消すかを聞き、無音では `/DELETEDATA` のときだけ消す。個人のライブラリ・ブラシ・サブツール・グラデーション・カラーセット・表示のプリセットなど利用者が作った物と、知らないファイルは、どちらでも残す（表は `docs/INSTALL.md`） |
+| アンインストーラーの `/S` `/DELETEDATA` | 無音。アプリが作り直せるデータ（設定・窓の配置・復旧・クラッシュの記録・サムネイルのキャッシュ。`%APPDATA%\Pigmentra` と `%LOCALAPPDATA%\Pigmentra` の名指しした物）は、画面では消すかを聞き、無音では `/DELETEDATA` のときだけ消す。個人のライブラリ・ブラシ・サブツール・グラデーション・カラーセット・表示のプリセットなど利用者が作った物と、知らないファイルは、どちらでも残す（表は `docs/INSTALL.md`） |
 
-実行中のアプリは終了させません。実行ファイル（アプリと `yolupainter-cli.exe`。MCP のクライアントが動かし続けていることがあります）が使われている間は待ち（無音は 60 秒まで。超えたら何も変えずに終了コード 5。`/RUN` が付いていれば今入っているアプリの実行ファイルを起こし直します）、
+実行中のアプリは終了させません。実行ファイル（アプリと `pigmentra-cli.exe`。MCP のクライアントが動かし続けていることがあります）が使われている間は待ち（無音は 60 秒まで。超えたら何も変えずに終了コード 5。`/RUN` が付いていれば今入っているアプリの実行ファイルを起こし直します）、
 アンインストーラーは自分が入れたファイルだけを消します（入れ先に利用者のファイルがあれば、入れ先のフォルダは残ります）。
 
 文書は入れ先の `docs\`・`docs\en\` に入ります。入れた文書の名前は `docs\.installed` に記録し、更新（上書き）のとき、前の版の記録にある文書を先に消してから今の版の文書を入れるので、
@@ -118,8 +118,8 @@ python3 tools/test-installer.py
 
 ### exe のバージョン情報
 
-`crates/yolu-app/build.rs` が、製品名 `YoluPainter`・版（workspace の版。プレリリース識別子つき）・作者名・アイコン
-（`crates/yolu-app/assets/logo/yolupainter.ico`）を実行ファイルへ埋めます。インストーラーも同じ製品名・版を持ちます
+`crates/pigmentra-app/build.rs` が、製品名 `Pigmentra`・版（workspace の版。プレリリース識別子つき）・作者名・アイコン
+（`crates/pigmentra-app/assets/logo/pigmentra.ico`）を実行ファイルへ埋めます。インストーラーも同じ製品名・版を持ちます
 （コード署名の条件の「製品名と版のメタデータ」）。
 
 ### 配る組みの profile
@@ -132,13 +132,13 @@ python3 tools/test-installer.py
 
 | | release | lto fat・codegen-units 1 |
 |---|---:|---:|
-| yolu-app を冷えた状態から組む | 106 s | 244 s（2.30 倍） |
+| pigmentra-app を冷えた状態から組む | 106 s | 244 s（2.30 倍） |
 | exe の大きさ（Linux） | 68.9 MB | 56.1 MB（0.81 倍） |
 | 重い操作の速さの比（release ÷ 右。1 より大きいほど右が速い） | | 合成 0.993・ブラシ 0.997・書き出し 0.999・保存と開く 1.019・PSD 1.022（51 行の幾何平均 0.999。行ごとには 0.93〜1.08） |
 
 重い操作は 5% も速くならず、組む時間は 2.3 倍でした。GitHub の Windows の runner では、2026-10-05 の 0.3.0 の配布で「ビルドと配布物の作成」の段が 9 分 25 秒だったので、
 2.3 倍なら 20 分を超える見込みで、配る組みの時間が長くなりすぎます。得は exe が約 19% 小さくなることだけでした。
-測ったのは Linux・1 CPU・yolu-core の合成とブラシと書き出し（`bench`・`export_bench`）と、保存・PSD（`tools/profile-bench/io_bench.rs`）で、GPU・画面・複数スレッド・Windows の速さは測っていません。
+測ったのは Linux・1 CPU・pigmentra-core の合成とブラシと書き出し（`bench`・`export_bench`）と、保存・PSD（`tools/profile-bench/io_bench.rs`）で、GPU・画面・複数スレッド・Windows の速さは測っていません。
 
 ## 事前確認
 
@@ -157,9 +157,9 @@ cargo xtask preflight --only version --kind prerelease
 |---|---|
 | `licenses` | 対象ごとの許諾の照合（`tools/third-party.py --target T --bundle` と同じ。未確認の依存・原文の不一致・`blocked` で落ちる） |
 | `attributes` | SHA-256 で照合する表記ファイル（`tools/licenses-reviewed.json` の `bundled`）が、`.gitattributes` で `eol=lf` か `-text` か（Windows の checkout で CRLF になると照合が落ちる） |
-| `nsis` | `installer/yolupainter.nsi` の `Target` が、公式の Windows 版 NSIS が持つ stub（`x86-unicode`・`x86-ansi`）か（amd64 の stub は無い） |
-| `mcpb` | Windows の対象で、`.mcpb` の manifest が組めて形が合うか、拡張に入れるロゴの PNG があるか、コマンドラインの許諾の束（`tools/third-party.py --package yolu-cli --built-with yolu-app --bundle`）が作れるか |
-| `version` | yolu-app の版のタグ `v<版>` が origin にまだ無いか（`git ls-remote --tags origin`。問い合わせられなければ「飛ばした」と表示する）、`--kind stable` ならプレリリースの版でないか、`--kind prerelease` なら `alpha.N`・`beta.N`・`rc.N` の版か |
+| `nsis` | `installer/pigmentra.nsi` の `Target` が、公式の Windows 版 NSIS が持つ stub（`x86-unicode`・`x86-ansi`）か（amd64 の stub は無い） |
+| `mcpb` | Windows の対象で、`.mcpb` の manifest が組めて形が合うか、拡張に入れるロゴの PNG があるか、コマンドラインの許諾の束（`tools/third-party.py --package pigmentra-cli --built-with pigmentra-app --bundle`）が作れるか |
+| `version` | pigmentra-app の版のタグ `v<版>` が origin にまだ無いか（`git ls-remote --tags origin`。問い合わせられなければ「飛ばした」と表示する）、`--kind stable` ならプレリリースの版でないか、`--kind prerelease` なら `alpha.N`・`beta.N`・`rc.N` の版か |
 | `targets` | `tools/dist-targets.json` の対象が、xtask の配れる対象で、Windows にだけインストーラーがあるか |
 | `workflows` | ワークフローの YAML が読めるか、release.yml の入力と対象の並びが食い違わないか、外の Action が SHA で固定されているか、配る物の手順がキャッシュを使っていないか（`tools/check-workflows.py`。PyYAML が無ければ「飛ばした」） |
 | `installer` | Wine でインストーラーを通す（`--installer` か `--only installer` のときだけ） |
@@ -216,7 +216,7 @@ cargo xtask preflight --only version --kind prerelease
 試験版（kind=prerelease の Release）は、`releases/latest` に出ません。設定「試験版を使う」を入れたアプリが見つけられるように、
 公開した試験版の署名つきの更新情報を、**固定のタグ `updater-beta` の Release** に原本のまま上書きで置きます。
 
-- アプリ（`yolu-update` の `UpdateClient::check_channels`）は、設定が入のとき、stable の置き場（`releases/latest/download/updater-v1.json`）と
+- アプリ（`pigmentra-update` の `UpdateClient::check_channels`）は、設定が入のとき、stable の置き場（`releases/latest/download/updater-v1.json`）と
   試験版の置き場（`releases/download/updater-beta/updater-v1.json`）を両方取り、**今の版より新しい方**を勧めます。どちらも同じ鍵・同じ検証です
   （署名・形式・版・対象・大きさ・SHA-256）。同じ版が両方にあれば stable を勧め、版を下げる更新は勧めません。
 - 切のときは stable の置き場だけを見ます。stable の更新情報に試験版の版が載っていても受けません。試験版を入れていた人が設定を切っても、
@@ -303,7 +303,7 @@ Unix では作成権限を 0600 にします。Windows では保管フォルダ�
 cargo xtask pubkey --key-file /secure/location/update-private-key.hex
 ```
 
-アプリは、ビルド時の環境変数 `YOLUPAINTER_UPDATE_PUBLIC_KEY` に入れた公開鍵だけを信じ（`yolu_update::embedded_public_key`）、
+アプリは、ビルド時の環境変数 `PIGMENTRA_UPDATE_PUBLIC_KEY` に入れた公開鍵だけを信じ（`pigmentra_update::embedded_public_key`）、
 公開鍵を組み込んでいないビルド（ソースからの手元のビルドなど）は、ヘルプのメニューの更新の項目も初回の問いも出さず、通信もしません。
 `cargo xtask build` はこの環境変数を検査し、空の値（GitHub の未設定の変数）は未設定として扱い、入っているのに鍵として使えない値
 （長さ・形式が違う、弱い鍵）はビルドを止めます。Draft を作る配布では `--require-update-key` を付けて、未設定も止めます
@@ -316,7 +316,7 @@ cargo xtask pubkey --key-file /secure/location/update-private-key.hex
 cargo xtask updater-json --version 0.1.0-rc.1 --assets target/dist --sign --key-file /secure/location/update-private-key.hex
 ```
 
-`--key-file` を省くと環境変数 `YOLUPAINTER_UPDATE_PRIVATE_KEY` を読みます。
+`--key-file` を省くと環境変数 `PIGMENTRA_UPDATE_PRIVATE_KEY` を読みます。
 署名したら、公開鍵だけで、アプリと同じ検証（署名・版・大きさ・SHA-256）を通るかを確かめます。
 別の鍵で署名した更新情報、配布物との食い違い、載っているのに無い配布物はここで失敗します。
 zip・tar.gz は中身も開いて、梱包の一覧（上の文書を含む）と照らします。足りないファイルも、一覧に無いファイルも、同じ名前の重複も、名前を並べて断ります
@@ -333,8 +333,8 @@ cargo xtask verify --version 0.1.0-rc.1 --assets target/dist --public-key <公�
 ## GitHub の設定と起動
 
 1. リポジトリに environment `release` を作り、承認者と利用可能なブランチ／タグを制限します。
-2. **environment の secret** `YOLUPAINTER_UPDATE_PRIVATE_KEY` に秘密鍵ファイルの内容を保存します。リポジトリ全体の secret には置きません。
-3. リポジトリの変数（Variables）`YOLUPAINTER_UPDATE_PUBLIC_KEY` に公開鍵の hex を保存します。公開鍵は秘密ではありません。
+2. **environment の secret** `PIGMENTRA_UPDATE_PRIVATE_KEY` に秘密鍵ファイルの内容を保存します。リポジトリ全体の secret には置きません。
+3. リポジトリの変数（Variables）`PIGMENTRA_UPDATE_PUBLIC_KEY` に公開鍵の hex を保存します。公開鍵は秘密ではありません。
    配る物の組みが、この値をアプリへ組み込みます（main 向けの PR の CI の組みと、dry-run=false の配布の組みでは、空だと止まります。成果物の目録にも載り、変数を変えると、PR の CI の成果物は受け取らず組み直します）。
    draft ジョブは署名の直後にこの公開鍵で `verify` を実行し、通らなければ Draft を作りません。
 4. Actions の「配布物の作成」で配布対象のコミットを含むブランチ／タグを選び、kind を prerelease または stable にします。
@@ -362,9 +362,9 @@ cargo xtask verify --version 0.1.0-rc.1 --assets target/dist --public-key <公�
 | 条件 | 状態 |
 |---|---|
 | OSI の許諾・自作のコードだけ | [MIT](../LICENSE)。依存の許諾は `THIRD_PARTY.md` と許諾の全文で追う |
-| 製品名と版のメタデータ | 実行ファイル（`build.rs`）とインストーラー（NSIS）が、製品名 `YoluPainter` と同じ版を持つ |
+| 製品名と版のメタデータ | 実行ファイル（`build.rs`）とインストーラー（NSIS）が、製品名 `Pigmentra` と同じ版を持つ |
 | 聞かずに通信しない | 更新の確認は初回の問いで「はい」を選んだときと、手で押したときだけ。README の「Code signing policy」にプライバシーの一文 |
-| システムの変更の告知・アンインストール | `.ylp` の関連付けは選択肢で、無音では付けない（今の状態のまま）。アンインストーラーは入れたファイルだけを消し、利用者のデータは聞く |
+| システムの変更の告知・アンインストール | `.pgt` の関連付けは選択肢で、無音では付けない（今の状態のまま）。アンインストーラーは入れたファイルだけを消し、利用者のデータは聞く |
 | Code signing policy の表記 | README の節（役割とプライバシー）。定型文は、申し込みが通ってから足す |
 | 検証できるビルド・リリースごとの手動の承認 | `配布物の作成` ワークフロー（手で起動・dry-run が既定・Draft を作るには environment の承認） |
 
@@ -378,8 +378,8 @@ cargo xtask verify --version 0.1.0-rc.1 --assets target/dist --public-key <公�
    Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/)
    ```
 
-4. SignPath 側で、署名する実行ファイルの製品名を `YoluPainter` に、製品の版をビルド内で同じ値に強制する設定（artifact configuration）を作り、
-   ワークフローに署名の段階を足します。署名する物は `yolupainter.exe`（zip とインストーラーに入れる前）とインストーラー本体です。
+4. SignPath 側で、署名する実行ファイルの製品名を `Pigmentra` に、製品の版をビルド内で同じ値に強制する設定（artifact configuration）を作り、
+   ワークフローに署名の段階を足します。署名する物は `pigmentra.exe`（zip とインストーラーに入れる前）とインストーラー本体です。
    署名した実行ファイルを入れた zip・インストーラーを作り直し、更新情報（`updater-json`）の SHA-256 は署名後の配布物から作ります。
    インストーラーが書き出すアンインストーラーの署名は NSIS の `!uninstfinalize` を使う手順になるので、この段階で設計します。
    この署名の段階は、まだワークフローに入っていません。
@@ -387,7 +387,7 @@ cargo xtask verify --version 0.1.0-rc.1 --assets target/dist --public-key <公�
 ## 検証と現在の範囲
 
 ```sh
-cargo test -p yolu-update -p xtask --locked
+cargo test -p pigmentra-update -p xtask --locked
 python3 tools/test-release-tools.py
 python3 tools/test-dist.py
 cargo xtask preflight
@@ -397,14 +397,14 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 ```
 
 更新クレートは HTTP の口を差し替える形で、署名確認・版比較・明示承認後のダウンロード・サイズと SHA-256 の確認までを提供します。
-アプリ側の HTTP 実装（`crates/yolu-app/src/update/http.rs`）は、Windows は WinHTTP（OS の証明書・プロキシ・TLS）、Linux は `curl` で、
+アプリ側の HTTP 実装（`crates/pigmentra-app/src/update/http.rs`）は、Windows は WinHTTP（OS の証明書・プロキシ・TLS）、Linux は `curl` で、
 https だけ・時間切れ・読み込み中のサイズ上限・取消を守り、止まらない転送の連なりは失敗にします。転送の回数は、curl は 5 回まで（転送先も https だけ）、
 WinHTTP は 5 回に絞る設定を試み、設定できない環境では OS の既定（10 回）まで、で、https から http へは WinHTTP の既定が断ります。
 現在の API は同期で、取得データをメモリに保持します。更新情報は 1 MiB、配布物は 2 GiB が上限です。
 試験版を提案するのは、設定「試験版を使う」が入っているときだけです（stable の更新情報に試験版の版が載っていても受けません）。同じ版・古い版への更新は提案しません。
 署名済みの過去の情報の再送による「新しい版を見せない」攻撃への鮮度保証はありません。
 ダウンロードは、利用者が「更新」を押したあとだけ始めます。ダウンロードしたインストーラーは、署名つきの更新情報の SHA-256・大きさで確かめたものを
-利用者ごとの置き場（Windows は `%LOCALAPPDATA%\YoluPainter\updates`）へ置き、走らせる直前にもう一度確かめます。
+利用者ごとの置き場（Windows は `%LOCALAPPDATA%\Pigmentra\updates`）へ置き、走らせる直前にもう一度確かめます。
 置き場のインストーラーと書きかけは、次のダウンロードと、アプリの起動時（今の版以下のものだけ。走っている最中のものは次の起動で）に片付けます。
 アプリ自身は実行ファイルを置き換えません。インストールした Windows はインストーラーを無音で走らせて終了し（インストーラーが終了を待って入れ、`/RUN` で起こし直す）、
 zip・Linux はその版のリリースのページを開きます。実行ファイルの隣に `uninstall.exe` があるかで、インストーラーで入れた物かを見分けます。

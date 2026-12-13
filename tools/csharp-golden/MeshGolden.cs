@@ -1,7 +1,7 @@
 // Unity 同梱の Mono で Core の保存正本を作る。実データを使わない。
 using System;
 using System.IO;
-using Yozolab.YoluPainter.Core.MeshMaps;
+using Puetsua.Pigmentra.Core.MeshMaps;
 static partial class MeshGolden
 {
     static void Bvh(string output, bool tied)

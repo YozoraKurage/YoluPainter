@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Persistence;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Persistence;
 
 /// M2 の層（グループ・マスク・塗りつぶし・調整・クリッピング・チャンネルごとの有効と合成・Normal の設定）の正本を C# の実際の書き手で作り、
 /// 全チャンネルの合成と Normal のファイル出力を添える（Rust の to_core の意味を、往復のバイトだけでなく絵でも確かめるため）。
 /// ほかに、Rust が書いた正本を Unity 0.2.0 の読み手に読ませた結果の記録が 2 つ: 版 22（ユーザーチャンネル）は読み手が断ること
-/// （DocumentBinary・YlpFormat・ウィンドウの開く手順）、版 21（ユーザーチャンネルが無い文書）は読めて、書き直すと同じバイト列になり、
+/// （DocumentBinary・PgtFormat・ウィンドウの開く手順）、版 21（ユーザーチャンネルが無い文書）は読めて、書き直すと同じバイト列になり、
 /// 合成が Rust と一致すること。
 static class M2Fixture
 {
@@ -256,18 +256,18 @@ static class M2Fixture
     static void UnityReads(string input, string output)
     {
         var bytes = File.ReadAllBytes(input);
-        var lines = new List<string> { "DocumentBinary.CurrentVersion: " + DocumentBinary.CurrentVersion, "YlpFormat.Current: " + YlpFormat.Current };
+        var lines = new List<string> { "DocumentBinary.CurrentVersion: " + DocumentBinary.CurrentVersion, "PgtFormat.Current: " + PgtFormat.Current };
         lines.Add("DocumentBinary.Read: " + Try(() => DocumentBinary.Read(bytes)));
         lines.Add("DocumentBinary.ReadId: " + Try(() => DocumentBinary.ReadId(bytes)));
-        // 形式 7 の .ylp の 1 つのセットとして（Rust の Project::create と同じ並び）: 外側と project.json は読め、開く手順のセットの読みで断る
+        // 形式 7 の .pgt の 1 つのセットとして（Rust の Project::create と同じ並び）: 外側と project.json は読め、開く手順のセットの読みで断る
         var set = Id(); var name = "ユーザーチャンネルのセット";
         var files = new Dictionary<string, byte[]> {
-            { YlpFormat.SetEntry(set, "document.utpaint"), bytes },
-            { "project.json", YlpFormat.WriteProject(new YlpProjectInfo(new[] { new YlpTextureSetInfo(set, name, YlpMaterialRef.UnassignedSlots) }, set)) },
+            { PgtFormat.SetEntry(set, "document.utpaint"), bytes },
+            { "project.json", PgtFormat.WriteProject(new PgtProjectInfo(new[] { new PgtTextureSetInfo(set, name, PgtMaterialRef.UnassignedSlots) }, set)) },
         };
-        var writer = new YlpWriterInfo("YoluPainter-rs", "0.0.1", "standalone"); YlpFormat.Stamp(files, writer, writer);
-        YlpOpened opened = null;
-        lines.Add("YlpFormat.Open: " + Try(() => opened = YlpFormat.Open(YlpArchive.Read(YlpArchive.Write(files)))));
+        var writer = new PgtWriterInfo("Pigmentra-rs", "0.0.1", "standalone"); PgtFormat.Stamp(files, writer, writer);
+        PgtOpened opened = null;
+        lines.Add("PgtFormat.Open: " + Try(() => opened = PgtFormat.Open(PgtArchive.Read(PgtArchive.Write(files)))));
         if (opened != null)
         {
             // TexturePaintWindow.ReadTextureSets が失敗に付ける文を、ここで同じ形に組み立てる（ウィンドウを動かした結果ではない）

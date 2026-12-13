@@ -2066,15 +2066,15 @@ checksum = "d4a5ff6bcca6c4867b1c4fd4ef63e4db7436ef363e0ad7531d1558856bae64f4"
 
 [[package]]
 name = "linux-raw-sys"
-version = "0.4.15"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
-
-[[package]]
-name = "linux-raw-sys"
 version = "0.12.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32a66949e030da00e8c7d4434b251670a91556f4144941d37452769c25d58a53"
+
+[[package]]
+name = "linux-raw-sys"
+version = "0.4.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d26c52dbd32dccf2d10cac7725f8eae5296885fb5703b261f7d0a0739ec807ab"
 
 [[package]]
 name = "litrs"
@@ -2744,6 +2744,166 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
 dependencies = [
  "siphasher",
+]
+
+[[package]]
+name = "pigmentra-app"
+version = "0.4.0"
+dependencies = [
+ "arboard",
+ "bevy_mikktspace",
+ "ed25519-dalek",
+ "eframe",
+ "egui",
+ "egui_dock",
+ "egui_kittest",
+ "half",
+ "hex",
+ "image",
+ "interprocess",
+ "libc",
+ "pigmentra-bridge",
+ "pigmentra-cli",
+ "pigmentra-core",
+ "pigmentra-gpu",
+ "pigmentra-io",
+ "pigmentra-model",
+ "pigmentra-ops",
+ "pigmentra-protocol",
+ "pigmentra-update",
+ "png",
+ "pollster 1.0.1",
+ "raw-window-handle",
+ "rayon",
+ "rfd",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+ "windows",
+ "winresource",
+]
+
+[[package]]
+name = "pigmentra-bridge"
+version = "0.4.0"
+dependencies = [
+ "csbindgen",
+ "interprocess",
+ "pigmentra-protocol",
+]
+
+[[package]]
+name = "pigmentra-brush-sets"
+version = "0.4.0"
+dependencies = [
+ "sha2",
+]
+
+[[package]]
+name = "pigmentra-cli"
+version = "0.4.0"
+dependencies = [
+ "pigmentra-core",
+ "pigmentra-io",
+ "pigmentra-ops",
+ "pigmentra-protocol",
+ "rmcp",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "pigmentra-core"
+version = "0.4.0"
+dependencies = [
+ "glam",
+ "libm",
+ "rayon",
+ "sha2",
+]
+
+[[package]]
+name = "pigmentra-gpu"
+version = "0.4.0"
+dependencies = [
+ "bytemuck",
+ "naga",
+ "pigmentra-core",
+ "pollster 1.0.1",
+ "wgpu",
+]
+
+[[package]]
+name = "pigmentra-io"
+version = "0.4.0"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "pigmentra-brush-sets",
+ "pigmentra-core",
+ "png",
+ "rayon",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
+name = "pigmentra-link-demo"
+version = "0.4.0"
+dependencies = [
+ "interprocess",
+ "pigmentra-core",
+ "pigmentra-protocol",
+]
+
+[[package]]
+name = "pigmentra-model"
+version = "0.4.0"
+dependencies = [
+ "pigmentra-core",
+ "ufbx",
+]
+
+[[package]]
+name = "pigmentra-ops"
+version = "0.4.0"
+dependencies = [
+ "pigmentra-core",
+ "pigmentra-io",
+ "pigmentra-protocol",
+ "png",
+ "schemars",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "pigmentra-protocol"
+version = "0.4.0"
+dependencies = [
+ "getrandom 0.3.4",
+ "interprocess",
+ "libc",
+ "memmap2",
+ "sha2",
+ "widestring",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "pigmentra-update"
+version = "0.4.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "semver",
+ "serde",
+ "serde_json",
+ "sha2",
 ]
 
 [[package]]
@@ -4788,171 +4948,11 @@ dependencies = [
  "flate2",
  "getrandom 0.3.4",
  "hex",
+ "pigmentra-update",
  "semver",
  "serde_json",
  "tar",
- "yolu-update",
  "zip",
-]
-
-[[package]]
-name = "yolu-app"
-version = "0.4.0"
-dependencies = [
- "arboard",
- "bevy_mikktspace",
- "ed25519-dalek",
- "eframe",
- "egui",
- "egui_dock",
- "egui_kittest",
- "half",
- "hex",
- "image",
- "interprocess",
- "libc",
- "png",
- "pollster 1.0.1",
- "raw-window-handle",
- "rayon",
- "rfd",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "windows",
- "winresource",
- "yolu-bridge",
- "yolu-cli",
- "yolu-core",
- "yolu-gpu",
- "yolu-io",
- "yolu-model",
- "yolu-ops",
- "yolu-protocol",
- "yolu-update",
-]
-
-[[package]]
-name = "yolu-bridge"
-version = "0.4.0"
-dependencies = [
- "csbindgen",
- "interprocess",
- "yolu-protocol",
-]
-
-[[package]]
-name = "yolu-brush-sets"
-version = "0.4.0"
-dependencies = [
- "sha2",
-]
-
-[[package]]
-name = "yolu-cli"
-version = "0.4.0"
-dependencies = [
- "rmcp",
- "serde",
- "serde_json",
- "tokio",
- "yolu-core",
- "yolu-io",
- "yolu-ops",
- "yolu-protocol",
-]
-
-[[package]]
-name = "yolu-core"
-version = "0.4.0"
-dependencies = [
- "glam",
- "libm",
- "rayon",
- "sha2",
-]
-
-[[package]]
-name = "yolu-gpu"
-version = "0.4.0"
-dependencies = [
- "bytemuck",
- "naga",
- "pollster 1.0.1",
- "wgpu",
- "yolu-core",
-]
-
-[[package]]
-name = "yolu-io"
-version = "0.4.0"
-dependencies = [
- "crc32fast",
- "flate2",
- "png",
- "rayon",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "yolu-brush-sets",
- "yolu-core",
-]
-
-[[package]]
-name = "yolu-link-demo"
-version = "0.4.0"
-dependencies = [
- "interprocess",
- "yolu-core",
- "yolu-protocol",
-]
-
-[[package]]
-name = "yolu-model"
-version = "0.4.0"
-dependencies = [
- "ufbx",
- "yolu-core",
-]
-
-[[package]]
-name = "yolu-ops"
-version = "0.4.0"
-dependencies = [
- "png",
- "schemars",
- "serde",
- "serde_json",
- "yolu-core",
- "yolu-io",
- "yolu-protocol",
-]
-
-[[package]]
-name = "yolu-protocol"
-version = "0.4.0"
-dependencies = [
- "getrandom 0.3.4",
- "interprocess",
- "libc",
- "memmap2",
- "sha2",
- "widestring",
- "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "yolu-update"
-version = "0.4.0"
-dependencies = [
- "ed25519-dalek",
- "hex",
- "semver",
- "serde",
- "serde_json",
- "sha2",
 ]
 
 [[package]]

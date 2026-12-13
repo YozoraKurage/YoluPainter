@@ -3,10 +3,10 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Paths;
-using Yozolab.YoluPainter.Core.MeshMaps;
-using Yozolab.YoluPainter.Core.Persistence;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Paths;
+using Puetsua.Pigmentra.Core.MeshMaps;
+using Puetsua.Pigmentra.Core.Persistence;
 
 static class Generate
 {

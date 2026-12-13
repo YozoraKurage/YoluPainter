@@ -3,11 +3,11 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Paths;
-using Yozolab.YoluPainter.Core.MeshMaps;
-using Yozolab.YoluPainter.Core.Persistence;
-using Yozolab.YoluPainter.Core.Shelf;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Paths;
+using Puetsua.Pigmentra.Core.MeshMaps;
+using Puetsua.Pigmentra.Core.Persistence;
+using Puetsua.Pigmentra.Core.Shelf;
 
 /// 効果（フィルターのスタック・Generator・Anchor・塗りつぶしの画像と投影・グラデーション）を持つ正本を C# の実際の書き手で作り、
 /// 全チャンネルの合成と、評価した層・マスクの出力（Rust の評価が C# の FilterEngine と同じバイトかを層ごとに見るため）、外から渡した

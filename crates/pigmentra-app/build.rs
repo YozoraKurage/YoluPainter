@@ -1,0 +1,70 @@
+//! Windows の実行ファイルに、アイコンと製品名・版のメタデータ（バージョン情報）を埋める。git の短い ID は全 OS の診断用に埋める。
+//! 製品名と版は、コード署名（SignPath Foundation の条件）が署名する実行ファイルのすべてに求める情報で、インストーラー
+//! （installer/pigmentra.nsi）も同じ値を持つ。版はワークスペースの版（`CARGO_PKG_VERSION`。プレリリースの識別子つき）。
+//! ホストが Linux でも、対象が Windows なら埋める（winresource が windres を探す）。
+
+use std::{env, path::Path};
+
+/// exe のアイコン（ロゴ。インストーラーも同じファイルを使う）。
+const ICON: &str = "assets/logo/pigmentra.ico";
+
+fn main() {
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed={ICON}");
+    // 配る物の組み（.github/workflows/dist-build.yml）は、PR の CI だと merge の commit（どの履歴にも入らない）を checkout するので、
+    // 診断用の ID をワークフローが環境変数で渡す（PR の先頭の commit。木は配る物と同じ）。渡されなければ HEAD。
+    println!("cargo:rerun-if-env-changed=PIGMENTRA_GIT_REV");
+    let revision = env::var("PIGMENTRA_GIT_REV")
+        .ok()
+        .filter(|id| is_revision(id))
+        .or_else(|| git(&["rev-parse", "--short", "HEAD"]));
+    if let Some(revision) = revision {
+        println!("cargo:rustc-env=PIGMENTRA_GIT_REV={revision}");
+    }
+    // 存在しない経路を rerun-if-changed に渡すと、cargo は毎回「変わった」と見て組み直す。参照が packed-refs にだけある
+    // （git gc・pack-refs のあと）ときは緩いファイルが無いので、存在するものだけを渡す。
+    // HEAD（ブランチの切り替え）・参照（コミット）・packed-refs（まとめた参照）・HEAD の履歴（コミットのたびに追記される）。
+    let branch = git(&["rev-parse", "--symbolic-full-name", "HEAD"]);
+    for name in ["HEAD", "packed-refs", "logs/HEAD"]
+        .into_iter()
+        .chain(branch.as_deref())
+    {
+        if let Some(path) = git(&["rev-parse", "--git-path", name]) {
+            if Path::new(&path).exists() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let version = env::var("CARGO_PKG_VERSION").expect("cargo が版を渡す");
+    let mut resource = winresource::WindowsResource::new();
+    resource
+        .set_icon(ICON)
+        .set("ProductName", "Pigmentra")
+        .set("FileDescription", "Pigmentra")
+        .set("InternalName", "pigmentra")
+        .set("OriginalFilename", "pigmentra.exe")
+        .set("CompanyName", "Puetsua")
+        .set("LegalCopyright", "Copyright (c) 2026 Puetsua")
+        .set("ProductVersion", &version)
+        .set("FileVersion", &version);
+    if let Err(error) = resource.compile() {
+        panic!("Windows のリソース（アイコン・製品名・版）を埋められません: {error}");
+    }
+}
+
+/// 環境変数で渡された ID として受け取れるか（16 進の 7〜40 文字。`cargo:` の行へそのまま書くので、それ以外は使わない）。
+fn is_revision(id: &str) -> bool {
+    (7..=40).contains(&id.len()) && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn git(args: &[&str]) -> Option<String> {
+    let output = std::process::Command::new("git").args(args).output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8(output.stdout).ok()?.trim().to_owned();
+    (!text.is_empty()).then_some(text)
+}

@@ -19,7 +19,7 @@ on:
         type: boolean
         required: true
       update-public-key:
-        description: アプリに組み込む更新用の公開鍵（リポジトリ変数 YOLUPAINTER_UPDATE_PUBLIC_KEY。秘密ではない）
+        description: アプリに組み込む更新用の公開鍵（リポジトリ変数 PIGMENTRA_UPDATE_PUBLIC_KEY。秘密ではない）
         type: string
         default: ''
       retention-days:
@@ -42,7 +42,7 @@ jobs:
       CARGO_TERM_COLOR: always
       PYTHON: python
       # 入っていればアプリに組み込まれ、更新の項目が出る。目録にも載せ、昇格のとき、いまの変数と同じ鍵の物だけを受け取る。
-      YOLUPAINTER_UPDATE_PUBLIC_KEY: ${{ inputs.update-public-key }}
+      PIGMENTRA_UPDATE_PUBLIC_KEY: ${{ inputs.update-public-key }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -101,9 +101,9 @@ jobs:
           cargo xtask build --target ${{ matrix.target }} --release $REQUIRE_KEY
           cargo xtask bundle --target ${{ matrix.target }}
           if [ "${{ matrix.installer }}" = true ]; then cargo xtask installer --target ${{ matrix.target }}; fi
-          # Claude Desktop に入れる拡張（yolupainter-<版>-<対象>.mcpb。manifest・ロゴ・許諾・yolupainter-cli.exe の zip）。更新の対象ではなく、署名つきの更新情報には載らない
+          # Claude Desktop に入れる拡張（pigmentra-<版>-<対象>.mcpb。manifest・ロゴ・許諾・pigmentra-cli.exe の zip）。更新の対象ではなく、署名つきの更新情報には載らない
           if [ "$RUNNER_OS" = Windows ]; then cargo xtask mcpb --target ${{ matrix.target }}; fi
-          # PDB を Release の付属物（yolupainter-<版>-<対象>-pdb.zip）にする。更新の対象ではなく、署名つきの更新情報には載らない
+          # PDB を Release の付属物（pigmentra-<版>-<対象>-pdb.zip）にする。更新の対象ではなく、署名つきの更新情報には載らない
           if [ "$RUNNER_OS" = Windows ]; then cargo xtask symbols --target ${{ matrix.target }}; fi
       - name: 目録を作る
         id: catalog

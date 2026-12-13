@@ -1,9 +1,9 @@
-// YoluPainter-rs の面の計算（yolu-core の geometry）の正解のファイルを、Unity 版の SurfaceGeometry（Editor/Preview の原文）に同じ入力を
+// Pigmentra-rs の面の計算（pigmentra-core の geometry）の正解のファイルを、Unity 版の SurfaceGeometry（Editor/Preview の原文）に同じ入力を
 // 通して作る。UnityEngine の Vector3・Mathf・Bounds・Ray は本物の UnityEngine.CoreModule.dll のもの（Unity の外の Mono でも動く C# の部分）を
 // 使い、ネイティブの Bounds.SqrDistance だけを、その C++ の式を写した NativeBounds.SqrDistance に原文の呼び出しごと置き換えて組む（run.sh）。
 //   golden <surface/cases.txt> <出力のフォルダ>   台本の事例を走らせ、index.txt を書く
 //   bench [回数]                                  7 万三角形の球で、組み立て・レイ 1 本・ダブの時間を測る（Mono）
-// 形の作り方・乱数・台本の読み方・出力の書き方は crates/yolu-core/tests/surface_golden.rs と揃えてある（片方を変えたら両方を変える）。
+// 形の作り方・乱数・台本の読み方・出力の書き方は crates/pigmentra-core/tests/surface_golden.rs と揃えてある（片方を変えたら両方を変える）。
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -14,9 +14,9 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using UnityEngine;
-using Yozolab.YoluPainter.Editor.Preview;
+using Puetsua.Pigmentra.Editor.Preview;
 
-namespace Yozolab.YoluPainter.Editor.Preview
+namespace Puetsua.Pigmentra.Editor.Preview
 {
     /// <summary>Unity のネイティブの Bounds.SqrDistance（CalculateSqrDistance: 中心からの差を半分の大きさの外へ出た分だけ 2 乗して足す）。</summary>
     static class NativeBounds
@@ -35,7 +35,7 @@ namespace Yozolab.YoluPainter.Editor.Preview
     }
 }
 
-namespace YoluPainterRs.SurfaceGolden
+namespace PigmentraRs.SurfaceGolden
 {
     sealed class SplitMix
     {
@@ -115,7 +115,7 @@ namespace YoluPainterRs.SurfaceGolden
                 list.Add(new SurfaceTriangle(v[idx[i]], v[idx[i + 1]], v[idx[i + 2]], uv[idx[i]], uv[idx[i + 1]], uv[idx[i + 2]], renderer, slot, material));
         }
 
-        /// <summary>yolu-core の cube_sphere と同じ式（faces は含める面の番号の文字）。</summary>
+        /// <summary>pigmentra-core の cube_sphere と同じ式（faces は含める面の番号の文字）。</summary>
         static void AddSphere(List<SurfaceTriangle> list, int n, float radius, string faces, int renderer, int slot, int material)
         {
             var frames = new[]
@@ -362,7 +362,7 @@ namespace YoluPainterRs.SurfaceGolden
         {
             // 共通ベンチから両言語の並列数を揃える。未指定なら従来どおり。
             string threads = Environment.GetEnvironmentVariable("BENCH_THREADS");
-            if (!string.IsNullOrEmpty(threads)) Yozolab.YoluPainter.Core.CoreParallelism.MaxDegreeOfParallelism = int.Parse(threads);
+            if (!string.IsNullOrEmpty(threads)) Puetsua.Pigmentra.Core.CoreParallelism.MaxDegreeOfParallelism = int.Parse(threads);
             var triangles = new List<SurfaceTriangle>();
             AddSphere(triangles, 76, 0.5f, "012345", 0, 0, 0);
             var build = new List<double>(); var adjacency = new List<double>(); var bvhTimes = new List<double>(); SurfaceGeometry g = null;

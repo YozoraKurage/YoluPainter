@@ -7,8 +7,8 @@
 //!   （Windows の checkout で CRLF になって照合が落ちた、0.3.0 の配布の失敗）
 //! - `nsis`: インストーラーの台本の `Target` が、公式の Windows 版 NSIS が持つ stub（x86-unicode・x86-ansi）か（amd64 は無く、0.3.0 の配布で落ちた）
 //! - `mcpb`: Claude Desktop の拡張（.mcpb）を作る対象（Windows）で、`manifest.json` が組めて形が合うことと、拡張に入れるコマンドラインの許諾の束
-//!   （`tools/third-party.py --package yolu-cli --built-with yolu-app --bundle`）が作れること、拡張に入れるロゴの PNG があること
-//! - `version`: yolu-app の版のタグ `v<版>` が origin にまだ無いか。`--kind stable` ならプレリリースの版でないか、`--kind prerelease` なら
+//!   （`tools/third-party.py --package pigmentra-cli --built-with pigmentra-app --bundle`）が作れること、拡張に入れるロゴの PNG があること
+//! - `version`: pigmentra-app の版のタグ `v<版>` が origin にまだ無いか。`--kind stable` ならプレリリースの版でないか、`--kind prerelease` なら
 //!   試験版の形（`alpha.N`・`beta.N`・`rc.N`）の版か
 //! - `targets`: `tools/dist-targets.json` の対象が、この xtask が配れる対象（と、Windows はインストーラーつき）か
 //! - `workflows`: ワークフローの YAML が読めるか。release.yml の入力と対象の並びが食い違わないか（`tools/check-workflows.py`）
@@ -24,7 +24,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
-use yolu_update::{is_archive_target, is_beta_version, WINDOWS_ARCHIVE};
+use pigmentra_update::{is_archive_target, is_beta_version, WINDOWS_ARCHIVE};
 
 /// 確かめの名前（実行する順）。
 pub(crate) const CHECKS: &[&str] = &[
@@ -343,7 +343,7 @@ fn nsis_outcome(script: &str) -> Outcome {
     let targets = nsis_targets(script);
     if targets.is_empty() {
         return Failed(vec![format!(
-            "installer/yolupainter.nsi に Target の指定がありません（{} のどちらかを書く）",
+            "installer/pigmentra.nsi に Target の指定がありません（{} のどちらかを書く）",
             NSIS_STUBS.join("・")
         )]);
     }
@@ -352,7 +352,7 @@ fn nsis_outcome(script: &str) -> Outcome {
         .filter(|t| !NSIS_STUBS.iter().any(|stub| t.eq_ignore_ascii_case(stub)))
         .map(|t| {
             format!(
-                "installer/yolupainter.nsi の Target {t} は、公式の Windows 版 NSIS に stub がありません（{} のどちらか）",
+                "installer/pigmentra.nsi の Target {t} は、公式の Windows 版 NSIS に stub がありません（{} のどちらか）",
                 NSIS_STUBS.join("・")
             )
         })
@@ -391,7 +391,7 @@ fn check_mcpb(root: &Path, offline: bool) -> Outcome {
     }
     if problems.is_empty() {
         Passed(format!(
-            "manifest と許諾の束（yolu-cli）が通る（版 {version}）"
+            "manifest と許諾の束（pigmentra-cli）が通る（版 {version}）"
         ))
     } else {
         Failed(limited(problems))
@@ -399,10 +399,10 @@ fn check_mcpb(root: &Path, offline: bool) -> Outcome {
 }
 
 fn check_nsis(root: &Path) -> Outcome {
-    match fs::read_to_string(root.join("installer/yolupainter.nsi")) {
+    match fs::read_to_string(root.join("installer/pigmentra.nsi")) {
         Ok(script) => nsis_outcome(&script),
         Err(error) => Failed(vec![format!(
-            "installer/yolupainter.nsi を読めません: {error}"
+            "installer/pigmentra.nsi を読めません: {error}"
         )]),
     }
 }

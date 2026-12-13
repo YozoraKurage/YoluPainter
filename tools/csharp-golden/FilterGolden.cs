@@ -6,8 +6,8 @@ using System.Globalization;
 using System.Collections.Generic;
 using System.IO.Compression;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.MeshMaps;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.MeshMaps;
 // Generator 段の事例は、実 FilterEngine が解決した値（BoundGenerator.TryValue とランプの評価）を段ごとに <名前>.s<段> へ書く。
 // 1 画素 9 バイト: 種類（0 = 値なし、1 = スカラー、2 = ランプ適用後の RGBA）+ 8 バイト（f64 または RGBA と 0 詰め）。
 // Rust 側はその値を入力にして evaluate し、実 FilterEngine の出力（<名前>.rgba）と全バイトで比べる。
@@ -67,7 +67,7 @@ class FilterGolden
         using(var stream=new MemoryStream()) {
             using(var w=new BinaryWriter(stream,new UTF8Encoding(false),true)) {
                 Action<string> str=t=>{var b=Encoding.UTF8.GetBytes(t);w.Write(b.Length);w.Write(b);};
-                w.Write(Encoding.ASCII.GetBytes("YLPMMAP\0")); w.Write(2); w.Write((int)kind); w.Write(MeshBaker.EngineVersion);
+                w.Write(Encoding.ASCII.GetBytes("PGTMMAP\0")); w.Write(2); w.Write((int)kind); w.Write(MeshBaker.EngineVersion);
                 str("mesh-"+width); str("topology"); w.Write(0); w.Write(width); w.Write(height); w.Write(0); w.Write(4); w.Write(1); w.Write(channels);
                 str("test"); str(MeshBaker.Space); str(MeshBaker.Pose); str(MeshBaker.Source);
                 for(int i=0;i<3;i++)w.Write(0.0); for(int i=0;i<3;i++)w.Write(1.0);

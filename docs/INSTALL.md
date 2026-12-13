@@ -2,13 +2,13 @@
 
 [English](en/INSTALL.md)
 
-[Releases](https://github.com/YozoraKurage/YoluPainter/releases) から入手します。Windows（64 ビット）には 2 つの形があります。
+[Releases](https://github.com/puetsua/Pigmentra/releases) から入手します。Windows（64 ビット）には 2 つの形があります。
 
-- `yolupainter-<版>-x86_64-pc-windows-msvc-setup.exe`（インストーラー）: 利用者ごとにインストールします。管理者権限は要りません。入れ先は `%LOCALAPPDATA%\Programs\YoluPainter`（変えられます）で、スタートメニューに登録し、`.ylp` をこのアプリで開く関連付けは選べます。アンインストールは「設定 → アプリ」から行い、設定と復旧のデータも消すかを聞かれます（聞かれなければ残ります。自分で作った物はどちらでも消えません。[下の表](#アンインストールとデータ)）。画面を出さずに入れるときは `/S`、関連付けは `/ASSOC=1`（付けない `/ASSOC=0`）、入れ終わったあとにアプリを起動するときは `/RUN` を付けます。画面を出さずに消すときは `/S`、設定と復旧のデータも消すときは `/DELETEDATA` を付けます。
-- `yolupainter-<版>-x86_64-pc-windows-msvc.zip`: 展開して `yolupainter.exe` を実行します（インストール不要）。
-- `yolupainter-<版>-x86_64-pc-windows-msvc.mcpb`: Claude Desktop に入れる拡張です（[AI のアシスタントから操作する](MCP.md)）。ダブルクリックで入れます。アプリの更新では入れ替わりません。
+- `pigmentra-<版>-x86_64-pc-windows-msvc-setup.exe`（インストーラー）: 利用者ごとにインストールします。管理者権限は要りません。入れ先は `%LOCALAPPDATA%\Programs\Pigmentra`（変えられます）で、スタートメニューに登録し、`.pgt` をこのアプリで開く関連付けは選べます。アンインストールは「設定 → アプリ」から行い、設定と復旧のデータも消すかを聞かれます（聞かれなければ残ります。自分で作った物はどちらでも消えません。[下の表](#アンインストールとデータ)）。画面を出さずに入れるときは `/S`、関連付けは `/ASSOC=1`（付けない `/ASSOC=0`）、入れ終わったあとにアプリを起動するときは `/RUN` を付けます。画面を出さずに消すときは `/S`、設定と復旧のデータも消すときは `/DELETEDATA` を付けます。
+- `pigmentra-<版>-x86_64-pc-windows-msvc.zip`: 展開して `pigmentra.exe` を実行します（インストール不要）。
+- `pigmentra-<版>-x86_64-pc-windows-msvc.mcpb`: Claude Desktop に入れる拡張です（[AI のアシスタントから操作する](MCP.md)）。ダブルクリックで入れます。アプリの更新では入れ替わりません。
 
-どちらにも、コマンドラインのプログラム `yolupainter-cli.exe`（[使い方](CLI.md)）と、`README.md` と、この文書を含む `docs` フォルダ（英語は `docs/en`）が入っているので、ネットワークが無くても読めます。
+どちらにも、コマンドラインのプログラム `pigmentra-cli.exe`（[使い方](CLI.md)）と、`README.md` と、この文書を含む `docs` フォルダ（英語は `docs/en`）が入っているので、ネットワークが無くても読めます。
 
 ## 更新
 
@@ -16,31 +16,31 @@
 
 「ヘルプ → 試験版を使う」を入れると、正式版より前の試験版（版が `0.4.0-rc.1` のように `alpha`・`beta`・`rc` の識別子を持つもの）も更新の候補にし、正式版と試験版の新しい方を勧めます。既定は切で、切のときは正式版だけを見ます。試験版を使っている間は、状態の帯の版の左に「試験版」と出ます。版を下げる更新はしないので、試験版を入れていた人が設定を切っても、次の正式版が今の版より新しくなるまでは何も勧めません。
 
-新しい版があると「ヘルプ」の見出しに印が付き、インストーラーで入れた Windows では「YoluPainter x.y.z に更新」で、ダウンロード・検証・更新までを進めます（保存していない変更があるときは、先に保存するか聞きます）。ダウンロードは、署名つきの更新情報の署名・大きさ・SHA-256 を確かめたものだけを使います。zip で展開した Windows と Linux では、その版のリリースのページを開きます。ソースからビルドしたアプリには、更新の項目はありません（配布物のビルドだけが、更新用の公開鍵を組み込みます）。
+新しい版があると「ヘルプ」の見出しに印が付き、インストーラーで入れた Windows では「Pigmentra x.y.z に更新」で、ダウンロード・検証・更新までを進めます（保存していない変更があるときは、先に保存するか聞きます）。ダウンロードは、署名つきの更新情報の署名・大きさ・SHA-256 を確かめたものだけを使います。zip で展開した Windows と Linux では、その版のリリースのページを開きます。ソースからビルドしたアプリには、更新の項目はありません（配布物のビルドだけが、更新用の公開鍵を組み込みます）。
 
-インストールした YoluPainter の窓がほかにも開いているときは、「ほかの YoluPainter が開いています」と出して更新を始めません（インストーラーは、使われている実行ファイルを書き換えられないため）。落としたインストーラーは残るので、ほかの窓を閉じてから、もう一度「更新して再起動」を押すとすぐ入ります。インストーラーは実行ファイルが使われている間、無音のときは 60 秒まで待ち、それでも使われていれば何も変えずに終わります。アプリの更新は `/RUN` を付けて走らせるので、このときは今入っているアプリを起こし直します（`/RUN` が無い無音の実行では起こしません）。
+インストールした Pigmentra の窓がほかにも開いているときは、「ほかの Pigmentra が開いています」と出して更新を始めません（インストーラーは、使われている実行ファイルを書き換えられないため）。落としたインストーラーは残るので、ほかの窓を閉じてから、もう一度「更新して再起動」を押すとすぐ入ります。インストーラーは実行ファイルが使われている間、無音のときは 60 秒まで待ち、それでも使われていれば何も変えずに終わります。アプリの更新は `/RUN` を付けて走らせるので、このときは今入っているアプリを起こし直します（`/RUN` が無い無音の実行では起こしません）。
 
 ## アンインストールとデータ
 
-アンインストールは、入れたファイル（アプリ本体・文書・ショートカット・関連付け）と、更新のために落としたインストーラー（`%LOCALAPPDATA%\YoluPainter\updates`）を消します。そのほかのデータは、「設定と復旧のデータも削除しますか？」に「はい」と答えたとき（無音では `/DELETEDATA`）に、次の表の「削除で消える」物だけを消します。自分で作った物は、どの答えでも消えません。
+アンインストールは、入れたファイル（アプリ本体・文書・ショートカット・関連付け）と、更新のために落としたインストーラー（`%LOCALAPPDATA%\Pigmentra\updates`）を消します。そのほかのデータは、「設定と復旧のデータも削除しますか？」に「はい」と答えたとき（無音では `/DELETEDATA`）に、次の表の「削除で消える」物だけを消します。自分で作った物は、どの答えでも消えません。
 
 | 場所 | 中身 | 「削除」で |
 | --- | --- | --- |
-| `%APPDATA%\YoluPainter\settings.conf` | 設定 | 消える |
-| `%APPDATA%\YoluPainter\recovery.conf`・`update.conf`・`layout.json` | 復旧の設定・更新の確かめと試験版の選択・パネルと窓の配置 | 消える |
-| `%APPDATA%\YoluPainter\recovery\` | 復旧用の世代 | 消える |
-| `%APPDATA%\YoluPainter\logs\` | クラッシュの記録 | 消える |
-| `%LOCALAPPDATA%\YoluPainter\thumbnails\` | サムネイルのキャッシュ | 消える |
-| `%LOCALAPPDATA%\YoluPainter\LiveLink\` | Live Link と、外からの操作（`yolupainter-cli`・MCP）の接続の置き場 | 消える |
-| `%APPDATA%\YoluPainter\Library\`（棚の場所の既定） | 個人のライブラリ | 残る |
-| `%APPDATA%\YoluPainter\brushes\` | 自分のブラシ・消しゴム | 残る |
-| `%APPDATA%\YoluPainter\subtools\` | 自分のサブツール | 残る |
-| `%APPDATA%\YoluPainter\gradients\` | グラデーションのセット | 残る |
-| `%APPDATA%\YoluPainter\colorsets\` | カラーセット | 残る |
-| `%APPDATA%\YoluPainter\hide_presets\` | 面の隠し方のプリセット | 残る |
-| `%APPDATA%\YoluPainter\pose_presets\` | ポーズのプリセット | 残る |
+| `%APPDATA%\Pigmentra\settings.conf` | 設定 | 消える |
+| `%APPDATA%\Pigmentra\recovery.conf`・`update.conf`・`layout.json` | 復旧の設定・更新の確かめと試験版の選択・パネルと窓の配置 | 消える |
+| `%APPDATA%\Pigmentra\recovery\` | 復旧用の世代 | 消える |
+| `%APPDATA%\Pigmentra\logs\` | クラッシュの記録 | 消える |
+| `%LOCALAPPDATA%\Pigmentra\thumbnails\` | サムネイルのキャッシュ | 消える |
+| `%LOCALAPPDATA%\Pigmentra\LiveLink\` | Live Link と、外からの操作（`pigmentra-cli`・MCP）の接続の置き場 | 消える |
+| `%APPDATA%\Pigmentra\Library\`（棚の場所の既定） | 個人のライブラリ | 残る |
+| `%APPDATA%\Pigmentra\brushes\` | 自分のブラシ・消しゴム | 残る |
+| `%APPDATA%\Pigmentra\subtools\` | 自分のサブツール | 残る |
+| `%APPDATA%\Pigmentra\gradients\` | グラデーションのセット | 残る |
+| `%APPDATA%\Pigmentra\colorsets\` | カラーセット | 残る |
+| `%APPDATA%\Pigmentra\hide_presets\` | 面の隠し方のプリセット | 残る |
+| `%APPDATA%\Pigmentra\pose_presets\` | ポーズのプリセット | 残る |
 
-残る物と、このアプリが作ったのではないファイルがあるときは、`%APPDATA%\YoluPainter` のフォルダごと残ります。設定で棚の場所や復旧の置き場を別のフォルダにしているときは、そのフォルダには触りません。`.ylp` などの文書は、どちらの場合も消えません。
+残る物と、このアプリが作ったのではないファイルがあるときは、`%APPDATA%\Pigmentra` のフォルダごと残ります。設定で棚の場所や復旧の置き場を別のフォルダにしているときは、そのフォルダには触りません。`.pgt` などの文書は、どちらの場合も消えません。
 
 ## 起動時の警告（SmartScreen）
 

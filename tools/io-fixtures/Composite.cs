@@ -2,9 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Persistence;
-using Yozolab.YoluPainter.Core.Shelf;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Persistence;
+using Puetsua.Pigmentra.Core.Shelf;
 
 static class CompositeFixture
 {
@@ -15,7 +15,7 @@ static class CompositeFixture
         if (args[0] == "--composite") { Export(args[1], args[2]); return true; }
         if (args[0] == "--roundtrip-native") { File.WriteAllBytes(args[2], DocumentBinary.Write(DocumentBinary.Read(File.ReadAllBytes(args[1])))); return true; }
         if (args[0] != "--m1") return false;
-        if (YlpFormat.Current != 7 || DocumentBinary.CurrentVersion != 21) throw new Exception("形式7・正本21の書き手が必要です");
+        if (PgtFormat.Current != 7 || DocumentBinary.CurrentVersion != 21) throw new Exception("形式7・正本21の書き手が必要です");
         Directory.CreateDirectory(args[1]);
         for (int mode = 0; mode < 26; mode++)
         {
@@ -43,25 +43,25 @@ static class CompositeFixture
                 }
             }
             var setId = Id();
-            var sets = new List<YlpTextureSetInfo>();
+            var sets = new List<PgtTextureSetInfo>();
             var files = new Dictionary<string, byte[]>();
             // mode 0は先頭と現在セットを変え、materialの全種類を同じ実ファイルで検証する。
             if (mode == 0)
             {
                 var blank = new PaintDocument(17, 11, 8, 1024 * 1024, Id());
-                var materials = new[]{YlpMaterialRef.UnassignedSlots, YlpMaterialRef.Material("同名"), YlpMaterialRef.Material("同名", new string('a',32), long.MinValue)};
+                var materials = new[]{PgtMaterialRef.UnassignedSlots, PgtMaterialRef.Material("同名"), PgtMaterialRef.Material("同名", new string('a',32), long.MinValue)};
                 for (int i=0;i<materials.Length;i++) {
-                    var id = Id(); sets.Add(new YlpTextureSetInfo(id,"空のセット " + i, materials[i]));
-                    files[YlpFormat.SetEntry(id,"document.utpaint")] = DocumentBinary.Write(blank);
+                    var id = Id(); sets.Add(new PgtTextureSetInfo(id,"空のセット " + i, materials[i]));
+                    files[PgtFormat.SetEntry(id,"document.utpaint")] = DocumentBinary.Write(blank);
                 }
             }
-            sets.Add(new YlpTextureSetInfo(setId, "合成セット", YlpMaterialRef.PendingSlot(65535)));
-            files[YlpFormat.SetEntry(setId,"document.utpaint")] = DocumentBinary.Write(doc);
-            files["project.json"] = YlpFormat.WriteProject(new YlpProjectInfo(sets, setId));
-            var writer = new YlpWriterInfo("io-fixtures", "1", "none");
-            YlpFormat.Stamp(files, writer, writer);
-            var path = Path.Combine(args[1], "m1-mode-" + mode.ToString("D2") + ".ylp");
-            File.WriteAllBytes(path, YlpArchive.Write(files));
+            sets.Add(new PgtTextureSetInfo(setId, "合成セット", PgtMaterialRef.PendingSlot(65535)));
+            files[PgtFormat.SetEntry(setId,"document.utpaint")] = DocumentBinary.Write(doc);
+            files["project.json"] = PgtFormat.WriteProject(new PgtProjectInfo(sets, setId));
+            var writer = new PgtWriterInfo("io-fixtures", "1", "none");
+            PgtFormat.Stamp(files, writer, writer);
+            var path = Path.Combine(args[1], "m1-mode-" + mode.ToString("D2") + ".pgt");
+            File.WriteAllBytes(path, PgtArchive.Write(files));
             Export(path, Path.ChangeExtension(path, ".png"));
         }
         Pattern(args[1]);
@@ -83,16 +83,16 @@ static class CompositeFixture
         }
         var set = Id();
         var files = new Dictionary<string,byte[]> {
-            {YlpFormat.SetEntry(set,"document.utpaint"), DocumentBinary.Write(doc)},
-            {"project.json",YlpFormat.WriteProject(new YlpProjectInfo(new[]{new YlpTextureSetInfo(set,"パターン",YlpMaterialRef.UnassignedSlots)},set))}
+            {PgtFormat.SetEntry(set,"document.utpaint"), DocumentBinary.Write(doc)},
+            {"project.json",PgtFormat.WriteProject(new PgtProjectInfo(new[]{new PgtTextureSetInfo(set,"パターン",PgtMaterialRef.UnassignedSlots)},set))}
         };
-        var writer=new YlpWriterInfo("io-fixtures","1","none"); YlpFormat.Stamp(files,writer,writer);
-        var path=Path.Combine(root,"m1-pattern.ylp"); File.WriteAllBytes(path,YlpArchive.Write(files));
+        var writer=new PgtWriterInfo("io-fixtures","1","none"); PgtFormat.Stamp(files,writer,writer);
+        var path=Path.Combine(root,"m1-pattern.pgt"); File.WriteAllBytes(path,PgtArchive.Write(files));
         Export(path,Path.ChangeExtension(path,".png"));
     }
     static void Export(string input, string output)
     {
-        var project = YlpFormat.Open(YlpArchive.Read(File.ReadAllBytes(input)));
+        var project = PgtFormat.Open(PgtArchive.Read(File.ReadAllBytes(input)));
         var doc = DocumentBinary.Read(project.SetFiles(project.Project.CurrentSet)["document.utpaint"]);
         File.WriteAllBytes(output, RgbaPng.Encode(doc.Composite(PaintChannel.Color), doc.Width, doc.Height));
     }

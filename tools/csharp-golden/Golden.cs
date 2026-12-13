@@ -1,9 +1,9 @@
-// YoluPainter-rs の正解のファイルを、Unity 版の C# の Core に同じ入力を通して作る（Core と一緒に組んで Mono で走らせる）。
+// Pigmentra-rs の正解のファイルを、Unity 版の C# の Core に同じ入力を通して作る（Core と一緒に組んで Mono で走らせる）。
 //   golden <cases.txt> <出力のフォルダ>   台本の事例を走らせ、index.txt と <事例>.<番号>.rgba を書く
 //   bench                                 4096² の合成と半径 40 のストロークの時間を測る
 //   selbench [回数]                       選択範囲（楕円を作る・拡張・縮小・境界・ぼかし・鋭く）の時間を測る
 //   selbin <出力のフォルダ>               選択範囲をいくつか作り、selection.bin（SelectionBinary.Write）と量の生の並びを書く
-// 乱数・台本の読み方・出来事の書き方は crates/yolu-core/tests/golden.rs と揃えてある（片方を変えたら両方を変える）。
+// 乱数・台本の読み方・出来事の書き方は crates/pigmentra-core/tests/golden.rs と揃えてある（片方を変えたら両方を変える）。
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -11,10 +11,10 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
-using Yozolab.YoluPainter.Core;
-using Yozolab.YoluPainter.Core.Shelf;
+using Puetsua.Pigmentra.Core;
+using Puetsua.Pigmentra.Core.Shelf;
 
-namespace YoluPainterRs.Golden
+namespace PigmentraRs.Golden
 {
     /// <summary>splitmix64。色の成分は 1/8 で 0、1/8 で 255、ほかは一様。アルファは 1/4 で 0、1/4 で 255、ほかは一様。</summary>
     sealed class SplitMix
@@ -118,8 +118,8 @@ namespace YoluPainterRs.Golden
             File.WriteAllText(Path.Combine(outDir, "index.txt"), string.Join("\n", header.Concat(index)) + "\n", new UTF8Encoding(false));
         }
 
-        /// <summary>yolu-io の試験の正解: 70×50・タイル 16 の文書の選択範囲を作り、selection-名前.bin（SelectionBinary.Write）と
-        /// selection-名前.amounts（画布の量、下の行から行優先）を書く。作り方は crates/yolu-io/tests/selection.rs と揃える。</summary>
+        /// <summary>pigmentra-io の試験の正解: 70×50・タイル 16 の文書の選択範囲を作り、selection-名前.bin（SelectionBinary.Write）と
+        /// selection-名前.amounts（画布の量、下の行から行優先）を書く。作り方は crates/pigmentra-io/tests/selection.rs と揃える。</summary>
         static void SelectionFixtures(string outDir)
         {
             Directory.CreateDirectory(outDir);
@@ -137,20 +137,20 @@ namespace YoluPainterRs.Golden
             };
             foreach (var shape in shapes)
             {
-                var bytes = Yozolab.YoluPainter.Core.Persistence.SelectionBinary.Write(shape.Value);
+                var bytes = Puetsua.Pigmentra.Core.Persistence.SelectionBinary.Write(shape.Value);
                 File.WriteAllBytes(Path.Combine(outDir, "selection-" + shape.Key + ".bin"), bytes);
                 var amounts = new byte[doc.Width * doc.Height];
                 for (int y = 0; y < doc.Height; y++) for (int x = 0; x < doc.Width; x++) amounts[y * doc.Width + x] = shape.Value[x, y];
                 File.WriteAllBytes(Path.Combine(outDir, "selection-" + shape.Key + ".amounts"), amounts);
                 // 読み直して同じ量になることも確かめる（none は null になる）
-                var back = Yozolab.YoluPainter.Core.Persistence.SelectionBinary.Read(bytes, doc);
+                var back = Puetsua.Pigmentra.Core.Persistence.SelectionBinary.Read(bytes, doc);
                 for (int y = 0; y < doc.Height; y++) for (int x = 0; x < doc.Width; x++)
                     if ((back == null ? (byte)0 : back[x, y]) != amounts[y * doc.Width + x]) throw new InvalidOperationException(shape.Key + ": 読み直しが合わない");
             }
             Console.WriteLine("書いた: " + outDir + "（" + shapes.Count + " 個）");
         }
 
-        /// <summary>crates/yolu-core/examples/selection_bench.rs と同じ操作・同じ入力（4096²・タイル 128、楕円は半径 900・750）。</summary>
+        /// <summary>crates/pigmentra-core/examples/selection_bench.rs と同じ操作・同じ入力（4096²・タイル 128、楕円は半径 900・750）。</summary>
         static void SelectionBench(int runs)
         {
             string threads = Environment.GetEnvironmentVariable("BENCH_THREADS");
@@ -1075,7 +1075,7 @@ namespace YoluPainterRs.Golden
                 }
                 Console.WriteLine("ストローク 半径 " + radius + "・101 点・" + stamps + " ダブ（" + (over ? "乱数の画素の上" : "空の層") + "）: " + Stats(ms));
             }
-            // M2 のブラシ（crates/yolu-core/examples/bench.rs の dynamic_brush と同じ設定）
+            // M2 のブラシ（crates/pigmentra-core/examples/bench.rs の dynamic_brush と同じ設定）
             string only = Environment.GetEnvironmentVariable("BENCH_ONLY");
             foreach (double radius in new[] { 40.0, 200.0 })
                 foreach (var kind in new[] { "round", "jitter", "tip", "texture", "dual", "color", "all", "blur", "smudge" })
