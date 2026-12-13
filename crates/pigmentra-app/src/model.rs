@@ -1,9 +1,11 @@
-//! 読み込んだモデルの記録（Live Link で Unity から受けたものと、ポーズを付けられるモデル（FBX・試しの人形））と、受け取りの口。
+//! 読み込んだモデルの記録（Live Link の相手（Unity のシーンのオブジェクト。FBX を並べたポーズを付けられるモデル）、形ごと渡された
+//! メッシュのモデル、ポーズを付けられるモデル（FBX・試しの人形））と、受け取りの口。
 //!
 //! モデルの形（位置・法線・UV・三角形）は 3D ビュー（`view3d`。ストロークの最中は入れ替えない・ポーズを当てる）だけが持つ。ここに
-//! 置くのは、テクスチャセットの結び付けと Live Link に要る記録（出どころ・世代・マテリアルの鍵とシェーダーと流し込み先・スロットごとの
-//! マテリアル）だけ。Live Link（`livelink`）も、外からの口（`PigmentraApp::load_live_link_model`・`apply_live_link_pose`）も、
-//! `AppState::receive_link_model`・`receive_link_pose`・`close_link_model` を通る。
+//! 置くのは、テクスチャセットの結び付けに要る記録（出どころ・マテリアルの鍵とシェーダーと流し込み先・スロットごとのマテリアル）だけ。
+//! 形ごと渡されたメッシュのモデル（試験・外からの口 `PigmentraApp::load_live_link_model`・`apply_live_link_pose`）は
+//! `AppState::receive_link_model`・`receive_link_pose`・`close_link_model` を通る。Live Link の相手（`livelink`）は、FBX を並べた
+//! `Rig` をポーズのセッションに入れ、記録はマテリアルの鍵（Unity のマテリアルのアセット）で作る（`SceneModel::from_live_link`）。
 //!
 //! 3D ビューで描くのは今のテクスチャセットのマテリアルの面だけで、目を閉じたセットのマテリアルの面は 3D から除く
 //! （`AppState::sync_view3d`）。試しの立方体（記録の無いモデル）には、今のセットの文書を貼る。
@@ -16,20 +18,34 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use std::sync::Arc;
 
+use pigmentra_core::geometry::MaterialSet;
 use pigmentra_core::skin::Rig;
 use pigmentra_protocol::{MaterialInfo, MaterialKey, MaterialsUpdate, Model, Pose};
 
+use crate::features::{Feature, PollStage};
 use crate::sets::BindReport;
 use crate::state::AppState;
 use crate::view3d::model::ViewError;
 
 /// モデルの出どころ。
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ModelSource {
-    /// Live Link のつながり（番号。0 はつながりの外から読んだもの）。
-    LiveLink { session: u64 },
+    /// 形ごと渡された、Unity のシーンのモデルと同じ形のメッシュ（焼いた形。試験・外からの口）。
+    Mesh,
+    /// Live Link の相手（`key` は Unity のシーンのオブジェクトの身元、`rig` はポーズのセッションの `Arc<Rig>` の同一性）。
+    LiveLink { key: String, rig: usize },
     /// ポーズを付けられるモデル（FBX・試しの人形）。`rig` は `Arc<Rig>` の同一性（`SceneModel::rig_id`）。
     Rig { rig: usize },
+}
+
+impl ModelSource {
+    /// ポーズのセッションの `Rig` の同一性（形ごと渡されたメッシュは None）。
+    pub fn rig(&self) -> Option<usize> {
+        match self {
+            ModelSource::Mesh => None,
+            ModelSource::LiveLink { rig, .. } | ModelSource::Rig { rig } => Some(*rig),
+        }
+    }
 }
 
 /// 読み込んだモデルの記録。
@@ -37,27 +53,27 @@ pub enum ModelSource {
 pub struct SceneModel {
     pub source: ModelSource,
     pub name: String,
-    /// 送り手の世代（Pose・Materials・ModelClosed はこの番号で同じモデルを指す）。
+    /// 送り手の世代（形ごと渡されたメッシュのモデルの Pose・Materials・ModelClosed はこの番号で同じモデルを指す。ほかは 0）。
     pub generation: u32,
     pub materials: Vec<MaterialInfo>,
     /// スロット（メッシュ × サブメッシュを並びの順に平らにしたもの）ごとのマテリアルの番号。Unity 版の `{"slot": n}` の鍵を読み替える。
     pub slots: Vec<u32>,
     pub meshes: usize,
-    /// マテリアルごとの、それを使うメッシュの名前（メッシュの並びの順。同じ名前は 1 回）。新規プロジェクト・プロジェクトの構成の窓が
+    /// マテリアルごとの、それを使うメッシュの名前（メッシュの並びの順。同じ名前は 1 回）。新規プロジェクト・プロジェクトの構成のウィンドウが
     /// マテリアルの一覧に添える。
     pub material_meshes: Vec<Vec<String>>,
     pub vertices: usize,
     pub triangles: usize,
     /// モデルを受け直すたびに増える（プロセスの中で一意）。
     pub revision: u64,
-    /// 出どころとつながっている（Live Link が切れたら false。3D の形と結び付けは最後のまま残す）。
+    /// Unity のシーンの相手のモデルか（Live Link の相手・形ごと渡されたメッシュ。ポーズを付けられるモデルは false）。
     pub live: bool,
 }
 
 static REVISION: AtomicU64 = AtomicU64::new(1);
 
 /// FBX でマテリアルの無い面につく名前（pigmentra-model が付ける）。未割り当ての鍵にする。
-const NO_MATERIAL: &str = "マテリアルなし";
+pub const NO_MATERIAL: &str = "マテリアルなし";
 
 /// 鍵に入れるマテリアルの名前（制御文字を除き、256 文字（UTF-16）まで。.pgt が受ける形で、Unity 版の `KeyName` と同じ）。照合も同じ形で比べる。
 pub fn key_name(name: &str) -> String {
@@ -72,10 +88,10 @@ pub fn key_name(name: &str) -> String {
 }
 
 impl SceneModel {
-    /// Live Link で受けたモデルから作る。
-    pub fn from_link(model: &Model, session: u64) -> SceneModel {
+    /// 形ごと渡されたメッシュのモデルから作る。
+    pub fn from_link(model: &Model) -> SceneModel {
         SceneModel {
-            source: ModelSource::LiveLink { session },
+            source: ModelSource::Mesh,
             name: model.name.clone(),
             generation: model.generation,
             materials: model.materials.clone(),
@@ -122,7 +138,7 @@ impl SceneModel {
     }
 
     /// `from_rig` の、モデルの同一性（`rig_id`）を呼び手が決めるもの。まだ 3D ビューに入れていないモデル（`Arc` にする前）の
-    /// マテリアルの組を窓が読むとき、同一性は要らないので 0 を渡す。
+    /// マテリアルの組をウィンドウが読むとき、同一性は要らないので 0 を渡す。
     pub fn from_rig_as(rig: &Rig, id: usize) -> SceneModel {
         SceneModel {
             source: ModelSource::Rig { rig: id },
@@ -172,9 +188,62 @@ impl SceneModel {
         }
     }
 
-    /// Live Link で受けたモデルか。
+    /// Live Link の相手（FBX を並べたモデル）から作る。マテリアルは Unity のマテリアル（`materials` の並びがサブメッシュの番号）、
+    /// スロットはメッシュ × サブメッシュの並びの順。`name` は相手の名前。
+    pub fn from_live_link(
+        rig: &Arc<Rig>,
+        key: &str,
+        name: &str,
+        materials: Vec<MaterialInfo>,
+    ) -> SceneModel {
+        let mut record = SceneModel::from_rig(rig);
+        record.source = ModelSource::LiveLink {
+            key: key.to_owned(),
+            rig: Self::rig_id(rig),
+        };
+        record.name = name.to_owned();
+        record.material_meshes = {
+            let mut names = vec![Vec::new(); materials.len()];
+            for mesh in rig.meshes() {
+                for sub in &mesh.mesh.submeshes {
+                    if let Some(list) = names.get_mut(sub.material.max(0) as usize) {
+                        if !list.contains(&mesh.mesh.name) {
+                            list.push(mesh.mesh.name.clone());
+                        }
+                    }
+                }
+            }
+            names
+        };
+        record.materials = materials;
+        record.live = true;
+        record
+    }
+
+    /// Unity のシーンの相手のモデルか（Live Link の相手か、形ごと渡されたメッシュ）。
     pub fn is_link(&self) -> bool {
+        matches!(
+            self.source,
+            ModelSource::LiveLink { .. } | ModelSource::Mesh
+        )
+    }
+
+    /// Live Link の相手（FBX を並べたモデル）か。
+    pub fn is_live_link(&self) -> bool {
         matches!(self.source, ModelSource::LiveLink { .. })
+    }
+
+    /// 形ごと渡されたメッシュのモデルか（3D ビューの形は `link_generation` の世代で指す）。
+    pub fn is_mesh(&self) -> bool {
+        self.source == ModelSource::Mesh
+    }
+
+    /// Live Link の相手の身元（相手のモデルでなければ None）。
+    pub fn link_key(&self) -> Option<&str> {
+        match &self.source {
+            ModelSource::LiveLink { key, .. } => Some(key),
+            _ => None,
+        }
     }
 
     /// マテリアルの情報（シェーダー・テクスチャのプロパティ・流し込み先）を置き換える。数が違えば断る。鍵が変わったかを返す。
@@ -206,33 +275,28 @@ impl AppState {
     /// 今のポーズのセッション（FBX・試しの人形）のモデルにテクスチャセットを結び付け、セットの無いマテリアルにはセットを作る
     /// （Live Link と同じ照合）。今のセットが付かなかったときは、付いたセットの先頭へ替える（描き始められるように）。
     /// セッションが無ければ何もしない。知らせの文（作ったセット・モデルに無いセット）を返す。
-    pub fn bind_rig_model(&mut self) -> Option<String> {
+    /// 知らせに添える但し書きと、その種類（新しいセットだけなら済んだ知らせ、モデルに無いセット・上限は注意）。
+    pub fn bind_rig_model(&mut self) -> Option<(crate::notice::Kind, String)> {
         let rig = self.view3d.pose.session.as_ref()?.rig.clone();
-        self.model = Some(SceneModel::from_rig(&rig));
+        self.session.model = Some(SceneModel::from_rig(&rig));
         let report = self.bind_model();
-        if self.sets.current().bound.is_none() {
-            if let Some(i) = self.sets.iter().position(|s| s.bound.is_some()) {
+        if self.session.sets.current().bound.is_empty() {
+            if let Some(i) = self.session.sets.iter().position(|s| !s.bound.is_empty()) {
                 let _ = self.switch_set(i);
             }
         }
         let lang = self.lang;
         let mut note = String::new();
         if !report.created.is_empty() {
-            let names = report.created.join(lang.pick("・", ", "));
-            note += &lang.pick(
-                format!("新しいテクスチャセット: {names}。"),
-                format!("New texture sets: {names}."),
-            );
+            let names = report.created.join(lang.t("model-text"));
+            note += &lang.f("model-new-texture-sets", &[("names", &names)]);
         }
         if !report.unmatched.is_empty() {
-            let names = report.unmatched.join(lang.pick("・", ", "));
+            let names = report.unmatched.join(lang.t("model-text"));
             if !note.is_empty() {
                 note.push(' ');
             }
-            note += &lang.pick(
-                format!("モデルに無いセット: {names}。"),
-                format!("Sets not in the model: {names}."),
-            );
+            note += &lang.with_reason(lang.t("model-some-texture-sets-are-not"), names);
         }
         if let Some(limit) = report.limit_text(lang) {
             if !note.is_empty() {
@@ -240,24 +304,26 @@ impl AppState {
             }
             note += &limit;
         }
-        (!note.is_empty()).then_some(note)
+        let kind = if report.unmatched.is_empty() && report.limit_text(lang).is_none() {
+            crate::notice::Kind::Info
+        } else {
+            crate::notice::Kind::Warning
+        };
+        (!note.is_empty()).then_some((kind, note))
     }
 
-    /// ポーズを付けられるモデルの記録が、今のセッションのものでなくなっていたら（別のモデルに替わった）外す
-    /// （記録と結び付けを解く。セットは残す）。Live Link の記録には触らない。
+    /// ポーズを付けられるモデル・Live Link の相手の記録が、今のセッションのものでなくなっていたら（別のモデルに替わった）外す
+    /// （記録と結び付けを解く。セットは残す）。形ごと渡されたメッシュの記録には触らない。
     pub fn sync_rig_model(&mut self) {
-        let stale = match (&self.model, self.view3d.pose.session.as_ref()) {
-            (
-                Some(SceneModel {
-                    source: ModelSource::Rig { rig },
-                    ..
-                }),
-                session,
-            ) => session.is_none_or(|s| *rig != SceneModel::rig_id(&s.rig)),
+        let stale = match (
+            self.session.model.as_ref().and_then(|m| m.source.rig()),
+            self.view3d.pose.session.as_ref(),
+        ) {
+            (Some(rig), session) => session.is_none_or(|s| rig != SceneModel::rig_id(&s.rig)),
             _ => false,
         };
         if stale {
-            self.model = None;
+            self.session.model = None;
             self.bind_model();
         }
     }
@@ -265,13 +331,9 @@ impl AppState {
     /// Live Link で受けたモデルを読む: 記録を置き換えてテクスチャセットを結び付け（`bind_model`）、3D ビューに形を読む（描いている
     /// 最中なら、3D の形はストロークが終わってから入れ替わる）。返すのは結び付けの結果と、3D に読めたか（三角形が無い・添字が
     /// 範囲の外なら理由。記録と結び付けはそのまま使う）。
-    pub fn receive_link_model(
-        &mut self,
-        model: &Model,
-        session: u64,
-    ) -> (BindReport, Result<(), ViewError>) {
+    pub fn receive_link_model(&mut self, model: &Model) -> (BindReport, Result<(), ViewError>) {
         let shape = self.view3d.load_live_link(model);
-        self.model = Some(SceneModel::from_link(model, session));
+        self.session.model = Some(SceneModel::from_link(model));
         let report = self.bind_model();
         (report, shape)
     }
@@ -279,8 +341,8 @@ impl AppState {
     /// Live Link で受けたポーズを 3D ビューの形に当てる（描いている最中なら、待たせている形に当てて終わってから）。今の記録と
     /// 世代が違う・メッシュや頂点の数が合わないものは、何も変えずに断る。
     pub fn receive_link_pose(&mut self, pose: &Pose) -> Result<(), ViewError> {
-        match &self.model {
-            Some(m) if m.is_link() && m.generation == pose.generation => {}
+        match &self.session.model {
+            Some(m) if m.is_mesh() && m.generation == pose.generation => {}
             Some(m) => {
                 return Err(ViewError::PoseGeneration {
                     pose: pose.generation,
@@ -295,13 +357,14 @@ impl AppState {
     /// Live Link のモデルを閉じる（記録と 3D の形を外し、セットの結び付けを解く。セットは残す）。世代が違えば何もしないで false。
     pub fn close_link_model(&mut self, generation: u32) -> bool {
         if !self
+            .session
             .model
             .as_ref()
-            .is_some_and(|m| m.is_link() && m.generation == generation)
+            .is_some_and(|m| m.is_mesh() && m.generation == generation)
         {
             return false;
         }
-        self.model = None;
+        self.session.model = None;
         self.view3d.close_live_link(generation);
         self.bind_model();
         true
@@ -312,41 +375,42 @@ impl AppState {
     ///   どこにも描かない）。目を閉じたセットのマテリアルは隠す。
     /// - 試しの立方体: 今のセットの文書を貼る（マテリアル 0）。
     pub fn sync_view3d(&mut self) {
-        if self.view3d.input.stroke.is_some() {
+        if self.view3d.view.input.stroke.is_some() {
             return;
         }
         // 今のセットのマテリアルを描き、目を閉じたセットのマテリアルを隠す（付いていなければどこにも描かない）
         let bound = |app: &AppState| {
             (
-                app.sets.current().bound.map_or(-1, |m| m as i32),
-                app.sets
+                app.session.sets.current().bound_set(),
+                app.session
+                    .sets
                     .iter()
                     .filter(|s| !s.visible)
-                    .filter_map(|s| s.bound.map(|m| m as i32))
+                    .flat_map(|s| s.bound.iter().map(|m| *m as i32))
                     .collect::<Vec<_>>(),
             )
         };
         let (material, hidden) = match self.view3d.link_generation() {
-            None => match (&self.model, self.view3d.pose.session.as_ref()) {
-                // ポーズを付けられるモデル（記録が今のセッションのもの）
-                (
-                    Some(SceneModel {
-                        source: ModelSource::Rig { rig },
-                        ..
-                    }),
-                    Some(session),
-                ) if *rig == SceneModel::rig_id(&session.rig) => bound(self),
-                _ => (0, Vec::new()),
+            None => match (
+                self.session.model.as_ref().and_then(|m| m.source.rig()),
+                self.view3d.pose.session.as_ref(),
+            ) {
+                // ポーズを付けられるモデル・Live Link の相手（記録が今のセッションのもの）
+                (Some(rig), Some(session)) if rig == SceneModel::rig_id(&session.rig) => {
+                    bound(self)
+                }
+                _ => (MaterialSet::one(0), Vec::new()),
             },
             Some(g)
                 if self
+                    .session
                     .model
                     .as_ref()
-                    .is_some_and(|m| m.is_link() && m.generation == g) =>
+                    .is_some_and(|m| m.is_mesh() && m.generation == g) =>
             {
                 bound(self)
             }
-            Some(_) => (-1, Vec::new()),
+            Some(_) => (MaterialSet::default(), Vec::new()),
         };
         if self.view3d.material != material {
             // 今のセットが替わると、ほかのセットの顔ぶれが替わる（3D が描かれるまで、前の印を残さない）
@@ -360,6 +424,12 @@ impl AppState {
         }
     }
 }
+
+/// 機能の表の行（毎フレーム、3D ビューで描くマテリアル・隠すマテリアルを今のテクスチャセットに合わせる）。
+pub(crate) const FEATURE: Feature = Feature {
+    poll: Some((PollStage::AfterRecovery, AppState::sync_view3d)),
+    ..Feature::new("view3d.sync")
+};
 
 #[cfg(test)]
 mod tests {
@@ -427,28 +497,32 @@ mod tests {
 
     #[test]
     fn the_record_keeps_slots_and_counts_but_not_the_shape() {
-        let m = SceneModel::from_link(&model(3), 1);
+        let m = SceneModel::from_link(&model(3));
         assert_eq!(m.slots, [1, 0, 1, 0]);
         assert_eq!((m.meshes, m.vertices, m.triangles), (2, 8, 4));
-        let n = SceneModel::from_link(&model(3), 1);
-        assert!(n.revision > m.revision, "受け直すたびに新しい版");
+        let n = SceneModel::from_link(&model(3));
+        assert!(n.revision > m.revision, "受け直すたびに新しいバージョン");
     }
 
     #[test]
     fn receiving_binds_sets_and_loads_the_3d_shape() {
         let mut s = AppState::new(64, 64);
-        let (report, shape) = s.receive_link_model(&model(1), 0);
+        let (report, shape) = s.receive_link_model(&model(1));
         assert_eq!(shape, Ok(()));
         assert_eq!(
             report.matched, 1,
             "最初のセットはスロット 0 のマテリアル 1（Skin）"
         );
         assert_eq!(report.created, ["Unassigned"]);
-        assert_eq!(s.sets.current().bound, Some(1));
-        assert_eq!(s.view3d.material, 1, "3D で描くのは今のセットのマテリアル");
+        assert_eq!(s.session.sets.current().bound, [1]);
+        assert_eq!(
+            s.view3d.material,
+            pigmentra_core::geometry::MaterialSet::one(1),
+            "3D で描くのは今のセットのマテリアル"
+        );
         assert_eq!(s.view3d.model.as_ref().unwrap().triangle_count(), 4);
         // Unassigned のセットの目を閉じると、そのマテリアルの面を 3D から除く
-        let unassigned = s.sets.get(1).unwrap().uid;
+        let unassigned = s.session.sets.get(1).unwrap().uid;
         s.toggle_set_visible(unassigned);
         let shown = s.view3d.model.clone().unwrap();
         assert_eq!(shown.triangle_count(), 2);
@@ -462,7 +536,10 @@ mod tests {
         s.toggle_set_visible(unassigned);
         assert_eq!(s.view3d.model.as_ref().unwrap().triangle_count(), 4);
         s.switch_set(1).unwrap();
-        assert_eq!(s.view3d.material, 0);
+        assert_eq!(
+            s.view3d.material,
+            pigmentra_core::geometry::MaterialSet::one(0)
+        );
     }
 
     #[test]
@@ -473,7 +550,7 @@ mod tests {
             meshes: vec![],
         };
         assert!(s.receive_link_pose(&early).is_err());
-        let _ = s.receive_link_model(&model(2), 0);
+        let _ = s.receive_link_model(&model(2));
         let before = s.view3d.model.clone().unwrap();
         let wrong_count = Pose {
             generation: 2,
@@ -509,9 +586,9 @@ mod tests {
         // 閉じると、記録と形を外してセットは残す
         assert!(!s.close_link_model(1));
         assert!(s.close_link_model(2));
-        assert!(s.model.is_none() && s.view3d.model.is_none());
-        assert_eq!(s.sets.len(), 2);
-        assert!(s.sets.iter().all(|x| x.bound.is_none()));
+        assert!(s.session.model.is_none() && s.view3d.model.is_none());
+        assert_eq!(s.session.sets.len(), 2);
+        assert!(s.session.sets.iter().all(|x| x.bound.is_empty()));
     }
 
     // ───────── ポーズを付けられるモデル（FBX・試しの人形） ─────────
@@ -533,11 +610,16 @@ mod tests {
         let mut s = AppState::new(64, 64);
         load_figure(&mut s);
         // マテリアル（肌・顔）ごとに 1 つ。最初のセットはスロット 0 のマテリアルに付き、もう 1 つは作る
-        assert_eq!(s.sets.len(), 2, "{}", s.message);
-        let mut bound: Vec<u32> = s.sets.iter().filter_map(|x| x.bound).collect();
+        assert_eq!(s.session.sets.len(), 2, "{}", s.message);
+        let mut bound: Vec<u32> = s
+            .session
+            .sets
+            .iter()
+            .filter_map(|x| x.bound.first().copied())
+            .collect();
         bound.sort_unstable();
         assert_eq!(bound, [0, 1]);
-        let names: Vec<&str> = s.sets.iter().map(|x| x.name.as_str()).collect();
+        let names: Vec<&str> = s.session.sets.iter().map(|x| x.name.as_str()).collect();
         assert!(names.contains(&"肌") && names.contains(&"顔"), "{names:?}");
         assert!(
             s.message.contains("新しいテクスチャセット"),
@@ -545,22 +627,30 @@ mod tests {
             s.message
         );
         // 3D で描くのは今のセットのマテリアル。セットを替えると描く先も替わる
-        let current = s.sets.current().bound.unwrap();
-        assert_eq!(s.view3d.material, current as i32);
+        let current = s.session.sets.current().bound[0];
+        assert_eq!(
+            s.view3d.material,
+            pigmentra_core::geometry::MaterialSet::one(current as i32)
+        );
         let other = s
+            .session
             .sets
             .iter()
-            .position(|x| x.bound != Some(current))
+            .position(|x| x.bound != [current])
             .unwrap();
         s.switch_set(other).unwrap();
-        assert_eq!(s.view3d.material, s.sets.current().bound.unwrap() as i32);
-        assert_ne!(s.view3d.material, current as i32);
+        assert_eq!(s.view3d.material, s.session.sets.current().bound_set());
+        assert_ne!(
+            s.view3d.material,
+            pigmentra_core::geometry::MaterialSet::one(current as i32)
+        );
         // 目を閉じたセットのマテリアルの面は 3D から除く（受けた形はそのまま）
         let full = s.view3d.full_model().unwrap().triangle_count();
         let closed = s
+            .session
             .sets
             .iter()
-            .find(|x| x.bound == Some(current))
+            .find(|x| x.bound == [current])
             .unwrap()
             .uid;
         s.toggle_set_visible(closed);
@@ -570,7 +660,7 @@ mod tests {
             .geometry
             .triangles()
             .iter()
-            .all(|t| t.material == s.view3d.material));
+            .all(|t| s.view3d.material.contains(t.material)));
         assert_eq!(s.view3d.full_model().unwrap().triangle_count(), full);
         // 英語の知らせ
         let mut e = AppState::new(64, 64);
@@ -583,14 +673,14 @@ mod tests {
     fn loading_the_same_model_again_reuses_the_sets_by_name() {
         let mut s = AppState::new(64, 64);
         load_figure(&mut s);
-        let uids: Vec<u32> = s.sets.iter().map(|x| x.uid).collect();
+        let uids: Vec<u32> = s.session.sets.iter().map(|x| x.uid).collect();
         load_figure(&mut s);
         assert_eq!(
-            s.sets.iter().map(|x| x.uid).collect::<Vec<_>>(),
+            s.session.sets.iter().map(|x| x.uid).collect::<Vec<_>>(),
             uids,
             "名前で照合して、同じセットに付け直す"
         );
-        assert!(s.sets.iter().all(|x| x.bound.is_some()));
+        assert!(s.session.sets.iter().all(|x| !x.bound.is_empty()));
         assert!(
             !s.message.contains("新しいテクスチャセット"),
             "{}",
@@ -600,7 +690,8 @@ mod tests {
 
     #[test]
     fn a_material_less_fbx_binds_the_first_set_to_the_unassigned_slot() {
-        let dir = std::env::temp_dir().join(format!("pigmentra-app-rigbind-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pigmentra-app-rigbind-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("tri.fbx");
         std::fs::write(&path, TRIANGLE_FBX).unwrap();
@@ -609,14 +700,17 @@ mod tests {
         let installed = pose::wait_for_load(&mut s.view3d).1;
         assert!(installed);
         assert!(s.bind_rig_model().is_none(), "付いただけで作らない");
-        let m = s.model.as_ref().unwrap();
+        let m = s.session.model.as_ref().unwrap();
         assert!(matches!(m.source, ModelSource::Rig { .. }));
         assert_eq!(m.materials.len(), 1);
         assert_eq!(m.materials[0].key, MaterialKey::Unassigned);
         assert_eq!(m.slots, [0]);
-        assert_eq!(s.sets.len(), 1);
-        assert_eq!(s.sets.current().bound, Some(0));
-        assert_eq!(s.view3d.material, 0);
+        assert_eq!(s.session.sets.len(), 1);
+        assert_eq!(s.session.sets.current().bound, [0]);
+        assert_eq!(
+            s.view3d.material,
+            pigmentra_core::geometry::MaterialSet::one(0)
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -632,22 +726,26 @@ mod tests {
                 meshes: vec![]
             })
             .is_err());
-        assert!(s.model.is_some());
+        assert!(s.session.model.is_some());
         // 付いたセットは Unity 側の流し込み先が無くても警告を出さない（Unity には出さない）
-        for i in 0..s.sets.len() {
+        for i in 0..s.session.sets.len() {
             assert!(crate::panels::texture_sets::set_state(&s, i).is_none());
         }
         // 試しの立方体に替えると、セッションが終わり、記録を外して結び付けを解く（セットは残す）
         s.apply(Action::LoadDemoModel);
         pose::poll(&mut s.view3d);
         s.sync_rig_model();
-        assert!(s.model.is_none());
-        assert_eq!(s.sets.len(), 2);
-        assert!(s.sets.iter().all(|x| x.bound.is_none()));
-        assert_eq!(s.view3d.material, 0, "立方体は今のセットの文書を貼る");
+        assert!(s.session.model.is_none());
+        assert_eq!(s.session.sets.len(), 2);
+        assert!(s.session.sets.iter().all(|x| x.bound.is_empty()));
+        assert_eq!(
+            s.view3d.material,
+            pigmentra_core::geometry::MaterialSet::one(0),
+            "立方体は今のセットの文書を貼る"
+        );
         // Live Link の記録には触らない
-        let _ = s.receive_link_model(&model(5), 0);
+        let _ = s.receive_link_model(&model(5));
         s.sync_rig_model();
-        assert!(s.model.as_ref().is_some_and(|m| m.is_link()));
+        assert!(s.session.model.as_ref().is_some_and(|m| m.is_link()));
     }
 }

@@ -327,7 +327,10 @@ fn convert_ylsmart(bytes: &[u8], depth: usize) -> Result<Vec<u8>> {
                 let new_hash = hash(&converted);
                 let new_len = converted.len();
                 res_map.insert(old_hash.to_owned(), (new_hash.clone(), Some(new_len)));
-                new_entries.insert(format!("resources/{new_hash}.pgsmart"), Arc::from(converted));
+                new_entries.insert(
+                    format!("resources/{new_hash}.pgsmart"),
+                    Arc::from(converted),
+                );
                 continue;
             }
             if let Some(old_hash) = rest.strip_suffix(".ylbrush") {
@@ -335,7 +338,10 @@ fn convert_ylsmart(bytes: &[u8], depth: usize) -> Result<Vec<u8>> {
                 let new_hash = hash(&converted);
                 let new_len = converted.len();
                 res_map.insert(old_hash.to_owned(), (new_hash.clone(), Some(new_len)));
-                new_entries.insert(format!("resources/{new_hash}.pgbrush"), Arc::from(converted));
+                new_entries.insert(
+                    format!("resources/{new_hash}.pgbrush"),
+                    Arc::from(converted),
+                );
                 continue;
             }
             if let Some(old_hash) = rest.strip_suffix(".png") {
@@ -545,7 +551,10 @@ mod tests {
                         .entry(set_id.to_owned())
                         .or_default()
                         .insert(old_id.to_owned(), new_id.clone());
-                    ylp_files.insert(format!("sets/{set_id}/selection-{new_id}.bin"), Arc::from(v));
+                    ylp_files.insert(
+                        format!("sets/{set_id}/selection-{new_id}.bin"),
+                        Arc::from(v),
+                    );
                     continue;
                 }
             }
@@ -590,7 +599,10 @@ mod tests {
             let orig = Project::read(&pgt_bytes).unwrap();
             let ylp_bytes = make_synthetic_ylp_from_pgt(&pgt_bytes);
             // 通常の Project::read は .ylp を受けない
-            assert!(Project::read(&ylp_bytes).is_err(), "{name}: .ylp は .pgt として読まれない");
+            assert!(
+                Project::read(&ylp_bytes).is_err(),
+                "{name}: .ylp は .pgt として読まれない"
+            );
             // import_ylp_bytes は無損失で取り込める
             let imported = Project::import_ylp_bytes(&ylp_bytes, &Limits::default()).unwrap();
             assert_eq!(imported.sets().len(), orig.sets().len(), "{name}");
@@ -623,7 +635,7 @@ mod tests {
             &[crate::SetSpec {
                 id: "11111111-1111-4111-8111-111111111111".into(),
                 name: "Main".into(),
-                material: crate::MaterialRef::PendingSlot(0),
+                materials: vec![crate::MaterialRef::PendingSlot(0)],
                 document: Some(native.into()),
                 composites: Vec::new(),
             }],
@@ -661,6 +673,26 @@ mod tests {
         assert_eq!(saved_sels.items.len(), 1);
         assert_eq!(saved_sels.items[0].name, "Hair");
         assert!(saved_sels.skipped.is_empty());
+    }
+
+    /// YoluPainter 0.7.0 の CLI が実際に保存した .ylp（形式7、塗りつぶしレイヤーを足した物）
+    #[test]
+    fn imports_a_ylp_written_by_yolupainter_0_7_0() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/yolupainter-0.7.0.ylp");
+        let ylp_bytes = std::fs::read(&path).unwrap();
+        assert!(Project::read(&ylp_bytes).is_err());
+        let imported = Project::import_ylp_bytes(&ylp_bytes, &Limits::default()).unwrap();
+        assert_eq!(imported.sets().len(), 3);
+        let current = imported
+            .sets()
+            .iter()
+            .find(|s| s.id == "bee15f3b-5294-49cc-9dba-a48e4c87b4e6")
+            .unwrap();
+        let doc = current.document.to_core().unwrap();
+        assert!(doc.layers().iter().any(|l| l.name() == "Base"));
+        let reopened = Project::read(&imported.to_bytes().unwrap()).unwrap();
+        assert_eq!(reopened.sets().len(), 3);
     }
 
     #[test]

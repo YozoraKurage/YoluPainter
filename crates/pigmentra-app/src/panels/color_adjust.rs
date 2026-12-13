@@ -1,5 +1,5 @@
 //! 色調補正の 6 種（グラデーションマップ・トーンカーブ・カラーバランス・明るさ/コントラスト・2 値化・ポスタリゼーション）の欄。
-//! 調整の層（`layer_props`）とフィルターの段（`effect_props`）が同じ欄を使う（値は `pigmentra_core::ColorAdjust`）。変更が決まったときだけ
+//! 調整レイヤー（`layer_props`）とフィルターの段（`effect_props`）が同じ欄を使う（値は `pigmentra_core::ColorAdjust`）。変更が決まったときだけ
 //! 新しい値を返し、`discrete` は 1 回の操作で決まる変更（曲線・分岐点・プリセット・切り替え・色）かを言う（スライダーのドラッグは離すまで
 //! 1 回の取り消しにまとめるので `false`）。画面には名前と値だけを出し、説明はツールチップ。
 
@@ -15,8 +15,8 @@ use pigmentra_core::{
 use super::properties::{slider_row, toggle_row};
 use super::ramp_rows;
 use crate::eyedrop::EyedropState;
-use crate::rampsets::RampSets;
 use crate::lang::Lang;
+use crate::rampsets::RampSets;
 use crate::ui::curve::{self, CurveStyle};
 use crate::ui::theme as t;
 use crate::ui::widgets::{self as w, NumberFormat, Rows};
@@ -31,7 +31,7 @@ pub struct Change {
 
 /// 欄を出すときの文脈。
 pub struct Params<'a> {
-    /// 選びを覚える置き場の名前（層・段ごと）。
+    /// 選びを覚える置き場の名前（レイヤー・段ごと）。
     pub key: (&'static str, u128),
     pub enabled: bool,
     /// 描くチャンネルに効かないときの理由（スライダーのツールチップに出す）。
@@ -41,18 +41,23 @@ pub struct Params<'a> {
     /// サブの色（背景色）。
     pub sub: [f32; 4],
     pub lang: Lang,
-    /// トーンカーブの後ろに薄く敷く分布（調整の層の下の合成）。
+    /// トーンカーブの後ろに薄く敷く分布（調整レイヤーの下の合成）。
     pub histogram: Option<&'a Histogram>,
     /// グラデーションセット（グラデーションマップの見本の一覧）。
     pub sets: &'a mut RampSets,
     /// 画面の色を取るスポイトの状態（グラデーションマップの色の分岐点のスポイトが使う）。
     pub eyedrop: &'a mut EyedropState,
-    /// 状態の帯の知らせ（グラデーションセットの保存の失敗など）。
-    pub message: &'a mut String,
+    /// グラデーションセットの保存の失敗の文（呼んだ側が `AppState::fail` で知らせる）。
+    pub failure: &'a mut Option<String>,
 }
 
 /// 6 種の欄の全部。
-pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, value: &ColorAdjust) -> Option<Change> {
+pub fn rows(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    p: &mut Params<'_>,
+    value: &ColorAdjust,
+) -> Option<Change> {
     match value {
         ColorAdjust::GradientMap(v) => gradient_map_rows(ui, rows, p, v),
         ColorAdjust::ToneCurve(v) => tone_curve_rows(ui, rows, p, v),
@@ -126,12 +131,9 @@ fn gradient_map_rows(
         ui,
         rows,
         "ca.gm.reverse",
-        lang.pick("逆向き", "Reverse"),
+        lang.t("panels-reverse"),
         reverse,
-        Some(lang.pick(
-            "暗い所と明るい所の色を入れ替える",
-            "Swap the colours of dark and bright areas",
-        )),
+        Some(lang.t("panels-swap-the-colours-of-dark-tip")),
         p.enabled,
     ) {
         reverse = on;
@@ -153,7 +155,7 @@ fn gradient_map_rows(
         },
         sets: &mut *p.sets,
         eyedrop: &mut *p.eyedrop,
-        message: &mut *p.message,
+        failure: &mut *p.failure,
     };
     if let Some(change) = ramp_rows::rows(ui, rows, &mut params, map.ramp()) {
         result = Some(Change {
@@ -218,28 +220,10 @@ fn tone_curve_rows(
     let lang = p.lang;
     let (channel_id, channel) = remembered(ui, p, "tone.channel", ToneChannel::Composite);
     let labels = [
-        ("RGB", lang.pick("すべての色", "All channels")),
-        (
-            "R",
-            lang.pick(
-                "赤（スカラーのチャンネルには効きません）",
-                "Red (no effect on scalar channels)",
-            ),
-        ),
-        (
-            "G",
-            lang.pick(
-                "緑（スカラーのチャンネルには効きません）",
-                "Green (no effect on scalar channels)",
-            ),
-        ),
-        (
-            "B",
-            lang.pick(
-                "青（スカラーのチャンネルには効きません）",
-                "Blue (no effect on scalar channels)",
-            ),
-        ),
+        ("RGB", lang.t("panels-all-channels")),
+        ("R", lang.t("panels-red-no-effect-on-scalar")),
+        ("G", lang.t("panels-green-no-effect-on-scalar")),
+        ("B", lang.t("panels-blue-no-effect-on-scalar")),
     ];
     let current = ToneChannel::ALL
         .iter()
@@ -264,10 +248,7 @@ fn tone_curve_rows(
         (p.key, "tone.curve", channel),
         curves.curve(channel),
         &style,
-        lang.pick(
-            "横が入力、縦が出力。何も無い所を押すと点を足し、ドラッグで動かし、右クリックか枠の外へ離すと消す。Esc でドラッグをやめる",
-            "Input across, output up. Click to add a point, drag to move, right-click or drag outside to remove. Escape cancels a drag",
-        ),
+        lang.t("panels-input-across-output-up-click-tip"),
         p.enabled,
     ) {
         result = Some(Change {
@@ -277,22 +258,14 @@ fn tone_curve_rows(
     }
     // よく使う形（選んでいる曲線へ）
     let presets = [
-        (lang.pick("線形", "Linear"), 0),
-        (lang.pick("やわらかい", "Soft"), 1),
-        (lang.pick("かたい", "Hard"), 2),
-        (lang.pick("S 字", "S-curve"), 3),
+        (lang.t("panels-linear"), 0),
+        (lang.t("panels-soft"), 1),
+        (lang.t("panels-hard"), 2),
+        (lang.t("panels-s-curve"), 3),
     ];
     let labels: Vec<(&str, &str)> = presets
         .iter()
-        .map(|(name, _)| {
-            (
-                *name,
-                lang.pick(
-                    "選んでいる曲線をこの形にする",
-                    "Set the selected curve to this shape",
-                ),
-            )
-        })
+        .map(|(name, _)| (*name, lang.t("panels-set-the-selected-curve-to")))
         .collect();
     if let Some(i) = choice_buttons(ui, rows, p, "tone.preset", &labels, usize::MAX) {
         if let Some(shape) = curve::ops::preset(presets[i].1) {
@@ -316,18 +289,12 @@ fn color_balance_rows(
     let lang = p.lang;
     let (range_id, range) = remembered(ui, p, "balance.range", BalanceRange::Midtones);
     let labels = [
+        (lang.t("panels-shadows"), lang.t("panels-dark-areas")),
         (
-            lang.pick("シャドウ", "Shadows"),
-            lang.pick("暗い所", "Dark areas"),
+            lang.t("panels-midtones"),
+            lang.t("panels-middle-brightness"),
         ),
-        (
-            lang.pick("中間", "Midtones"),
-            lang.pick("中間の明るさ", "Middle brightness"),
-        ),
-        (
-            lang.pick("ハイライト", "Highlights"),
-            lang.pick("明るい所", "Bright areas"),
-        ),
+        (lang.t("panels-highlights"), lang.t("panels-bright-areas")),
     ];
     let current = BalanceRange::ALL
         .iter()
@@ -341,12 +308,9 @@ fn color_balance_rows(
     let mut values = balance.values(range);
     let mut changed = false;
     let axes = [
-        ("ca.cb.cr", lang.pick("シアン — レッド", "Cyan — Red")),
-        (
-            "ca.cb.mg",
-            lang.pick("マゼンタ — グリーン", "Magenta — Green"),
-        ),
-        ("ca.cb.yb", lang.pick("イエロー — ブルー", "Yellow — Blue")),
+        ("ca.cb.cr", lang.t("panels-cyan-red")),
+        ("ca.cb.mg", lang.t("panels-magenta-green")),
+        ("ca.cb.yb", lang.t("panels-yellow-blue")),
     ];
     for (k, (id, label)) in axes.iter().enumerate() {
         if let Some(v) = slider_row(
@@ -377,12 +341,9 @@ fn color_balance_rows(
         ui,
         rows,
         "ca.cb.luminosity",
-        lang.pick("輝度を保つ", "Preserve Luminosity"),
+        lang.t("panels-preserve-luminosity"),
         balance.preserve_luminosity(),
-        Some(lang.pick(
-            "色を動かしても明るさを元に戻す",
-            "Restore the brightness after the colours are moved",
-        )),
+        Some(lang.t("panels-restore-the-brightness-after-the-tip")),
         p.enabled,
     ) {
         result = Some(Change {
@@ -408,14 +369,12 @@ fn brightness_contrast_rows(
         ui,
         rows,
         "ca.bc.brightness",
-        lang.pick("明るさ", "Brightness"),
+        lang.t("panels-brightness"),
         brightness as f32,
         (-150.0, 150.0),
         int_format(),
-        p.why.or(Some(lang.pick(
-            "中間を持ち上げる・沈める（黒と白は動かない）",
-            "Lift or sink the midtones (black and white stay put)",
-        ))),
+        p.why
+            .or(Some(lang.t("panels-lift-or-sink-the-midtones-tip"))),
         p.enabled,
     ) {
         brightness = f64::from(v.round().clamp(-150.0, 150.0));
@@ -425,14 +384,12 @@ fn brightness_contrast_rows(
         ui,
         rows,
         "ca.bc.contrast",
-        lang.pick("コントラスト", "Contrast"),
+        lang.t("panels-contrast"),
         contrast as f32,
         (-50.0, 100.0),
         int_format(),
-        p.why.or(Some(lang.pick(
-            "中間の明るさを中心に、明暗の差を広げる・縮める",
-            "Widen or narrow the difference between dark and bright around the middle",
-        ))),
+        p.why
+            .or(Some(lang.t("panels-widen-or-narrow-the-difference-tip"))),
         p.enabled,
     ) {
         contrast = f64::from(v.round().clamp(-50.0, 100.0));
@@ -460,14 +417,12 @@ fn threshold_rows(
         ui,
         rows,
         "ca.threshold",
-        lang.pick("しきい値", "Threshold"),
+        lang.t("panels-threshold"),
         value.level() as f32,
         (1.0, 255.0),
         int_format(),
-        p.why.or(Some(lang.pick(
-            "この明るさ以上は白、未満は黒",
-            "At or above this brightness becomes white, below it black",
-        ))),
+        p.why
+            .or(Some(lang.t("panels-at-or-above-this-brightness-tip"))),
         p.enabled,
     )
     .and_then(|v| Threshold::new(v.round().clamp(1.0, 255.0) as u32).ok())
@@ -488,13 +443,12 @@ fn posterize_rows(
         ui,
         rows,
         "ca.posterize",
-        lang.pick("階調", "Levels"),
+        lang.t("panels-levels"),
         value.levels() as f32,
         (2.0, 255.0),
         int_format(),
-        p.why.or(Some(
-            lang.pick("色ごとの段の数", "Number of steps per colour"),
-        )),
+        p.why
+            .or(Some(lang.t("panels-number-of-steps-per-colour-tip"))),
         p.enabled,
     )
     .and_then(|v| Posterize::new(v.round().clamp(2.0, 255.0) as u32).ok())
@@ -506,7 +460,7 @@ fn posterize_rows(
 
 // ───────── トーンカーブの後ろの分布 ─────────
 
-/// 調整の層の下の合成の明るさと R・G・B の分布（粗い標本。数は出さず、曲線の後ろに薄く敷く）。
+/// 調整レイヤーの下の合成の明るさと R・G・B の分布（粗い標本。数は出さず、曲線の後ろに薄く敷く）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct Histogram {
     composite: Vec<f32>,
@@ -529,7 +483,7 @@ impl Histogram {
         }
     }
 
-    /// 層 `layer` の下の `channel` の合成から、画布の 8 × 8 か所の小さな区画を標本にして作る（不透明度で重みを付ける）。
+    /// レイヤー `layer` の下の `channel` の合成から、キャンバスの 8 × 8 か所の小さな区画を標本にして作る（不透明度で重みを付ける）。
     /// スカラーのチャンネルは灰色として数えるので、R・G・B の分布は明るさと同じ。何も見えていなければ None。
     pub fn below(doc: &Document, layer: LayerId, channel: Channel) -> Option<Histogram> {
         const GRID: u32 = 8;
@@ -575,8 +529,8 @@ impl Histogram {
     }
 }
 
-/// 曲線が効くチャンネルのうち、分布を敷くもの。描くチャンネルが層で有効（法線でない）ならそれ、そうでなければ層の有効なチャンネルの先頭
-/// （法線は除く）。トーンカーブの調整の層は Color 以外のスカラーだけに有効にもできるので、いつも Color の分布を敷くと入力と違う分布を見せてしまう。
+/// 曲線が効くチャンネルのうち、分布を敷くもの。描くチャンネルがレイヤーで有効（法線でない）ならそれ、そうでなければレイヤーの有効なチャンネルの先頭
+/// （法線は除く）。トーンカーブの調整レイヤーは Color 以外のスカラーだけに有効にもできるので、いつも Color の分布を敷くと入力と違う分布を見せてしまう。
 pub fn histogram_channel(doc: &Document, layer: LayerId, paint: Channel) -> Channel {
     let Some(l) = doc.layer(layer) else {
         return Channel::Color;
@@ -597,7 +551,7 @@ pub fn histogram_channel(doc: &Document, layer: LayerId, paint: Channel) -> Chan
     }
 }
 
-/// 層の下の分布（文書の変更の通し番号とチャンネルが変わるまで覚える）。トーンカーブの調整の層だけで求める。
+/// レイヤーの下の分布（文書の変更の通し番号とチャンネルが変わるまで覚える）。トーンカーブの調整レイヤーだけで求める。
 /// `paint` は描いているチャンネル（敷くチャンネルは [`histogram_channel`] が決める）。
 pub fn cached_histogram(
     ui: &Ui,
@@ -634,7 +588,12 @@ mod tests {
             }
         }
         let adj = doc
-            .add_adjustment_layer("調整", pigmentra_core::AdjustmentSettings::invert(), None, None)
+            .add_adjustment_layer(
+                "調整",
+                pigmentra_core::AdjustmentSettings::invert(),
+                None,
+                None,
+            )
             .unwrap();
         let h = Histogram::below(&doc, adj, Channel::Color).unwrap();
         for channel in ToneChannel::ALL {
@@ -654,7 +613,7 @@ mod tests {
                 .count()
                 > 20
         );
-        // 下に何も無ければ None（一番下の層の下）
+        // 下に何も無ければ None（一番下のレイヤーの下）
         assert!(Histogram::below(&doc, base, Channel::Color).is_none());
     }
 
@@ -671,7 +630,7 @@ mod tests {
             }
         }
         let curves = || pigmentra_core::AdjustmentSettings::tone_curve(ToneCurves::identity());
-        // 粗さだけに効く層: 描くチャンネルが色でも、敷くのは層が効く粗さ
+        // 粗さだけに効くレイヤー: 描くチャンネルが色でも、敷くのはレイヤーが効く粗さ
         let rough = doc
             .add_adjustment_layer("粗さ", curves(), Some(&[Channel::Roughness]), None)
             .unwrap();
@@ -698,7 +657,7 @@ mod tests {
         );
         let h_colour = Histogram::below(&doc, rough, Channel::Color).unwrap();
         assert_ne!(peak(&h_colour), peak(&h_rough), "色の分布は別");
-        // すべてのチャンネルに効く層: 描くチャンネルが有効ならそれ、法線は選ばない
+        // すべてのチャンネルに効くレイヤー: 描くチャンネルが有効ならそれ、法線は選ばない
         let all = doc
             .add_adjustment_layer("全部", curves(), None, None)
             .unwrap();

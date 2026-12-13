@@ -1,6 +1,7 @@
-//! ポーズの欄（ドックのタブ「ポーズ」。ほかのタブと同じく動かせる・別の窓に出せる。スキンのあるモデルを読んでいるときだけ中身が出る）:
-//! 頭に操作のボタン（ポーズのモード・FBX を開く・ポーズを戻す・取り消し・やり直し）、その下は縦にスクロールする 4 つの節。
+//! ポーズの欄（ドックのタブ「ポーズ」。ほかのタブと同じく動かせる・別のウィンドウに出せる。スキンのあるモデルを読んでいるときだけ中身が出る）:
+//! 頭に操作のボタン（ポーズのモード・FBX を開く・ポーズを戻す・取り消し・やり直し）、その下は縦にスクロールする節。
 //! 「ボーン」はボーンの木（開閉・選ぶ）と、選んだボーンのインスペクター（位置・回転・大きさを数値で直す・項目ごとに戻す）、
+//! 「テイク」は FBX の中のテイクとフレームを選んでポーズにする（テイクのあるモデルだけ）、
 //! 「ポーズのプリセット」は今のポーズに名前を付けて残す・当てる・左右を反転して当てる・上書き・名前を変える・消す、
 //! 「面を隠す」はボーンの影響で面を隠す項目と隠し方のプリセット、「BlendShape」はスライダー（メッシュごと・1 つずつ戻す）。
 //! 節の開閉は `AppState::sections` が覚える。文言は名前と状態だけ（操作の説明はツールチップ）。
@@ -8,6 +9,9 @@
 mod hide_ui;
 mod inspector;
 mod preset_ui;
+mod take_ui;
+
+pub use take_ui::entries as take_entries;
 
 use egui::{pos2, vec2, Rect, Sense, Ui};
 use egui_dock::DockState;
@@ -29,16 +33,14 @@ const TREE_MIN_ROWS: usize = 3;
 const SHAPE_RESET_W: f32 = 24.0;
 
 /// スキンのあるモデルを読んでいて、ポーズのタブがドックのどこにも無ければ、プロパティと同じ組へ足す（前へは出さない。プロパティが見えたまま）。
-/// 足したタブは、動かしても別の窓へ出しても、そのまま残る（モデルが替わって欄が空になっても、タブはある）。ドックの配置を初めに戻したときは、
+/// 足したタブは、動かしても別のウィンドウへ出しても、そのまま残る（モデルが替わって欄が空になっても、タブはある）。ドックの配置を初めに戻したときは、
 /// 次のフレームで足し直す。
 pub fn ensure_tab(app: &AppState, dock: &mut DockState<crate::Tab>) {
     if app.view3d.pose.session.is_none() || dock.find_tab(&crate::Tab::Pose).is_some() {
         return;
     }
-    // レイヤーと同じ組へ（プロパティの組はヒストリーもあり、3 つ並べると最小の窓で名前が欠ける）
-    let target = dock
-        .find_tab(&crate::Tab::Layers)
-        .map(|p| p.node_path());
+    // レイヤーと同じ組へ（プロパティの組はヒストリーもあり、3 つ並べると最小のウィンドウで名前が欠ける）
+    let target = dock.find_tab(&crate::Tab::Layers).map(|p| p.node_path());
     match target.and_then(|path| dock.leaf_mut(path).ok()) {
         Some(leaf) => leaf.tabs.push(crate::Tab::Pose),
         None => dock.push_to_first_leaf(crate::Tab::Pose),
@@ -80,17 +82,15 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
                 pos2(body.left() + t::PADDING, body.top() + 4.0),
                 vec2(body.width() - 2.0 * t::PADDING, BONE_ROW),
             );
-            let cancel = Rect::from_min_size(
-                pos2(row.right() - 24.0, row.top()),
-                vec2(24.0, BONE_ROW),
-            );
+            let cancel =
+                Rect::from_min_size(pos2(row.right() - 24.0, row.top()), vec2(24.0, BONE_ROW));
             let shown = match fraction {
                 Some(f) => format!(
                     "{}: {name} {}%",
-                    lang.pick("読み込み中", "Loading"),
+                    lang.t("panels-loading-2"),
                     (f * 100.0).floor() as u32
                 ),
-                None => format!("{}: {name}", lang.pick("読み込み中", "Loading")),
+                None => format!("{}: {name}", lang.t("panels-loading-2")),
             };
             let label = Rect::from_min_max(row.min, pos2(cancel.left() - 6.0, row.bottom()));
             w::text(ui.painter(), label, &shown, t::LABEL_DIM, Align::Left);
@@ -104,7 +104,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
                 cancel,
                 "pose.cancel-load",
                 "close",
-                lang.pick("読み込みを取り消す", "Cancel loading"),
+                lang.t("panels-cancel-loading-tip"),
                 false,
                 true,
                 15.0,
@@ -118,7 +118,11 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
     }
 
     // 縦のスクロール（中身の高さは前のフレームのもの。はみ出していれば右端に細い帯）
-    let scroller = Scroll::new(body, app.view3d.pose.panel_content, &mut app.view3d.pose.panel_scroll);
+    let scroller = Scroll::new(
+        body,
+        app.view3d.pose.panel_content,
+        &mut app.view3d.pose.panel_scroll,
+    );
     let scroll = app.view3d.pose.panel_scroll;
     let area = Rect::from_min_max(
         pos2(body.left(), body.top() - scroll),
@@ -171,11 +175,8 @@ fn toolbar(ui: &mut Ui, app: &mut AppState, bar: Rect) {
         next(26.0),
         "pose.mode",
         "accessibility",
-        lang.pick(
-            "ポーズのモード（3D ビューの左ドラッグでギズモの輪を回す・面を押してボーンを選ぶ）",
-            "Pose mode (drag a gizmo ring in the 3D View to rotate; click a surface to pick a bone)",
-        ),
-        app.view3d.pose.mode,
+        lang.t("panels-pose-mode-drag-a-gizmo-tip"),
+        app.mode == crate::mode::EditorMode::Pose,
         free && has,
         18.0,
     )
@@ -188,7 +189,7 @@ fn toolbar(ui: &mut Ui, app: &mut AppState, bar: Rect) {
         next(26.0),
         "pose.open",
         "folder_open",
-        lang.pick("FBX を開く", "Open FBX"),
+        lang.t("panels-open-fbx-tip"),
         false,
         free,
         18.0,
@@ -208,10 +209,7 @@ fn toolbar(ui: &mut Ui, app: &mut AppState, bar: Rect) {
         next(26.0),
         "pose.reset",
         "restart_alt",
-        lang.pick(
-            "ポーズを戻す（ファイルのポーズへ）",
-            "Reset pose (to the file's pose)",
-        ),
+        lang.t("panels-reset-pose-to-the-file-tip"),
         false,
         free && !editing && posed,
         18.0,
@@ -233,13 +231,10 @@ fn toolbar(ui: &mut Ui, app: &mut AppState, bar: Rect) {
         ui,
         next(half),
         "pose.undo",
-        lang.pick("取り消し", "Undo"),
+        lang.t("panels-undo"),
         false,
         free && !editing && can_undo,
-        Some(lang.pick(
-            "ポーズの取り消し（ポーズのモードでは Ctrl+Z）",
-            "Undo pose (Ctrl+Z in pose mode)",
-        )),
+        Some(&pose_tip(lang, lang.t("panels-undo-pose-tip"), "edit.undo")),
         None,
     )
     .clicked()
@@ -250,13 +245,10 @@ fn toolbar(ui: &mut Ui, app: &mut AppState, bar: Rect) {
         ui,
         next(half),
         "pose.redo",
-        lang.pick("やり直し", "Redo"),
+        lang.t("panels-redo"),
         false,
         free && !editing && can_redo,
-        Some(lang.pick(
-            "ポーズのやり直し（ポーズのモードでは Ctrl+Shift+Z）",
-            "Redo pose (Ctrl+Shift+Z in pose mode)",
-        )),
+        Some(&pose_tip(lang, lang.t("panels-redo-pose-tip"), "edit.redo")),
         None,
     )
     .clicked()
@@ -268,7 +260,7 @@ fn toolbar(ui: &mut Ui, app: &mut AppState, bar: Rect) {
     }
 }
 
-/// 節の並び（読み込み中の知らせ・名前と知らせ・ボーン・ポーズのプリセット・面を隠す・BlendShape）。木がホイールを使ったら true。
+/// 節の並び（読み込み中の知らせ・名前と知らせ・ボーン・テイク・ポーズのプリセット・面を隠す・BlendShape）。木がホイールを使ったら true。
 fn content(
     ui: &mut Ui,
     app: &mut AppState,
@@ -282,7 +274,7 @@ fn content(
         w::text(
             ui.painter(),
             at,
-            &format!("{}: {name}", lang.pick("読み込み中", "Loading")),
+            &format!("{}: {name}", lang.t("panels-loading-2")),
             t::LABEL_DIM,
             Align::Left,
         );
@@ -299,6 +291,11 @@ fn content(
         t::LABEL_DIM,
         Align::Left,
     );
+    // Live Link の相手のモデル: 送り直すと、ここで動かした分も Unity のポーズで上書きする
+    if app.services.link_target.is_some() && app.session.model.iter().any(|m| m.is_live_link()) {
+        ui.interact(at, ui.id().with("pose.livelink"), egui::Sense::hover())
+            .on_hover_text(lang.t("panels-resending-from-unity-overwrites-the-tip"));
+    }
     if !s.warnings.is_empty() {
         let at = rows.row(BONE_ROW, 0.0);
         warning_row(
@@ -317,12 +314,9 @@ fn content(
         app,
         rows,
         "pose.bones",
-        lang.pick("ボーン", "Bones"),
+        lang.t("panels-bones"),
         "accessibility",
-        Some(lang.pick(
-            "すべてのボーンを戻す（BlendShape はそのまま）",
-            "Reset all bones (BlendShapes stay)",
-        )),
+        Some(lang.t("panels-reset-all-bones-blendshapes-stay")),
     );
     if reset_all {
         edit::reset(app, Reset::AllBones);
@@ -333,12 +327,34 @@ fn content(
     }
     rows.indent = 0.0;
 
+    let has_takes = app
+        .view3d
+        .pose
+        .session
+        .as_ref()
+        .is_some_and(|s| !s.takes.is_empty());
+    if has_takes {
+        let (open, _) = super::properties::section(
+            ui,
+            app,
+            rows,
+            "pose.takes",
+            lang.t("panels-takes"),
+            "video_clip",
+            None,
+        );
+        if open {
+            take_ui::show(ui, app, rows);
+        }
+        rows.indent = 0.0;
+    }
+
     let (open, _) = super::properties::section(
         ui,
         app,
         rows,
         "pose.presets",
-        lang.pick("ポーズのプリセット", "Pose Presets"),
+        lang.t("panels-pose-presets"),
         "save",
         None,
     );
@@ -352,9 +368,9 @@ fn content(
         app,
         rows,
         "pose.hide",
-        lang.pick("面を隠す", "Hide Surfaces"),
+        lang.t("panels-hide-surfaces"),
         "visibility_off",
-        Some(lang.pick("すべて表示する", "Show everything")),
+        Some(lang.t("panels-show-everything")),
     );
     if show_all {
         crate::view3d::pose::hide::show_all(app);
@@ -372,10 +388,7 @@ fn content(
             "pose.shapes",
             "BlendShape",
             "tune",
-            Some(lang.pick(
-                "すべての BlendShape を戻す（ボーンはそのまま）",
-                "Reset all BlendShapes (bones stay)",
-            )),
+            Some(lang.t("panels-reset-all-blendshapes-bones-stay")),
         );
         if reset_shapes {
             edit::reset(app, Reset::AllShapes);
@@ -408,7 +421,7 @@ pub(crate) fn warning_row(
     w::text(
         &p,
         Rect::from_min_max(pos2(at.left() + 20.0, at.top()), at.max),
-        &lang.pick(format!("知らせ {count} 件"), format!("Notices {count}")),
+        &lang.f("panels-notices", &[("value", &count)]),
         t::LABEL_DIM,
         Align::Left,
     );
@@ -446,7 +459,11 @@ fn bone_tree(ui: &mut Ui, app: &mut AppState, list: Rect) -> bool {
     let rows = visible_bones(s);
     let content = rows.len() as f32 * BONE_ROW;
     let max_scroll = (content - list.height()).max(0.0);
-    let reserved = if max_scroll > 0.0 { crate::ui::scroll::BAR_WIDTH } else { 0.0 };
+    let reserved = if max_scroll > 0.0 {
+        crate::ui::scroll::BAR_WIDTH
+    } else {
+        0.0
+    };
     if let Some(b) = s.reveal.take() {
         if let Some(i) = rows.iter().position(|(r, _)| *r == b) {
             let top = i as f32 * BONE_ROW;
@@ -551,8 +568,10 @@ fn bone_tree(ui: &mut Ui, app: &mut AppState, list: Rect) -> bool {
     }
     if let Some(b) = select {
         s.selected = Some(b);
+    }
+    if select.is_some() {
         // ボーンを選んだらポーズのモードへ（輪が出る）
-        app.view3d.pose.mode = true;
+        app.set_mode(crate::mode::EditorMode::Pose);
     }
     if let Some(s) = app.view3d.pose.session.as_mut() {
         tree_bar.end(ui, "pose.tree.scroll", &mut s.tree_scroll);
@@ -621,7 +640,7 @@ fn blend_shapes(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, body: Rect) {
                 button,
                 ("pose.shape.reset", m, k),
                 "restart_alt",
-                lang.pick("この BlendShape を戻す", "Reset this BlendShape"),
+                lang.t("panels-reset-this-blendshape-tip"),
                 false,
                 free && differs && !s.is_editing(),
                 14.0,
@@ -651,15 +670,31 @@ fn set_weight(app: &mut AppState, m: usize, k: usize, value: f32, active: bool, 
     if changed {
         if !s.is_editing() {
             if let Err(e) = pose::begin_edit(&mut app.view3d) {
-                app.message = app.lang.view_error(&e);
+                app.notify(
+                    e.notice_kind(),
+                    crate::notice::Source::Pose,
+                    app.lang.view_error(&e),
+                );
                 return;
             }
         }
         if let Err(e) = pose::edit(&mut app.view3d, next) {
-            app.message = app.lang.view_error(&e);
+            app.notify(
+                e.notice_kind(),
+                crate::notice::Source::Pose,
+                app.lang.view_error(&e),
+            );
         }
     }
     if released || !active {
         pose::end_edit(&mut app.view3d, true);
+    }
+}
+
+/// ポーズの取り消し・やり直しのツールチップ（ポーズのモードのキーを添える。設定で変えたキーに付いてくる）。
+fn pose_tip(lang: crate::lang::Lang, name: &str, command: &str) -> String {
+    match crate::shortcuts::key_in(command, crate::mode::EditorMode::Pose) {
+        Some(key) => lang.f("panels-in-pose-mode-tip", &[("name", &name), ("key", &key)]),
+        None => name.to_owned(),
     }
 }

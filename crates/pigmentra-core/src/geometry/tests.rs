@@ -1,4 +1,4 @@
-//! 面の計算の試験（C# との照合は tests/surface_golden.rs）。
+//! 面の計算の試験（C# との照合は tests/reference/surface_golden.rs）。
 
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
@@ -28,7 +28,7 @@ fn hit_towards(g: &SurfaceGeometry, from: Vec3, to: Vec3) -> SurfaceHit {
 }
 
 fn island_of(x: i32, width: i32) -> i32 {
-    // 立方体の UV は 3 × 2 の島（横 1/3 ずつ）
+    // 立方体の UV は 3 × 2 のアイランド（横 1/3 ずつ）
     (x * 3) / width
 }
 
@@ -70,7 +70,7 @@ fn ray_hits_the_front_face_with_uv_and_culls_from_inside() {
     assert!((h.position.z + 0.5).abs() < 1e-6);
     assert_eq!(h.normal, Vec3::new(0.0, 0.0, -1.0));
     assert!(h.triangle < 2, "手前の面は 0・1 番");
-    // UV は面 0 の島（u 0.02〜0.31、v 0.03〜0.47）の中の、位置に比例した所
+    // UV は面 0 のアイランド（u 0.02〜0.31、v 0.03〜0.47）の中の、位置に比例した所
     let expect_u = 0.02 + (1.0 / 3.0 - 0.04) * 0.6;
     let expect_v = 0.03 + 0.44 * 0.7;
     assert!(
@@ -114,7 +114,7 @@ fn dab_crosses_the_seam_and_leaves_hidden_faces() {
     assert_eq!(
         islands,
         [(0, 0), (0, 1)].into_iter().collect(),
-        "面 0（島 0,0）と面 3（島 0,1）"
+        "面 0（アイランド 0,0）と面 3（アイランド 0,1）"
     );
     // 並びは下の行から、画素は重ならない
     for w in dab.pixels.windows(2) {
@@ -135,7 +135,7 @@ fn hidden_texels_are_not_painted_but_ignore_visibility_reaches_them() {
     let hit = hit_towards(&g, camera, Vec3::new(-0.45, 0.0, -0.5));
     let budget = SurfaceBrushBudget::default();
     let seen = g.build_surface_dabs(&hit, 0.2, 256, 256, camera, 0.8, &budget, None, false);
-    let left_island = |p: &SurfacePixel| island_of(p.x, 256) == 2 && p.y < 128; // 面 2 は島 (2, 0)
+    let left_island = |p: &SurfacePixel| island_of(p.x, 256) == 2 && p.y < 128; // 面 2 はアイランド (2, 0)
     assert!(!seen.pixels.is_empty());
     assert!(
         !seen.pixels.iter().any(left_island),
@@ -272,7 +272,7 @@ fn parallel_rays_and_the_cache_give_the_same_pixels() {
 fn closest_point_respects_facing_and_material() {
     let g = cube();
     let h = g
-        .find_closest_point(Vec3::new(0.1, 0.0, -0.9), 1.0, Vec3::ZERO, 10_000, -1)
+        .find_closest_point(Vec3::new(0.1, 0.0, -0.9), 1.0, Vec3::ZERO, 10_000, None)
         .unwrap()
         .unwrap();
     assert!((h.distance - 0.4).abs() < 1e-6 && (h.position.z + 0.5).abs() < 1e-6);
@@ -283,17 +283,23 @@ fn closest_point_respects_facing_and_material() {
             10.0,
             Vec3::new(0.0, 0.0, 1.0),
             10_000,
-            -1,
+            None,
         )
         .unwrap()
         .unwrap();
     assert!(back.normal.z > 0.5);
     assert!(g
-        .find_closest_point(Vec3::ZERO, 10.0, Vec3::ZERO, 10_000, 5)
+        .find_closest_point(
+            Vec3::ZERO,
+            10.0,
+            Vec3::ZERO,
+            10_000,
+            Some(&crate::geometry::MaterialSet::one(5))
+        )
         .unwrap()
         .is_none());
     assert_eq!(
-        g.find_closest_point(Vec3::ZERO, 10.0, Vec3::ZERO, 0, -1),
+        g.find_closest_point(Vec3::ZERO, 10.0, Vec3::ZERO, 0, None),
         Err(NodeBudgetExceeded)
     );
 }
@@ -362,7 +368,7 @@ fn surface_stroke_paints_across_the_seam_and_undoes_in_one_step() {
         g.clone(),
         view,
         &brush,
-        Some(0),
+        Some(&crate::geometry::MaterialSet::one(0)),
         from,
         1.0,
     )
@@ -395,7 +401,7 @@ fn surface_stroke_paints_across_the_seam_and_undoes_in_one_step() {
 }
 
 #[test]
-fn surface_stroke_skips_other_texture_sets_and_skips_dabs_that_do_not_fit_in_memory() {
+fn surface_stroke_skips_other_texture_sets_and_cancels_when_a_dab_does_not_fit_in_memory() {
     let mut doc = Document::new(128, 128).unwrap();
     let layer = doc.add_layer("1").unwrap();
     let g = Arc::new(cube());
@@ -412,7 +418,7 @@ fn surface_stroke_skips_other_texture_sets_and_skips_dabs_that_do_not_fit_in_mem
         g.clone(),
         view,
         &brush,
-        Some(7),
+        Some(&crate::geometry::MaterialSet::one(7)),
         center,
         1.0,
     )
@@ -423,7 +429,9 @@ fn surface_stroke_skips_other_texture_sets_and_skips_dabs_that_do_not_fit_in_mem
         "ほかのテクスチャセットの面は塗らない"
     );
     doc.cancel_stroke(stroke);
-    // 投影の画素がメモリに入らないダブは飛ばして理由を残す（ストロークは取り消さない）
+    // 投影の画素がメモリに入らないダブがあれば、2D と同じくストロークごと取り消す（塗り残しを作らない）
+    let before = doc.composite(doc.bounds()).unwrap();
+    let undo = doc.undo_count();
     let mut stroke = doc.begin_stroke(layer, &brush).unwrap();
     let mut s = SurfaceStroke::begin(
         &mut doc,
@@ -440,19 +448,31 @@ fn surface_stroke_skips_other_texture_sets_and_skips_dabs_that_do_not_fit_in_mem
     s.set_projection_memory(Some(
         s.projection_bytes() - s.projection_stats().cached_bytes,
     ));
+    let mut refused = None;
     for i in 1..20 {
-        s.add(
+        if let Err(e) = s.add(
             &mut doc,
             &mut stroke,
             center + Vec2::new(i as f32 * 3.0, 0.0),
             1.0,
-        )
-        .unwrap();
+        ) {
+            refused = Some(e);
+            break;
+        }
     }
-    s.finish(&mut doc, &mut stroke).unwrap();
-    assert!(s.stats.refused > 0, "{:?}", s.stats);
-    assert_eq!(s.note, Some(DabRefusal::MemoryBudget));
-    assert!(doc.end_stroke(stroke).unwrap().changed, "最初のダブは残る");
+    let refused = match refused {
+        Some(e) => e,
+        None => s.finish(&mut doc, &mut stroke).unwrap_err(),
+    };
+    assert_eq!(refused, SurfaceStrokeError::Dab(DabRefusal::MemoryBudget));
+    doc.cancel_stroke(stroke);
+    assert!(!doc.has_active_stroke());
+    assert_eq!(
+        doc.composite(doc.bounds()).unwrap(),
+        before,
+        "最初のダブも戻る"
+    );
+    assert_eq!(doc.undo_count(), undo, "履歴にも残らない");
 }
 
 /// ステンシルを通した 3D のストローク: 画面に貼り付いた画像の白い所だけが塗られる。
@@ -613,7 +633,7 @@ mod stencil {
             g,
             view,
             &settings,
-            Some(0),
+            Some(&crate::geometry::MaterialSet::one(0)),
             from,
             1.0,
             surface,
@@ -688,7 +708,7 @@ mod stencil {
         );
         assert!(
             white.is_disjoint(black),
-            "{what}: 試験の線が境をまたいでいる"
+            "{what}: テストの線が境をまたいでいる"
         );
         assert_eq!(
             through.intersection(black).count(),
@@ -837,6 +857,7 @@ mod stencil {
             pitch: 0.0,
             distance,
             model_radius: 1.0,
+            ..Default::default()
         }
         .view(400.0, 400.0)
     }

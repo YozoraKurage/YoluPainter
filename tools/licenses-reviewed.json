@@ -119,19 +119,6 @@
         }
       ]
     },
-    "aho-corasick@1.1.5": {
-      "declared": "Unlicense OR MIT",
-      "selected": [
-        "MIT"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE-MIT",
-          "sha256": "0f96a83840e146e43c0ec96a22ec1f392e0680e6c1226e6f3ba87e0740af850f"
-        }
-      ]
-    },
     "allocator-api2@0.2.21": {
       "declared": "MIT OR Apache-2.0",
       "selected": [
@@ -396,6 +383,19 @@
         }
       ]
     },
+    "base64@0.23.1": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "ab499c75a0f0da8e0fe83bf9ba3a27e5c39705310f07107c6c66b69958d2401c"
+        }
+      ]
+    },
     "bevy_mikktspace@1.0.0": {
       "declared": "Zlib AND (MIT OR Apache-2.0)",
       "selected": [
@@ -639,6 +639,19 @@
         }
       ]
     },
+    "chacha20@0.10.2": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "b8c6939380a400f53e11923d50fcc4dd2fa1ba8339fd9d04cda38a0251b6c9b0"
+        }
+      ]
+    },
     "chrono@0.4.45": {
       "declared": "MIT OR Apache-2.0",
       "selected": [
@@ -717,6 +730,19 @@
         }
       ]
     },
+    "cpufeatures@0.3.1": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "73b9dc2e79c7308998dd30296e073aefaefb944a68fb89aa412c23c0edcabcaa"
+        }
+      ]
+    },
     "crc32fast@1.5.2": {
       "declared": "MIT OR Apache-2.0",
       "selected": [
@@ -779,19 +805,6 @@
         {
           "path": "LICENSE-MIT",
           "sha256": "3521672491a3479422d5fe1aca6645dd2984090f85da6e5205abfb18fb7a6897"
-        }
-      ]
-    },
-    "csbindgen@1.9.8": {
-      "declared": "MIT",
-      "selected": [
-        "MIT"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "url": "https://raw.githubusercontent.com/Cysharp/csbindgen/24bcf088fd6ae06a61f7c929f3fe203cdc055482/LICENSE",
-          "sha256": "691fea33753bb047e3d6380e4ec078275d6732c13be736fb0a248efd464dd6b8"
         }
       ]
     },
@@ -870,19 +883,6 @@
         {
           "path": "LICENSE.txt",
           "sha256": "10e5daea68c3ab7da6468ea51860e9d4ac87ea6a9a2d34127beff17b7193b618"
-        }
-      ]
-    },
-    "doctest-file@1.1.1": {
-      "declared": "0BSD",
-      "selected": [
-        "0BSD"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE.txt",
-          "sha256": "00515b2bb13879db00e9483244b1bb80d7af9237c58e4de30af52a761d8d2524"
         }
       ]
     },
@@ -1685,6 +1685,97 @@
         }
       ]
     },
+    "http-body-util@0.1.5": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab"
+        }
+      ]
+    },
+    "http-body@1.1.0": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "248378d0a3383c173fb925f17141b88e71580b3ba17ddc6ac3d2a344683232ab"
+        }
+      ]
+    },
+    "http@1.5.0": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "dc91f8200e4b2a1f9261035d4c18c33c246911a6c0f7b543d75347e61b249cff"
+        }
+      ]
+    },
+    "httparse@1.10.1": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "391a5396cec6230bfabd4ef4eb2350eb895bc5efce377a2218f5702ed020d3e3"
+        }
+      ]
+    },
+    "httpdate@1.0.3": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "934887691e05d69d7c86ad3f2c360980fa30c15b035e351f3c9865e99da4debc"
+        }
+      ]
+    },
+    "hyper-util@0.1.21": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "9e0a97848ea543aef745c98e84fde696a9a3e0735538f6daefdd3cb1942effc1"
+        }
+      ]
+    },
+    "hyper@1.12.0": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "2d01890414494742ba4a509fcec8efa40f6d8be22cbd72be7cff08d6fda4ec89"
+        }
+      ]
+    },
     "image@0.25.10": {
       "declared": "MIT OR Apache-2.0",
       "selected": [
@@ -1708,19 +1799,6 @@
         {
           "path": "LICENSE-MIT",
           "sha256": "ecc269ef87fd38a1d98e30bfac9ba964a9dbd9315c3770fed98d4d7cb5882055"
-        }
-      ]
-    },
-    "interprocess@2.4.4": {
-      "declared": "0BSD OR Apache-2.0",
-      "selected": [
-        "Apache-2.0"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE-APACHE.txt",
-          "sha256": "814fc616d256859d513d7c1a1f76d5a759a6318971cfdc7f9ac934e1d85f58eb"
         }
       ]
     },
@@ -1786,6 +1864,19 @@
         {
           "path": "LICENSE-MIT",
           "sha256": "23c23145f6eac25c28cdcc03d38506a5712a9a8cffb5bd5301457f6173ea696e"
+        }
+      ]
+    },
+    "lhash@1.1.0": {
+      "declared": "BSL-1.0",
+      "selected": [
+        "BSL-1.0"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/DoumanAsh/lhash/403834764cadd9c47928c5e70219fec1e1b10857/LICENSE",
+          "sha256": "c9bff75738922193e67fa726fa225535870d2aa1059f91452c411736284ad566"
         }
       ]
     },
@@ -1924,6 +2015,28 @@
         }
       ]
     },
+    "mach-dxcompiler-rs@0.1.6+2026.09.16-48d5a66.1": {
+      "declared": "MIT",
+      "selected": [
+        "MIT",
+        "NCSA"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "af4eb183430de6f39fd3e5dbd957b71e1c956b564b7c19a01305c580d2356cb8"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/hexops/DirectXShaderCompiler/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/LICENSE.TXT",
+          "sha256": "27a49e35d1da96eba18fba54bc882667ff0ff8c0254f16f2b6e165d605ba7df8"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/hexops/DirectXShaderCompiler/4190bb0c90d374c6b4d0b0f2c7b45b604eda24b6/ThirdPartyNotices.txt",
+          "sha256": "19512a5d0a015ef16d167272c164da49a604614a786206212a80ad486ed0be6d"
+        }
+      ]
+    },
     "memchr@2.8.3": {
       "declared": "Unlicense OR MIT",
       "selected": [
@@ -1976,6 +2089,19 @@
         }
       ]
     },
+    "mio@1.2.4": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "07919255c7e04793d8ea760d6c2ce32d19f9ff02bdbdde3ce90b1e1880929a9b"
+        }
+      ]
+    },
     "moxcms@0.8.1": {
       "declared": "BSD-3-Clause OR Apache-2.0",
       "selected": [
@@ -2012,6 +2138,19 @@
         {
           "path": "LICENSE.MIT",
           "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+        }
+      ]
+    },
+    "nix@0.31.3": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "66e3ee1fa7f909ad3c612d556f2a0cdabcd809ad6e66f3b0605015ac64841b70"
         }
       ]
     },
@@ -2435,6 +2574,40 @@
         }
       ]
     },
+    "rand@0.10.3": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "209fbbe0ad52d9235e37badf9cadfe4dbdc87203179c0899e738b39ade42177b"
+        },
+        {
+          "path": "COPYRIGHT",
+          "sha256": "90eb64f0279b0d9432accfa6023ff803bc4965212383697eee27a0f426d5f8d5"
+        }
+      ]
+    },
+    "rand_core@0.10.1": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "8b6e9feec03e7c9a5facb26855cecd31662bf989b636bcfe79521bdf8ac863f0"
+        },
+        {
+          "path": "COPYRIGHT",
+          "sha256": "92b81db30f7ab6d693e0af5661a40d273ca1947e891123ed823924192c10cbc7"
+        }
+      ]
+    },
     "range-alloc@0.1.5": {
       "declared": "MIT OR Apache-2.0",
       "selected": [
@@ -2497,63 +2670,6 @@
         {
           "path": "LICENSE-MIT",
           "sha256": "7b4c9a3946dfcea7967582760e963e27799e225dcf20565c8ef55324bb017427"
-        }
-      ]
-    },
-    "recvmsg@1.0.0": {
-      "declared": "0BSD",
-      "selected": [
-        "0BSD"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE.txt",
-          "sha256": "612938d4e581d578f2377fdaa2978ff9b79e2dd978f6b1ea45418af475258bbb"
-        }
-      ]
-    },
-    "regex-automata@0.4.18": {
-      "declared": "MIT OR Apache-2.0",
-      "selected": [
-        "MIT"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE-MIT",
-          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
-        }
-      ]
-    },
-    "regex-syntax@0.8.11": {
-      "declared": "MIT OR Apache-2.0",
-      "selected": [
-        "MIT",
-        "Unicode-DFS-2016"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE-MIT",
-          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
-        },
-        {
-          "path": "src/unicode_tables/LICENSE-UNICODE",
-          "sha256": "74db5baf44a41b1000312c673544b3374e4198af5605c7f9080a402cec42cfa3"
-        }
-      ]
-    },
-    "regex@1.13.1": {
-      "declared": "MIT OR Apache-2.0",
-      "selected": [
-        "MIT"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE-MIT",
-          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
         }
       ]
     },
@@ -2969,6 +3085,19 @@
         }
       ]
     },
+    "socket2@0.6.5": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "378f5840b258e2779c39418f3f2d7b2ba96f1c7917dd6be0713f88305dbda397"
+        }
+      ]
+    },
     "spirv@0.4.0+sdk-1.4.341.0": {
       "declared": "Apache-2.0",
       "selected": [
@@ -2979,6 +3108,19 @@
         {
           "url": "https://raw.githubusercontent.com/gfx-rs/rspirv/8afc3d0ac8e158128cd1410bb2e4b4c26ab11bb4/LICENSE",
           "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"
+        }
+      ]
+    },
+    "sse-stream@0.2.6": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "049d23c7810a0723f186a193f841378dbc307f62be89bdba21c73126b0df2c52"
         }
       ]
     },
@@ -3112,6 +3254,19 @@
         }
       ]
     },
+    "tokio-stream@0.1.19": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "253cd04c6714889df2d32f3f64d669179a1c95c76ac43c40882c52eb06bc3552"
+        }
+      ]
+    },
     "tokio-util@0.7.19": {
       "declared": "MIT",
       "selected": [
@@ -3190,6 +3345,19 @@
         }
       ]
     },
+    "tower-service@0.3.3": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "4249c8e6c5ebb85f97c77e6457c6fafc1066406eb8f1ef61e796fbdc5ff18482"
+        }
+      ]
+    },
     "tracing-attributes@0.1.31": {
       "declared": "MIT",
       "selected": [
@@ -3233,6 +3401,19 @@
         }
       ]
     },
+    "try-lock@0.2.5": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "c816a0749cdc6bf062a5111c159723de51b2bfac66a1dac2655abd9e6b1583eb"
+        }
+      ]
+    },
     "type-map@0.5.1": {
       "declared": "MIT/Apache-2.0",
       "selected": [
@@ -3243,6 +3424,19 @@
         {
           "path": "LICENSE-MIT",
           "sha256": "b47fb719a40d9ef9c8e3be525c41ce129c46d613cfc96a91bddd7c19dcebf7a1"
+        }
+      ]
+    },
+    "typed-path@0.12.3": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
     },
@@ -3389,6 +3583,19 @@
         }
       ]
     },
+    "want@0.3.2": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "a65f5d0a945d267751344c95665945b90c030ea107faf5c85d518929886187da"
+        }
+      ]
+    },
     "wayland-backend@0.3.17": {
       "declared": "MIT",
       "selected": [
@@ -3457,26 +3664,28 @@
     "wayland-protocols-misc@0.3.12": {
       "declared": "MIT",
       "selected": [
-        "MIT"
+        "MIT",
+        "LGPL-2.1-or-later"
       ],
-      "blocked": [
-        "同梱する protocol XML（server-decoration.xml）に LGPL-2.1-or-later の表記あり。生成バインディングの配布条件を確認するまで Linux 配布を停止する。"
-      ],
+      "blocked": [],
       "files": [
         {
           "path": "LICENSE.txt",
           "sha256": "1cb6f4dee8c649f175736380495f0af0c753c87f22d50931692968bb24bf2161"
+        },
+        {
+          "path": "protocols/server-decoration.xml",
+          "sha256": "1b6d21b2ecb30b9e5580f07efc46e65e53fa1cc928aeb93607321ccef28d7d63"
         }
       ]
     },
     "wayland-protocols-plasma@0.3.12": {
       "declared": "MIT",
       "selected": [
-        "MIT"
+        "MIT",
+        "LGPL-2.1-or-later"
       ],
-      "blocked": [
-        "同梱する protocol XML に LGPL-2.1-or-later の表記あり。生成バインディングの配布条件を確認するまで Linux 配布を停止する。"
-      ],
+      "blocked": [],
       "files": [
         {
           "path": "LICENSE.txt",
@@ -3632,19 +3841,6 @@
         {
           "path": "LICENSE.MIT",
           "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
-        }
-      ]
-    },
-    "widestring@1.2.1": {
-      "declared": "MIT OR Apache-2.0",
-      "selected": [
-        "MIT"
-      ],
-      "blocked": [],
-      "files": [
-        {
-          "path": "LICENSE-MIT",
-          "sha256": "508a77d2e7b51d98adeed32648ad124b7b30241a8e70b2e72c99f92d8e5874d1"
         }
       ]
     },
@@ -4181,7 +4377,7 @@
         }
       ]
     },
-    "zip@2.4.2": {
+    "zip@9.0.4": {
       "declared": "MIT",
       "selected": [
         "MIT"
@@ -4190,7 +4386,20 @@
       "files": [
         {
           "path": "LICENSE",
-          "sha256": "04dc52136d82400b11df5f474949863a70a5d05d2278dec45b99c479494450a6"
+          "sha256": "58545fed1565e42d687aecec6897d35c6d37ccb71479a137c0deb2203e125c79"
+        }
+      ]
+    },
+    "zlib-rs@0.6.8": {
+      "declared": "Zlib",
+      "selected": [
+        "Zlib"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "e72111c52b7d96ebe25348dee19f0744f444d3c95ae6b1ecb6ccaecc5bce05ba"
         }
       ]
     },
@@ -4678,6 +4887,635 @@
           "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
         }
       ]
+    },
+    "zune-core@0.5.3": {
+      "declared": "MIT OR Apache-2.0 OR Zlib",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745"
+        }
+      ]
+    },
+    "zune-jpeg@0.5.15": {
+      "declared": "MIT OR Apache-2.0 OR Zlib",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "d30047bca3b516639339a3c279bb84c3483124fb5a9dafe3c75056a85090e745"
+        }
+      ]
+    },
+    "fontdb@0.24.0": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "59a1fdac3bd550043599bd159fd70f09a1108c2b09e3751d39b11e1ff8e51f00"
+        }
+      ]
+    },
+    "slotmap@1.1.1": {
+      "declared": "Zlib",
+      "selected": [
+        "Zlib"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "6cec81441b2ab2b5090954c1fb5d0bcca81b86487b5849061fa8952d20ef67d4"
+        }
+      ]
+    },
+    "tinyvec@1.13.3": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT.md",
+          "sha256": "fd80a26fbb3f644af1fa994134446702932968519797227e07a1368dea80f0bc"
+        }
+      ]
+    },
+    "accesskit_consumer@0.38.0": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    "accesskit_macos@0.26.3": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/AccessKit/accesskit/c88605b96d04431f9c3c792464a0f2f253480e94/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    "bitflags@1.3.2": {
+      "declared": "MIT/Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "6485b8ed310d3f0340bf1ad1f47645069ce4069dcc6bb46c7d5c6faf41de1fdb"
+        }
+      ]
+    },
+    "block2@0.5.1": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    "block2@0.6.2": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2.txt",
+          "sha256": "e733f9030438b4be5d6de470b06ac61dd12da99e0d43960a9bf2b6609f73203e"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/b4167b582b2f75f9a1be75495c41b765344fd03c/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "core-foundation-sys@0.8.7": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
+        }
+      ]
+    },
+    "core-foundation@0.9.4": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
+        }
+      ]
+    },
+    "core-graphics-types@0.1.3": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
+        }
+      ]
+    },
+    "core-graphics@0.23.2": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "62065228e42caebca7e7d7db1204cbb867033de5982ca4009928915e4095f3a3"
+        }
+      ]
+    },
+    "dispatch2@0.3.1": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-dispatch2.txt",
+          "sha256": "37e91e76b0629dddbd3014057bf51258dc9b3dc222aa7530e4b61e7c7820a4c0"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "dispatch@0.2.0": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-dispatch.txt",
+          "sha256": "19ad47d71affcc142c0d603fc55546727276ac7a86e1dace6e092a06f10c95b4"
+        },
+        {
+          "path": "Cargo.toml",
+          "sha256": "bd6cecbea33be54304d73d48e29182b4baff69695a25e68d7ac67ff3e69263a9"
+        }
+      ]
+    },
+    "fax@0.2.7": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "7101390b4c8edd752f4c0de47f35d61b44d9cf0ee8dd032115e25644e277cfff"
+        }
+      ]
+    },
+    "foreign-types-macros@0.2.4": {
+      "declared": "MIT/Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "333ea3aaa3cadb819f4acd9f9153f9feee060a995ca8710f32bc5bd9a4b91734"
+        }
+      ]
+    },
+    "foreign-types-shared@0.3.1": {
+      "declared": "MIT/Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "333ea3aaa3cadb819f4acd9f9153f9feee060a995ca8710f32bc5bd9a4b91734"
+        }
+      ]
+    },
+    "foreign-types@0.5.0": {
+      "declared": "MIT/Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "333ea3aaa3cadb819f4acd9f9153f9feee060a995ca8710f32bc5bd9a4b91734"
+        }
+      ]
+    },
+    "objc-sys@0.3.5": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    "objc2-app-kit@0.2.2": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    "objc2-app-kit@0.3.2": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2-frameworks.txt",
+          "sha256": "bb54888883a24585d7fd75a5dae90970936573d12cda5da0685aac588836026c"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2-core-foundation@0.3.2": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2-frameworks.txt",
+          "sha256": "bb54888883a24585d7fd75a5dae90970936573d12cda5da0685aac588836026c"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2-core-graphics@0.3.2": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2-frameworks.txt",
+          "sha256": "bb54888883a24585d7fd75a5dae90970936573d12cda5da0685aac588836026c"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2-encode@4.1.0": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2.txt",
+          "sha256": "e733f9030438b4be5d6de470b06ac61dd12da99e0d43960a9bf2b6609f73203e"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/8d214f5477365ffcbcbb7de058c86ed9a518efb7/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2-foundation@0.2.2": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/e282618be4c3a3b9542957e0c8540e9588472ce8/LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    "objc2-foundation@0.3.2": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2-frameworks.txt",
+          "sha256": "bb54888883a24585d7fd75a5dae90970936573d12cda5da0685aac588836026c"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2-metal@0.3.2": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2-frameworks.txt",
+          "sha256": "bb54888883a24585d7fd75a5dae90970936573d12cda5da0685aac588836026c"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2-quartz-core@0.3.2": {
+      "declared": "Zlib OR Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2-frameworks.txt",
+          "sha256": "bb54888883a24585d7fd75a5dae90970936573d12cda5da0685aac588836026c"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/7b1abfd750a2cacaea71d6a56ecfb83cb7de560b/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "objc2@0.5.2": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/4fc083f1c6d6784577e38b0ee8dbd344481e2fd2/LICENSE.txt",
+          "sha256": "e353f37b12aefbb9f9b29490e837cfee05d9bda70804b3562839a3285c1df1e5"
+        }
+      ]
+    },
+    "objc2@0.6.4": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "repo": "tools/license-texts/mit-objc2.txt",
+          "sha256": "e733f9030438b4be5d6de470b06ac61dd12da99e0d43960a9bf2b6609f73203e"
+        },
+        {
+          "url": "https://raw.githubusercontent.com/madsmtm/objc2/8852b424193ca41602281b3d7540d7c8ed51e49a/LICENSE.md",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      ]
+    },
+    "quick-error@2.0.1": {
+      "declared": "MIT/Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "058f01fe181608d027fcde7e528fc03ea3cf90f30903c407644b0a9bbc54f500"
+        }
+      ]
+    },
+    "raw-window-metal@1.1.0": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "f9c4c77baa3828004ee54b8a4f2db2e88ed44a6237a493965bf551fac0fcb62d"
+        }
+      ]
+    },
+    "tiff@0.11.3": {
+      "declared": "MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "20c097d0de27e2adc179140a3d542091951a030699c7e1c78655f2a2d08d4e3e"
+        }
+      ]
+    },
+    "weezl@0.1.12": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "573f5227db835cd30bbdd3aed3f82615f80119a4d5c82b4daf642dbfe2b6afde"
+        }
+      ]
+    },
+    "wgpu-core-deps-apple@30.0.1": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE.MIT",
+          "sha256": "dc0d97139e8205818c703741c7be7cb3b96888bd5917b8d6fc6133731e403c21"
+        }
+      ]
+    },
+    "fluent-bundle@0.16.0": {
+      "declared": "Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+        }
+      ]
+    },
+    "fluent-langneg@0.13.1": {
+      "declared": "Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/projectfluent/fluent-langneg-rs/7fdc590466ea63ca2367ac10fb1b881fe561f1a8/LICENSE-MIT",
+          "sha256": "016fcc02048817d628b04b140c54db290fd9d29a5e8a55b77871194e810716ac"
+        }
+      ]
+    },
+    "fluent-syntax@0.12.0": {
+      "declared": "Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+        }
+      ]
+    },
+    "intl-memoizer@0.5.3": {
+      "declared": "Apache-2.0 OR MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "49c0b000c03731d9e3970dc059ad4ca345d773681f4a612b0024435b663e0220"
+        }
+      ]
+    },
+    "intl_pluralrules@7.0.2": {
+      "declared": "Apache-2.0/MIT",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "url": "https://raw.githubusercontent.com/zbraniecki/pluralrules/d0715d5b7cca72e228d6e6c4de154bd30dfdd06a/intl_pluralrules/LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    "tinystr@0.8.4": {
+      "declared": "Unicode-3.0",
+      "selected": [
+        "Unicode-3.0"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE",
+          "sha256": "f367c1b8e1aa262435251e442901da4607b4650e0e63a026f5044473ecfb90f2"
+        }
+      ]
+    },
+    "unic-langid@0.9.6": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
+    },
+    "unic-langid-impl@0.9.6": {
+      "declared": "MIT OR Apache-2.0",
+      "selected": [
+        "MIT"
+      ],
+      "blocked": [],
+      "files": [
+        {
+          "path": "LICENSE-MIT",
+          "sha256": "23f18e03dc49df91622fe2a76176497404e46ced8a715d9d2b67a7446571cca3"
+        }
+      ]
     }
   },
   "bundled": {
@@ -4701,16 +5539,55 @@
             "sha256": "3a1adc5c062064d4e6fe20df1368ffd52d6bf969d5e0ac90f4083da8cd5597b8"
           },
           {
+            "path": "crates/pigmentra-app/assets/fonts/BIZUDPGothic-Regular-Lines.ttf",
+            "sha256": "75f2740ab18211e3e79c3373c11e3e3b187389a9942d78f0fecb8cc08eb509a8"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/fonts/BIZUDPGothic-Bold-Lines.ttf",
+            "sha256": "8287377180647c950182bb0d078e71753bf5a80fb06bdce9fa767d17499c1170"
+          },
+          {
             "path": "crates/pigmentra-app/assets/fonts/OFL.txt",
             "sha256": "e753d7155d53c747d037a445e584c8ecfca6dd79846db610417e282a736b28bc"
           }
         ],
         "license_file": {
           "path": "crates/pigmentra-app/assets/fonts/THIRD-PARTY-NOTICES.md",
-          "sha256": "705e49df60df9b129b8bf5058e5040c0810be752c248fd60eeb97d935c544be7"
+          "sha256": "ad3347d39fc7be3d69164034e802c9eaf7a90942eca8135b6237e3f2f2b39466"
         },
         "file_globs": [
-          "crates/pigmentra-app/assets/fonts/*.ttf"
+          "crates/pigmentra-app/assets/fonts/BIZUDPGothic-*.ttf"
+        ]
+      },
+      {
+        "name": "Noto Sans TC（繁體中文の補いのフォント Pigmentra UI TC）",
+        "version": "google/fonts 3be1884",
+        "declared": "OFL-1.1",
+        "selected": [
+          "OFL-1.1"
+        ],
+        "repository": "https://github.com/google/fonts",
+        "commit": "3be1884c48c3e45b52ecc725676a08f87776373e",
+        "files": [
+          {
+            "path": "crates/pigmentra-app/assets/fonts/PigmentraUITC-Regular.ttf",
+            "sha256": "8acd8705823dce2dbd72c0c027e73bfde6aea1e2d07770b12454930a8c20ebb8"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/fonts/PigmentraUITC-Bold.ttf",
+            "sha256": "dee943067ae178595a1de94e67851b7ed504845f21836a33b57ade258174b63e"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/fonts/OFL-NotoSansTC.txt",
+            "sha256": "1c05c68c34f9708415aada51f17e1b0092d2cea709bf4a94cd38114f9e73d7d9"
+          }
+        ],
+        "license_file": {
+          "path": "crates/pigmentra-app/assets/fonts/THIRD-PARTY-NOTICES-NotoSansTC.md",
+          "sha256": "cfd5fc71badccbd7535e759c9359c1f55e3c3e3a08409476e0ddf0226ed43fd1"
+        },
+        "file_globs": [
+          "crates/pigmentra-app/assets/fonts/PigmentraUITC-*.ttf"
         ]
       },
       {
@@ -4771,6 +5648,10 @@
             "sha256": "1f90affdef876f917b4514e7aae2f3ddfe5621fbf4a8695f6f7a3d065e77e7b5"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/clip_below.png",
+            "sha256": "7b80c92500238c5eda8b415860dc62899b60c780a6a49bfd53f014ad9274b2e1"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/close.png",
             "sha256": "de0e51781b3e8eada35ad79bcbae58e1d626a00ec202b7c152320bf010bddc2f"
           },
@@ -4807,8 +5688,16 @@
             "sha256": "25b5ce0b99ae4ecc6176c29f0fb591d2f90a0c7a1c0830802c4ccc4835662cc7"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/document_copy.png",
+            "sha256": "52a915b73b74a1f5222f43d540226c460662ce96036cb0c39edb669dc475db29"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/edit.png",
             "sha256": "fead6c92af84756a511877bf958ca886a0110bb561cb9ebd92c51504aaf1c161"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/error_circle.png",
+            "sha256": "aae2800b7c3c1e32445851d0555469b16f368b6651653d1875ded5db2805656f"
           },
           {
             "path": "crates/pigmentra-app/assets/icons/expand_less.png",
@@ -4837,6 +5726,10 @@
           {
             "path": "crates/pigmentra-app/assets/icons/format_color_fill.png",
             "sha256": "701b463e26416de775d3d2c4be2d8bec960ad7366ccd3de78366e187a03e8212"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/generator.png",
+            "sha256": "b6a217336d17eecd8d3913402fbcbb9a84203a7f7dc093c51b86b036ea0d8723"
           },
           {
             "path": "crates/pigmentra-app/assets/icons/grid_dots.png",
@@ -4895,6 +5788,10 @@
             "sha256": "6e049d4c63ad5a0a84bc62ae676454dcbc0418ffd30d381e4d8700e534b43ce2"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/more_horizontal.png",
+            "sha256": "4d66fd40e8eb5ada6ed4f7f13aac49198e3db0220dcca428ff9519de0c5e641b"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/opacity.png",
             "sha256": "4cb2d1fdd995afdd42bcfb0bc330d5ea9b1905819e29220be1947126dc7cb7c4"
           },
@@ -4907,8 +5804,16 @@
             "sha256": "cd980b25c0895c4495372aaa0033cd688d98e7074ba31209c06f53d6257316e3"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/play.png",
+            "sha256": "42250f165ece05911f33bddd9261709ee3bd331da6fbc91d31fa2905bea84941"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/quick_mask.png",
             "sha256": "854dd2943014cf17363658523d9e2d78c1bd8f247d91ee655804e957bc714ba9"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/record.png",
+            "sha256": "9be08f93f8d40ed9284cb57e5481daa72e64fb0d6f4ade3807d36db2241cc2fe"
           },
           {
             "path": "crates/pigmentra-app/assets/icons/restart_alt.png",
@@ -4951,8 +5856,20 @@
             "sha256": "889195d85b1f32cd9bc45e3d4eb4121302c325db395cf1e0eaf3baeb06778697"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/snap_ruler.png",
+            "sha256": "f68ffdebfb6f40b00e2ff2e256944933173289630e970b8adbdf93ec3e33671c"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/snap_special.png",
+            "sha256": "a62431520cef292fad9ade1d1265106983b29108731e1dc07f6fe379aff6f4f4"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/square.png",
             "sha256": "6e922704256fc78ee14675e95e6caa9919b13212717d7f0023db792e251df773"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/stop.png",
+            "sha256": "a922a186a31d56d6f2a3b17348197c43c31d6bc58f52aa7cf10b1dac442b1d33"
           },
           {
             "path": "crates/pigmentra-app/assets/icons/stylus.png",
@@ -5071,6 +5988,14 @@
             "sha256": "c7a9e7c1c1a6dc8545c41e42c9a6822768a048c78cbd66eec415f0bf5cf96951"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/tools/ruler.png",
+            "sha256": "cee3a6e832312226ad235b3c4cbd6fce6dff5fe6055b75bffffe33c03078440f"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/tools/ruler_selected.png",
+            "sha256": "5e2312dbb45276b3a34581b17476a71e09de66d9268060327cfc75cbff3eb0e6"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/tools/select-ellipse.png",
             "sha256": "6d1613754c8dc6b6292b2c961eb1e39025f18723cea11e91135958c45a015cf1"
           },
@@ -5103,12 +6028,24 @@
             "sha256": "6f9cfa6c4c6cb5c43752119d8bee8bacd8aada572855a2c9e915f32153b7fd68"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/tools/text.png",
+            "sha256": "ce492d9e37b67ef238d157789db1fe35726806d25381a9e0eca6fd3cca92c309"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/tools/text_selected.png",
+            "sha256": "3049b843291c8ee083b88ab549d79e677674c830629830991b7ed5cb2215a422"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/tune.png",
             "sha256": "1df5a746ffedd24914dceab69604e42d50ea078efbea4481a46168d171f0cf4e"
           },
           {
             "path": "crates/pigmentra-app/assets/icons/uv_wireframe.png",
             "sha256": "0135ae5d3dabe8c3c7371518e411a4c8f571a0b90b872e64a2b3705ea1efb11c"
+          },
+          {
+            "path": "crates/pigmentra-app/assets/icons/video_clip.png",
+            "sha256": "f27796cfbe223f7ec5aafca001d006e40b2579ef5e633a388ba7403eceb6d28d"
           },
           {
             "path": "crates/pigmentra-app/assets/icons/view_in_ar.png",
@@ -5131,6 +6068,10 @@
             "sha256": "18c12d0493735b3997edb04bbc6db9519df9e512bca3387778c24bfd15b301c8"
           },
           {
+            "path": "crates/pigmentra-app/assets/icons/warning_circle.png",
+            "sha256": "6c70ce6181f8e989838331f5284ea44376bb2fef490dd9cb293065ac5618dfd8"
+          },
+          {
             "path": "crates/pigmentra-app/assets/icons/window_maximize.png",
             "sha256": "f44bc1a5d4b6abf4fc77d1e2bf044947f6bce07ec52a165825b49b14722cb173"
           },
@@ -5148,7 +6089,7 @@
         ],
         "license_file": {
           "path": "crates/pigmentra-app/assets/icons/THIRD-PARTY-NOTICES.md",
-          "sha256": "276b36e3106f8ff1648700373479ace150de5cf9911edd5d0247259776f70f8c"
+          "sha256": "1069e6fc1332e520f65ed64dcac7d5f68d99b1e373e5f471587cb82f305e8afc"
         }
       },
       {
@@ -5496,12 +6437,12 @@
         "files": [
           {
             "path": "crates/pigmentra-app/src/view3d/shaders/THIRD-PARTY-NOTICES.md",
-            "sha256": "58806f0ed3f03902049b8f0f12db2d4dee6370cd4a2b7f2c677975f29fb58118"
+            "sha256": "c68d86ba07901da709c0bc104b7544356b27619901af0a9fe4ce4549fdae8c3f"
           }
         ],
         "license_file": {
           "path": "crates/pigmentra-app/src/view3d/shaders/THIRD-PARTY-NOTICES.md",
-          "sha256": "58806f0ed3f03902049b8f0f12db2d4dee6370cd4a2b7f2c677975f29fb58118"
+          "sha256": "c68d86ba07901da709c0bc104b7544356b27619901af0a9fe4ce4549fdae8c3f"
         }
       }
     ]
@@ -5509,6 +6450,9 @@
   "targets": [
     "x86_64-pc-windows-gnu",
     "x86_64-pc-windows-msvc",
-    "x86_64-unknown-linux-gnu"
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin"
   ]
 }

@@ -7,6 +7,7 @@
 //! - 色のチャンネルへ色を塗るときの読み方も塗りつぶしの画像と同じ（C# の FillImageColor）: 色のチャンネルではリニアの画像を sRGB に、
 //!   スカラーのチャンネルは輝度、Normal は保存された値のまま。
 
+use crate::Reason;
 use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
@@ -228,18 +229,16 @@ impl StencilImage {
         mip_budget_bytes: u64,
     ) -> Result<StencilImage, CoreError> {
         if width < 1 || height < 1 || width > Self::MAX_SIDE || height > Self::MAX_SIDE {
-            return Err(CoreError::InvalidArgument(
-                "ステンシルの画像の大きさ（1〜8192）",
-            ));
+            return Err(CoreError::InvalidArgument(Reason::StencilImageSizeRange));
         }
         if rgba.len() != width * height * 4 {
             return Err(CoreError::InvalidArgument(
-                "ステンシルの画像のバイト数が幅 × 高さ × 4 でない",
+                Reason::StencilBufferSizeMismatch,
             ));
         }
         if MipChain::extra_bytes(width, height) > mip_budget_bytes {
             return Err(CoreError::InvalidArgument(
-                "ステンシルのミップマップが予算を超える（小さい画像にする）",
+                Reason::StencilMipmapBudgetExceeded,
             ));
         }
         let is_grey = rgba.chunks_exact(4).all(|p| p[0] == p[1] && p[0] == p[2]);
@@ -461,7 +460,7 @@ impl Acc {
     }
 }
 
-/// 画布の点がステンシルの画像のどこに来るか（C# の StencilMapping）: 画像 = (xx·x + xy·y + x0, yx·x + yy·y + y0)（画素 (i, j) の中心は
+/// キャンバスの点がステンシルの画像のどこに来るか（C# の StencilMapping）: 画像 = (xx·x + xy·y + x0, yx·x + yy·y + y0)（画素 (i, j) の中心は
 /// (i + 0.5, j + 0.5)）。画面は 2D の表示とステンシルの置き場所から作る。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StencilMapping {
@@ -477,7 +476,7 @@ impl StencilMapping {
     /// 有限でない値は断る。
     pub fn new(xx: f64, xy: f64, x0: f64, yx: f64, yy: f64, y0: f64) -> Result<Self, CoreError> {
         for v in [xx, xy, x0, yx, yy, y0] {
-            require_finite(v, "stencil mapping")?;
+            require_finite(v, Reason::StencilMapping)?;
         }
         Ok(StencilMapping {
             xx,
@@ -488,7 +487,7 @@ impl StencilMapping {
             y0,
         })
     }
-    /// 画布の画素の格子を画像に 1 対 1 で重ね、(dx, dy) 画像の画素だけずらす。
+    /// キャンバスの画素の格子を画像に 1 対 1 で重ね、(dx, dy) 画像の画素だけずらす。
     pub fn translation(dx: f64, dy: f64) -> Self {
         StencilMapping {
             xx: 1.0,
@@ -499,7 +498,7 @@ impl StencilMapping {
             y0: dy,
         }
     }
-    /// 画布の 1 画素あたりの画像の画素（2 つの軸の像の長い方。ミップマップの段を選ぶ）。
+    /// キャンバスの 1 画素あたりの画像の画素（2 つの軸の像の長い方。ミップマップの段を選ぶ）。
     pub fn footprint(&self) -> f64 {
         let a = (self.xx * self.xx + self.yx * self.yx).sqrt();
         let b = (self.xy * self.xy + self.yy * self.yy).sqrt();
@@ -509,7 +508,7 @@ impl StencilMapping {
             b
         }
     }
-    /// 画布の画素 (px, py) の中心の、画像の点。
+    /// キャンバスの画素 (px, py) の中心の、画像の点。
     pub fn map(&self, px: i64, py: i64) -> (f64, f64) {
         self.map_point(px as f64 + 0.5, py as f64 + 0.5)
     }
@@ -534,14 +533,14 @@ pub struct StencilPoint {
 impl StencilPoint {
     /// ±1e9 画像の画素の内、footprint は 0 以上。
     pub fn new(x: f64, y: f64, footprint: f64) -> Result<Self, CoreError> {
-        require_finite(x, "stencil point")?;
-        require_finite(y, "stencil point")?;
-        require_finite(footprint, "stencil footprint")?;
+        require_finite(x, Reason::StencilPoint)?;
+        require_finite(y, Reason::StencilPoint)?;
+        require_finite(footprint, Reason::StencilFootprint)?;
         if x.abs() > 1e9 || y.abs() > 1e9 {
-            return Err(CoreError::InvalidArgument("ステンシルの点（±1e9）"));
+            return Err(CoreError::InvalidArgument(Reason::StencilPointRange));
         }
         if footprint < 0.0 {
-            return Err(CoreError::InvalidArgument("ステンシルの footprint"));
+            return Err(CoreError::InvalidArgument(Reason::StencilFootprintRange));
         }
         Ok(StencilPoint { x, y, footprint })
     }
@@ -556,7 +555,7 @@ pub struct StencilSample {
 }
 
 /// ストロークに付けたステンシル（C# の BrushStencil）: 画像、決まったモード（Auto は作るときに決める）、繰り返しと反転、2D のダブの
-/// 画布からの写し（3D のビューのように呼び手が画素ごとの点を渡すなら None）、色のモードで色を受けるチャンネル。
+/// キャンバスからの写し（3D のビューのように呼び手が画素ごとの点を渡すなら None）、色のモードで色を受けるチャンネル。
 #[derive(Clone, Debug)]
 pub struct BrushStencil {
     image: Arc<StencilImage>,
@@ -659,7 +658,7 @@ impl BrushStencil {
     pub fn sample_at(&self, at: StencilPoint) -> StencilSample {
         self.sample(at.x, at.y, at.footprint)
     }
-    /// 画布の画素 (px, py) のステンシル（画布からの写しで）。写しが無ければ None。
+    /// キャンバスの画素 (px, py) のステンシル（キャンバスからの写しで）。写しが無ければ None。
     pub fn sample_canvas(&self, px: i64, py: i64) -> Option<StencilSample> {
         let m = self.canvas_to_image?;
         let (x, y) = m.map(px, py);

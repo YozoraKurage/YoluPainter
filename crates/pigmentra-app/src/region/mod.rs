@@ -1,11 +1,11 @@
-//! 範囲の道具（バケツ・ポリゴン塗りつぶし・ID の色で選択）を画面につなぐ。範囲は、2D キャンバスなら UV の点の下の三角形、3D ビューなら
+//! 範囲のツール（バケツ・ポリゴン塗りつぶし・ID の色で選択）を画面につなぐ。範囲は、2D キャンバスなら UV の点の下の三角形、3D ビューなら
 //! 当たった面の三角形から、三角形・メッシュの塊・UV アイランド・マテリアルのどれかに辿る（`index`。core の `region` と同じ範囲）。
 //! バケツは範囲を 1 回で塗り（今の選択範囲の内側だけ。マテリアルがオンなら組の全部のチャンネルを 1 回の Undo で）、ポリゴン塗りつぶしは
 //! 押したまま通った範囲を足していき、離して 1 回の Undo にする（`tools`）。ID の色で選択は焼いた ID マップの色から選択範囲を作る
 //! （`idcolor`。手動の ID の色の編集もここ）。ポインタの下の範囲は 3D では薄い面、2D では UV の輪郭で強調する（`overlay`）。
 //!
 //! 入力は `canvas`・`view3d::input` が、始める・動く・終える・Esc・フォーカスを失うの同じ道（ストロークと同じ）から呼ぶ。ドラッグは
-//! `AppState::region.drag` の札で持ち、離す・Esc（捨てる）・窓のフォーカスを失う（そこまでを確定）・離したのを取りこぼす で必ず終える。
+//! `AppState::region.drag` の札で持ち、離す・Esc（捨てる）・ウィンドウのフォーカスを失う（そこまでを確定）・離したのを取りこぼす で必ず終える。
 
 pub mod bucket;
 pub mod color;
@@ -19,23 +19,27 @@ use std::sync::Arc;
 use pigmentra_core::geometry::SurfaceRegionKind;
 
 use self::index::{RegionIndex, UvGrid};
+use crate::features::Feature;
 use crate::lang::Lang;
+use crate::notice::Source;
 use crate::state::AppState;
 
 pub use self::idcolor::IdColorOp;
-pub use self::tools::{Hover, PolygonDrag};
+pub use self::tools::{Cycle, CycleKind, Hover, PolygonDrag};
 
-/// 範囲の道具の設定と途中の状態。
+/// 範囲のツールの設定と途中の状態。
 pub struct RegionState {
     /// クリックした三角形から辿る範囲（バケツとポリゴン塗りつぶしで共有。Unity 版の「3D Pick」の既定は UV アイランド）。
     pub kind: SurfaceRegionKind,
-    /// バケツ: 範囲をモデルの三角形からでなく、押した画素に近い色で決める（2D だけ）。
+    /// バケツ: 範囲をモデルの三角形からでなく、押した画素に近い色で決める（3D は押した面の UV が指す画素から）。
     pub by_color: bool,
     /// 近い色の許し幅（各成分の差。0〜255）。
     pub tolerance: u8,
     /// 近い色: 押した画素から 4 近傍でつながる所だけ。
     pub contiguous: bool,
-    /// 近い色: 層でなくチャンネルの合成を見る。
+    /// 2D のキャンバスで、効いている対称定規の写しの全部の点から塗る（3D ビューでは効かない）。
+    pub snap_symmetry: bool,
+    /// 近い色: レイヤーでなくチャンネルの合成を見る。
     pub sample_all: bool,
     pub color: color::Options,
     pub references: std::collections::HashSet<(u128, pigmentra_core::LayerId)>,
@@ -46,11 +50,13 @@ pub struct RegionState {
     /// ID の色で選ぶときの許し幅（8 bit のチャンネルの差の最大）。
     pub id_tolerance: u8,
     /// 入力のフレームごとの修飾キー（ID の色で選択の足す・引く・重ねる）。
-    pub modifiers: egui::Modifiers,
+    pub modifiers: crate::state::key::Modifiers,
     /// ポリゴン塗りつぶしのドラッグ。
     pub drag: Option<PolygonDrag>,
     /// ポインタの下の範囲（強調）。
     pub hover: Option<Hover>,
+    /// 2D で重なった UV の同じ所を続けて押したときの選び替え（ポリゴン塗りつぶしとベイクのアイランドを選ぶ）。
+    pub cycle: Option<tools::Cycle>,
     index: Option<Arc<RegionIndex>>,
     grid: Option<Arc<UvGrid>>,
     /// 手動の ID の色を直している部品と、焼いた ID マップの口。
@@ -64,6 +70,7 @@ impl Default for RegionState {
             by_color: false,
             tolerance: 32,
             contiguous: true,
+            snap_symmetry: true,
             sample_all: false,
             color: Default::default(),
             references: Default::default(),
@@ -71,9 +78,10 @@ impl Default for RegionState {
             job: None,
             erase: false,
             id_tolerance: pigmentra_core::id_colors::DEFAULT_TOLERANCE,
-            modifiers: egui::Modifiers::NONE,
+            modifiers: crate::state::key::Modifiers::NONE,
             drag: None,
             hover: None,
+            cycle: None,
             index: None,
             grid: None,
             id: Default::default(),
@@ -81,7 +89,7 @@ impl Default for RegionState {
     }
 }
 
-/// 範囲の道具の操作。
+/// 範囲のツールの操作。
 #[derive(Clone, Debug, PartialEq)]
 pub enum RegionAction {
     Kind(SurfaceRegionKind),
@@ -91,6 +99,8 @@ pub enum RegionAction {
     Tolerance(u8),
     Contiguous(bool),
     SampleAll(bool),
+    /// バケツの「対称定規にスナップ」。
+    SnapSymmetry(bool),
     Reference(color::Reference),
     ReferenceLayer(pigmentra_core::LayerId),
     Distance(color::Distance),
@@ -104,34 +114,39 @@ pub enum RegionAction {
     IdPart(usize),
     /// 手動の ID の色の変更（文書を変える。1 回の Undo）。
     IdColor(IdColorOp),
+    /// ポリゴン塗りつぶしで、2D で重なった UV の同じ所を続けて押した: 前の候補の塗りを取り消す（次の候補を塗り直す前）。
+    UndoCandidate,
+    /// バケツ（近い色）の結果を、始めたときの塗り方で塗る（文書を変える。1 回の Undo）。
+    Bucket(Box<bucket::BucketFill>),
+    /// ポリゴン塗りつぶしを始めて、最初の範囲（三角形 `first` を含む範囲）を塗る（離すまで描いている最中。離して 1 回の Undo）。
+    /// `on_surface` は 3D ビューで始めたか、`at` は押した画面の点（続きの範囲の線の始まり）。
+    Polygon {
+        first: Option<u32>,
+        on_surface: bool,
+        at: egui::Pos2,
+    },
 }
 
 /// 範囲の種類の名前。
 pub fn kind_name(lang: Lang, kind: SurfaceRegionKind) -> &'static str {
     match kind {
-        SurfaceRegionKind::Triangle => lang.pick("三角形", "Triangle"),
-        SurfaceRegionKind::MeshPart => lang.pick("メッシュの塊", "Mesh Part"),
-        SurfaceRegionKind::UvIsland => lang.pick("UV アイランド", "UV Island"),
-        SurfaceRegionKind::Material => lang.pick("マテリアル", "Material"),
+        SurfaceRegionKind::Triangle => lang.t("region-triangle"),
+        SurfaceRegionKind::MeshPart => lang.t("region-mesh-part"),
+        SurfaceRegionKind::UvIsland => lang.t("region-uv-island"),
+        SurfaceRegionKind::Material => lang.t("region-material"),
     }
 }
 
-/// 範囲の種類の並び（メニューの順）。
-pub const KINDS: [SurfaceRegionKind; 4] = [
-    SurfaceRegionKind::Triangle,
-    SurfaceRegionKind::MeshPart,
-    SurfaceRegionKind::UvIsland,
-    SurfaceRegionKind::Material,
-];
-
 impl AppState {
-    /// 範囲の道具の操作を当てる（描いている間は断る）。
+    /// 範囲のツールの操作を当てる（描いている間は断る）。
     pub fn region_apply(&mut self, action: RegionAction) {
-        if self.is_stroking() {
-            self.message = self
-                .lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+        // バケツの結果は、文書を書かない描いている最中（選択ペンの被覆・図形・定規・パスのドラッグ）にも塗る（core は自分のストロークの
+        // 最中だけを、同じ「描いている間」の文で断る）
+        if self.is_stroking() && !matches!(action, RegionAction::Bucket(_)) {
+            self.refuse(
+                Source::Fill,
+                crate::lang::refusals::during_stroke(self.lang),
+            );
             return;
         }
         let r = &mut self.region;
@@ -151,6 +166,7 @@ impl AppState {
             }
             RegionAction::Tolerance(v) => r.tolerance = v,
             RegionAction::Contiguous(v) => r.contiguous = v,
+            RegionAction::SnapSymmetry(v) => r.snap_symmetry = v,
             RegionAction::SampleAll(v) => {
                 r.sample_all = v;
                 r.color.reference = if v {
@@ -164,8 +180,8 @@ impl AppState {
                 r.sample_all = v == color::Reference::Visible;
             }
             RegionAction::ReferenceLayer(id) => {
-                let key = (self.doc.id(), id);
-                if self.doc.layer(id).is_some() && !r.references.remove(&key) {
+                let key = (self.session.doc.id(), id);
+                if self.session.doc.layer(id).is_some() && !r.references.remove(&key) {
                     r.references.insert(key);
                 }
             }
@@ -181,26 +197,35 @@ impl AppState {
             }
             RegionAction::IdPart(i) => r.id.part = i,
             RegionAction::IdColor(op) => self.id_color_edit(op),
+            RegionAction::UndoCandidate => tools::undo_candidate(self),
+            RegionAction::Bucket(fill) => bucket::fill(self, *fill),
+            RegionAction::Polygon {
+                first,
+                on_surface,
+                at,
+            } => tools::start_polygon(self, first, on_surface, at),
         }
     }
 
     /// 今のモデル（見せる形）と、描くテクスチャセットのマテリアルの組。無ければ None（モデルが無い・今のセットがモデルに無い）。
-    pub fn region_model(&self) -> Option<(Arc<crate::view3d::model::ViewModel>, i32)> {
+    pub fn region_model(
+        &self,
+    ) -> Option<(
+        Arc<crate::view3d::model::ViewModel>,
+        pigmentra_core::geometry::MaterialSet,
+    )> {
         let model = self.view3d.model.clone()?;
-        (self.view3d.material >= 0).then_some((model, self.view3d.material))
+        (!self.view3d.material.is_empty()).then(|| (model, self.view3d.material.clone()))
     }
 
     /// `region_model` が None の理由（モデルが無い、またはモデルはあるが今のテクスチャセットが付いていない）。3D のブラシと同じ文。
     pub fn region_missing_reason(&self) -> String {
         let lang = self.lang;
         if self.view3d.model.is_none() {
-            return lang.pick("モデルがありません", "No model").into();
+            return lang.t("region-no-model").into();
         }
-        let name = &self.sets.current().name;
-        lang.pick(
-            format!("今のテクスチャセット「{name}」はこのモデルにありません。"),
-            format!("Texture set “{name}” is not in this model."),
-        )
+        let name = &self.session.sets.current().name;
+        lang.f("region-texture-set-is-not-in", &[("name", &name)])
     }
 
     /// 今のモデルの範囲の索引（モデルが替わるまで作り直さない）。
@@ -214,6 +239,15 @@ impl AppState {
         r.index.clone()
     }
 
+    /// 今のモデルとセットの UV の格子（作ってあるときだけ。作らない。3D ビューのカーソルが読む）。
+    pub fn cached_region_grid(&self) -> Option<Arc<UvGrid>> {
+        let (model, material) = self.region_model()?;
+        self.region
+            .grid
+            .clone()
+            .filter(|g| g.is_for(&model.geometry, &material))
+    }
+
     /// 今のセットの UV の格子（モデルかセットが替わるまで作り直さない）。
     pub fn region_grid(&mut self) -> Option<Arc<UvGrid>> {
         let (model, material) = self.region_model()?;
@@ -221,10 +255,16 @@ impl AppState {
         if !r
             .grid
             .as_ref()
-            .is_some_and(|g| g.is_for(&model.geometry, material))
+            .is_some_and(|g| g.is_for(&model.geometry, &material))
         {
-            r.grid = Some(Arc::new(UvGrid::new(&model.geometry, material)));
+            r.grid = Some(Arc::new(UvGrid::new(&model.geometry, &material)));
         }
         r.grid.clone()
     }
 }
+
+/// 機能の表の行（範囲の塗りの仕事・離した後の残りのドラッグの最中か）。
+pub(crate) const FEATURE: Feature = Feature {
+    stroking: Some(|app| app.region.job.is_some() || app.region.leftover_drag.is_some()),
+    ..Feature::new("region")
+};

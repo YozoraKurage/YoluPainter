@@ -1,16 +1,18 @@
-//! マテリアルで塗る（Unity 版の「ブラシのマテリアル」）の欄: オン・オフ、塗るチャンネルの組（2 列のチップ）、組のチャンネルごとの値
-//! （Color は描画色の見本、Emission は色、Roughness・Metallic・Height は 0〜1、Normal は傾き）。プロパティの「マテリアル」のタブと、
-//! バケツ・ポリゴン塗りつぶしの欄の下に出る。値は画面の状態（`AppState::mat`）で、ブラシ・バケツ・ポリゴン塗りつぶしが使う。
-//! 画面には名前と値だけを出し、説明はツールチップ。
+//! 「マテリアル」のパネル（今のテクスチャセットの見た目。中身は `look::panel`）と、描くツールのツールプロパティの「塗るチャンネル」の区分
+//! （オン・オフ、塗るチャンネルの組の 2 列のチップ、組のチャンネルごとの値。Color は描画色の見本、Emission は色、Roughness・Metallic・Height は 0〜1、
+//! Normal は傾き）。「塗るチャンネル」の値は画面の状態（`AppState::mat`）で、ブラシ・消しゴム・バケツ・ポリゴン塗りつぶし・グラデーション・図形・パス・
+//! スポイトが使う。入れているあいだは見出しに点の印を付ける。画面には名前と値だけを出し、ツールチップは名前（と短い理由）だけ。
 
 use egui::{pos2, vec2, Rect, Sense, Ui, WidgetInfo, WidgetType};
 
-use super::properties::{section, slider_row, status_row};
+use super::color_window;
+use super::properties::{section_default, slider_row};
 use crate::engine::Channel;
 use crate::lang::Lang;
 use crate::m2::{channel_icon, channel_name};
 use crate::matpaint::{MatAction, CHANNELS};
-use crate::state::{Action, AppState};
+use crate::state::{Action, AppState, Tool};
+use crate::ui::scroll::Scroll;
 use crate::ui::theme as t;
 use crate::ui::widgets::{self as w, NumberFormat, Rows};
 
@@ -25,23 +27,43 @@ fn two_decimals() -> NumberFormat<'static> {
     }
 }
 
-/// 「マテリアル」のタブ。
-pub fn material_tab(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
-    material_section(ui, app, rows);
-    crate::look::panel::look_section(ui, app, rows);
+/// 「マテリアル」のパネル（テクスチャセットの見た目。はみ出したらスクロールする）。
+pub fn show(ui: &mut Ui, app: &mut AppState) {
+    let r = ui.max_rect();
+    ui.advance_cursor_after_rect(r);
+    let bar = Scroll::begin(ui, r, app.m2.material_content, &mut app.m2.material_scroll);
+    let scroll = app.m2.material_scroll;
+    let area = Rect::from_min_max(
+        pos2(r.left(), r.top() - scroll),
+        pos2(r.right() - bar.reserved(), r.bottom()),
+    );
+    let outer = ui.clip_rect();
+    ui.set_clip_rect(r.intersect(outer));
+    let mut rows = Rows::new(area, 0.0);
+    crate::look::panel::look_section(ui, app, &mut rows);
+    rows.indent = 0.0;
+    rows.space(8.0);
+    app.m2.material_content = rows.used();
+    ui.set_clip_rect(outer);
+    super::properties::end_drag_when_released(ui, app);
+    bar.end(ui, "material.scroll", &mut app.m2.material_scroll);
 }
 
-/// 「ブラシのマテリアル」の節（開閉は他の欄と同じく覚える）。
-pub fn material_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
+/// ツールプロパティの「塗るチャンネル」の区分（開閉は他の欄と同じく覚える。初めは閉じている）。
+pub fn paint_channels_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
     let lang = app.lang;
-    let (open, _) = section(
+    // 入れているあいだは、閉じていても見えるように、見出しに点の印
+    let marked = app.mat.enabled;
+    let (open, _) = section_default(
         ui,
         app,
         rows,
-        "brush-material",
-        lang.pick("ブラシのマテリアル", "Brush Material"),
+        "paint-channels",
+        lang.t("panels-paint-channels"),
         "layers",
         None,
+        false,
+        marked,
     );
     if !open {
         return;
@@ -53,12 +75,9 @@ pub fn material_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         ui,
         row,
         "mat.toggle",
-        lang.pick("複数のチャンネルを一度に塗る", "Paint several channels at once"),
+        lang.t("panels-paint-several-channels-at-once"),
         on,
-        Some(lang.pick(
-            "オンなら、下でチェックしたチャンネルを、それぞれの値で 1 回のストロークで塗ります（2D と 3D、バケツ、ポリゴン塗りつぶし）。1 回の取り消しで全部が戻ります。オフなら、選んでいるチャンネルを描画色で塗ります",
-            "On: one stroke (or fill) paints every channel checked below with its own value, in 2D and 3D. One undo takes all of them back. Off: paints the selected channel with the paint color",
-        )),
+        None,
         free,
     );
     if next != on {
@@ -69,18 +88,19 @@ pub fn material_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         return;
     }
     chips(ui, app, rows, lang, free);
-    if app.m2.edit_mask {
-        status_row(
-            ui,
-            rows,
-            lang.pick("マスクに塗っています", "Painting the layer mask"),
-        );
-    } else if app.m2.brush.effect.is_paint() {
+    // （マスクに描くあいだは、この区分でなくレイヤーマスクの欄が出る。`tool_props`）
+    if values_apply(app) {
         for channel in app.mat.included() {
             value_rows(ui, app, rows, channel, lang, free);
         }
     }
     rows.space(4.0);
+}
+
+/// 値の行を出すか: そのツールが塗るチャンネルの値を使うとき。ブラシの効果（指先・ぼかし・クローン）を見るのは、ブラシと消しゴムのときだけ
+/// （バケツ・グラデーション・図形・多角形・パス・スポイト・選択のツールの塗りは、ブラシの効果によらず値で塗る）。
+fn values_apply(app: &AppState) -> bool {
+    !matches!(app.tool, Tool::Brush | Tool::Eraser) || app.m2.brush.effect.is_paint()
 }
 
 /// 塗るチャンネルの組（2 列のチップ。押すと足す・外す）。
@@ -90,18 +110,8 @@ fn chips(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, lang: Lang, free: boo
         let cells = Rows::split(row, COLUMNS, 4.0);
         for (cell, channel) in cells.iter().zip(line) {
             let included = app.mat.includes(*channel);
-            let name = channel_name(lang, &app.doc, *channel);
-            let tip = if included {
-                lang.pick(
-                    format!("{name}: ストロークで塗る（クリックで外す）"),
-                    format!("{name}: painted by the stroke (click to leave it out)"),
-                )
-            } else {
-                lang.pick(
-                    format!("{name}: 塗らない（クリックで足す）"),
-                    format!("{name}: not painted (click to paint it too)"),
-                )
-            };
+            let name = channel_name(lang, &app.session.doc, *channel);
+            let tip = name.clone();
             let current = *channel == app.m2.paint_channel;
             if chip(ui, *cell, *channel, &name, included, current, free, &tip) {
                 app.apply(Action::Mat(MatAction::Channel(*channel, !included)));
@@ -137,23 +147,51 @@ fn chip(
         },
         4.0,
     );
-    let text_color = if included { egui::Color32::WHITE } else { t::TEXT };
+    let text_color = if included {
+        egui::Color32::WHITE
+    } else {
+        t::TEXT
+    };
     w::icon(
         p,
         Rect::from_min_size(pos2(r.left() + 3.0, r.top()), vec2(18.0, r.height())),
-        if included { "check" } else { channel_icon(channel) },
-        if included { egui::Color32::WHITE } else { t::TEXT_DIM },
+        if included {
+            "check"
+        } else {
+            channel_icon(channel)
+        },
+        if included {
+            egui::Color32::WHITE
+        } else {
+            t::TEXT_DIM
+        },
         14.0,
     );
-    let label_rect = Rect::from_min_max(pos2(r.left() + 21.0, r.top()), pos2(r.right() - 3.0, r.bottom()));
+    let label_rect = Rect::from_min_max(
+        pos2(r.left() + 21.0, r.top()),
+        pos2(r.right() - 3.0, r.bottom()),
+    );
     let shown = w::fit(p, name, label_rect.width(), t::LABEL_SMALL);
-    w::text(p, label_rect, &shown, t::LABEL_SMALL.with_color(text_color), w::Align::Left);
+    w::text(
+        p,
+        label_rect,
+        &shown,
+        t::LABEL_SMALL.with_color(text_color),
+        w::Align::Left,
+    );
     if current {
         // 描くチャンネル（今見ているもの）の印
         w::rounded(
             p,
-            Rect::from_min_size(pos2(r.left() + 4.0, r.bottom() - 3.0), vec2(r.width() - 8.0, 2.0)),
-            if included { egui::Color32::WHITE } else { t::ACCENT },
+            Rect::from_min_size(
+                pos2(r.left() + 4.0, r.bottom() - 3.0),
+                vec2(r.width() - 8.0, 2.0),
+            ),
+            if included {
+                egui::Color32::WHITE
+            } else {
+                t::ACCENT
+            },
             1.0,
         );
     }
@@ -163,37 +201,66 @@ fn chip(
 }
 
 /// 組のチャンネルの値の行。
-fn value_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, channel: Channel, lang: Lang, free: bool) {
-    let name = channel_name(lang, &app.doc, channel);
+fn value_rows(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    channel: Channel,
+    lang: Lang,
+    free: bool,
+) {
+    let name = channel_name(lang, &app.session.doc, channel);
     match channel {
         Channel::Color => {
             let row = rows.row(t::ROW_HEIGHT, 2.0);
-            label_and_swatch(ui, row, &name, "mat.color", app.color.main, lang.pick(
-                "描画色（カラーのパネルと同じ）",
-                "The paint color (also in the Color panel)",
-            ));
+            label_and_swatch(
+                ui,
+                row,
+                &name,
+                "mat.color",
+                app.color.main,
+                lang.t("panels-the-paint-color-also-in-tip"),
+            );
         }
         Channel::Emission => {
             let row = rows.row(t::ROW_HEIGHT, 2.0);
             let e = app.mat.emission;
-            let swatch = label_and_swatch(
-                ui,
-                row,
+            // 押すと色のウィンドウ（ブラシの設定なので取り消しには積まない）
+            let current = color_window::Pick::from_floats([e[0], e[1], e[2], 1.0], false);
+            w::text(
+                ui.painter(),
+                Rect::from_min_size(row.min, vec2(80.0, row.height())),
                 &name,
-                "mat.emission",
-                [e[0], e[1], e[2], 1.0],
-                lang.pick(
-                    "ストロークが塗るエミッションの色（押すと描画色にする）",
-                    "The emission color the stroke paints (click to take the paint color)",
-                ),
+                t::LABEL,
+                w::Align::Left,
             );
-            if swatch && free {
-                app.apply(Action::Mat(MatAction::EmissionFromPaint));
+            if let Some(u) = color_window::field(
+                ui,
+                swatch_rect(row),
+                egui::Id::new("mat.emission"),
+                &name,
+                current,
+                lang.t("panels-the-emission-color-the-stroke-tip"),
+                free,
+            ) {
+                if u.pick != current {
+                    app.apply(Action::Mat(MatAction::Emission(u.pick.rgb_floats())));
+                }
             }
-            let hex_rect = Rect::from_min_max(pos2(row.left() + 84.0 + 40.0, row.top() + 1.0), pos2(row.right(), row.bottom() - 1.0));
+            let hex_rect = Rect::from_min_max(
+                pos2(row.left() + 84.0 + 40.0, row.top() + 1.0),
+                pos2(row.right(), row.bottom() - 1.0),
+            );
             if hex_rect.width() > 40.0 {
                 let current = crate::state::to_hex([e[0], e[1], e[2], 1.0]);
-                let out = w::text_field(ui, hex_rect, "mat.emission.hex", &current, Some(lang.pick("16 進（#RRGGBB）", "Hex (#RRGGBB)")), false);
+                let out = w::text_field(
+                    ui,
+                    hex_rect,
+                    "mat.emission.hex",
+                    &current,
+                    Some(lang.t("panels-hex-rrggbb-tip")),
+                    false,
+                );
                 if let Some(text) = out.committed {
                     if let Some(rgb) = crate::state::parse_hex(&text) {
                         app.apply(Action::Mat(MatAction::Emission(rgb)));
@@ -210,16 +277,16 @@ fn value_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, channel: Channel
                 t::LABEL,
                 w::Align::Left,
             );
-            let reset = Rect::from_min_size(pos2(row.right() - 24.0, row.top()), vec2(24.0, row.height()));
+            let reset = Rect::from_min_size(
+                pos2(row.right() - 24.0, row.top()),
+                vec2(24.0, row.height()),
+            );
             if w::icon_button(
                 ui,
                 reset,
                 "mat.normal.flat",
                 "restart_alt",
-                lang.pick(
-                    "平らな法線（128, 128, 255）にする",
-                    "Flat normal (128, 128, 255)",
-                ),
+                lang.t("panels-flat-normal-128-128-255-tip"),
                 false,
                 free,
                 16.0,
@@ -233,22 +300,22 @@ fn value_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, channel: Channel
                 ui,
                 rows,
                 "mat.normal.x",
-                lang.pick("傾き X", "Tilt X"),
+                lang.t("panels-tilt-x"),
                 x,
                 (-1.0, 1.0),
                 two_decimals(),
-                Some(lang.pick("法線の向き: +1 で右に傾く", "The normal as a direction: +1 leans right")),
+                Some(lang.t("panels-the-normal-as-a-direction-tip")),
                 free,
             );
             let ny = slider_row(
                 ui,
                 rows,
                 "mat.normal.y",
-                lang.pick("傾き Y", "Tilt Y"),
+                lang.t("panels-tilt-y"),
                 y,
                 (-1.0, 1.0),
                 two_decimals(),
-                Some(lang.pick("+1 で上に傾く（OpenGL・Unity）", "+1 leans up (OpenGL / Unity)")),
+                Some(lang.t("panels-1-leans-up-opengl-unity-tip")),
                 free,
             );
             if nx.is_some() || ny.is_some() {
@@ -257,10 +324,7 @@ fn value_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, channel: Channel
         }
         other => {
             let value = app.mat.scalar(other).unwrap_or(0.0);
-            let tip = lang.pick(
-                format!("ストロークが塗る{name}の値"),
-                format!("The {name} value the stroke paints"),
-            );
+            let tip = lang.f("panels-the-value-the-stroke-paints-tip", &[("name", &name)]);
             let id = format!("mat.value.{}", other.index());
             if let Some(v) = slider_row(
                 ui,
@@ -295,6 +359,13 @@ fn label_and_swatch(
         t::LABEL,
         w::Align::Left,
     );
-    let swatch = Rect::from_min_size(pos2(row.left() + 84.0, row.top() + 1.0), vec2(36.0, row.height() - 2.0));
-    w::color_swatch(ui, swatch, id, color, tooltip, true).clicked()
+    w::color_swatch(ui, swatch_rect(row), id, color, tooltip, true).clicked()
+}
+
+/// 名前の右の色の見本の場所。
+fn swatch_rect(row: Rect) -> Rect {
+    Rect::from_min_size(
+        pos2(row.left() + 84.0, row.top() + 1.0),
+        vec2(36.0, row.height() - 2.0),
+    )
 }

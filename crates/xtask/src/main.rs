@@ -1,6 +1,13 @@
+mod macos;
+mod netguard;
 mod preflight;
 
 use ed25519_dalek::{Signer, SigningKey};
+use pigmentra_update::{
+    asset_name, asset_url, check_public_key, is_archive_target, is_beta_version, sha256, Asset,
+    Envelope, Manifest, Transport, UpdateClient, MACOS_ARCHIVE, MAX_ASSET, MAX_METADATA,
+    RELEASE_BASE, TARGETS, UPDATER_FILE, UPDATER_SCHEMA, WINDOWS_ARCHIVE, WINDOWS_INSTALLER,
+};
 use semver::Version;
 use std::{
     env,
@@ -10,17 +17,12 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use pigmentra_update::{
-    asset_name, asset_url, check_public_key, is_archive_target, is_beta_version, sha256, Asset,
-    Envelope, Manifest, Transport, UpdateClient, MAX_ASSET, MAX_METADATA, RELEASE_BASE, TARGETS,
-    UPDATER_FILE, UPDATER_SCHEMA, WINDOWS_ARCHIVE, WINDOWS_INSTALLER,
-};
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const PRIVATE_KEY_ENV: &str = "PIGMENTRA_UPDATE_PRIVATE_KEY";
 const PUBLIC_KEY_ENV: &str = "PIGMENTRA_UPDATE_PUBLIC_KEY";
 /// exe とインストーラーのアイコン（ロゴ。build.rs も同じファイルを読む）。
 const LOGO_ICON: &str = "crates/pigmentra-app/assets/logo/pigmentra.ico";
-const USAGE: &str = "命令: preflight [--target T]... [--kind stable|prerelease] [--only 確かめ,...] [--installer] [--offline] / build --target T --release [--require-update-key] / bundle --target T / installer --target T / mcpb --target T / symbols --target T / updater-json --version V --assets DIR [--sign] [--key-file PATH] / verify --version V --assets DIR --public-key HEX / beta-channel --version V --assets DIR --public-key HEX --output DIR [--existing PATH] / keygen --output PATH / pubkey --key-file PATH";
+const USAGE: &str = "命令: preflight [--target T]... [--kind stable|prerelease] [--only 確かめ,...] [--installer] [--offline] / netguard / build --target T --release [--require-update-key] / bundle --target T（build・bundle の T は x86_64-pc-windows-msvc・x86_64-unknown-linux-gnu・aarch64-unknown-linux-gnu（試作）・universal-apple-darwin。universal-apple-darwin は macOS の上で） / installer --target T / mcpb --target T / symbols --target T / updater-json --version V --assets DIR [--sign] [--key-file PATH] / verify --version V --assets DIR --public-key HEX / beta-channel --version V --assets DIR --public-key HEX --output DIR [--existing PATH] / keygen --output PATH / pubkey --key-file PATH";
 /// リポジトリの根（`crates/xtask` の 2 つ上）。`canonicalize` は使わない: Windows では `\\?\C:\…` の形になり、
 /// makensis や Python に渡す道が、その形に対応しているとは限らないため。
 fn root() -> PathBuf {
@@ -62,6 +64,9 @@ fn execute(mut args: impl Iterator<Item = String>) -> Result<()> {
     let command = value(&mut args)?;
     if command == "preflight" {
         return preflight::run(args);
+    }
+    if command == "netguard" {
+        return netguard::run(args);
     }
     let mut target = None;
     let mut version = None;
@@ -172,7 +177,7 @@ fn workspace_version() -> Result<Version> {
         .args(["metadata", "--locked", "--no-deps", "--format-version", "1"])
         .output()?;
     if !output.status.success() {
-        return Err("版を取得できません".into());
+        return Err("バージョンを取得できません".into());
     }
     let metadata: serde_json::Value = serde_json::from_slice(&output.stdout)?;
     let package = metadata["packages"]
@@ -182,7 +187,9 @@ fn workspace_version() -> Result<Version> {
         .find(|p| p["name"] == "pigmentra-app")
         .ok_or("アプリがありません")?;
     Ok(Version::parse(
-        package["version"].as_str().ok_or("版がありません")?,
+        package["version"]
+            .as_str()
+            .ok_or("バージョンがありません")?,
     )?)
 }
 fn remove_if_present(path: &Path) -> Result<()> {
@@ -210,8 +217,8 @@ fn update_public_key(environment: Option<String>, require: bool) -> Result<Optio
     check_public_key(public_key_bytes(&text)?)?;
     Ok(Some(text))
 }
-fn build(target: &str, require_update_key: bool) -> Result<()> {
-    let key = update_public_key(env::var(PUBLIC_KEY_ENV).ok(), require_update_key)?;
+/// 1 つの Rust のターゲットのリリースビルド（アプリとコマンドラインを同じ命令で）。更新用の公開鍵は `key` があるときだけ環境に置く。
+fn release_build(target: &str, key: &Option<String>) -> Command {
     let mut command = cargo();
     command.current_dir(root()).args([
         "build",
@@ -230,12 +237,26 @@ fn build(target: &str, require_update_key: bool) -> Result<()> {
         // 空の値を渡さない（アプリは「組み込み済み」と見て、使えない鍵を持つ）。
         None => command.env_remove(PUBLIC_KEY_ENV),
     };
-    run(&mut command)
+    command
+}
+fn build(target: &str, require_update_key: bool) -> Result<()> {
+    let key = update_public_key(env::var(PUBLIC_KEY_ENV).ok(), require_update_key)?;
+    if target == MACOS_ARCHIVE {
+        // macOS は 2 つのターゲット（Apple Silicon と Intel）でビルドして 1 つにまとめる
+        return macos::build(|triple| release_build(triple, &key));
+    }
+    run(&mut release_build(target, &key))
 }
 /// 配布物に入れる使う人向けの文書（リポジトリの根からの相対。配布物の中でも同じ場所に入るので、README からの相対のリンクがそのまま効く）。
 /// インストーラーの `installer/pigmentra.nsi` の `DocFiles` も同じ一覧で、試験が突き合わせる。
 const BUNDLED_DOCS: &[&str] = &[
     "docs/GUIDE.md",
+    "docs/GUIDE_START.md",
+    "docs/GUIDE_PAINT.md",
+    "docs/GUIDE_SELECT.md",
+    "docs/GUIDE_LAYERS.md",
+    "docs/GUIDE_SETTINGS.md",
+    "docs/GUIDE_KEYS.md",
     "docs/CLI.md",
     "docs/MCP.md",
     "docs/UNITY.md",
@@ -248,15 +269,31 @@ const BUNDLED_DOCS: &[&str] = &[
     "docs/GRADIENT_MAP.md",
     "docs/PREVIEW.md",
     "docs/RECOVERY.md",
-    "docs/WINDOW.md",
     "docs/SAVE_FOR_DISTRIBUTION.md",
     "docs/PGT_FORMAT.md",
+    "docs/PGT_DECISIONS.md",
     "docs/en/GUIDE.md",
+    "docs/en/GUIDE_START.md",
+    "docs/en/GUIDE_PAINT.md",
+    "docs/en/GUIDE_SELECT.md",
+    "docs/en/GUIDE_LAYERS.md",
+    "docs/en/GUIDE_SETTINGS.md",
+    "docs/en/GUIDE_KEYS.md",
     "docs/en/CLI.md",
     "docs/en/MCP.md",
     "docs/en/UNITY.md",
     "docs/en/INSTALL.md",
     "docs/en/BUILDING.md",
+    "docs/LIVELINK.md",
+    "docs/en/LIVELINK.md",
+    "docs/GUIDE_FILL.md",
+    "docs/GUIDE_PATHS.md",
+    "docs/GUIDE_3D.md",
+    "docs/GUIDE_FILES.md",
+    "docs/en/GUIDE_FILL.md",
+    "docs/en/GUIDE_PATHS.md",
+    "docs/en/GUIDE_3D.md",
+    "docs/en/GUIDE_FILES.md",
 ];
 /// docs/ にあって配布物へは入れないファイル（開発・リリースの手順）。docs/ に足したファイルは、入れるか外すかのどちらかに必ず載せる（試験が確かめる）。
 const LEFT_OUT_DOCS: &[&str] = &["docs/DEVELOPMENT.md", "docs/RELEASING.md"];
@@ -271,6 +308,10 @@ const ROOT_FILES: &[&str] = &[
     "DEPENDENCIES.md",
     "THIRD_PARTY_LICENSES.txt",
 ];
+/// Linux の配布物の根に足すファイル: アプリのメニューに登録する台本と、そのアイコン（展開したフォルダから登録するので、同じ所に置く）。
+const LINUX_DESKTOP_SCRIPT: &str = "install-desktop-entry.sh";
+const LINUX_DESKTOP_ICON: &str = "pigmentra.png";
+const LINUX_FILES: &[&str] = &[LINUX_DESKTOP_SCRIPT, LINUX_DESKTOP_ICON];
 fn exe_name(target: &str) -> &'static str {
     if target.contains("windows") {
         "pigmentra.exe"
@@ -296,6 +337,12 @@ fn payload_names(target: &str) -> Vec<String> {
         .into_iter()
         .chain(ROOT_FILES.iter().copied())
         .chain(BUNDLED_DOCS.iter().copied())
+        .chain(
+            LINUX_FILES
+                .iter()
+                .copied()
+                .filter(|_| target.contains("linux")),
+        )
         .map(str::to_owned)
         .collect()
 }
@@ -360,6 +407,8 @@ fn payload_source(root: &Path, target: &str, license_dir: &Path, name: &str) -> 
     match name {
         "DEPENDENCIES.md" => license_dir.join("THIRD_PARTY.md"),
         "THIRD_PARTY_LICENSES.txt" => license_dir.join("THIRD_PARTY_LICENSES.txt"),
+        LINUX_DESKTOP_SCRIPT => root.join("installer/linux").join(LINUX_DESKTOP_SCRIPT),
+        LINUX_DESKTOP_ICON => root.join("crates/pigmentra-app/assets/logo/pigmentra-256.png"),
         _ if executables(target).contains(&name) => {
             root.join("target").join(target).join("release").join(name)
         }
@@ -413,6 +462,9 @@ fn payload(root: &Path, target: &str) -> Result<Vec<(String, PathBuf)>> {
     Ok(entries)
 }
 fn bundle(target: &str) -> Result<()> {
+    if target == MACOS_ARCHIVE {
+        return macos::bundle();
+    }
     let root = root();
     let version = workspace_version()?;
     let name = asset_name(&version, target)?;
@@ -493,16 +545,21 @@ const MCPB_FILES: &[&str] = &[
 ];
 /// 配布物の GitHub の置き場（マニフェストの作者・文書のリンク）。インストーラーの `HOMEPAGE` と同じ。
 const HOMEPAGE: &str = "https://github.com/puetsua/Pigmentra";
-/// .mcpb の `manifest.json`（mcpb の manifest_version 0.3。`server.type` は binary）。ツールの一覧は書かず（`tools_generated`）、
-/// 実行ファイルが `tools/list` で返す物が正本になる（命令を足しても、manifest との食い違いが起きない）。
+/// .mcpb の中継に渡す引数（アプリの番号は、拡張の設定 `port` から。既定はアプリの既定と同じ）。
+const MCPB_ARGS: [&str; 3] = ["mcp", "--port", "${user_config.port}"];
+/// アプリの既定の番号（`pigmentra_mcp::DEFAULT_PORT` と同じ。xtask はアプリの crate に依らないので、試験が食い違いを見つける）。
+const MCPB_DEFAULT_PORT: u16 = 17347;
+/// .mcpb の `manifest.json`（mcpb の manifest_version 0.3。`server.type` は binary）。中身は、標準入出力を起動中のアプリの MCP の受け口
+/// （`http://127.0.0.1:<番号>/mcp`）へつなぐ中継（`pigmentra-cli mcp`）だけで、ツールの一覧は書かない（`tools_generated`。アプリが返す物が正本になり、
+/// アプリの更新だけで新しくなる）。
 fn mcpb_manifest(version: &Version) -> serde_json::Value {
     serde_json::json!({
         "manifest_version": "0.3",
         "name": "pigmentra",
         "display_name": "Pigmentra",
         "version": version.to_string(),
-        "description": "Read and edit Pigmentra texture projects (.pgt): layers, masks, effects, previews and exports. Runs locally on this PC.",
-        "long_description": "Lets an AI assistant work with Pigmentra texture projects. It can open a .pgt file directly, or operate the running Pigmentra app when \"Accept external commands\" is turned on in the app's settings. Reading, previewing and editing layers, masks and effects are available; deleting, saving over a file and replacing exported files need an explicit confirmation. Nothing is sent over the network.",
+        "description": "Work on the project open in Pigmentra: layers, masks, effects, previews and exports. Connects to the app running on this PC.",
+        "long_description": "Lets an AI assistant work on the project open in the Pigmentra app on this PC. Turn on \"Accept external commands\" in the app's settings first. This extension only relays to the app, so the tools come from the app and follow its updates. Reading, previewing and editing layers, masks and effects are available; deleting, saving over a file and replacing exported files need an explicit confirmation. Nothing is sent over the network.",
         "author": {"name": "Puetsua", "url": HOMEPAGE},
         "repository": {"type": "git", "url": HOMEPAGE},
         "homepage": HOMEPAGE,
@@ -513,8 +570,19 @@ fn mcpb_manifest(version: &Version) -> serde_json::Value {
             "entry_point": MCPB_SERVER,
             "mcp_config": {
                 "command": format!("${{__dirname}}/{MCPB_SERVER}"),
-                "args": ["mcp"],
+                "args": MCPB_ARGS,
                 "env": {},
+            },
+        },
+        "user_config": {
+            "port": {
+                "type": "number",
+                "title": "Port",
+                "description": "The port set in Pigmentra's settings next to \"Accept external commands\"",
+                "default": MCPB_DEFAULT_PORT,
+                "min": 1024,
+                "max": 65535,
+                "required": false,
             },
         },
         "tools_generated": true,
@@ -523,7 +591,7 @@ fn mcpb_manifest(version: &Version) -> serde_json::Value {
         "compatibility": {"platforms": ["win32"]},
     })
 }
-/// .mcpb の `manifest.json` が、この xtask の組む形（版が今の版・実行ファイルが入る名前・Windows だけ・引数は `mcp`）であること。
+/// .mcpb の `manifest.json` が、この xtask の組む形（版が今の版・実行ファイルが入る名前・Windows だけ・引数は `mcp` と設定の番号）であること。
 fn check_mcpb_manifest(manifest: &serde_json::Value, version: &Version) -> Result<()> {
     let text = |pointer: &str| manifest.pointer(pointer).and_then(|v| v.as_str());
     let mut problems = Vec::new();
@@ -555,8 +623,13 @@ fn check_mcpb_manifest(manifest: &serde_json::Value, version: &Version) -> Resul
             "server.mcp_config.command が実行ファイルを指していません: {command}"
         ));
     }
-    if manifest.pointer("/server/mcp_config/args") != Some(&serde_json::json!(["mcp"])) {
-        problems.push("server.mcp_config.args が [\"mcp\"] ではありません".to_owned());
+    if manifest.pointer("/server/mcp_config/args") != Some(&serde_json::json!(MCPB_ARGS)) {
+        problems.push(format!(
+            "server.mcp_config.args が {MCPB_ARGS:?} ではありません"
+        ));
+    }
+    if manifest.pointer("/user_config/port/type") != Some(&serde_json::json!("number")) {
+        problems.push("user_config.port（番号）がありません".to_owned());
     }
     if manifest.pointer("/compatibility/platforms") != Some(&serde_json::json!(["win32"])) {
         problems.push(
@@ -580,7 +653,7 @@ fn check_mcpb_archive(bytes: &[u8], version: &Version) -> Result<()> {
     for index in 0..zip.len() {
         let file = zip.by_index(index)?;
         if file.is_file() {
-            found.push(file.name().to_owned());
+            found.push(file.name()?.into_owned());
         }
     }
     found.sort();
@@ -669,7 +742,8 @@ fn mcpb(target: &str) -> Result<()> {
 /// NSIS が数字 4 つの版（各 0〜65535）しか受けないので、プレリリース識別子は落とす（文字列の版は別に渡す）。
 fn numeric_version(version: &Version) -> Result<String> {
     let part = |n: u64| {
-        u16::try_from(n).map_err(|_| "版の数字が 65535 を超えるのでインストーラーに入れられません")
+        u16::try_from(n)
+            .map_err(|_| "バージョンの数字が 65535 を超えるのでインストーラーに入れられません")
     };
     Ok(format!(
         "{}.{}.{}.0",
@@ -789,11 +863,13 @@ fn archive(path: &Path, entries: &[(String, PathBuf)], windows: bool) -> Result<
             let mut file = File::open(source)?;
             let mut header = tar::Header::new_gnu();
             header.set_size(file.metadata()?.len());
-            header.set_mode(if name == "pigmentra" || name == "pigmentra-cli" {
-                0o755
-            } else {
-                0o644
-            });
+            header.set_mode(
+                if name == "pigmentra" || name == "pigmentra-cli" || name == LINUX_DESKTOP_SCRIPT {
+                    0o755
+                } else {
+                    0o644
+                },
+            );
             header.set_cksum();
             tar.append_data(&mut header, name, &mut file)?;
         }
@@ -819,8 +895,7 @@ fn signing_key_from(file: Option<&Path>, environment: Option<String>) -> Result<
 fn public_key_bytes(text: &str) -> Result<[u8; 32]> {
     if text.trim().is_empty() {
         return Err(
-            "公開鍵が空です。リポジトリ変数 PIGMENTRA_UPDATE_PUBLIC_KEY を設定してください"
-                .into(),
+            "公開鍵が空です。リポジトリ変数 PIGMENTRA_UPDATE_PUBLIC_KEY を設定してください".into(),
         );
     }
     let bytes = hex::decode(text.trim()).map_err(|_| "公開鍵は hex 形式が必要です")?;
@@ -882,7 +957,7 @@ fn updater(
         }
         if name != format!("{UPDATER_FILE}.tmp") && !assets.iter().any(|a| a.name == name) {
             return Err(format!(
-                "予期しない配布物: {name}（この版の配布物だけを置いたフォルダが必要です）"
+                "予期しない配布物: {name}（このバージョンの配布物だけを置いたフォルダが必要です）"
             )
             .into());
         }
@@ -922,7 +997,11 @@ struct DirectoryTransport {
     version: Version,
 }
 impl Transport for DirectoryTransport {
-    fn get(&self, url: &str, max_bytes: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
+    fn get(
+        &self,
+        url: &str,
+        max_bytes: usize,
+    ) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
         let fail = |message: &str| pigmentra_update::Error(message.into());
         let prefix = format!("{RELEASE_BASE}/{}/", self.version);
         let name = if url == VERIFY_URL {
@@ -946,15 +1025,15 @@ impl Transport for DirectoryTransport {
         Ok(bytes)
     }
 }
-/// アーカイブ（zip・tar.gz）の中のファイルの名前（フォルダの項目は数えない）。
+/// アーカイブ（zip・tar.gz）の中のファイルの名前（フォルダの項目は数えない）。zip なのは Windows と macOS、Linux は tar.gz。
 fn archive_names(target: &str, bytes: &[u8]) -> Result<Vec<String>> {
     let mut names = Vec::new();
-    if target == WINDOWS_ARCHIVE {
+    if target == WINDOWS_ARCHIVE || target == MACOS_ARCHIVE {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
         for index in 0..zip.len() {
             let file = zip.by_index(index)?;
             if file.is_file() {
-                names.push(file.name().to_owned());
+                names.push(file.name()?.into_owned());
             }
         }
     } else {
@@ -968,11 +1047,16 @@ fn archive_names(target: &str, bytes: &[u8]) -> Result<Vec<String>> {
     }
     Ok(names)
 }
-/// アーカイブの中身が `payload_names` と同じか照らす。欠けも、一覧に無いファイルも、同じ名前の重複も断る（名前を並べて知らせる）。
-fn check_archive_contents(target: &str, bytes: &[u8]) -> Result<()> {
+/// アーカイブの中身が `payload_names`（macOS は最上位のフォルダつきの `macos::archive_names`）と同じか照らす。
+/// 欠けも、一覧に無いファイルも、同じ名前の重複も断る（名前を並べて知らせる）。
+fn check_archive_contents(target: &str, version: &Version, bytes: &[u8]) -> Result<()> {
     let mut found = archive_names(target, bytes)?;
     found.sort();
-    let expected = payload_names(target);
+    let expected = if target == MACOS_ARCHIVE {
+        macos::archive_names(version)
+    } else {
+        payload_names(target)
+    };
     let missing: Vec<_> = expected.iter().filter(|n| !found.contains(n)).collect();
     let mut extra: Vec<_> = found.iter().filter(|n| !expected.contains(n)).collect();
     extra.extend(
@@ -1063,12 +1147,12 @@ fn verify(version: &Version, directory: &Path, public_key: [u8; 32]) -> Result<(
         let update = client
             .check(VERIFY_URL, &oldest, target, true)?
             .filter(|update| update.version() == version)
-            .ok_or("更新情報の版が --version と一致しません")?;
+            .ok_or("更新情報のバージョンが --version と一致しません")?;
         let name = update.asset().name.clone();
         let download = client.download(update.approve_download())?;
         // インストーラーの中は見られない（その段は同じ一覧から作り、試験が NSIS の一覧と突き合わせる）。
         if is_archive_target(target) {
-            check_archive_contents(target, download.bytes())
+            check_archive_contents(target, version, download.bytes())
                 .map_err(|error| format!("{name}: {error}"))?;
             archives += 1;
         }
@@ -1127,7 +1211,7 @@ fn beta_channel(
     remove_if_present(&destination)?;
     if !is_beta_version(version) {
         return Err(format!(
-            "試験版の置き場に載せられない版です: {version}（プレリリース識別子は alpha.N・beta.N・rc.N の 1 つ）"
+            "ベータ版の置き場に載せられないバージョンです: {version}（プレリリース識別子は alpha.N・beta.N・rc.N の 1 つ）"
         )
         .into());
     }
@@ -1142,7 +1226,9 @@ fn beta_channel(
     }
     if let Some(held) = existing.and_then(held_version) {
         if held.cmp_precedence(version).is_ge() {
-            println!("置き場の版 {held} は今の版 {version} 以上なので、置き換えません");
+            println!(
+                "置き場のバージョン {held} は今のバージョン {version} 以上なので、置き換えません"
+            );
             return Ok(());
         }
     }
@@ -1150,7 +1236,7 @@ fn beta_channel(
     let temporary = output.join(format!("{UPDATER_FILE}.tmp"));
     fs::write(&temporary, &bytes)?;
     fs::rename(temporary, destination)?;
-    println!("試験版の置き場に {version} を置きます");
+    println!("ベータ版の置き場に {version} を置きます");
     Ok(())
 }
 fn keygen(output: &Path) -> Result<String> {
@@ -1173,8 +1259,8 @@ fn keygen(output: &Path) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use pigmentra_update::{LINUX_ARCHIVE, LINUX_ARM_ARCHIVE};
     use std::sync::atomic::{AtomicUsize, Ordering};
-    use pigmentra_update::LINUX_ARCHIVE;
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     struct Scratch(PathBuf);
     impl Scratch {
@@ -1195,7 +1281,10 @@ mod tests {
     }
     /// 配布物の名前ごとに、名前そのものを中身にした試験用の元ファイル（`dir/src` の下。`docs/en/…` のフォルダも作る）。
     fn fake_payload(dir: &Path, target: &str) -> Vec<(String, PathBuf)> {
-        payload_names(target)
+        fake_files(dir, payload_names(target))
+    }
+    fn fake_files(dir: &Path, names: Vec<String>) -> Vec<(String, PathBuf)> {
+        names
             .into_iter()
             .map(|name| {
                 let source = dir.join("src").join(&name);
@@ -1259,18 +1348,43 @@ mod tests {
         assert!(!dir.join(UPDATER_FILE).exists());
         assert!(!dir.join(format!("{UPDATER_FILE}.tmp")).exists());
     }
-    /// 一覧どおりの中身の（`drop` を除き、`add` を足した）本物のアーカイブのバイト列。
-    fn fake_archive(target: &str, drop: &[&str], add: &[&str]) -> Vec<u8> {
+    /// 一覧どおりの中身の（`drop` を除き、`add` を足した）本物のアーカイブのバイト列。macOS の zip は、最上位のフォルダつきの名前で作る。
+    fn fake_archive(version: &Version, target: &str, drop: &[&str], add: &[&str]) -> Vec<u8> {
         let d = Scratch::new();
-        let mut entries = fake_payload(&d.0, target);
-        entries.retain(|(name, _)| !drop.contains(&name.as_str()));
+        let names = if target == MACOS_ARCHIVE {
+            macos::archive_names(version)
+        } else {
+            payload_names(target)
+        };
+        let mut entries = fake_files(&d.0, names);
+        let prefix = if target == MACOS_ARCHIVE {
+            format!("{}/", macos::folder_name(version))
+        } else {
+            String::new()
+        };
+        entries.retain(|(name, _)| {
+            !drop
+                .iter()
+                .any(|dropped| format!("{prefix}{dropped}") == *name)
+        });
         for name in add {
             let source = d.0.join("extra");
             fs::write(&source, name).unwrap();
-            entries.push((name.to_string(), source));
+            // ditto の `__MACOSX/…` は、束のフォルダの外（zip の最上位）に入る
+            let entry = if name.starts_with("__MACOSX/") {
+                (*name).to_owned()
+            } else {
+                format!("{prefix}{name}")
+            };
+            entries.push((entry, source));
         }
         let path = d.0.join("fake-archive");
-        archive(&path, &entries, target == WINDOWS_ARCHIVE).unwrap();
+        archive(
+            &path,
+            &entries,
+            target == WINDOWS_ARCHIVE || target == MACOS_ARCHIVE,
+        )
+        .unwrap();
         fs::read(path).unwrap()
     }
     /// 使い捨ての鍵で署名した配布物の置き場。公開鍵の hex も返す。
@@ -1287,7 +1401,7 @@ mod tests {
         for &t in targets {
             fs::write(
                 asset_path(&d.0, version, t),
-                alter(t, fake_archive(TARGETS[t], &[], &[])),
+                alter(t, fake_archive(version, TARGETS[t], &[], &[])),
             )
             .unwrap();
             if t == 0 {
@@ -1304,7 +1418,11 @@ mod tests {
             metadata: Vec<u8>,
         }
         impl pigmentra_update::Transport for Fake {
-            fn get(&self, url: &str, _: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
+            fn get(
+                &self,
+                url: &str,
+                _: usize,
+            ) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
                 Ok(if url.ends_with(UPDATER_FILE) {
                     self.metadata.clone()
                 } else {
@@ -1634,7 +1752,7 @@ mod tests {
         // zip でない・別のファイルが入っている・PDB の名前でない付属物は断る
         fs::write(d.0.join(symbols_name(&v)), b"not a zip").unwrap();
         assert!(verify_with(&d.0, &public).is_err());
-        let wrong = fake_archive(WINDOWS_ARCHIVE, &[], &[]);
+        let wrong = fake_archive(&Version::new(1, 0, 0), WINDOWS_ARCHIVE, &[], &[]);
         fs::write(d.0.join(symbols_name(&v)), wrong).unwrap();
         assert!(verify_with(&d.0, &public).is_err());
         let mut zip = zip::ZipWriter::new(File::create(d.0.join(symbols_name(&v))).unwrap());
@@ -1675,7 +1793,7 @@ mod tests {
         archive(&path, &entries, true).unwrap();
         fs::read(path).unwrap()
     }
-    /// Claude Desktop の拡張の manifest: binary のサーバーで、実行ファイルは拡張の中の 1 つ、引数は mcp、Windows だけ。
+    /// Claude Desktop の拡張の manifest: binary のサーバーで、実行ファイルは拡張の中の 1 つ、引数は mcp と設定の番号（既定はアプリの既定）、Windows だけ。
     #[test]
     fn the_mcpb_manifest_names_the_binary_server_and_only_windows() {
         let v = Version::parse("0.4.0-rc.1").unwrap();
@@ -1694,8 +1812,9 @@ mod tests {
         );
         assert_eq!(
             manifest["server"]["mcp_config"]["args"],
-            serde_json::json!(["mcp"])
+            serde_json::json!(["mcp", "--port", "${user_config.port}"])
         );
+        assert_eq!(manifest["user_config"]["port"]["default"], 17347);
         assert_eq!(
             manifest["compatibility"]["platforms"],
             serde_json::json!(["win32"])
@@ -1722,6 +1841,8 @@ mod tests {
                 serde_json::json!("pigmentra-cli.exe"),
             ),
             ("/server/mcp_config/args", serde_json::json!(["serve"])),
+            ("/server/mcp_config/args", serde_json::json!(["mcp"])),
+            ("/user_config/port/type", serde_json::json!("string")),
             (
                 "/compatibility/platforms",
                 serde_json::json!(["win32", "linux"]),
@@ -1821,7 +1942,10 @@ mod tests {
             fake_mcpb(&Version::new(9, 9, 9), &[], &[], None),
         )
         .unwrap();
-        assert!(verify_with(&d.0, &public).is_err(), "版の違う manifest");
+        assert!(
+            verify_with(&d.0, &public).is_err(),
+            "バージョンの違う manifest"
+        );
         fs::write(&extension, b"not a zip").unwrap();
         assert!(verify_with(&d.0, &public).is_err());
     }
@@ -1832,10 +1956,7 @@ mod tests {
             executables(WINDOWS_ARCHIVE),
             ["pigmentra.exe", "pigmentra-cli.exe"]
         );
-        assert_eq!(
-            executables(LINUX_ARCHIVE),
-            ["pigmentra", "pigmentra-cli"]
-        );
+        assert_eq!(executables(LINUX_ARCHIVE), ["pigmentra", "pigmentra-cli"]);
         let d = Scratch::new();
         let exe = d.0.join("exe");
         fs::write(&exe, b"fixture").unwrap();
@@ -1844,6 +1965,7 @@ mod tests {
             &p,
             &[
                 ("pigmentra-cli".into(), exe.clone()),
+                (LINUX_DESKTOP_SCRIPT.into(), exe.clone()),
                 ("docs/CLI.md".into(), exe),
             ],
             false,
@@ -1865,6 +1987,7 @@ mod tests {
             modes,
             [
                 ("pigmentra-cli".to_owned(), 0o755),
+                (LINUX_DESKTOP_SCRIPT.to_owned(), 0o755),
                 ("docs/CLI.md".to_owned(), 0o644)
             ]
         );
@@ -1897,7 +2020,8 @@ mod tests {
         );
         // .mcpb の exe は `-p pigmentra-app -p pigmentra-cli` の組みの物なので、その組みの木で数える
         assert!(
-            args.windows(2).any(|w| w == ["--built-with", "pigmentra-app"]),
+            args.windows(2)
+                .any(|w| w == ["--built-with", "pigmentra-app"]),
             "{args:?}"
         );
     }
@@ -2043,7 +2167,7 @@ mod tests {
     fn nsis_script_compiles_with_the_arguments_xtask_passes() {
         // makensis が無い環境（開発機・Windows の CI）では確かめない。CI の Linux は入れて走らせる。
         if makensis().arg("-VERSION").output().is_err() {
-            eprintln!("makensis が無いので、インストーラーのスクリプトの試験を飛ばす");
+            eprintln!("makensis が無いので、インストーラーのスクリプトのテストを飛ばす");
             return;
         }
         let d = Scratch::new();
@@ -2307,6 +2431,7 @@ mod tests {
         for (target, exe, cli) in [
             (WINDOWS_ARCHIVE, "pigmentra.exe", "pigmentra-cli.exe"),
             (LINUX_ARCHIVE, "pigmentra", "pigmentra-cli"),
+            (LINUX_ARM_ARCHIVE, "pigmentra", "pigmentra-cli"),
         ] {
             let names = payload_names(target);
             let mut sorted = names.clone();
@@ -2339,13 +2464,21 @@ mod tests {
             for left_out in ["docs/DEVELOPMENT.md", "docs/RELEASING.md"] {
                 assert!(!names.iter().any(|n| n == left_out), "{target}: {left_out}");
             }
+            // メニューに登録する台本とアイコンは Linux だけ
+            for linux in LINUX_FILES {
+                assert_eq!(
+                    names.iter().any(|n| n == linux),
+                    target.contains("linux"),
+                    "{target}: {linux}"
+                );
+            }
         }
     }
     #[test]
     fn payload_sources_are_the_repository_files_the_build_and_the_license_bundle() {
         let root = root();
         let license_dir = Path::new("/licenses");
-        for target in [WINDOWS_ARCHIVE, LINUX_ARCHIVE] {
+        for target in [WINDOWS_ARCHIVE, LINUX_ARCHIVE, LINUX_ARM_ARCHIVE] {
             let entries = payload_entries(&root, target, license_dir);
             let source = |name: &str| {
                 entries
@@ -2376,6 +2509,18 @@ mod tests {
                     || name.starts_with("DEPENDENCIES")
                     || name.starts_with("THIRD_PARTY_L")
                 {
+                    continue;
+                }
+                // Linux の台本とアイコンは、別の場所のリポジトリのファイル（アイコンはアプリのロゴの PNG）
+                if LINUX_FILES.contains(&name.as_str()) {
+                    let expected = match name.as_str() {
+                        LINUX_DESKTOP_SCRIPT => {
+                            root.join("installer/linux/install-desktop-entry.sh")
+                        }
+                        _ => root.join("crates/pigmentra-app/assets/logo/pigmentra-256.png"),
+                    };
+                    assert_eq!(path, &expected);
+                    assert!(path.is_file(), "{name} が無い");
                     continue;
                 }
                 assert_eq!(path, &root.join(name));
@@ -2537,13 +2682,25 @@ mod tests {
     }
     #[test]
     fn archive_contents_must_match_the_payload_list() {
-        for target in [WINDOWS_ARCHIVE, LINUX_ARCHIVE] {
-            check_archive_contents(target, &fake_archive(target, &[], &[])).unwrap();
+        let v = Version::new(1, 2, 3);
+        for target in [
+            WINDOWS_ARCHIVE,
+            LINUX_ARCHIVE,
+            LINUX_ARM_ARCHIVE,
+            MACOS_ARCHIVE,
+        ] {
+            check_archive_contents(target, &v, &fake_archive(&v, target, &[], &[])).unwrap();
             // 文書が 1 つ欠けても、README が欠けても断る（名前つきで）。
-            for missing in ["docs/en/GUIDE.md", "docs/PSD.md", "README.ja.md", "README.zh-TW.md"] {
-                let error = check_archive_contents(target, &fake_archive(target, &[missing], &[]))
-                    .unwrap_err()
-                    .to_string();
+            for missing in [
+                "docs/en/GUIDE.md",
+                "docs/PSD.md",
+                "README.ja.md",
+                "README.zh-TW.md",
+            ] {
+                let error =
+                    check_archive_contents(target, &v, &fake_archive(&v, target, &[missing], &[]))
+                        .unwrap_err()
+                        .to_string();
                 assert!(
                     error.contains("足りない") && error.contains(missing),
                     "{target}: {error}"
@@ -2556,16 +2713,17 @@ mod tests {
                 "docs/NEW.md",
                 "stray.txt",
             ] {
-                let error = check_archive_contents(target, &fake_archive(target, &[], &[extra]))
-                    .unwrap_err()
-                    .to_string();
+                let error =
+                    check_archive_contents(target, &v, &fake_archive(&v, target, &[], &[extra]))
+                        .unwrap_err()
+                        .to_string();
                 assert!(
                     error.contains("余計") && error.contains(extra),
                     "{target}: {error}"
                 );
             }
             // アーカイブでないものは中身を読めずに断る。
-            assert!(check_archive_contents(target, b"archive").is_err());
+            assert!(check_archive_contents(target, &v, b"archive").is_err());
         }
         // 同じ名前が 2 回入っている tar.gz（zip は作る時点で断られる）。
         let d = Scratch::new();
@@ -2573,11 +2731,40 @@ mod tests {
         entries.push(entries[3].clone());
         let path = d.0.join("dup.tar.gz");
         archive(&path, &entries, false).unwrap();
-        let error = check_archive_contents(LINUX_ARCHIVE, &fs::read(path).unwrap())
+        let error = check_archive_contents(LINUX_ARCHIVE, &v, &fs::read(path).unwrap())
             .unwrap_err()
             .to_string();
         assert!(
             error.contains("重複") && error.contains(&entries[3].0),
+            "{error}"
+        );
+    }
+    /// macOS の zip は最上位のフォルダの名前が版を含む: 別の版のフォルダ名・フォルダの無い平らな zip・`__MACOSX` の項目は断る。
+    #[test]
+    fn the_macos_archive_must_sit_in_the_folder_of_its_own_version() {
+        let v = Version::new(1, 2, 3);
+        let other = Version::new(1, 2, 4);
+        let bytes = fake_archive(&v, MACOS_ARCHIVE, &[], &[]);
+        check_archive_contents(MACOS_ARCHIVE, &v, &bytes).unwrap();
+        let error = check_archive_contents(MACOS_ARCHIVE, &other, &bytes)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("足りない") && error.contains("1.2.4"),
+            "{error}"
+        );
+        // フォルダの無い（Windows と同じ平らな）zip
+        let flat = fake_archive(&v, WINDOWS_ARCHIVE, &[], &[]);
+        assert!(check_archive_contents(MACOS_ARCHIVE, &v, &flat).is_err());
+        // ditto が足し得る、リソースフォークの AppleDouble の項目（実際の形: 最上位の `__MACOSX/<束のフォルダ>/._…`）
+        let folder = macos::folder_name(&v);
+        let stray_name = format!("__MACOSX/{folder}/._pigmentra");
+        let stray = fake_archive(&v, MACOS_ARCHIVE, &[], &[stray_name.as_str()]);
+        let error = check_archive_contents(MACOS_ARCHIVE, &v, &stray)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("余計") && error.contains(&stray_name),
             "{error}"
         );
     }
@@ -2602,7 +2789,7 @@ mod tests {
             let d = Scratch::new();
             fs::write(
                 asset_path(&d.0, &v, target),
-                fake_archive(TARGETS[target], &[name], &[]),
+                fake_archive(&v, TARGETS[target], &[name], &[]),
             )
             .unwrap();
             if target == 0 {
@@ -2624,7 +2811,7 @@ mod tests {
             let d = Scratch::new();
             fs::write(
                 asset_path(&d.0, &v, target),
-                fake_archive(TARGETS[target], &[], &["docs/DEVELOPMENT.md"]),
+                fake_archive(&v, TARGETS[target], &[], &["docs/DEVELOPMENT.md"]),
             )
             .unwrap();
             if target == 0 {
@@ -2742,7 +2929,11 @@ mod tests {
         // 写した物を試験版の置き場の URL で返す偽の口に置くと、同じ鍵で検証を通り、試験版が見つかる
         struct Place(Vec<u8>);
         impl Transport for Place {
-            fn get(&self, url: &str, _: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
+            fn get(
+                &self,
+                url: &str,
+                _: usize,
+            ) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
                 if url == pigmentra_update::BETA_UPDATER_URL {
                     Ok(self.0.clone())
                 } else {

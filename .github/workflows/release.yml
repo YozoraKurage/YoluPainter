@@ -15,12 +15,22 @@ on:
         type: boolean
         default: true
       linux:
-        description: Linux の配布物も作る（wayland-protocols の LGPL の表記の判断が済むまで切）
+        description: Linux の配布物も作る（x86_64、X11。Wayland の環境では XWayland の上で動く）
         required: true
         type: boolean
-        default: false
+        default: true
+      linux_arm:
+        description: Linux の ARM（aarch64）の試作の配布物も作る
+        required: true
+        type: boolean
+        default: true
+      macos:
+        description: macOS の試作の配布物（署名なしの .app の zip）も作る（切にすると、macOS を載せずに配る）
+        required: true
+        type: boolean
+        default: true
       rebuild:
-        description: CI の成果物を受け取らず、必ず組み直す
+        description: CI の成果物を受け取らず、必ずビルドし直す
         required: true
         type: boolean
         default: false
@@ -32,7 +42,7 @@ concurrency:
 permissions:
   contents: read
 
-# 配る物は、同じ木で全部のジョブが成功した main 向けの PR の CI（ci.yml）が組んだ成果物を受け取る（find）。受け取れなければ、同じ手順（dist-build.yml）で組む
+# 配る物は、同じ木で全部のジョブが成功した main 向けの PR の CI（ci.yml）がビルドした成果物を受け取る（find）。受け取れなければ、同じ手順（dist-build.yml）でビルドする
 # （理由は実行の Summary に出る）。どちらの道でも、metadata 以降は同じ。docs/RELEASING.md に安全の筋と保証しないことを書く。
 # このワークフローはキャッシュを使わない（汚染されたキャッシュが配る物に入る道を作らない。tools/check-workflows.py が確かめる）。
 jobs:
@@ -42,13 +52,15 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       targets: ${{ steps.plan.outputs.targets }}
+      experimental: ${{ steps.plan.outputs.experimental }}
+      pattern: ${{ steps.plan.outputs.pattern }}
       tree: ${{ steps.plan.outputs.tree }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - id: plan
-        run: python3 tools/dist.py plan --input linux=${{ inputs.linux }}
+        run: python3 tools/dist.py plan --input linux=${{ inputs.linux }} --input linux_arm=${{ inputs.linux_arm }} --input macos=${{ inputs.macos }}
 
   find:
     name: CI の成果物を探す
@@ -70,13 +82,14 @@ jobs:
           PIGMENTRA_UPDATE_PUBLIC_KEY: ${{ vars.PIGMENTRA_UPDATE_PUBLIC_KEY }}
           TREE: ${{ needs.plan.outputs.tree }}
           TARGETS: ${{ needs.plan.outputs.targets }}
+          OPTIONAL: ${{ needs.plan.outputs.experimental }}
           REBUILD: ${{ inputs.rebuild }}
         run: >
-          python3 tools/dist.py find --repo "$GITHUB_REPOSITORY" --tree "$TREE" --targets "$TARGETS"
+          python3 tools/dist.py find --repo "$GITHUB_REPOSITORY" --tree "$TREE" --targets "$TARGETS" --optional "$OPTIONAL"
           --work "$RUNNER_TEMP/found" --rebuild "$REBUILD"
 
   build:
-    name: 組む
+    name: ビルド
     needs: [plan, find]
     if: ${{ needs.find.outputs.promote != 'true' }}
     uses: ./.github/workflows/dist-build.yml
@@ -88,8 +101,10 @@ jobs:
 
   metadata:
     needs: [plan, find, build]
-    # 組みを飛ばした（受け取った）ときは build が skipped。組んで失敗したときは進めない。
-    if: ${{ !cancelled() && needs.find.result == 'success' && contains(fromJSON('["success","skipped"]'), needs.build.result) }}
+    # build の結果は見ない（ビルドを飛ばした = 受け取ったときは skipped、試作の対象（macOS）だけが落ちたときの結果は GitHub の扱いに依る）。
+    # 試作でない対象（Windows）の成果物が欠ければ、下の「集める」（tools/dist.py install）が止める。試作の対象の成果物が無いときは、
+    # 載せずに進み、載らなかった理由を実行の Summary に出す。
+    if: ${{ !cancelled() && needs.find.result == 'success' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: read
@@ -100,17 +115,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      # この実行で組んだ成果物
+      # この実行でビルドした成果物
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ needs.find.outputs.promote != 'true' }}
         with:
-          pattern: dist-${{ needs.plan.outputs.tree }}-*
+          pattern: ${{ needs.plan.outputs.pattern }}
           path: target/received
       # CI から受け取る成果物（探す段が、同じ木・全部のジョブが成功・目録の SHA-256 を確かめた実行のもの）
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         if: ${{ needs.find.outputs.promote == 'true' }}
         with:
-          pattern: dist-${{ needs.plan.outputs.tree }}-*
+          pattern: ${{ needs.plan.outputs.pattern }}
           path: target/received
           run-id: ${{ needs.find.outputs.run-id }}
           github-token: ${{ github.token }}
@@ -142,9 +157,10 @@ jobs:
         env:
           TREE: ${{ needs.plan.outputs.tree }}
           TARGETS: ${{ needs.plan.outputs.targets }}
+          OPTIONAL: ${{ needs.plan.outputs.experimental }}
           VERSION: ${{ steps.version.outputs.version }}
           PIGMENTRA_UPDATE_PUBLIC_KEY: ${{ vars.PIGMENTRA_UPDATE_PUBLIC_KEY }}
-        run: python3 tools/dist.py install --received target/received --tree "$TREE" --targets "$TARGETS" --version "$VERSION" --out target/dist
+        run: python3 tools/dist.py install --received target/received --tree "$TREE" --targets "$TARGETS" --optional "$OPTIONAL" --version "$VERSION" --out target/dist
       - name: 未署名の更新情報を確認
         env:
           VERSION: ${{ steps.version.outputs.version }}
@@ -157,7 +173,9 @@ jobs:
           retention-days: 7
 
   draft:
-    if: ${{ !inputs.dry-run }}
+    # 状態の関数（!cancelled()）を明示する。書かないと暗に success() が付き、CI の成果物を受け取って build が skipped の回に、
+    # metadata が成功していても下書きまで飛ばされる（needs の先の skipped が伝わる）。
+    if: ${{ !cancelled() && !inputs.dry-run && needs.metadata.result == 'success' }}
     needs: metadata
     runs-on: ubuntu-22.04
     environment: release

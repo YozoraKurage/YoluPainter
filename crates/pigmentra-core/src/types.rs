@@ -1,6 +1,7 @@
 //! 画素・タイルの座標・合成モード・チャンネルなど、文書のどこでも使う小さな型。
 //! 値の並び（合成モード・チャンネルの番号）は Unity 版の C# の Core（PaintTypes.cs）と同じで、保存形式に入るので並べ替えない。
 
+use crate::Reason;
 use std::cmp::Ordering;
 use std::fmt;
 
@@ -38,6 +39,23 @@ impl Rgba8 {
     pub fn to_array(self) -> [u8; 4] {
         [self.r, self.g, self.b, self.a]
     }
+    /// 0〜1 の f32 の straight RGBA から（各成分を `unit_f32_to_byte` で 8 ビットにする）。
+    #[inline]
+    pub fn from_unit_f32(c: [f32; 4]) -> Self {
+        Rgba8::new(
+            unit_f32_to_byte(c[0]),
+            unit_f32_to_byte(c[1]),
+            unit_f32_to_byte(c[2]),
+            unit_f32_to_byte(c[3]),
+        )
+    }
+}
+
+/// 0〜1 の f32 の値を 8 ビットにする（範囲外は 0〜1 に丸め、四捨五入）。画面の色（f32）を保存する 8 ビットの色にする式。
+/// f64 の `math::to_byte` とは丸め方が違うので、一緒にしない。
+#[inline]
+pub fn unit_f32_to_byte(v: f32) -> u8 {
+    (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 impl fmt::Debug for Rgba8 {
@@ -133,7 +151,7 @@ pub enum BlendMode {
     Luminosity,
     DarkerColor,
     LighterColor,
-    /// グループだけ: 中身をグループでないかのように下へ重ねる（通過）。グループでない層には付けられない。
+    /// グループだけ: 中身をグループでないかのように下へ重ねる（通過）。グループでないレイヤーには付けられない。
     PassThrough,
 }
 
@@ -255,7 +273,7 @@ impl Channel {
     ];
     /// 標準のチャンネルの数（ユーザーチャンネルはこの番号から）。
     pub const STANDARD_COUNT: usize = 6;
-    /// 1 つの文書が持てるチャンネルの数（標準を含む）。層は有効なチャンネルを 64 bit の印で持つ。
+    /// 1 つの文書が持てるチャンネルの数（標準を含む）。レイヤーは有効なチャンネルを 64 bit の印で持つ。
     pub const MAX: usize = 64;
 
     /// 番号から（0〜63。文書にあるかは [`crate::Document::channel_info`] で確かめる）。
@@ -386,30 +404,46 @@ impl ChannelInfo {
     pub(crate) fn validate(&self) -> Result<(), crate::CoreError> {
         let chars = self.name.chars().count();
         if chars == 0 || chars > 128 || self.name.chars().any(char::is_control) {
-            return Err(crate::CoreError::InvalidArgument("チャンネルの名前"));
+            return Err(crate::CoreError::InvalidArgument(Reason::ChannelName));
         }
         Ok(())
     }
 }
 
-/// 層の種類（値は保存形式に入る。C# の LayerKind と同じ）。
+/// レイヤーの種類（値は保存形式に入る。C# の LayerKind と同じ）。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 #[repr(u8)]
 pub enum LayerKind {
-    /// 画素を持つ層（チャンネルごとの面）。
+    /// 画素を持つレイヤー（チャンネルごとの面）。
     #[default]
     Raster = 0,
-    /// チャンネルごとの 1 つの値で画布全体を埋める層（画素は持たない）。
+    /// チャンネルごとの 1 つの値でキャンバス全体を埋めるレイヤー（画素は持たない）。
     Fill = 1,
-    /// 下の合成を変える層（反転・レベル補正・色相/彩度/明度）。
+    /// 下の合成を変えるレイヤー（反転・レベル補正・色相/彩度/明度）。
     Adjustment = 2,
-    /// グループ（中身は直下に並ぶ層）。
+    /// グループ（中身は直下に並ぶレイヤー）。
     Group = 3,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unit_floats_become_bytes_by_clamping_and_rounding() {
+        assert_eq!(unit_f32_to_byte(-0.5), 0);
+        assert_eq!(unit_f32_to_byte(0.0), 0);
+        assert_eq!(unit_f32_to_byte(0.5), 128);
+        assert_eq!(unit_f32_to_byte(1.0), 255);
+        assert_eq!(unit_f32_to_byte(2.0), 255);
+        assert_eq!(unit_f32_to_byte(f32::NAN), 0);
+        assert_eq!(unit_f32_to_byte(0.4 / 255.0), 0);
+        assert_eq!(unit_f32_to_byte(0.6 / 255.0), 1);
+        assert_eq!(
+            Rgba8::from_unit_f32([0.0, 0.5, 1.0, 2.0]),
+            Rgba8::new(0, 128, 255, 255)
+        );
+    }
 
     /// 列挙だったときの書き方（定数の型の match・matches!・既定値・並び）がそのまま使える。
     #[test]

@@ -1,5 +1,5 @@
-//! 量を聞く小さな窓（拡張・縮小・境界線・ぼかしの半径と、画布の縁を固定するか）。モーダルで、見出しをドラッグして動かせる
-//! （窓の骨組みはほかの浮いた窓と同じ `ui::window`）。Enter で適用・Esc で取り消し（文字を打っている間は、その欄に任せる）。
+//! 量を聞く小さなウィンドウ（拡張・縮小・境界線・ぼかしの半径と、キャンバスの縁を固定するか）。モーダルで、見出しをドラッグして動かせる
+//! （ウィンドウの骨組みはほかの浮いたウィンドウと同じ `ui::window`）。Enter で適用・Esc で取り消し（文字を打っている間は、その欄に任せる）。
 //! 適用は `Action::Sel`（1 回の Undo）を通す。
 
 use egui::{pos2, vec2, Id, Key, Rect};
@@ -17,12 +17,12 @@ fn window_id() -> Id {
     Id::new("pigmentra.sel-amount")
 }
 
-/// 最後に描いた窓の矩形（画面の点。開いていなければ None）。試験が位置を知るために読む。
+/// 最後に描いたウィンドウの矩形（画面の点。開いていなければ None）。試験が位置を知るために読む。
 pub fn last_rect(ctx: &egui::Context) -> Option<Rect> {
     window::last_rect(ctx, window_id())
 }
 
-/// 開いていれば窓を描き、押されたものを `Action` として当てる。
+/// 開いていればウィンドウを描き、押されたものを `Action` として当てる。
 pub fn show(ctx: &egui::Context, app: &mut AppState) {
     super::saved::show_window(ctx, app);
     let Some(mut dialog) = app.sel.dialog else {
@@ -54,10 +54,10 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
         icon: Some("select_all"),
         size: vec2(WIDTH, height),
         modal: true,
-        close_label: lang.pick("閉じる", "Close"),
+        close_label: lang.t("selection-close"),
     };
     let id = window_id();
-    let mut offset = app.sel.dialog_offset;
+    let mut offset = app.ui.sel_dialog_offset;
     let mut apply = enter;
     let mut cancel = false;
     let closed = window::show(ctx, id, &spec, &mut offset, esc, |ui, frame| {
@@ -66,7 +66,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
         let mut y = frame.body.top() + 14.0;
         let slider_rect = Rect::from_min_size(pos2(left, y), vec2(width, t::SLIDER_ROW_HEIGHT));
         let slider = SliderSpec::new(
-            lang.pick("半径", "Radius"),
+            lang.t("selection-radius"),
             0.0,
             MAX_MODIFY_RADIUS as f32,
             NumberFormat::int(" px"),
@@ -89,12 +89,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
                 ui,
                 row,
                 id.with("edge-lock"),
-                lang.pick("端を固定", "Edge lock"),
+                lang.t("selection-edge-lock"),
                 dialog.edge_lock,
-                Some(lang.pick(
-                    "選択範囲がキャンバスの外へ続くものとして扱う（縮小・境界線・ぼかしがキャンバスの端から離れない）",
-                    "Treat the selection as continuing past the canvas edge (Shrink, Border and Feather do not pull away from it)",
-                )),
+                Some(lang.t("selection-treat-the-selection-as-continuing-tip")),
                 true,
             );
         }
@@ -112,7 +109,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
             ui,
             cancel_rect,
             id.with("cancel"),
-            lang.pick("キャンセル", "Cancel"),
+            lang.t("selection-cancel"),
             false,
             true,
             None,
@@ -123,7 +120,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
             cancel = true;
         }
     });
-    app.sel.dialog_offset = offset;
+    app.ui.sel_dialog_offset = offset;
     app.sel.dialog = Some(dialog);
     if apply {
         app.apply(Action::Sel(SelAction::Ui(SelUiOp::ApplyAmount)));

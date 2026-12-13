@@ -1,19 +1,20 @@
 //! 合成済みの参照元と、写像されたダブ（C# の BrushStroke.Sources）。3D の面のクローン・指先の土台。
 //!
-//! - **合成の参照元**: クローンが読むのは、描く層だけでなく見えている層の重なり（チャンネルごとの合成）。最初のダブの前に、
-//!   層が画素を持ち得るタイルだけ合成して凍結する（書き込みの途中で合成を読み返さない）。タイルの写しと索引はストロークの予算に
+//! - **合成の参照元**: クローンが読むのは、描くレイヤーだけでなく見えているレイヤーの重なり（チャンネルごとの合成）。最初のダブの前に、
+//!   レイヤーが画素を持ち得るタイルだけ合成して凍結する（書き込みの途中で合成を読み返さない）。タイルの写しと索引はストロークの予算に
 //!   数え、超えたらストローク全体を取り消す。確定・取消で手放す。
-//! - **写像されたダブ**: 面のダブの画素ごとに、読む場所（画素中心の最大 4 点と重み）を呼び手が決めて渡す。3D の面は UV の島の
+//! - **写像されたダブ**: 面のダブの画素ごとに、読む場所（画素中心の最大 4 点と重み）を呼び手が決めて渡す。3D の面は UV アイランドの
 //!   継ぎ目をまたいで隣の面の画素を読むので、画素の隣り合わせでは決まらない（[`crate::geometry::SamplingChart`]）。全ての読みを
 //!   どの画素を書くより前に済ませ、プリマルチプライドで混ぜた色を画素ごとに持つ。同じ画素の重複・範囲外・参照の無い画素は、
 //!   ダブごと取り消す。
 
+use crate::Reason;
 use std::collections::HashMap;
 
 use super::effects::byte255;
 use super::*;
 
-/// 画素中心の参照 1 点（画布の画素の座標）。重みが 0 の点は読まない。
+/// 画素中心の参照 1 点（キャンバスの画素の座標）。重みが 0 の点は読まない。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct BrushSourceTap {
     pub x: i64,
@@ -74,7 +75,7 @@ pub(crate) struct CompositeTile {
     pub pixels: Vec<u8>,
 }
 
-/// 1 つのチャンネルの、見えている層の重なりを凍結した参照元（疎: 層が画素を持ち得るタイルだけ。無い所は透明）。
+/// 1 つのチャンネルの、見えているレイヤーの重なりを凍結した参照元（疎: レイヤーが画素を持ち得るタイルだけ。無い所は透明）。
 pub(crate) struct CloneSource {
     tile_size: i64,
     tiles: HashMap<TileCoord, CompositeTile>,
@@ -171,23 +172,31 @@ impl StrokeState {
 
     /// 効果が読む色（C# の ReadEffectSource）: 合成の参照元があればその合成、無ければ今の面。クローンは、ストロークがもう触った
     /// タイルでは巻き戻しの写し（ストロークの前）を読む。
-    fn read_effect_source(&self, surface: &Surface, x: i64, y: i64) -> Rgba8 {
+    fn read_effect_source(&self, surface: &Surface, x: i64, y: i64) -> Result<Rgba8, CoreError> {
         if let Some(source) = &self.source {
-            return source.read(x, y);
+            return Ok(source.read(x, y));
         }
         let ts = self.tile_size;
         let coord = TileCoord::new((x / ts) as u32, (y / ts) as u32);
-        let tile: Option<&Tile> = match (&self.brush.effect, self.tiles.get(&coord)) {
-            (BrushEffect::Clone { .. }, Some(held)) => held.before.as_ref(),
-            _ => surface.tile(coord),
-        };
-        tile.map_or(Rgba8::TRANSPARENT, |t| {
-            t.get((((y % ts) * ts + x % ts) * 4) as usize)
-        })
+        let at = (((y % ts) * ts + x % ts) * 4) as usize;
+        match (&self.brush.effect, self.tiles.get(&coord)) {
+            (BrushEffect::Clone { .. }, Some(held)) => Ok(held
+                .before_px
+                .as_ref()
+                .map_or(Rgba8::TRANSPARENT, |t| t.get(at))),
+            _ => {
+                let mut c = [surface
+                    .tile(coord)
+                    .map_or(Ok(Rgba8::TRANSPARENT), |t| t.get(at))?];
+                // 伸ばすの面のダブ: 描いている間に付けた水彩境界の縁は、下地に入れない（縁の無い値で読む）
+                self.ground_without_edge(coord, at / 4, &mut c);
+                Ok(c[0])
+            }
+        }
     }
 
     /// 参照の最大 4 点を、アルファで重みを付けて混ぜる（C# の SampleMapped）。参照が 1 点だけなら、その色そのもの。
-    fn sample_mapped(&self, surface: &Surface, p: &BrushMappedPixel) -> Rgba8 {
+    fn sample_mapped(&self, surface: &Surface, p: &BrushMappedPixel) -> Result<Rgba8, CoreError> {
         let (mut r, mut g, mut b, mut alpha, mut weight) = (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
         let mut count = 0;
         let mut single = Rgba8::TRANSPARENT;
@@ -195,7 +204,7 @@ impl StrokeState {
             if tap.weight == 0.0 {
                 continue;
             }
-            let c = self.read_effect_source(surface, tap.x, tap.y);
+            let c = self.read_effect_source(surface, tap.x, tap.y)?;
             count += 1;
             single = c;
             let a = c.a as f64 * tap.weight;
@@ -206,17 +215,17 @@ impl StrokeState {
             weight += tap.weight;
         }
         if count == 1 {
-            return single;
+            return Ok(single);
         }
         if alpha <= 0.0 {
-            return Rgba8::TRANSPARENT;
+            return Ok(Rgba8::TRANSPARENT);
         }
-        Rgba8::new(
+        Ok(Rgba8::new(
             byte255(r / alpha),
             byte255(g / alpha),
             byte255(b / alpha),
             byte255(alpha / weight),
-        )
+        ))
     }
 
     /// クローン・指先の面のダブを、全画素の参照を書く前にまとめて凍結してから 1 ダブ適用する（C# の ApplyMappedDab）。
@@ -242,7 +251,16 @@ impl StrokeState {
             && !self.brush.base.erase
         {
             let plain: Vec<BrushPixel> = pixels.iter().map(|p| p.pixel).collect();
-            return self.apply_dab(surface, &plain, DVec2::ZERO, pressure, points, changed);
+            let any = self.apply_surface_dab(
+                surface,
+                &plain,
+                DVec2::ZERO,
+                None,
+                pressure,
+                points,
+                changed,
+            )?;
+            return Ok(self.flush_water_edge(surface, changed)? | any);
         }
         let smears = self.mix_on && self.brush.mix.mode == MixMode::Smear;
         if !smears
@@ -251,18 +269,16 @@ impl StrokeState {
                 BrushEffect::Clone { .. } | BrushEffect::Smudge { .. } | BrushEffect::Blur { .. }
             )
         {
-            return Err(CoreError::Unsupported(
-                "写像されたダブはクローン・指先・ぼかし・色の混ぜの伸ばすだけ",
-            ));
+            return Err(CoreError::Unsupported(Reason::MappedDabsNeedSamplingBrush));
         }
         if points.is_some_and(|p| p.len() != pixels.len()) {
             return Err(CoreError::InvalidArgument(
-                "ステンシルの点は画素ごとに 1 つ",
+                Reason::StencilPointCountMismatch,
             ));
         }
-        require_finite(pressure, "pressure")?;
+        require_finite(pressure, Reason::Pressure)?;
         if !(0.0..=1.0).contains(&pressure) {
-            return Err(CoreError::InvalidArgument("pressure"));
+            return Err(CoreError::InvalidArgument(Reason::Pressure));
         }
         self.effect.scratch = 0;
         self.effect.has_position = true;
@@ -283,11 +299,13 @@ impl StrokeState {
         }
         self.effect.scratch = bytes;
         if smears {
-            self.begin_mapped_mix_dab(self.brush.pressure_scale(pressure));
+            self.begin_mapped_mix_dab(self.surface_pressure(self.brush.pressure_scale(pressure)));
         }
         let result = self.apply_mapped(surface, pixels, pressure, points, changed);
         self.effect.scratch = 0;
-        result
+        let any = result?;
+        // 描いている間に付ける水彩境界（伸ばすの面のダブ）: このダブの画素の範囲を計算し直す
+        Ok(self.flush_water_edge(surface, changed)? | any)
     }
 
     fn apply_mapped(
@@ -309,34 +327,48 @@ impl StrokeState {
         };
         for (i, p) in pixels.iter().enumerate() {
             let dest = p.pixel;
-            require_finite(dest.coverage, "coverage")?;
+            require_finite(dest.coverage, Reason::Coverage)?;
             if dest.x < 0
                 || dest.x >= self.width
                 || dest.y < 0
                 || dest.y >= self.height
                 || !(0.0..=1.0).contains(&dest.coverage)
             {
-                return Err(CoreError::InvalidArgument("写像されたダブの画素"));
+                return Err(CoreError::InvalidArgument(Reason::MappedDabPixel));
             }
             for t in [&p.a, &p.b, &p.c, &p.d] {
                 if !valid_tap(t, self.width, self.height) {
-                    return Err(CoreError::InvalidArgument("写像されたダブの参照"));
+                    return Err(CoreError::InvalidArgument(Reason::MappedDabSource));
                 }
             }
             if p.a.weight + p.b.weight + p.c.weight + p.d.weight <= 0.0 {
-                return Err(CoreError::InvalidArgument("写像された画素に参照が無い"));
+                return Err(CoreError::InvalidArgument(Reason::MappedPixelNeedsSource));
             }
             if mapped
                 .index
                 .insert(dest.y * self.width + dest.x, i)
                 .is_some()
             {
-                return Err(CoreError::InvalidArgument("写像されたダブの画素が重複"));
+                return Err(CoreError::InvalidArgument(Reason::DuplicateMappedDabPixel));
             }
-            mapped.colors.push(self.sample_mapped(surface, p));
+            mapped.colors.push(self.sample_mapped(surface, p)?);
+        }
+        // はみ出し防止: 範囲の外の画素は書かない（読みは全部の画素で済ませた後）
+        let keep = self.refer_keep(
+            pixels
+                .iter()
+                .map(|p| (p.pixel.x, p.pixel.y, p.pixel.coverage)),
+            None,
+        )?;
+        if self.edge_live() {
+            for (i, p) in pixels.iter().enumerate() {
+                if keep.as_ref().is_none_or(|k| k[i]) {
+                    self.edge_mark_pixel(p.pixel.x, p.pixel.y);
+                }
+            }
         }
         let brush = self.brush.clone();
-        let pressure = brush.pressure_scale(pressure);
+        let pressure = self.surface_pressure(brush.pressure_scale(pressure));
         let mut paint = self.paint(&brush, None);
         paint.mapped = Some(&mapped);
         let ts = surface.tile_size() as i64;
@@ -344,14 +376,32 @@ impl StrokeState {
         let mut any = false;
         let mut result = Ok(());
         for (i, p) in pixels.iter().enumerate() {
+            if keep.as_ref().is_some_and(|k| !k[i]) {
+                continue;
+            }
             let d = p.pixel;
             let coord = TileCoord::new((d.x / ts) as u32, (d.y / ts) as u32);
             let local = ((d.y % ts) * ts + d.x % ts) as usize;
             let point = points.map(|v| v[i]);
-            cursor.move_to(self, surface, coord);
+            let Some((scales, paper)) = self.surface_scales(d.x, d.y) else {
+                continue;
+            };
+            if let Err(e) = cursor.move_to(self, surface, coord) {
+                result = Err(e);
+                break;
+            }
             let r = cursor.with(self, surface, &paint, |cx, held, live| {
                 apply_at::<false>(
-                    cx, held, live, coord, local, d.coverage, pressure, 1.0, 1.0, None, point,
+                    cx,
+                    held,
+                    live,
+                    coord,
+                    local,
+                    d.coverage as f32,
+                    pressure,
+                    scales,
+                    paper,
+                    point,
                 )
             });
             match r {

@@ -1,9 +1,9 @@
-//! ランプの欄（グラデーションマップの調整・フィルターと、塗りつぶしのグラデーションが共通で使う。CLIP STUDIO のグラデーションマップの窓の並びを手本に、
+//! ランプの欄（グラデーションマップの調整・フィルターと、塗りつぶしのグラデーションが共通で使う。CLIP STUDIO のグラデーションマップのウィンドウの並びを手本に、
 //! このアプリの欄の部品で組む）。上から順に:
 //!
 //! 1. 混色モード（通常・知覚的・リニア）と輝度の補正（知覚的のときだけ）。`features.mixing` のとき（グラデーションマップ）。
 //! 2. グラデーションセット: 組の切り替え、見本の一覧（押すと当てる。利用者の組は名前を変える・消す・今のランプを足す）。
-//! 3. 分岐点の編集（ダブルクリックで、その分岐点のそばに色の選びが出る）。
+//! 3. 分岐点の編集（ダブルクリックか色の見本の押しで、色のウィンドウ `color_window` がその分岐点を相手に開く）。
 //! 4. 選んでいる分岐点: 前後へ移る・消す、位置、色（メイン・サブ・指定。メイン・サブは描画色に付いていく。スポイト）または不透明度、区間の中点、
 //!    区間の混合率曲線（`features.mixing`）。
 //! 5. 値のカーブ（`features.value_curve`。塗りつぶしのグラデーション）。
@@ -16,12 +16,13 @@ use pigmentra_core::curve::Curve;
 use pigmentra_core::generator::{ColorStop, LuminanceCorrection, MixMode, Ramp};
 use pigmentra_core::Rgba8;
 
-use super::color_popup;
+use super::color_window::{self, Pick};
 use super::properties::{
     choice_buttons, group_label, percent_row, slider_row, toggle_row, ChoiceButton,
 };
 use crate::eyedrop::EyedropState;
 use crate::lang::Lang;
+use crate::rampsets::builtin::opaque_rgba8;
 use crate::rampsets::{RampSets, MAX_USER};
 use crate::ui::curve::{self, CurveStyle};
 use crate::ui::ramp::{self, ops, Selection};
@@ -39,7 +40,7 @@ pub struct Features {
 
 /// 欄を出すときの文脈。
 pub struct Params<'a> {
-    /// 選びを覚える置き場の名前（層・段・チャンネルごと）。
+    /// 選びを覚える置き場の名前（レイヤー・段・チャンネルごと）。
     pub key: (&'static str, u128),
     pub enabled: bool,
     pub lang: Lang,
@@ -51,8 +52,8 @@ pub struct Params<'a> {
     pub features: Features,
     pub sets: &'a mut RampSets,
     pub eyedrop: &'a mut EyedropState,
-    /// 状態の帯の知らせ（保存の失敗など）。
-    pub message: &'a mut String,
+    /// グラデーションセットの保存の失敗の文（呼んだ側が `AppState::fail` で知らせる。部品は `AppState` を借りない）。
+    pub failure: &'a mut Option<String>,
 }
 
 /// 決まった変更。
@@ -190,10 +191,6 @@ impl Links {
     }
 }
 
-fn rgb8(c: [f32; 4]) -> Rgba8 {
-    Rgba8::new(w::to_byte(c[0]), w::to_byte(c[1]), w::to_byte(c[2]), 255)
-}
-
 fn bytes(c: Rgba8) -> [u8; 3] {
     [c.r, c.g, c.b]
 }
@@ -216,9 +213,28 @@ fn remembered<T: Clone + Send + Sync + 'static>(
     (id, value)
 }
 
-/// 色の選びの窓の名前（`color_popup` の ID の元。試験が窓の場所を引く）。画面の部品の並びによらず、`key` だけで決まる。
-pub fn popup_id(key: (&'static str, u128)) -> egui::Id {
-    egui::Id::new(("ramp_rows", "popup", key))
+/// 色の分岐点 `index` を色のウィンドウの相手にするときの名前（試験がウィンドウの相手を確かめる）。画面の部品の並びによらず、`key` と番号だけで決まる。
+pub fn stop_target(key: (&'static str, u128), index: usize) -> egui::Id {
+    egui::Id::new(("ramp_rows", "color-window", key)).with(index)
+}
+
+/// 色のウィンドウの相手が、このランプの色の分岐点（`count` 個）のどれかなら、その番号。
+fn targeted_stop(ctx: &egui::Context, key: (&'static str, u128), count: usize) -> Option<usize> {
+    let target = color_window::target(ctx)?;
+    (0..count).find(|i| stop_target(key, *i) == target)
+}
+
+/// 色の分岐点が減る変更（消す）で、色のウィンドウがこのランプの分岐点を相手にしていたら閉じる（番号が別の分岐点を指さないように）。
+fn close_if_removed(ctx: &egui::Context, key: (&'static str, u128), before: &Ramp, after: &Ramp) {
+    let count = before.colors().len();
+    if after.colors().len() < count && targeted_stop(ctx, key, count).is_some() {
+        color_window::close(ctx);
+    }
+}
+
+/// 色のウィンドウの見出しに出す名前。
+fn stop_name(lang: Lang) -> &'static str {
+    lang.t("panels-stop-color")
 }
 
 /// 今選んでいる分岐点（試験が読む）。
@@ -235,36 +251,27 @@ pub fn stops_salt(key: (&'static str, u128)) -> (&'static str, u128, &'static st
 fn mix_name(lang: Lang, mode: MixMode) -> (&'static str, &'static str) {
     match mode {
         MixMode::Standard => (
-            lang.pick("通常", "Standard"),
-            lang.pick(
-                "色の値をそのまま混ぜる（PSD のグラデーションと同じ）",
-                "Mix the color values as they are (the same as a PSD gradient)",
-            ),
+            lang.t("panels-standard"),
+            lang.t("panels-mix-the-color-values-as"),
         ),
         MixMode::Perceptual => (
-            lang.pick("知覚的", "Perceptual"),
-            lang.pick(
-                "人の見た目に近い空間（Oklab）で混ぜる。鮮やかで濁りにくい",
-                "Mix in a perceptual space (Oklab). Vivid and less muddy",
-            ),
+            lang.t("panels-perceptual"),
+            lang.t("panels-mix-in-a-perceptual-space"),
         ),
         MixMode::Linear => (
-            lang.pick("リニア", "Linear"),
-            lang.pick(
-                "線形の光で混ぜる。暗い色どうしでも沈まない",
-                "Mix in linear light. Dark colors do not sink",
-            ),
+            lang.t("panels-linear-2"),
+            lang.t("panels-mix-in-linear-light-dark"),
         ),
     }
 }
 
 fn correction_name(lang: Lang, level: LuminanceCorrection) -> &'static str {
     match level {
-        LuminanceCorrection::None => lang.pick("なし", "None"),
-        LuminanceCorrection::Low => lang.pick("低", "Low"),
-        LuminanceCorrection::Medium => lang.pick("中", "Medium"),
-        LuminanceCorrection::High => lang.pick("高", "High"),
-        LuminanceCorrection::Max => lang.pick("最大", "Max"),
+        LuminanceCorrection::None => lang.t("panels-none"),
+        LuminanceCorrection::Low => lang.t("panels-low-2"),
+        LuminanceCorrection::Medium => lang.t("panels-medium"),
+        LuminanceCorrection::High => lang.t("panels-high-2"),
+        LuminanceCorrection::Max => lang.t("panels-max"),
     }
 }
 
@@ -285,7 +292,7 @@ const LUMINANCE_IDS: [&str; 5] = [
 fn mixing_rows(ui: &mut Ui, rows: &mut Rows, p: &Params<'_>, ramp: &Ramp) -> Option<Ramp> {
     let lang = p.lang;
     let mut result = None;
-    group_label(ui, rows, lang.pick("混色モード", "Color Mixing"));
+    group_label(ui, rows, lang.t("panels-color-mixing"));
     let items: Vec<ChoiceButton> = MixMode::ALL
         .iter()
         .enumerate()
@@ -306,18 +313,12 @@ fn mixing_rows(ui: &mut Ui, rows: &mut Rows, p: &Params<'_>, ramp: &Ramp) -> Opt
             result = Some(ramp.with_mixing(mode, ramp.luminance_correction()));
         }
     }
-    group_label(ui, rows, lang.pick("輝度の補正", "Luminance"));
+    group_label(ui, rows, lang.t("panels-luminance"));
     let perceptual = ramp.mix_mode() == MixMode::Perceptual;
     let tip = if perceptual {
-        lang.pick(
-            "強いほど、混ぜた色が明るくなる",
-            "The stronger, the lighter the mixed colors",
-        )
+        lang.t("panels-the-stronger-the-lighter-the-tip")
     } else {
-        lang.pick(
-            "混色モードが知覚的のときだけ使える",
-            "Available only when the color mixing is Perceptual",
-        )
+        lang.t("panels-available-only-when-the-color-tip")
     };
     let items: Vec<ChoiceButton> = LuminanceCorrection::ALL
         .iter()
@@ -410,7 +411,7 @@ fn sets_rows(
     let cell_w = (list.width() - gap * (cols as f32 - 1.0)) / cols as f32;
     let mut clicked: Option<usize> = None;
     ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
-        egui::ScrollArea::vertical()
+        let area = egui::ScrollArea::vertical()
             .id_salt((p.key, "ramp.sets.scroll"))
             .max_height(height)
             .auto_shrink([false, false])
@@ -465,6 +466,7 @@ fn sets_rows(
                     }
                 }
             });
+        crate::ui::scroll::pan_area(ui, &area);
     });
     if let Some(index) = clicked {
         p.sets.selected = Some(index);
@@ -496,10 +498,7 @@ fn sets_rows(
         button(0),
         (p.key, "ramp.add"),
         "add",
-        lang.pick(
-            "今のグラデーションを自分の組に足す",
-            "Add the current gradient to your set",
-        ),
+        lang.t("panels-add-the-current-gradient-to-tip"),
         false,
         can_add,
         16.0,
@@ -511,7 +510,7 @@ fn sets_rows(
                 p.sets.show_group(RampSets::user_group());
                 p.sets.selected = Some(index);
             }
-            Err(e) => *p.message = e.describe(lang),
+            Err(e) => *p.failure = Some(e.describe(lang)),
         }
     }
     let (renaming_id, renaming) = remembered(ui, p, "renaming", false);
@@ -521,7 +520,7 @@ fn sets_rows(
         button(1),
         (p.key, "ramp.rename"),
         "edit",
-        lang.pick("名前を変える", "Rename"),
+        lang.t("panels-rename-tip"),
         renaming,
         enabled && user_selected.is_some(),
         16.0,
@@ -535,7 +534,7 @@ fn sets_rows(
         button(2),
         (p.key, "ramp.remove"),
         "delete",
-        lang.pick("自分の組から消す", "Remove from your set"),
+        lang.t("panels-remove-from-your-set-tip"),
         false,
         enabled && user_selected.is_some(),
         16.0,
@@ -545,7 +544,7 @@ fn sets_rows(
         if let Some(index) = user_selected {
             match p.sets.remove(index) {
                 Ok(()) => p.sets.selected = None,
-                Err(e) => *p.message = e.describe(lang),
+                Err(e) => *p.failure = Some(e.describe(lang)),
             }
             renaming = false;
         }
@@ -560,12 +559,12 @@ fn sets_rows(
                 field,
                 (p.key, "ramp.rename.field"),
                 &current,
-                Some(lang.pick("名前", "Name")),
+                Some(lang.t("panels-name-tip")),
                 !started,
             );
             if let Some(name) = out.committed {
                 if let Err(e) = p.sets.rename(index, &name) {
-                    *p.message = e.describe(lang);
+                    *p.failure = Some(e.describe(lang));
                 }
                 renaming = false;
             } else if started && !out.focused {
@@ -604,8 +603,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
     let mut result: Option<Change> = None;
     let (selection_id, mut selection) = remembered(ui, p, "selection", Selection::default());
     let (link_id, mut links) = remembered::<Links>(ui, p, "link", Links::default());
-    let popup = popup_id(p.key);
-    // 欄が何フレームも描かれなかった（別の層・段を選んでいた）なら、付いていくのをやめる（見ているだけで文書が変わらないように）
+    // 欄が何フレームも描かれなかった（別のレイヤー・段を選んでいた）なら、付いていくのをやめる（見ているだけで文書が変わらないように）
     let (seen_id, seen) = remembered::<u64>(ui, p, "seen", 0);
     let frame = ctx.cumulative_frame_nr();
     if frame > seen + 3 {
@@ -628,8 +626,8 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
     }
     // 3. 分岐点
     let r = rows.row(ramp::STOPS_HEIGHT, 4.0);
-    // 色の選びの窓を置く目安の列（欄の左の端と幅）
-    let column = Rect::from_min_size(r.min, vec2(r.width(), 0.0));
+    // 色のウィンドウを初めて置く目安の列（欄の見える範囲。ウィンドウは入ればその左）
+    let column = ui.clip_rect();
     let salt = stops_salt(p.key);
     if let Some(next) = ramp::stops_editor(
         ui,
@@ -638,12 +636,10 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
         &ramp,
         &mut selection,
         p.scalar,
-        lang.pick(
-            "上: 不透明度の分岐点。下: 色の分岐点（ダブルクリックで色を選ぶ）。何も無い所を押すと足し、ドラッグで動かし、右クリックか行の外へ離すと消す。小さなひし形は中点。Esc でドラッグをやめる",
-            "Top: opacity stops. Bottom: color stops (double-click to pick a color). Click to add, drag to move, right-click or drag outside to remove. Small diamonds move the midpoint. Escape cancels a drag",
-        ),
+        lang.t("panels-top-opacity-stops-bottom-color-tip"),
         enabled,
     ) {
+        close_if_removed(&ctx, p.key, &ramp, &next);
         links.reshape(&ramp, &next);
         ramp = next;
         put(&mut result, &ramp, true);
@@ -651,16 +647,17 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
     selection = ops::clamp_selection(&ramp, selection);
     if let Some(request) = ramp::take_color_request(ui, salt) {
         if !p.scalar && enabled {
-            let color = ramp.colors()[request.index.min(ramp.colors().len() - 1)].color;
-            color_popup::open(
+            let index = request.index.min(ramp.colors().len() - 1);
+            let color = ramp.colors()[index].color;
+            color_window::open(
                 &ctx,
-                popup,
+                stop_target(p.key, index),
+                stop_name(lang),
                 request.anchor,
                 column,
-                bytes(color),
-                request.index,
+                Pick::rgb(bytes(color)),
             );
-            links.unfollow(request.index);
+            links.unfollow(index);
         }
     }
     // 画面から取れた色（スポイト）を、選んでいる色の分岐点へ
@@ -678,7 +675,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
         }
     }
     // メイン・サブに付いていく分岐点（選んでいるかどうかに関わらず、全部）
-    if let Some(next) = links.follow_colors(&ramp, rgb8(p.main), rgb8(p.sub)) {
+    if let Some(next) = links.follow_colors(&ramp, opaque_rgba8(p.main), opaque_rgba8(p.sub)) {
         ramp = next;
         put(&mut result, &ramp, false);
     }
@@ -697,7 +694,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
         "<",
         false,
         enabled && selection.index > 0,
-        Some(lang.pick("前の分岐点", "Previous stop")),
+        Some(lang.t("panels-previous-stop-tip")),
         None,
     )
     .clicked()
@@ -711,7 +708,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
         ">",
         false,
         enabled && selection.index + 1 < count,
-        Some(lang.pick("次の分岐点", "Next stop")),
+        Some(lang.t("panels-next-stop-tip")),
         None,
     )
     .clicked()
@@ -723,7 +720,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
         cells[2],
         (p.key, "ramp.stop.remove"),
         "delete",
-        lang.pick("分岐点を消す", "Remove stop"),
+        lang.t("panels-remove-stop-tip"),
         false,
         enabled && count > 2,
         16.0,
@@ -731,6 +728,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
     .clicked()
     {
         if let Some(next) = ops::remove(&ramp, selection.alpha, selection.index) {
+            close_if_removed(&ctx, p.key, &ramp, &next);
             links.reshape(&ramp, &next);
             ramp = next;
             put(&mut result, &ramp, true);
@@ -745,7 +743,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
         ui,
         rows,
         "ramp.position",
-        lang.pick("位置", "Position"),
+        lang.t("panels-position"),
         (position * 100.0) as f32,
         ((min * 100.0) as f32, (max * 100.0) as f32),
         NumberFormat {
@@ -772,13 +770,10 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
             ui,
             rows,
             "ramp.opacity",
-            lang.pick("不透明度", "Opacity"),
+            lang.t("panels-opacity"),
             s.opacity,
             (0.0, 1.0),
-            Some(lang.pick(
-                "この位置でグラデーションの色をどれだけ見せるか（0% なら元の色のまま）",
-                "How much of the gradient color shows here (0% keeps the original color)",
-            )),
+            Some(lang.t("panels-how-much-of-the-gradient-tip")),
             enabled,
         ) {
             let mut list = ramp.opacities().to_vec();
@@ -793,7 +788,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
                 ui,
                 rows,
                 "ramp.opacity.midpoint",
-                lang.pick("中点", "Midpoint"),
+                lang.t("panels-midpoint"),
                 s.midpoint,
                 (0.01, 0.99),
                 None,
@@ -818,7 +813,7 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
                 ui,
                 rows,
                 "ramp.value",
-                lang.pick("値", "Value"),
+                lang.t("panels-value"),
                 luminance,
                 (0.0, 1.0),
                 NumberFormat {
@@ -837,51 +832,25 @@ pub fn rows(ui: &mut Ui, rows: &mut Rows, p: &mut Params<'_>, source: &Ramp) -> 
                 }
             }
         } else {
-            color_rows(
-                ui,
-                rows,
-                p,
-                &mut ramp,
-                selection,
-                &mut links,
-                &mut result,
-                &ctx,
-                popup,
-            );
+            // 色のウィンドウがこのランプの別の分岐点を相手にしていたら、ウィンドウはそのままで、選んだ分岐点へ相手を替える
+            if enabled {
+                let count = ramp.colors().len();
+                if targeted_stop(&ctx, p.key, count).is_some_and(|i| i != selection.index) {
+                    color_window::open(
+                        &ctx,
+                        stop_target(p.key, selection.index),
+                        stop_name(lang),
+                        r,
+                        column,
+                        Pick::rgb(bytes(ramp.colors()[selection.index].color)),
+                    );
+                }
+            }
+            color_rows(ui, rows, p, &mut ramp, selection, &mut links, &mut result);
         }
         if selection.index + 1 < count {
             segment_rows(ui, rows, p, &mut ramp, selection.index, &mut result);
         }
-    }
-    // 色の選びの窓（開いていれば）
-    let current = ramp
-        .colors()
-        .get(selection.index)
-        .map_or([0; 3], |c| bytes(c.color));
-    match color_popup::show(
-        &ctx,
-        popup,
-        current,
-        if selection.alpha {
-            usize::MAX
-        } else {
-            selection.index
-        },
-        !selection.alpha && !p.scalar && enabled,
-        lang,
-    ) {
-        color_popup::Outcome::Changed(rgb) | color_popup::Outcome::Reverted(rgb) => {
-            if let Some(next) = replace_color(
-                &ramp,
-                selection.index,
-                Rgba8::new(rgb[0], rgb[1], rgb[2], 255),
-            ) {
-                ramp = next;
-                links.unfollow(selection.index);
-                put(&mut result, &ramp, false);
-            }
-        }
-        color_popup::Outcome::Idle | color_popup::Outcome::Closed => {}
     }
     // 5. 値のカーブ
     if p.features.value_curve {
@@ -904,43 +873,31 @@ fn color_rows(
     selection: Selection,
     links: &mut Links,
     result: &mut Option<Change>,
-    ctx: &egui::Context,
-    popup: egui::Id,
 ) {
     let lang = p.lang;
     let enabled = p.enabled;
-    let node = ramp.colors()[selection.index];
     let source = links.source(selection.index);
     let items = [
         ChoiceButton {
             id: "ramp.source.main",
-            label: lang.pick("メイン", "Main"),
+            label: lang.t("panels-main"),
             selected: source == Source::Main,
             enabled,
-            tooltip: Some(lang.pick(
-                "メインの色にして、メインの色を替えると付いていく",
-                "Use the main color and follow it when it changes",
-            )),
+            tooltip: Some(lang.t("panels-use-the-main-color-and-tip")),
         },
         ChoiceButton {
             id: "ramp.source.sub",
-            label: lang.pick("サブ", "Sub"),
+            label: lang.t("panels-sub"),
             selected: source == Source::Sub,
             enabled,
-            tooltip: Some(lang.pick(
-                "サブの色にして、サブの色を替えると付いていく",
-                "Use the sub color and follow it when it changes",
-            )),
+            tooltip: Some(lang.t("panels-use-the-sub-color-and-tip")),
         },
         ChoiceButton {
             id: "ramp.source.custom",
-            label: lang.pick("指定", "Custom"),
+            label: lang.t("panels-custom"),
             selected: source == Source::Fixed,
             enabled,
-            tooltip: Some(lang.pick(
-                "付いていくのをやめて、今の色のままにする",
-                "Stop following and keep the current color",
-            )),
+            tooltip: Some(lang.t("panels-stop-following-and-keep-the-tip")),
         },
     ];
     if let Some(i) = choice_buttons(ui, rows, &items) {
@@ -953,9 +910,9 @@ fn color_rows(
             Source::Fixed => links.unfollow(selection.index),
             _ => {
                 let color = if chosen == Source::Main {
-                    rgb8(p.main)
+                    opaque_rgba8(p.main)
                 } else {
-                    rgb8(p.sub)
+                    opaque_rgba8(p.sub)
                 };
                 if let Some(next) = replace_color(ramp, selection.index, color) {
                     *ramp = next;
@@ -971,7 +928,7 @@ fn color_rows(
     w::text(
         ui.painter(),
         Rect::from_min_size(row.min, vec2(LABEL, row.height())),
-        lang.pick("色", "Color"),
+        lang.t("panels-color"),
         t::LABEL,
         w::Align::Left,
     );
@@ -984,29 +941,32 @@ fn color_rows(
             row.bottom() - 1.0,
         ),
     );
-    let c = node.color;
-    let shown = [
-        f32::from(c.r) / 255.0,
-        f32::from(c.g) / 255.0,
-        f32::from(c.b) / 255.0,
-        1.0,
-    ];
-    if w::color_swatch(
+    // 見本（押すと色のウィンドウ。分岐点をダブルクリックしても開く）と、ウィンドウからの変更
+    let target = stop_target(p.key, selection.index);
+    let was_target = color_window::is_target(ui.ctx(), target);
+    let update = color_window::field(
         ui,
         swatch,
-        (p.key, "ramp.color"),
-        shown,
-        lang.pick(
-            "分岐点の色（押すと色の選びを開く）",
-            "Color of the stop (opens the color picker)",
-        ),
+        target,
+        stop_name(lang),
+        Pick::rgb(bytes(ramp.colors()[selection.index].color)),
+        lang.t("panels-stop-color-tip"),
         enabled,
-    )
-    .clicked()
-    {
-        let column = Rect::from_min_size(row.min, vec2(row.width(), 0.0));
-        color_popup::open(ctx, popup, swatch, column, bytes(c), selection.index);
+    );
+    if !was_target && color_window::is_target(ui.ctx(), target) {
+        // 押して開いた: ウィンドウが決める色なので、メイン・サブに付いていくのをやめる
         links.unfollow(selection.index);
+    }
+    if let Some(u) = update {
+        let rgb = u.pick.rgb;
+        let next = Rgba8::new(rgb[0], rgb[1], rgb[2], 255);
+        if ramp.colors()[selection.index].color != next {
+            if let Some(changed) = replace_color(ramp, selection.index, next) {
+                *ramp = changed;
+                links.unfollow(selection.index);
+                put(result, ramp, !u.dragging);
+            }
+        }
     }
     if picker
         && w::icon_button(
@@ -1017,7 +977,7 @@ fn color_rows(
             ),
             (p.key, "ramp.eyedropper"),
             "tools/eyedropper",
-            lang.pick("画面の色を取得", "Pick Screen Color"),
+            lang.t("panels-pick-screen-color-tip"),
             p.eyedrop.ramp_stop_pending,
             enabled && !p.eyedrop.ramp_stop_pending,
             16.0,
@@ -1046,12 +1006,9 @@ fn segment_rows(
             ui,
             rows,
             "ramp.segment.curve",
-            lang.pick("混合率曲線", "Mixing Curve"),
+            lang.t("panels-mixing-curve"),
             curved,
-            Some(lang.pick(
-                "この分岐点から次の分岐点までの、色の混ざり方を曲線で決める（中点の代わり）",
-                "Shape the mix between this stop and the next with a curve (instead of the midpoint)",
-            )),
+            Some(lang.t("panels-shape-the-mix-between-this-tip")),
             enabled,
         ) {
             let curve = on.then(|| Ramp::curve_from_midpoint(ramp.colors()[k].midpoint));
@@ -1073,10 +1030,7 @@ fn segment_rows(
                 backdrop: None,
                 diagonal: true,
             },
-            lang.pick(
-                "横: 2 つの分岐点の間の位置。縦: 左の分岐点の色（下）から右の分岐点の色（上）への混ざり具合。何も無い所を押すと点を足し、ドラッグで動かし、右クリックで消す",
-                "Across: position between the two stops. Up: from the left stop color (bottom) to the right stop color (top). Click to add a point, drag to move, right-click to remove",
-            ),
+            lang.t("panels-across-position-between-the-two-tip"),
             enabled,
         ) {
             if let Ok(updated) = ramp.with_segment_curve(k, Some(next)) {
@@ -1090,7 +1044,7 @@ fn segment_rows(
             ui,
             rows,
             "ramp.midpoint",
-            lang.pick("中点", "Midpoint"),
+            lang.t("panels-midpoint"),
             mid,
             (0.01, 0.99),
             None,
@@ -1115,12 +1069,12 @@ fn value_curve_rows(
     result: &mut Option<Change>,
 ) {
     let lang = p.lang;
-    group_label(ui, rows, lang.pick("値のカーブ", "Value Curve"));
+    group_label(ui, rows, lang.t("panels-value-curve"));
     let names = [
-        lang.pick("線形", "Linear"),
-        lang.pick("やわらかい", "Soft"),
-        lang.pick("かたい", "Hard"),
-        lang.pick("S 字", "S-curve"),
+        lang.t("panels-linear"),
+        lang.t("panels-soft"),
+        lang.t("panels-hard"),
+        lang.t("panels-s-curve"),
     ];
     const IDS: [&str; 4] = [
         "ramp.vc.linear",
@@ -1151,10 +1105,7 @@ fn value_curve_rows(
         r,
         (p.key, "ramp.vc.editor"),
         ramp,
-        lang.pick(
-            "形の値（横）からランプの位置（縦）へ。何も無い所を押すと点を足し、ドラッグで動かし、右クリックで消す。Esc でドラッグをやめる",
-            "Shape value in (across), gradient position out (up). Click to add a point, drag to move, right-click to remove. Escape cancels a drag",
-        ),
+        lang.t("panels-shape-value-in-across-gradient-tip"),
         p.enabled,
     ) {
         *ramp = next;

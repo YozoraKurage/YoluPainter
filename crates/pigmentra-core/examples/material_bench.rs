@@ -1,6 +1,6 @@
 //! 人工画像でのマテリアル塗りの計測。読み込み・Undo の時間を含めない。
-use std::time::Instant;
 use pigmentra_core::{glam::DVec2, material::ChannelPaint, *};
+use std::time::Instant;
 fn main() {
     for degree in [1, 4] {
         rayon::ThreadPoolBuilder::new()

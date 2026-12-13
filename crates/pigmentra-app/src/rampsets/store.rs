@@ -62,41 +62,15 @@ impl StoreError {
     pub fn describe(&self, lang: Lang) -> String {
         match self {
             StoreError::Io(e) => lang.file_error(e),
-            StoreError::TooLarge => lang
-                .pick("ファイルが大きすぎます", "The file is too large")
-                .into(),
-            StoreError::NotGradients => lang
-                .pick(
-                    "グラデーションセットのファイルではありません",
-                    "Not a gradient set file",
-                )
-                .into(),
-            StoreError::NewerVersion(v) => lang.pick(
-                format!("新しい形式です（{v}）"),
-                format!("A newer format ({v})"),
-            ),
-            StoreError::Syntax(line) => lang.pick(
-                format!("{line} 行目が読めません"),
-                format!("Cannot read line {line}"),
-            ),
-            StoreError::UnknownKey(k) => {
-                lang.pick(format!("知らない項目: {k}"), format!("Unknown item: {k}"))
-            }
-            StoreError::DuplicateKey(k) => lang.pick(
-                format!("項目が重なっています: {k}"),
-                format!("Repeated item: {k}"),
-            ),
-            StoreError::BadValue(k) => lang.pick(
-                format!("値が読めません: {k}"),
-                format!("Invalid value: {k}"),
-            ),
-            StoreError::TooMany => lang.pick("セットが多すぎます", "Too many gradients").into(),
-            StoreError::Mismatch => lang
-                .pick(
-                    "書いた内容を読み戻せませんでした",
-                    "The written file did not read back the same",
-                )
-                .into(),
+            StoreError::TooLarge => lang.t("rampsets-the-file-is-too-large").into(),
+            StoreError::NotGradients => lang.t("rampsets-not-a-gradient-set-file").into(),
+            StoreError::NewerVersion(v) => lang.f("rampsets-a-newer-format", &[("v", &v)]),
+            StoreError::Syntax(line) => lang.f("rampsets-cannot-read-line", &[("line", &line)]),
+            StoreError::UnknownKey(k) => lang.f("rampsets-unknown-item", &[("k", &k)]),
+            StoreError::DuplicateKey(k) => lang.f("rampsets-repeated-item", &[("k", &k)]),
+            StoreError::BadValue(k) => lang.f("rampsets-invalid-value-of", &[("k", &k)]),
+            StoreError::TooMany => lang.t("rampsets-too-many-gradients").into(),
+            StoreError::Mismatch => lang.t("rampsets-the-written-file-did-not").into(),
         }
     }
 }
@@ -302,14 +276,14 @@ pub fn decode(text: &str) -> Result<Vec<UserRamp>, StoreError> {
 }
 
 fn read_text(path: &Path) -> Result<String, StoreError> {
-    use std::io::Read;
-    let file = std::fs::File::open(path)?;
-    let mut text = String::new();
-    file.take(MAX_FILE_BYTES + 1).read_to_string(&mut text)?;
-    if text.len() as u64 > MAX_FILE_BYTES {
-        return Err(StoreError::TooLarge);
-    }
-    Ok(text)
+    crate::userfiles::read_text(path, MAX_FILE_BYTES).map_err(|e| match e {
+        crate::userfiles::FileError::TooLarge => StoreError::TooLarge,
+        crate::userfiles::FileError::Io(e) => StoreError::Io(e),
+        // read_text は文でない中身を読み込みの失敗（Io）で返し、確かめの失敗は返さない
+        crate::userfiles::FileError::NotText | crate::userfiles::FileError::Mismatch => {
+            StoreError::Io(std::io::ErrorKind::InvalidData.into())
+        }
+    })
 }
 
 /// 設定のフォルダの `gradients/`。

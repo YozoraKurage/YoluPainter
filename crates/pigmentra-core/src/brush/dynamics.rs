@@ -47,12 +47,17 @@ impl DualBrushMode {
                 }
             }
             DualBrushMode::Subtract => main - dual,
+            DualBrushMode::Normal => main,
+            DualBrushMode::Add => main + dual,
+            DualBrushMode::Lighten => f64_max(main, dual),
+            DualBrushMode::Screen => 1.0 - (1.0 - main) * (1.0 - dual),
+            DualBrushMode::LinearHeight => main - dual * (1.0 - main),
         };
         clamp01(r)
     }
 }
 
-/// ペンの傾き（C# の PenTilt）。傾きは直立からの角度（ラジアン）を画布の X 軸・Y 軸の向きに分けたもの。
+/// ペンの傾き（C# の PenTilt）。傾きは直立からの角度（ラジアン）をキャンバスの X 軸・Y 軸の向きに分けたもの。
 /// 2 つを合わせた直立からの傾きは tan²θ = tan²θx + tan²θy。
 pub mod pen_tilt {
     /// 傾きの上限（π/2）。
@@ -76,7 +81,7 @@ pub mod pen_tilt {
         }
     }
 
-    /// ペンが倒れている向き（ラジアン、画布の X 軸から反時計回り）。傾きが無ければ 0。
+    /// ペンが倒れている向き（ラジアン、キャンバスの X 軸から反時計回り）。傾きが無ければ 0。
     pub fn azimuth(tilt_x: f64, tilt_y: f64) -> f64 {
         if tilt_x == 0.0 && tilt_y == 0.0 {
             return 0.0;
@@ -148,7 +153,7 @@ impl ColorDynamics {
 }
 
 #[inline]
-fn mix(a: u8, b: u8, t: f64) -> u8 {
+pub(super) fn mix(a: u8, b: u8, t: f64) -> u8 {
     to_byte((a as f64 + (b as i32 - a as i32) as f64 * t) / 255.0)
 }
 

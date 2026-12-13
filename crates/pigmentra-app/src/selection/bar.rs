@@ -1,6 +1,6 @@
 //! 選択範囲の下のボタンの帯（Photoshop のコンテキストタスクバー・CLIP STUDIO の選択範囲ランチャーと同じ）。選択範囲があるとき、その外接矩形の
 //! すぐ下（画面の外へはみ出すなら上、どちらも入らなければ内側の下）に、アイコンだけのボタンを小さな帯にして浮かべる。ボタン: 選択を解除・
-//! 反転・拡張・縮小・境界をぼかす（量を聞く窓）・塗りつぶし・消去・コピーして新しいレイヤー・マスクにする・選択範囲を覚える（名前を付けて残す窓）。文字のラベルは無く、名前とキーはツールチップ。
+//! 反転・拡張・縮小・境界をぼかす（量を聞くウィンドウ）・塗りつぶし・消去・コピーして新しいレイヤー・マスクにする・選択範囲を覚える（名前を付けて残すウィンドウ）。文字のラベルは無く、名前とキーはツールチップ。
 //! 表示の回転・拡大・パンに付いていく（外接矩形は画面の点へ写した 4 隅から求める）。描いている間・選択の形を作っている間・表示を動かして
 //! いる間は隠す。左端の持ち手をドラッグするとずらせる（選択範囲を外すと初めの位置へ戻る）。「選択範囲」メニューで出さないこともできる。
 //! 押した操作は `Action::Sel`（1 回の Undo）を通る。
@@ -10,8 +10,8 @@ use egui::{pos2, vec2, Color32, Id, Order, Pos2, Rect, Sense, Ui, Vec2};
 use super::{saved::SavedOp, ModifyKind, SelAction, SelEdit, SelUiOp};
 use crate::canvas::view::CanvasView;
 use crate::engine::LayerKind;
+use crate::input::Owner;
 use crate::lang::Lang;
-use crate::pen::PressKind;
 use crate::state::{Action, AppState};
 use crate::ui::theme as t;
 use crate::ui::widgets as w;
@@ -45,51 +45,63 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
     // 描けない・コピーできない・マスクを足せない理由（押せないボタンのツールチップに添える）
     let (paint_reason, copy_reason, mask_reason) = reasons(app);
     let named = |name: &str, reason: &Option<String>| match reason {
-        Some(r) => {
-            let (open, close) = lang.pick(("（", "）"), (" (", ")"));
-            format!("{name}{open}{r}{close}")
-        }
+        Some(r) => lang.f(
+            "selection-name-with-reason",
+            &[("name", &name), ("reason", r)],
+        ),
         None => name.to_owned(),
     };
+    // 消去のキーは、今のモードで効くときだけ添える（編集のモードの Delete は選んだ物を消す）
+    let erase_name = crate::shortcuts::named_with_keys(
+        lang,
+        lang.t("selection-erase-selection"),
+        &[crate::shortcuts::key_in("selection.erase", app.mode)],
+    );
     [
         vec![
             Item {
                 id: "deselect",
                 icon: "deselect",
-                tooltip: lang.pick("選択を解除（Ctrl+D / Esc）", "Deselect (Ctrl+D / Esc)").into(),
+                tooltip: crate::shortcuts::named_with_keys(
+                    lang,
+                    lang.t("selection-deselect-tip"),
+                    &[
+                        crate::shortcuts::key_in("selection.deselect", app.mode),
+                        app.mode.paints().then(|| "Esc".to_owned()),
+                    ],
+                ),
                 enabled: free,
                 action: edit(SelEdit::Clear),
             },
             Item {
                 id: "invert",
                 icon: "invert_colors",
-                tooltip: lang
-                    .pick(
-                        "選択範囲を反転（Ctrl+Shift+I）",
-                        "Invert Selection (Ctrl+Shift+I)",
-                    )
-                    .into(),
+                tooltip: crate::shortcuts::named_with_keys(
+                    lang,
+                    lang.t("selection-invert-selection-tip"),
+                    &[crate::shortcuts::key_in("selection.invert", app.mode)],
+                ),
                 enabled: free,
                 action: edit(SelEdit::Invert),
             },
             Item {
                 id: "grow",
                 icon: "arrow_maximize",
-                tooltip: lang.pick("選択範囲を拡張…", "Grow Selection…").into(),
+                tooltip: lang.t("selection-grow-selection-tip").into(),
                 enabled: free,
                 action: ui(SelUiOp::OpenAmount(ModifyKind::Grow)),
             },
             Item {
                 id: "shrink",
                 icon: "arrow_minimize",
-                tooltip: lang.pick("選択範囲を縮小…", "Shrink Selection…").into(),
+                tooltip: lang.t("selection-shrink-selection-tip").into(),
                 enabled: free,
                 action: ui(SelUiOp::OpenAmount(ModifyKind::Shrink)),
             },
             Item {
                 id: "feather",
                 icon: "blur_on",
-                tooltip: lang.pick("境界をぼかす…", "Feather Selection…").into(),
+                tooltip: lang.t("selection-feather-selection-tip").into(),
                 enabled: free,
                 action: ui(SelUiOp::OpenAmount(ModifyKind::Feather)),
             },
@@ -99,7 +111,7 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
                 id: "fill",
                 icon: "format_color_fill",
                 tooltip: named(
-                    lang.pick("描画色で塗りつぶす", "Fill with the Paint Color"),
+                    lang.t("selection-fill-with-the-paint-color-tip"),
                     &paint_reason,
                 ),
                 enabled: free && paint_reason.is_none(),
@@ -108,10 +120,7 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
             Item {
                 id: "erase",
                 icon: "tools/eraser",
-                tooltip: named(
-                    lang.pick("選択範囲を消去（Delete）", "Erase Selection (Delete)"),
-                    &paint_reason,
-                ),
+                tooltip: named(&erase_name, &paint_reason),
                 enabled: free && paint_reason.is_none(),
                 action: edit(SelEdit::Erase),
             },
@@ -121,9 +130,10 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
                 id: "copy",
                 icon: "copy_add",
                 tooltip: named(
-                    lang.pick(
-                        "コピーして新しいレイヤーに（Ctrl+J）",
-                        "Copy to a New Layer (Ctrl+J)",
+                    &crate::shortcuts::named_with_keys(
+                        lang,
+                        lang.t("selection-copy-to-a-new-layer-tip"),
+                        &[crate::shortcuts::key_in("selection.to_new_layer", app.mode)],
                     ),
                     &copy_reason,
                 ),
@@ -134,10 +144,7 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
                 id: "mask",
                 icon: "vignette",
                 tooltip: named(
-                    lang.pick(
-                        "選択範囲をレイヤーマスクにする",
-                        "Make the Selection a Layer Mask",
-                    ),
+                    lang.t("selection-make-the-selection-a-layer-tip"),
                     &mask_reason,
                 ),
                 enabled: free && mask_reason.is_none(),
@@ -146,9 +153,7 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
             Item {
                 id: "remember",
                 icon: "save",
-                tooltip: lang
-                    .pick("選択範囲を覚える…", "Remember Selection…")
-                    .into(),
+                tooltip: lang.t("selection-remember-selection-tip").into(),
                 enabled: free,
                 action: Action::Sel(SelAction::Saved(SavedOp::OpenWindow)),
             },
@@ -156,26 +161,28 @@ fn groups(app: &AppState) -> [Vec<Item>; 3] {
     ]
 }
 
-/// 塗る・コピー・マスクにするが、今の層でできない理由（できるなら None）。
+/// 塗る・コピー・マスクにするが、今のレイヤーでできない理由（できるなら None）。
 fn reasons(app: &AppState) -> (Option<String>, Option<String>, Option<String>) {
     let lang = app.lang;
-    let Some(layer) = app.selected_layer.and_then(|id| app.doc.layer(id)) else {
-        let none = lang
-            .pick("レイヤーが選ばれていません", "No layer is selected")
-            .to_owned();
+    let Some(layer) = app
+        .session
+        .selected_layer
+        .and_then(|id| app.session.doc.layer(id))
+    else {
+        let none = lang.t("selection-no-layer-is-selected").to_owned();
         return (Some(none.clone()), Some(none.clone()), Some(none));
     };
-    let paint = app.paint_blocker();
+    let paint = crate::stroke_gate::blocker(app);
     let masked = app.m2.edit_mask && layer.mask().is_some();
     let copy = (!masked && !matches!(layer.kind(), LayerKind::Raster | LayerKind::Fill))
-        .then(|| lang.pick("画素を持たないレイヤーです", "This layer has no pixels").to_owned());
+        .then(|| lang.t("selection-this-layer-has-no-pixels").to_owned());
     (paint, copy, None)
 }
 
-/// 帯を出すか。描いている間・選択の形を作っている間・表示を動かしている間・量を聞く窓が開いている間・ペンでキャンバスを押している間は隠す。
+/// 帯を出すか。描いている間・選択の形を作っている間・表示を動かしている間・量を聞くウィンドウが開いている間・ペンでキャンバスを押している間は隠す。
 pub fn visible(app: &AppState) -> bool {
     app.prefs.settings.selection_bar
-        && app.doc.selection().is_some()
+        && app.session.doc.selection().is_some()
         && app.sel.dialog.is_none()
         && app.read_only_reason().is_none()
         && !app.is_stroking()
@@ -184,13 +191,12 @@ pub fn visible(app: &AppState) -> bool {
         && app.region.drag.is_none()
         && app.canvas.rotating.is_none()
         && !app.canvas.panning
-        && !app.canvas.middle_rotating
         && app.canvas.zooming.is_none()
         // ペンが帯のボタンを押しているとき（押しの行き先が「何もしない」）は、ボタンを押し終えるまで出しておく
         && !app
             .canvas
             .pen_press
-            .is_some_and(|p| p.kind != PressKind::Ignored)
+            .is_some_and(|p| p.owner != Owner::Ignored)
 }
 
 /// 帯の大きさ。
@@ -207,10 +213,10 @@ fn bar_size(groups: &[Vec<Item>; 3]) -> Vec2 {
 
 /// 選択範囲の外接矩形（画面の点。表示の回転・反転は 4 隅を写して囲む）。
 fn screen_bounds(app: &mut AppState, view: &CanvasView) -> Option<Rect> {
-    let mask = app.doc.selection().cloned()?;
+    let mask = app.session.doc.selection().cloned()?;
     let (x0, y0, x1, y1) = app.sel.bounds_of(&mask)?;
-    let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]
-        .map(|(x, y)| view.to_screen(x as f64, y as f64));
+    let corners =
+        [(x0, y0), (x1, y0), (x1, y1), (x0, y1)].map(|(x, y)| view.to_screen(x as f64, y as f64));
     Some(Rect::from_points(&corners))
 }
 
@@ -241,8 +247,8 @@ fn clamp_into(p: Pos2, size: Vec2, area: Rect) -> Pos2 {
 
 /// 帯を描いて、押されたボタンの操作を当てる（`area` は表示域）。
 pub fn show(ui: &mut Ui, app: &mut AppState, view: &CanvasView, area: Rect) {
-    if app.doc.selection().is_none() {
-        app.sel.bar_offset = Vec2::ZERO;
+    if app.session.doc.selection().is_none() {
+        app.ui.sel_bar_offset = Vec2::ZERO;
         return;
     }
     if !visible(app) {
@@ -258,8 +264,8 @@ pub fn show(ui: &mut Ui, app: &mut AppState, view: &CanvasView, area: Rect) {
     let groups = groups(app);
     let size = bar_size(&groups);
     let home = default_position(bounds, size, area);
-    let at = clamp_into(home + app.sel.bar_offset, size, area);
-    app.sel.bar_offset = at - home;
+    let at = clamp_into(home + app.ui.sel_bar_offset, size, area);
+    app.ui.sel_bar_offset = at - home;
     let lang = app.lang;
     let mut clicked: Option<Action> = None;
     let mut dragged = Vec2::ZERO;
@@ -276,7 +282,8 @@ pub fn show(ui: &mut Ui, app: &mut AppState, view: &CanvasView, area: Rect) {
                 pos2(bar.left() + PAD, bar.top() + PAD),
                 vec2(GRIP, BUTTON.y),
             );
-            let response = ui.interact(grip, Id::new("pigmentra.selection-bar.grip"), Sense::drag());
+            let response =
+                ui.interact(grip, Id::new("pigmentra.selection-bar.grip"), Sense::drag());
             w::icon(
                 ui.painter(),
                 grip,
@@ -335,7 +342,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState, view: &CanvasView, area: Rect) {
                 }
             }
         });
-    app.sel.bar_offset += dragged;
+    app.ui.sel_bar_offset += dragged;
     if let Some(action) = clicked {
         app.apply(action);
     }
@@ -343,7 +350,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState, view: &CanvasView, area: Rect) {
 
 /// 持ち手の名前（ツールチップと読み上げ）。
 pub fn grip_name(lang: Lang) -> &'static str {
-    lang.pick("ボタンの帯を動かす", "Move the Button Bar")
+    lang.t("selection-move-the-button-bar")
 }
 
 /// 帯の地・縁・影。

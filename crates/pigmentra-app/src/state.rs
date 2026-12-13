@@ -1,22 +1,38 @@
 //! 画面の状態（文書・選んでいるレイヤー・ツール・ブラシ・色・表示）と操作（`Action`）。メニュー・キー・ボタンは同じ `Action` を
 //! 通す（試験も同じ道で叩く）。計算は core（`engine`）に任せ、ここは選ぶ・渡す・覚えるだけ。
 
-use std::collections::HashMap;
 use std::path::PathBuf;
 
 use egui::{Pos2, Vec2};
 
 use crate::canvas::view::{ViewState, ROTATE_STEP};
-use crate::engine::{BlendMode, BrushSettings, Document, LayerId, Rgba8, Stroke};
+use crate::engine::unit_f32_to_byte;
+use crate::engine::{
+    AntiAlias, BlendMode, BrushSettings, Channel, CoreError, Document, Layer, LayerId, LayerKind,
+    LayerSetId, Rgba8,
+};
 use crate::lang::Lang;
-use crate::livelink::{LinkRequest, LinkView};
-use crate::m2::{Edit, LayerDrag, M2State, UiOp};
-use crate::model::SceneModel;
-use crate::project::ProjectFile;
+use crate::livelink::LinkRequest;
+use crate::m2::{Edit, M2State, UiOp};
+use crate::notice::Source;
 use crate::sets::TextureSets;
 use crate::shelf::{ShelfOp, ShelfState};
 use crate::ui::menu::PopupState;
 use crate::view3d::View3dState;
+
+pub mod canvas_bar;
+pub mod key;
+mod outbox;
+mod services;
+mod ui_slot;
+mod ui_state;
+pub mod ui_store;
+mod waker;
+pub use outbox::Outbox;
+pub use services::Services;
+pub use ui_slot::UiSlot;
+pub use ui_state::UiState;
+pub use waker::Waker;
 
 /// straight の RGBA（0〜1）。
 pub type Rgba = [f32; 4];
@@ -35,7 +51,7 @@ pub enum Tool {
     PolygonFill,
     /// スポイト（押した所の値を描画色かマテリアルの値に取る。`eyedrop`）。
     Eyedropper,
-    /// 選択の道具（形は `selection`）。
+    /// 選択のツール（形は `selection`）。
     SelectRect,
     SelectEllipse,
     Lasso,
@@ -45,16 +61,18 @@ pub enum Tool {
     IdSelect,
     /// 選択ペン・選択消し（ブラシで塗るように選択範囲を足す・消す。形は `selection::pen`）。
     SelectPen,
-    /// 移動・変形（選んでいる層をハンドルで移動・拡大縮小・回転。形は `transform`）。
+    /// 移動・変形（選んでいるレイヤーをハンドルで移動・拡大縮小・回転。形は `transform`）。
     Move,
     Liquify,
     /// パス（2D のキャンバスとモデルの面の上に引く、編集できる曲線。`pathtool`）。
     Path,
+    /// 文字（押した所であとから編集できる文字を打つ。`textlayer`）。
+    Text,
 }
 
 impl Tool {
-    /// 並び順（ツールの帯）。描く道具（ブラシ・消しゴム・バケツ・ポリゴン塗りつぶし）と選ぶ道具の間、選ぶ道具と移動・変形の間に区切りが入る。
-    pub const ALL: [Tool; 18] = [
+    /// 並び順（ツールの帯）。描くツール（ブラシ・消しゴム・バケツ・ポリゴン塗りつぶし）と選ぶツールの間、選ぶツールと移動・変形の間に区切りが入る。
+    pub const ALL: [Tool; 19] = [
         Tool::Brush,
         Tool::Eraser,
         Tool::Fill,
@@ -73,6 +91,7 @@ impl Tool {
         Tool::Move,
         Tool::Liquify,
         Tool::Path,
+        Tool::Text,
     ];
     /// アイコンの名前（tools/<id>）。
     pub fn id(self) -> &'static str {
@@ -89,18 +108,13 @@ impl Tool {
         self.def().key
     }
     /// 範囲を塗る・選ぶツール（バケツ・ポリゴン塗りつぶし・ID の色で選択。キャンバスと 3D ビューの入力は `region`）。
-    /// 道具の表（`tools`）が持つ。ブラシの否定ではなく並べて書く（ツールが増えたとき、足した道具が黙って範囲の道具になって入力・カーソル・強調の道へ流れない）。
+    /// ツールの表（`tools`）が持つ。ブラシの否定ではなく並べて書く（ツールが増えたとき、足したツールが黙って範囲のツールになって入力・カーソル・強調の道へ流れない）。
     pub fn is_region(self) -> bool {
         self.def().region
     }
-    /// 押した瞬間に終わるツール（バケツ・ID の色で選択・スポイト）。ストロークもドラッグも持たないので、押しっぱなしのペンの次の点で
-    /// 押し直さないよう、入力の側が押している間の印（`pen_press`）を持つ。
-    pub fn is_one_shot(self) -> bool {
-        self.def().one_shot
-    }
 }
 
-/// ブラシの設定（画面の値。Unity 版の BrushState と同じ既定値）。
+/// ブラシの設定（画面の値。アンチエイリアスのほかは Unity 版の BrushState と同じ既定値）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct BrushState {
     pub radius: f32,
@@ -108,9 +122,10 @@ pub struct BrushState {
     pub spacing: f32,
     pub opacity: f32,
     pub flow: f32,
-    pub pressure_size: bool,
-    pub pressure_opacity: bool,
-    pub pressure_flow: bool,
+    /// 筆圧で大きさ・不透明度・流量を変えるか（全部入りのブラシでは影響元の筆圧の切り替え）。
+    pub pressure: crate::engine::PressureSwitches,
+    /// 丸い筆先の縁のアンチエイリアス（core の既定は なし。アプリの既定は 中）。
+    pub anti_alias: AntiAlias,
 }
 
 impl Default for BrushState {
@@ -121,9 +136,8 @@ impl Default for BrushState {
             spacing: 0.15,
             opacity: 1.0,
             flow: 1.0,
-            pressure_size: true,
-            pressure_opacity: true,
-            pressure_flow: false,
+            pressure: crate::engine::PressureSwitches::default(),
+            anti_alias: AntiAlias::Medium,
         }
     }
 }
@@ -140,21 +154,15 @@ impl BrushState {
             opacity: self.opacity as f64,
             flow: self.flow as f64,
             color: Rgba8::new(
-                to_byte(color[0]),
-                to_byte(color[1]),
-                to_byte(color[2]),
-                to_byte(color[3]),
+                unit_f32_to_byte(color[0]),
+                unit_f32_to_byte(color[1]),
+                unit_f32_to_byte(color[2]),
+                unit_f32_to_byte(color[3]),
             ),
-            pressure_size: self.pressure_size,
-            pressure_opacity: self.pressure_opacity,
-            pressure_flow: self.pressure_flow,
             erase,
+            anti_alias: self.anti_alias,
         }
     }
-}
-
-pub fn to_byte(v: f32) -> u8 {
-    (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
 /// Unity の `Color.RGBToHSV`（色相は 0〜1）。
@@ -206,9 +214,9 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> (f32, f32, f32) {
 pub fn to_hex(c: Rgba) -> String {
     format!(
         "{:02X}{:02X}{:02X}",
-        to_byte(c[0]),
-        to_byte(c[1]),
-        to_byte(c[2])
+        unit_f32_to_byte(c[0]),
+        unit_f32_to_byte(c[1]),
+        unit_f32_to_byte(c[2])
     )
 }
 
@@ -338,13 +346,17 @@ pub enum StrokeSource {
     Pen(u32),
 }
 
-/// 回すドラッグ（R ＋ 左ドラッグ）。
+/// 回すドラッグ（Alt ＋ 左ドラッグ。R を押しながらの左ドラッグを割り当てたときも）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RotateDrag {
     pub start_angle: f32,
     pub start_pan: Vec2,
     pub swept: f32,
     pub last_pointer_angle: f32,
+    /// 押した点（画面の点）。ここから `gesture::CLICK_MOVE` を超えて動くまで回さない（動かさずに離す操作 — クローンの元 — が、小さな揺れで表示を回さないように）。
+    pub press: Pos2,
+    /// 押した点から遊びを超えて動いたか。
+    pub moved: bool,
 }
 
 /// キャンバスの入力の途中の状態。
@@ -352,17 +364,22 @@ pub struct RotateDrag {
 pub struct CanvasInput {
     pub stroke: Option<StrokeSource>,
     /// ペンの今の押し（触れてから離すまで。行き先は触れた最初の点で決める）。ペンの `contact` は押している間ずっと続くので、これが
-    /// 押し直さない印も兼ねる（押した瞬間に終わるバケツ・ID の色で選択を、押しっぱなしの次の点でまた押さない）。離した点・窓が
+    /// 押し直さない印も兼ねる（押した瞬間に終わるバケツ・ID の色で選択を、押しっぱなしの次の点でまた押さない）。離した点・ウィンドウが
     /// フォーカスを失ったときに下ろす。
-    pub pen_press: Option<crate::pen::PenPress>,
+    pub pen_press: Option<crate::input::Press>,
     /// Ctrl+Space の拡縮のドラッグ（押した点が中心）。
     pub zooming: Option<crate::gesture::ZoomDrag>,
     /// egui の Touch の筆圧（winit が出したとき）。
     pub touch_pressure: Option<f32>,
     pub panning: bool,
-    /// Shift ＋ 中ボタンのドラッグで回している。
-    pub middle_rotating: bool,
     pub rotating: Option<RotateDrag>,
+    /// 表示の回す・パン・拡縮を始めたボタン（そのボタンを離したら終える）。
+    pub nav_button: Option<key::PointerButton>,
+    /// マウスのツールの押し（描く・選択などのツールが受けた押し。始めたボタンを離したらツールが終える。無ければ左ボタン）。ビューを動かす押しは
+    /// `nav_button`、スポイトは `eyedrop` が持つ。
+    pub mouse_press: Option<crate::input::Press>,
+    /// 右ボタン（ペンのサイドボタン）でスポイトを始めている（押したまま動かすと見本が付いてくる。離して決める）。
+    pub eyedrop: Option<crate::eyedrop::RightPress>,
     pub rotate_key_held: bool,
     pub space_held: bool,
     pub last_pointer: Option<Pos2>,
@@ -370,6 +387,8 @@ pub struct CanvasInput {
     pub stroke_points: usize,
     /// ストロークの最後の入力の時刻（秒。戻さない）。
     pub stroke_time: Option<f64>,
+    /// 描いている 2D ストロークの最後の点（連続吹き付けのブラシで、点が来ないフレームに同じ点を渡す。`crate::input::held`）。
+    pub held: Option<crate::input::HeldPoint>,
     /// 確定した 2D ストロークの終点（文書座標）。
     pub previous_end: Option<(f64, f64)>,
     /// 描いている 2D ストロークの今の終点（文書座標）。確定すると `previous_end` になる。
@@ -377,6 +396,11 @@ pub struct CanvasInput {
     /// Shift で始めたストロークの、押した点のぶれの抑えと向きの固定。
     pub shift_hold: Option<ShiftHold>,
     pub ruler_constraint: Option<crate::drafting::Constraint>,
+    /// クローンの元を決める組み合わせ（既定は Alt + 左）で押した点とボタン（画面の点。動かさずに離したらクローンの元にする。動かしたら
+    /// ドラッグの操作だけ）。
+    pub clone_press: Option<(Pos2, key::PointerButton)>,
+    /// 描いているクローンのストロークが使う offset（文書の座標の、描く点から元までのずれ。元の印が今写している点へ動くのに使う）。
+    pub clone_offset: Option<pigmentra_core::glam::DVec2>,
 }
 
 /// Shift で押した点（文書座標）のまわりのぶれの抑え。画面の点で一定の距離（`SHIFT_HOLD_POINTS`）を超えて動くまで、点を押した所に留める。
@@ -389,12 +413,51 @@ pub struct ShiftHold {
     pub direction: Option<(f64, f64)>,
 }
 
+/// Shift で押した点から動いたとみなす画面の距離（点）。これより内側のぶれでは、向きを決めず点も動かさない。縮小して見ていても
+/// 画面の 1 画素のぶれが数画素の向きに見えないよう、文書の画素でなく画面の点で測る（2D のキャンバスも 3D ビューも同じ）。
+pub const SHIFT_HOLD_POINTS: f64 = 8.0;
+
+impl ShiftHold {
+    /// Shift で押した点 `origin` のぶれの抑え。前の終点から線を引いた押し（`from_previous`）は、ぶれを超えて動いたら普通に描き、
+    /// 前の終点が無い押しは、最初に動いた向きを 45° 刻みで固定する（2D のキャンバスも 3D ビューも同じ）。
+    pub fn new(origin: (f64, f64), from_previous: bool) -> ShiftHold {
+        ShiftHold {
+            origin,
+            locks: !from_previous,
+            direction: None,
+        }
+    }
+
+    /// 点 `at`（`origin` と同じ座標）に、ぶれの抑えと向きの固定を当てる。`near` は、`at` が押した点から画面で `SHIFT_HOLD_POINTS` より近いか。
+    /// 返すのは当てた点で、None は「続きは普通に描く」（前の終点から線を引いた押しが、ぶれを超えて動いた）。向きは、固定する押しで最初に
+    /// ぶれを超えて動いたときの向きを 45° 刻みに丸めて決め、そのあとは変えない。
+    pub fn constrain(&mut self, at: (f64, f64), near: bool) -> Option<(f64, f64)> {
+        let (ox, oy) = self.origin;
+        if self.direction.is_none() && near {
+            return Some((ox, oy));
+        }
+        if !self.locks {
+            return None;
+        }
+        let (dx, dy) = (at.0 - ox, at.1 - oy);
+        let (ux, uy) = *self.direction.get_or_insert_with(|| {
+            let angle =
+                (dy.atan2(dx) / std::f64::consts::FRAC_PI_4).round() * std::f64::consts::FRAC_PI_4;
+            (angle.cos(), angle.sin())
+        });
+        let length = dx * ux + dy * uy;
+        Some((ox + length * ux, oy + length * uy))
+    }
+}
+
 /// 開いているポップアップの種類。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PopupKind {
     MenuBar(usize),
     BlendMode(LayerId),
     LayerContext(LayerId),
+    /// レイヤーの一覧の定規のアイコンの右クリック（そのレイヤーの定規の表示・表示の範囲・削除）。
+    RulerLayer(LayerId),
     /// M2 のポップアップ（調整レイヤーの種類・ブラシの選択肢・チャンネルの種類など）。
     M2(crate::m2_menu::Popup),
     /// テクスチャセットの右クリック（セットの番号 uid）。
@@ -403,10 +466,31 @@ pub enum PopupKind {
     Shelf,
     /// 3D ビューの表示のドロップダウン（マテリアル・中立・チャンネルだけ）。
     View3dShading,
-    /// オプションバーの対称のモード（▾）。
-    Symmetry,
+    /// 3D ビューの左下のシェルフの、ハイドのプリセットとポーズのプリセットのドロップダウン（そのビュー）。
+    HidePreset(crate::view3d::ViewId),
+    PosePreset(crate::view3d::ViewId),
     /// メニューバーの右端の Live Link の入口（状態・Unity・モデルの名前と、待つ／切る）。
     LiveLink,
+    /// 重なった UV のベイクのアイランドのメニュー（セット・アイランドの代表の三角形・ベイクのウィンドウの見取り図からか・3D ビューの右クリックからか）。
+    BakeIsland {
+        set: u32,
+        island: usize,
+        map: bool,
+        surface: bool,
+    },
+    /// ドックのタブの右クリック（別ウィンドウで開く・ドックに戻す）。
+    DockTab(crate::Tab),
+    /// オプションバーの左端のモードのドロップダウン（ペイント・編集・ポーズ）。
+    Mode,
+    /// パイメニュー（中身と途中の状態は `AppState::pie`。開いている間は下の入力を止める）。
+    Pie,
+    /// 編集・ポーズのモードの G/R/S の途中（中身は `AppState::objects`。開いている間は下の入力を止める）。
+    Transform,
+    /// ショートカットの設定で、次に押すキー・マウスの組み合わせを待っている間（中身は `AppState::shortcuts`。キーの表・キャンバス・3D ビューの
+    /// キーと Esc を止める。描くのは設定のウィンドウの「ショートカット」の区分）。
+    KeyCapture,
+    /// ショートカットの設定の、ツールのキーの動き方を選ぶ一覧（ツールを選ぶ操作の ID）。
+    ToolKeyMode(&'static str),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -421,16 +505,16 @@ pub enum Action {
     ScreenPick(crate::screen_pick::Mode),
     ToggleUvWireframe,
     ShowShortcuts,
-    /// 文書を変える M2 の操作（層の種類・マスク・チャンネルごとの合成・文書のチャンネル。1 つが 1 回の Undo）。
+    /// 文書を変える M2 の操作（レイヤーの種類・マスク・チャンネルごとの合成・文書のチャンネル。1 つが 1 回の Undo）。
     M2(Edit),
     /// 画面だけの M2 の操作（描くチャンネル・表示・ブラシの選択・言語）。
     M2Ui(UiOp),
-    /// マテリアルで塗る（組・値）と、範囲の道具（範囲の種類・許容・塗る/消す・手動の ID の色）の操作。
+    /// マテリアルで塗る（組・値）と、範囲のツール（範囲の種類・許容・塗る/消す・手動の ID の色）の操作。
     Mat(crate::matpaint::MatAction),
     Region(crate::region::RegionAction),
-    /// アセットの棚の操作（層からの保存・文書へ置く・消す・.pgsmart の読み書き。置くのだけが文書を変え、1 回の Undo）。
+    /// アセットの棚の操作（レイヤーからの保存・文書へ置く・消す・.pgsmart の読み書き。置くのだけが文書を変え、1 回の Undo）。
     Shelf(ShelfOp),
-    /// 効果の層（フィルター・Generator・Anchor）の操作（文書を変える操作は 1 つが 1 回の Undo。行を選ぶ操作は文書を変えない）。
+    /// 効果のレイヤー（フィルター・Generator・Anchor）の操作（文書を変える操作は 1 つが 1 回の Undo。行を選ぶ操作は文書を変えない）。
     Fx(crate::fx::FxOp),
     /// ステンシル（画像・読み方・繰り返し・反転・置き場。文書は変えない）。
     Stencil(crate::stencil::StencilOp),
@@ -440,16 +524,17 @@ pub enum Action {
     SubTool(crate::subtool::SubToolAction),
     /// 選択範囲（文書を変える `Edit` は 1 つが 1 回の Undo）と 2 D の対称（画面だけ）の操作。
     Sel(crate::selection::SelAction),
-    /// パスの道具（点の操作・ブラシ・組・ラスタライズ。文書を変えるものは 1 つが 1 回の Undo）。
+    /// パスのツール（点の操作・ブラシ・組・ラスタライズ。文書を変えるものは 1 つが 1 回の Undo）。
     Path(crate::pathtool::PathAction),
-    /// 塗りつぶしの層の画像と投影・デカール・形のグラデーション（文書を変える操作は 1 つが 1 回の Undo。置き場のギズモは画面だけ）。
+    /// 塗りつぶしレイヤーの画像と投影・デカール・形のグラデーション（文書を変える操作は 1 つが 1 回の Undo。置き場のギズモは画面だけ）。
     Fill(crate::fillfx::FillOp),
-    /// レイヤーのメニューの「新規塗りつぶしレイヤー」の画像・デカール・グラデーション（層の作成と中身の設定は 1 回の Undo）。
+    /// レイヤーのメニューの「新規塗りつぶしレイヤー」の画像・デカール・グラデーション（レイヤーの作成と中身の設定は 1 回の Undo）。
     LayerMenu(crate::layermenu::Op),
-    /// グラデーションの道具（形・終点・塗る/消す・ドラッグで塗る）。
+    /// グラデーションのツール（形・終点・塗る/消す・ドラッグで塗る）。
     Gradient(crate::gradient::GradientOp),
-    ToggleRulerSnap,
-    /// 層の画素のコピー・カット・結合してコピー・ペースト（カットとペーストは 1 回の Undo）。
+    /// 定規（作る・動かす・消す・移す・表示・スナップ。文書を変えるものは 1 つが 1 回の Undo）。
+    Ruler(crate::rulers::RulerAction),
+    /// レイヤーの画素のコピー・カット・結合してコピー・ペースト（カットとペーストは 1 回の Undo）。
     Clip(crate::clipboard::ClipAction),
     OpenLogFolder,
     Quit,
@@ -469,12 +554,16 @@ pub enum Action {
     RotateRight,
     ResetRotation,
     FlipView,
+    /// UI を隠す・戻す（`UiState::hide_ui`）。
+    ToggleUi,
     ResetLayout,
     SelectTool(Tool),
     SwapColors,
     DefaultColors,
     BrushSmaller,
     BrushLarger,
+    /// 消すモードを入れる・切る（入っている間は、今のブラシの形のまま消す。ブラシには保存しない）。
+    ToggleEraseMode,
     ToggleColorWheel,
     /// 3D ビューに試しの立方体を読む（3D ビューの空の状態のボタンと試験の口。メニューには置かない）。
     LoadDemoModel,
@@ -496,35 +585,78 @@ pub enum Action {
     /// 新しいプロジェクトにする（保存していない変更があれば聞く）。
     NewProjectDialog,
     NewProject,
-    /// .pgt を選んで開く（ファイルの窓）。
+    /// .pgt を選んで開く（ファイルのウィンドウ）。
     OpenProjectDialog,
     OpenProject(PathBuf),
+    /// YoluPainter の .ylp を選んで取り込む（ファイルのウィンドウ）。
     ImportYlpDialog,
+    /// YoluPainter の .ylp を取り込む（元の .ylp には書かず、保存していない .pgt として開く）。
     ImportYlp(PathBuf),
+    /// 最近開いたプロジェクトから開く（無いファイルは断って一覧から外す。保存していない変更は「開く」と同じ流れで聞く）。
+    OpenRecent(PathBuf),
+    /// 最近開いたプロジェクトの一覧を消す。
+    ClearRecent,
     /// 開いた .pgt に上書きで保存する（まだ無ければ別名で）。
     SaveProject,
     SaveProjectAsDialog,
     SaveProjectAs(PathBuf),
-    /// メッシュマップのベイク（窓・開始・取消・チェック・2D での重ね表示）。
+    /// メッシュマップのベイク（ウィンドウ・開始・取消・チェック・2D での重ね表示）。
     Bake(crate::bake::BakeAction),
     /// テンプレートの画像の書き出し。
     Export(crate::export::ExportAction),
     /// PSD の読み込みと書き出し。
     Psd(crate::psd::PsdAction),
-    /// 配布用に保存（除く物の窓・保存先・書き込み）。
+    /// 配布用に保存（除く物のウィンドウ・保存先・書き込み）。
     Distribute(crate::distribute::DistributeAction),
-    /// 新規プロジェクトの窓・プロジェクトの構成・テクスチャセットの足す・消す。
+    /// 新規プロジェクトのウィンドウ・プロジェクトの構成・テクスチャセットの足す・消す。
     Project(crate::newproject::NpAction),
     /// 自動更新（確かめる・更新する・起動時に確かめる設定）。
     Update(crate::update::UpdateAction),
-    /// 設定の窓と、設定の値の選び。
+    /// 設定のウィンドウと、設定の値の選び。
     Prefs(crate::prefs::PrefsAction),
-    /// 筆圧の調整の窓（全体の筆圧の下限・上限・曲線）。
+    /// 筆圧の調整（設定の「ペン」。全体の筆圧の下限・上限・曲線）。
     Pressure(crate::pen::window::PressureAction),
-    /// 復旧（世代の一覧の窓・開く・捨てる・設定）。
+    /// 復旧（世代の一覧のウィンドウ・開く・捨てる・設定）。
     Recovery(crate::recovery::RecoveryAction),
     /// テクスチャセットの見た目の設定（標準・lilToon と lilToon の値。1 つが 1 回の Undo）。
     Look(crate::look::LookOp),
+    /// 重なった UV を 2D のキャンバスに出す・出さない（表示のメニュー）。
+    ToggleUvOverlap,
+    /// ツールの並び（ツールの列とブラシのグループを作る・消す・名前・並べ替え・最初の並びに戻す。文書は変えない）。
+    Tools(crate::toolset::ToolsetAction),
+    /// アクション（操作の記録と再生。再生だけが文書を変え、1 回の Undo）。
+    Automation(crate::automation::AutomationOp),
+    /// ドックのパネルを別ウィンドウへ出す・戻す・前に出す（画面だけ。文書は変えない）。
+    Dock(crate::detach::DockOp),
+    /// テキストツールとテキストレイヤーの値（打ち始め・打ち終わり・値・フォントのファイル・ラスタライズ。文書を変えるものは 1 つが 1 回の Undo）。
+    Text(crate::textlayer::TextAction),
+    /// モード（ペイント・編集・ポーズ）と、編集・ポーズのツールの帯のツール（画面だけ。文書は変えない）。
+    Mode(crate::mode::ModeAction),
+    /// パイメニューを開く（画面だけ）。
+    Pie(crate::pie::PieAction),
+    /// 3D の視点（軸の視点・選んだセットを収める。画面だけ）。
+    View3dNav(crate::view3d::navigation::NavOp),
+    /// 編集・ポーズのモードの物（選ぶ・G/R/S・戻す・隠す・消す）。
+    Object(crate::objects::ObjectAction),
+    /// ハイドのモード（UV アイランドを選ぶ・隠す・すべて表示・ビューごとの隠し方とポーズ。画面だけ: 保存も取り消しもしない）。
+    Hide(crate::view3d::hide::HideAction),
+    /// ツールのキーの動き方を替える（ショートカットの設定。操作の ID と動き方。キーの設定を保存する）。
+    ToolKeyMode(&'static str, crate::toolkeys::ToolKeyMode),
+    /// ヒストリーの行へ移る（文書の履歴の位置。保持された一番古い段の前が 0）。取り消し・やり直しを続けて当てる（ポーズの取り消しと
+    /// 多角形の点は見ない）。
+    HistoryGoTo(usize),
+    /// キーの設定とパイメニューを変える（ショートカットの設定。キーの設定を保存する）。
+    Keys(crate::keyconfig::KeyEdit),
+    /// レイヤーの名前を変える（名前の欄で決めた、前後の空白を除いた空でない名前）。
+    RenameLayer(LayerId, String),
+    /// テクスチャセットの名前を変える（uid と名前の欄の文字）。
+    RenameSet(u32, String),
+    /// 自由・遠近・格子の変形とゆがみのドラッグを確定する（1 回の Undo）。
+    Warp(crate::transform::advanced::WarpCommit),
+    /// 図形のツール（2D のキャンバスで離したときの図形を描く。1 回の Undo）。
+    Draft(crate::drafting::DraftOp),
+    /// ファイルの取り込みのウィンドウ（落とした PSD・画像の入れ先を選んで取り込む）。
+    DropIn(crate::dropin::DropOp),
 }
 
 impl Action {
@@ -547,7 +679,7 @@ impl Action {
             Self::Gradient(..) => "Gradient",
             Self::Clip(..) => "Clip",
             Self::OpenLogFolder => "OpenLogFolder",
-            Self::ToggleRulerSnap => "ToggleRulerSnap",
+            Self::Ruler(..) => "Ruler",
             Self::ScreenPick(..) => "ScreenPick",
             Self::ToggleUvWireframe => "ToggleUvWireframe",
             Self::ShowShortcuts => "ShowShortcuts",
@@ -568,12 +700,14 @@ impl Action {
             Self::RotateRight => "RotateRight",
             Self::ResetRotation => "ResetRotation",
             Self::FlipView => "FlipView",
+            Self::ToggleUi => "ToggleUi",
             Self::ResetLayout => "ResetLayout",
             Self::SelectTool(..) => "SelectTool",
             Self::SwapColors => "SwapColors",
             Self::DefaultColors => "DefaultColors",
             Self::BrushSmaller => "BrushSmaller",
             Self::BrushLarger => "BrushLarger",
+            Self::ToggleEraseMode => "ToggleEraseMode",
             Self::ToggleColorWheel => "ToggleColorWheel",
             Self::LoadDemoModel => "LoadDemoModel",
             Self::FrameModel => "FrameModel",
@@ -590,6 +724,8 @@ impl Action {
             Self::OpenProject(..) => "OpenProject",
             Self::ImportYlpDialog => "ImportYlpDialog",
             Self::ImportYlp(..) => "ImportYlp",
+            Self::OpenRecent(..) => "OpenRecent",
+            Self::ClearRecent => "ClearRecent",
             Self::SaveProject => "SaveProject",
             Self::SaveProjectAsDialog => "SaveProjectAsDialog",
             Self::SaveProjectAs(..) => "SaveProjectAs",
@@ -603,6 +739,24 @@ impl Action {
             Self::Pressure(..) => "Pressure",
             Self::Recovery(..) => "Recovery",
             Self::Look(..) => "Look",
+            Self::ToggleUvOverlap => "ToggleUvOverlap",
+            Self::Tools(..) => "Tools",
+            Self::Automation(..) => "Automation",
+            Self::Dock(..) => "Dock",
+            Self::Text(..) => "Text",
+            Self::Mode(..) => "Mode",
+            Self::Pie(..) => "Pie",
+            Self::View3dNav(..) => "View3dNav",
+            Self::Object(..) => "Object",
+            Self::Hide(..) => "Hide",
+            Self::ToolKeyMode(..) => "ToolKeyMode",
+            Self::HistoryGoTo(..) => "HistoryGoTo",
+            Self::Keys(..) => "Keys",
+            Self::RenameLayer(..) => "RenameLayer",
+            Self::RenameSet(..) => "RenameSet",
+            Self::Warp(..) => "Warp",
+            Self::Draft(..) => "Draft",
+            Self::DropIn(..) => "DropIn",
         }
     }
 
@@ -632,162 +786,147 @@ impl Action {
                 | Action::ToggleVisible(_)
                 | Action::SetBlend(..)
                 | Action::StartRename(_)
-        ) || matches!(self, Action::Fill(op) if op.edits_document())
+                | Action::HistoryGoTo(_)
+                | Action::RenameLayer(..)
+                | Action::Warp(_)
+                | Action::Region(crate::region::RegionAction::UndoCandidate)
+                | Action::Region(crate::region::RegionAction::Bucket(_))
+                | Action::Region(crate::region::RegionAction::Polygon { .. })
+                | Action::Draft(_)
+        ) || matches!(self, Action::Ruler(op) if op.edits_document())
+            || matches!(self, Action::Fill(op) if op.edits_document())
             || matches!(self, Action::Sel(crate::selection::SelAction::Saved(op)) if op.edits_document())
             || matches!(self, Action::Look(op) if op.edits_document())
             || matches!(self, Action::Gradient(op) if op.edits_document())
+            || matches!(self, Action::Automation(op) if op.edits_document())
+            || matches!(self, Action::Text(op) if op.edits_document())
     }
 }
 
 /// 画面の状態の全部。
 pub struct AppState {
-    /// 画面の言語（文言は `lang.pick("日本語", "English")`）。
+    /// 画面の言語（文言は `lang.t("キー")`・引数のある文は `lang.f("キー", …)` で、`locales/<言語>/*.ftl` から引く）。
     pub lang: Lang,
-    /// M2 の画面の状態（層の種類・チャンネル・全部入りのブラシ）。
+    /// M2 の画面の状態（レイヤーの種類・チャンネル・全部入りのブラシ）。
     pub m2: M2State,
     /// マテリアルで塗る設定（ブラシ・バケツ・ポリゴン塗りつぶしが使う）。
     pub mat: crate::matpaint::MaterialPaint,
-    /// 範囲の道具（バケツ・ポリゴン塗りつぶし・ID の色で選択）の設定と途中の状態。
+    /// 範囲のツール（バケツ・ポリゴン塗りつぶし・ID の色で選択）の設定と途中の状態。
     pub region: crate::region::RegionState,
     /// サブツール（バケツ・グラデーション・図形などの設定の組のプリセット。ブラシと消しゴムは `brushes`）。アプリの状態で、.pgt には入れない。
     pub subtools: crate::subtool::SubToolState,
     /// グラデーションセット（グラデーションマップ・塗りつぶしのグラデーションのランプの見本の一覧。利用者の組は設定のフォルダに保存。.pgt には入れない）。
     pub ramp_sets: crate::rampsets::RampSets,
-    pub doc: Document,
-    /// 文書を別のものに替えた回数（開く・新しく作る・PSD を読み込む・テクスチャセットを切り替える）。キャンバスの表示は、文書 ID が
-    /// 同じでも（.pgt や PSD を読み直すと保存した ID が戻る）これが変わったら、前の文書の合成を捨てて作り直す。文書を丸ごと
-    /// 置き換える口は [`AppState::document_replaced`] を呼ぶこと。
-    pub(crate) doc_epoch: u64,
-    /// 描いているストロークの札（core の `Stroke`。文書を借りないのでフレームをまたいで持つ）。
-    pub stroke: Option<Stroke>,
-    pub selected_layer: Option<LayerId>,
+    /// 開いているプロジェクトの状態（今の文書・テクスチャセット・モデル・ファイルとの結び付き・変更の印）。
+    pub session: crate::project::Session,
     pub tool: Tool,
     pub brush: BrushState,
     pub color: ColorState,
     pub colorsets: crate::colorsets::ColorSets,
     pub view: ViewState,
     /// 直前の操作の結果と理由（短い文）。状態の帯には出さず、小さな知らせ（`toast`）として短く出して消える。試験が読む。
+    /// 書くのは `notice` の `notify`（`info`・`refuse`・`warn`・`fail`）だけ。
     pub message: String,
-    /// 小さな知らせの出し方の状態（どの文をいつから出したか・消したか）。
-    pub toast: crate::toast::Toast,
-    /// 状態の帯の右端の版・ビルドと使っているメモリ。
-    pub usage: crate::usage::Usage,
-    /// プロパティの欄のタブ（ステンシル・マテリアル（マスクに描くあいだはマスク）・レイヤー）の番号。
-    pub property_tab: usize,
-    /// 見出しの開閉（キー → 開いているか）。
-    pub sections: HashMap<&'static str, bool>,
-    pub renaming: Option<LayerId>,
-    /// 名前の入力欄がフォーカスを取った後か（外れたら名前の変更を終える）。
-    pub rename_started: bool,
-    pub layer_scroll: f32,
+    /// 最後の知らせ（種類・出どころ。トーストが種類を読む）。
+    pub last_notice: Option<crate::notice::Notice>,
+    /// 起動してからの注意と失敗（ログのウィンドウが読む）。
+    pub notice_log: crate::notice::NoticeLog,
+    /// 画面の一時の状態（名前の変更・レイヤーの欄のスクロールとドラッグ・キャンバスの表示域・開いているポップアップなど。保存しない）。
+    pub ui: UiState,
+    /// 裏で動く仕事の状態（保存・復旧の書き置き・Live Link・外からの操作・更新・クラッシュの報告・使っているメモリ。egui の型を持たない）。
+    pub services: Services,
+    /// 状態の側から画面への頼み（ファイルのウィンドウを開く・パネルの並びを戻す・小さな知らせ。egui の型を持たない）。
+    pub outbox: Outbox,
     pub canvas: CanvasInput,
-    pub popup: Option<OpenPopup>,
-    /// 前のフレームでポップアップが開いていた（このフレームの押下はキャンバスへ渡さない）。
-    pub popup_was_open: bool,
-    pub project_name: String,
-    /// 開いた・保存した後に変えたか（メニューバーの右の「•」。新規・開くの前に捨ててよいかを聞く）。
-    pub modified: bool,
-    /// 直前の保存で書き直したテクスチャセット（正本）の数。画面には出さない（試験が、変えていないセットを書き直さないことを確かめる）。
-    #[doc(hidden)]
-    pub rewritten_sets: usize,
-    pub reset_layout: bool,
+    /// ファイルを選ぶウィンドウを、入り口の種類ごとに前に使った場所から開くための覚え（`dialog::places`。試験の状態は設定のフォルダに書かない）。
+    pub places: crate::dialog::places::Places,
+    /// 最近開いたプロジェクト（ファイルのメニュー。実際のウィンドウは起動で `recent.conf` から読む）。
+    pub recent_projects: crate::recent::Recent,
     pub quit: bool,
-    /// レイヤーのドラッグの並べ替え（ドラッグ中のレイヤーと、落とす先の隙間 0..=n、上から）。
-    pub layer_drag: Option<LayerDrag>,
-    /// 最後に描いたキャンバスの表示域（画面の点。試験と外の窓の位置合わせ用）。
-    pub canvas_rect: Option<egui::Rect>,
-    /// キャンバスのタブが画面に出ているか（前のフレームの結果。`canvas_drawn` はこのフレームで描いたか）。ドックを分けると、
-    /// キャンバスと 3D ビューが同時に出る。プロパティの欄が、描く先が 3D だけのときに限って 2D の設定を無効にする。
-    pub canvas_visible: bool,
-    pub canvas_drawn: bool,
-    /// ドックのタブの見出しをつかんで動かしている（前のフレームと、その前のフレーム。離した直後のフレームも入る）。つかんでいる間と
-    /// 離した直後は、キャンバスと 3D ビューが描き始め・回し始めない。`PigmentraApp::frame` がタブの見出しの押しから毎フレーム入れる。
-    pub dock_grab: [bool; 2],
-    /// 最後にキャンバスのタブを描いたフレームの番号（`Context::cumulative_frame_nr`）。タブが後ろにあるあいだは進まない。
-    pub canvas_frame: Option<u64>,
-    /// テクスチャセット（今のセットの文書は `doc`）。
-    pub sets: TextureSets,
-    /// 名前を変えているテクスチャセット（uid）と、入力欄がフォーカスを取った後か。
-    pub renaming_set: Option<u32>,
-    pub rename_set_started: bool,
-    pub set_scroll: f32,
-    /// 読み込んだモデル（Live Link で受けたもの。3D ビューが読む）。
-    pub model: Option<SceneModel>,
-    /// Live Link の様子（毎フレーム `LiveLink` から写す。状態の帯とメニューが読む）。
-    pub link: LinkView,
-    /// Live Link を始める・やめる頼み（`PigmentraApp` が次に当てる）。
-    pub link_request: Option<LinkRequest>,
-    /// 外からの操作（CLI・MCP のクライアント）を受けている様子（毎フレーム `OpsLink` から写す。状態の帯の印が読む）。
-    pub ops: crate::opslive::OpsView,
-    /// Live Link で入れた「元の絵」の層の印（層の欄が読む。保存しない）。
-    pub link_originals: crate::livelink_base::OriginalMarks,
-    /// 新規プロジェクトの窓で、利用者が解像度を選んで作ったプロジェクトか（Live Link の元の絵が、最初のセットを元の絵の大きさで作り直してよいかを
-    /// 決める。選んだ大きさは元の絵で上書きしない）。起動時の既定・ファイルの「新規」・開いたプロジェクトでは false。
-    pub resolution_chosen: bool,
-    /// 開いた .pgt（保存先と、保存で残す元の中身）。
-    pub project: Option<ProjectFile>,
-    /// ファイルの窓を開く頼み（`PigmentraApp` が開く。試験では開かない）。
-    pub dialog_request: Option<DialogRequest>,
     /// 3D ビュー（モデル・カメラ・描くテクスチャセット・入力）。
     pub view3d: View3dState,
+    /// クローンの元と設定（2D のキャンバスと 3D ビューで共有する。元は 2D が文書の点、3D が面の点を別々に持つ）。
+    pub clone: crate::clone_source::CloneState,
     /// アセットの棚（.pgt の resources）。
     pub shelf: ShelfState,
     /// 個人のライブラリ（フォルダ。アセットの欄が棚と切り替えて見せる）。
     pub library: crate::library::LibraryState,
     /// 選択範囲と 2D の対称の画面の状態（選択範囲そのものは文書が持つ）。
     pub sel: crate::selection::SelState,
-    /// メッシュマップのベイク（設定・窓・走っている仕事）。
+    /// メッシュマップのベイク（設定・ウィンドウ・走っている仕事）。
     pub bake: crate::bake::BakeState,
     /// テンプレートの書き出し（パディング・確かめ・結果・走っている仕事）。
     pub export: crate::export::ExportState,
     /// PSD の読み書き（結果・確かめ・走っている仕事）。
     pub psd: crate::psd::PsdState,
-    /// 配布用に保存（準備した写し・窓の選び・走っている仕事）。
+    /// 配布用に保存（準備した写し・ウィンドウの選び・走っている仕事）。
     pub distribute: crate::distribute::DistributeState,
-    /// .pgt の保存（裏のスレッドの仕事と進み具合。画面のスレッドは頼みと結果の受けだけ）。
-    pub save: crate::project::SaveState,
     /// ステンシル（画面に重ねた画像を通して塗る。アプリの状態で、.pgt には入れない）。
     pub stencil: crate::stencil::StencilState,
-    /// 効果の層（選んでいる効果の行・効果の入力の覚え）。
+    /// 効果のレイヤー（選んでいる効果の行・効果の入力の覚え）。
     pub fx: crate::fx::FxState,
-    /// 新規プロジェクトの窓・プロジェクトの構成の窓と、プロジェクトのモデルのファイル。
+    /// 新規プロジェクトのウィンドウ・プロジェクトの構成のウィンドウと、プロジェクトのモデルのファイル。
     pub np: crate::newproject::NpState,
-    /// 層の複数選択と、見た目が変わる結合の確かめ。
+    /// レイヤーの複数選択と、見た目が変わる結合の確かめ。
     pub layer_ops: crate::layerops::LayerOpsState,
-    /// 移動・変形の道具（ドラッグの途中・数値・補間）。
+    /// 移動・変形のツール（ドラッグの途中・数値・補間）。
     pub transform: crate::transform::TransformState,
-    /// スポイトの設定（層だけか全体か）。
+    /// スポイトの設定（レイヤーだけか全体か）。
     pub eyedrop: crate::eyedrop::EyedropState,
-    /// パスの道具（選んだ点・点のドラッグ・スライダーの途中の値。パスそのものは文書が持つ）。
+    /// パスのツール（選んだ点・点のドラッグ・スライダーの途中の値。パスそのものは文書が持つ）。
     pub path: crate::pathtool::PathState,
-    /// 塗りつぶしの層の画像と投影・形のグラデーションの画面の状態（置き場のギズモ・ランプの選び）。
+    /// 塗りつぶしレイヤーの画像と投影・形のグラデーションの画面の状態（置き場のギズモ・ランプの選び）。
     pub fillfx: crate::fillfx::FillFxState,
-    /// グラデーションの道具の設定と途中の状態。
+    /// グラデーションのツールの設定と途中の状態。
     pub gradient: crate::gradient::GradientState,
     pub drafting: crate::drafting::Drafting,
-    /// 自動更新（公開鍵を組み込んだビルドだけで動く。聞かずに通信しない）。
-    pub update: crate::update::UpdateState,
-    /// 設定（メモリの予算・CPU のスレッド・棚の場所など）と設定の窓。
+    /// 定規の画面の状態（これから作る定規の設定・スナップの入り切り・選んでいる定規・ドラッグの途中）。定規そのものはレイヤーが持つ。
+    pub rulers: crate::rulers::RulerState,
+    /// 設定（メモリの予算・CPU のスレッド・棚の場所など）と設定のウィンドウ。
     pub prefs: crate::prefs::PrefsState,
     pub uv_wireframe: crate::uv_wireframe::Wireframe,
-    pub shortcuts: crate::shortcuts::ShortcutWindow,
-    /// 筆圧の調整の窓（枠で描いた線と開いたときの調整。調整そのものは `prefs.settings.pressure`）。
-    pub pressure: crate::pen::window::PressureWindow,
+    /// 重なった UV の図（表示と塗りの知らせ）。
+    pub uv_overlap: crate::uv_wireframe::overlap::OverlapState,
+    /// 今描いているウィンドウのペンの点のうち、OS に押しを奪われて補った離し（本物の離しではない）のポインタの番号。ウィンドウごとのパスの始めに、そのウィンドウの
+    /// ペンの受け口から `AppState::take_pen_samples` が入れる。2D と 3D の入力は `pen_release_lost` で見る。アプリの状態で、.pgt には入れない。
+    pub pen_lost: Vec<u32>,
     /// クリップボード（アプリの中の写しと、OS のクリップボードとの口。アプリの状態で、.pgt には入れない）。
     pub clip: crate::clipboard::ClipState,
-    /// ブラシの一覧（組み込みと利用者のブラシ・道具ごとの覚え・見本・詳細の窓）。アプリの状態で、.pgt には入れない。
+    /// ブラシの一覧（組み込みと利用者のブラシ・ツールごとの覚え・見本・詳細のウィンドウ）。アプリの状態で、.pgt には入れない。
     pub brushes: crate::brushes::BrushesState,
-    /// 復旧用の世代の書き置きと復旧の窓（`recovery`。動かすまでは何もしない）。
-    pub crash: crate::crash::window::Report,
-    pub recovery: crate::recovery::RecoveryState,
+    /// ツールの並び（ツールの列とブラシのグループ。設定のフォルダの tools.json。.pgt には入れない）。
+    pub toolset: crate::toolset::ToolsetState,
+    /// アクション（操作の記録と再生。置き場は設定のフォルダの actions/。.pgt には入れない）。
+    pub automation: crate::automation::Automation,
+    /// テキストツール（打っている文字・次の文字の既定・フォントの覚え）。
+    pub text: crate::textlayer::TextState,
+    /// モード（ペイント・編集・ポーズ）。替えるのは `set_mode`。
+    pub mode: crate::mode::EditorMode,
+    /// 編集・ポーズのモードのツールの帯で選んでいるツール。
+    pub edit_tool: crate::mode::EditTool,
+    /// パイメニュー（パイの並びと、開いているもの）。
+    pub pie: crate::pie::PieState,
+    /// 編集・ポーズのモードの物（選んだ物・隠した物・G/R/S の途中・スナップ）。
+    pub objects: crate::objects::ObjectsState,
+    /// 利用者のキー・マウス・パイの設定（設定のウィンドウの「ショートカット」の区分が変える。keymap.json）。
+    pub keys: crate::keyconfig::KeyConfig,
+    /// ツールのキーを押している間だけの切り替え（離したら戻す前のツール。保存しない）。
+    pub temp_tool: crate::toolkeys::TempTool,
+    /// ツールを替えた回数（`switch_to` が替えるたびに増える。押している間の切り替えが、別の手段で選ばれたかを見る）。
+    pub(crate) tool_epoch: u64,
+    /// ファイルの取り込みのウィンドウ（落とした PSD・画像の行・入れ先・裏の読み込み）。
+    pub dropin: crate::dropin::DropInState,
 }
 
-/// ファイルの窓の頼み。
+/// ファイルのウィンドウの頼み。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DialogRequest {
     New,
     Open,
+    /// YoluPainter の .ylp を選んで取り込む。
     ImportYlp,
+    /// このプロジェクトを開く（保存していない変更は先に聞く。最近開いたプロジェクトから）。
+    OpenPath(PathBuf),
     SaveAs,
     /// 3D ビューに開くモデル（FBX）を選ぶ。
     OpenModel,
@@ -801,16 +940,12 @@ pub enum DialogRequest {
     LibraryAdd,
     /// ライブラリのファイル（`library.pending_remove`）を消してよいか確かめる。
     LibraryRemove,
-    /// ライブラリのフォルダを OS のファイルの窓で開く。
+    /// ライブラリのフォルダを OS のファイルのウィンドウで開く。
     LibraryReveal,
-    /// テンプレート（ID）の画像を書き出すフォルダを選ぶ。
-    ExportFolder(String),
-    /// 描くチャンネルの PNG を書き出すファイルを選ぶ。
-    ExportChannel,
+    /// 書き出しのウィンドウの書き出す先（形が PNG ならファイル、ほかはフォルダ）を選ぶ。
+    ExportDestination,
     /// 棚の場所のフォルダを選ぶ。
     PrefsLibraryFolder,
-    /// 全チャンネルの画像を書き出すフォルダを選ぶ。
-    ExportChannelsFolder,
     /// 読み込む PSD を選ぶ。
     PsdImport(crate::psd::PsdTarget),
     /// PSD の書き出し先を選ぶ。
@@ -821,14 +956,26 @@ pub enum DialogRequest {
     OpenStencil,
     /// 取り込むブラシのファイル（ABR・GBR・GIH・VBR・PNG・PAT・SUT。複数）を選ぶ。
     ImportBrushes,
-    /// 「CLIP STUDIO から」の窓で、サブツールのフォルダ（CLIP STUDIO の外のフォルダも）を手で選ぶ。
+    /// 「CLIP STUDIO から」のウィンドウで、サブツールのフォルダ（CLIP STUDIO の外のフォルダも）を手で選ぶ。
     ClipStudioFolder,
-    /// 新規プロジェクト・プロジェクトの構成の窓で、モデル（FBX）を選ぶ。
+    /// 新規プロジェクト・プロジェクトの構成のウィンドウで、モデル（FBX）を選ぶ。
     ProjectModel,
     /// 塗りつぶしの画像にする PNG を選ぶ（棚へ取り込む）。
     FillImage,
-    /// 新しい塗りつぶしの層の画像にする PNG を選ぶ（棚へ取り込み、その画像と投影で層を作る）。
+    /// 新しい塗りつぶしレイヤーの画像にする PNG を選ぶ（棚へ取り込み、その画像と投影でレイヤーを作る）。
     NewFillImage(pigmentra_core::fill_image::ProjectionMode),
+    /// ディスクキャッシュの置き場所のフォルダを選ぶ。
+    PrefsCacheFolder,
+    /// ツールの並びを最初の並びに戻してよいか確かめる。
+    ToolsetReset,
+    /// 利用者のブラシのファイル（`toolset.catalog.pending_delete`）を消してよいか確かめる。
+    BrushFileDelete,
+    /// 文字のフォントのファイルを選ぶ。
+    TextFont,
+    /// キーの設定（keymap.json の形）を書き出す先を選ぶ。
+    KeymapExport,
+    /// 読み込むキーの設定を選ぶ。
+    KeymapImport,
 }
 
 /// 新しい空の文書（「レイヤー 1」を 1 つ。足したことは取り消せない）。返すのは文書とそのレイヤー。
@@ -838,11 +985,132 @@ pub fn blank_document(width: u32, height: u32) -> (Document, Option<LayerId>) {
 
 /// `blank_document`の、最初のレイヤーの名前を言語に合わせたもの（新しいレイヤーの名前と同じ言い方）。
 pub fn blank_document_in(width: u32, height: u32, lang: Lang) -> (Document, Option<LayerId>) {
+    blank_document_with(width, height, lang, false)
+}
+
+/// 新しい文書の初めの形: 一番下に白の単色、その上に空の「レイヤー 1」（選ぶのはこの空のレイヤー）。履歴は空。文書に Color のチャンネルが
+/// 無ければ白の単色は作らず、空のレイヤーだけ（`blank_document_in` と同じ）。
+pub fn starter_document_in(width: u32, height: u32, lang: Lang) -> (Document, Option<LayerId>) {
+    blank_document_with(width, height, lang, true)
+}
+
+fn blank_document_with(
+    width: u32,
+    height: u32,
+    lang: Lang,
+    white: bool,
+) -> (Document, Option<LayerId>) {
     let mut doc = Document::new(width, height).expect("文書の大きさ");
-    let first = doc.add_layer(&format!("{} 1", lang.pick("レイヤー", "Layer"))).ok();
+    if white {
+        let _ = add_starter_white(&mut doc, lang, None);
+    }
+    let first = doc.add_layer(&format!("{} 1", lang.t("state-layer"))).ok();
     let _ = doc.clear_history(); // 最初のレイヤーを足したことは取り消せない（空の文書に戻せても意味が無い）
     crate::look::apply_new_set_look(&mut doc);
     (doc, first)
+}
+
+/// 初めの形の白の単色の値（Color だけに持つ。不透明な白）。
+const STARTER_WHITE: Rgba8 = Rgba8 {
+    r: 255,
+    g: 255,
+    b: 255,
+    a: 255,
+};
+
+/// 白の単色の名前（新しい単色の名前と同じ言い方の「塗りつぶし 1」）。
+fn starter_white_name(lang: Lang) -> String {
+    format!("{} 1", crate::m2::layer_kind_label(lang, LayerKind::Fill))
+}
+
+/// 初めの形の下の半分: 白の単色（Color だけ）を足す。`set` が Some ならそのレイヤーセットの一番上の段へ（空のレイヤーセットへ入れる口が
+/// ラスターにしか無いので、最初のレイヤーセットへ足してから移す。呼ぶ側の 1 つの編集にまとめる）。Color は標準のチャンネルで文書から
+/// 消せないので、分けるのは「文書のレイヤーが使うチャンネル（`newproject::used_channels`。レイヤーが無い文書は Color）」に Color が
+/// あるか。無ければ（Color を使わないレイヤーセットだけの文書）足さず None。履歴には入るので、新しい文書を作る側が `clear_history` する。
+pub(crate) fn add_starter_white(
+    doc: &mut Document,
+    lang: Lang,
+    set: Option<LayerSetId>,
+) -> Result<Option<LayerId>, CoreError> {
+    if !crate::newproject::used_channels(doc).contains(&Channel::Color) {
+        return Ok(None);
+    }
+    let id = doc.add_fill_layer(
+        &starter_white_name(lang),
+        &[(Channel::Color, STARTER_WHITE)],
+        None,
+    )?;
+    if let Some(set) = set {
+        doc.move_layers_to_set(&[id], set)?;
+    }
+    Ok(Some(id))
+}
+
+/// 初めの形のまま（`is_starter_shape`）の文書の、白の単色のレイヤー。
+pub(crate) fn starter_white_of(doc: &Document) -> Option<LayerId> {
+    is_starter_shape(doc).then(|| doc.layers()[0].id())
+}
+
+/// 文書が、初めの形のまま（下から [白の単色（Color だけ）, 画素の無いラスター]、履歴が空で Redo も無い）か。2 枚とも名前が既定の
+/// （どの言語でも）まま、表示・不透明度 1・Normal の合成・マスク無し・効果無し・ロック無し。
+pub fn is_starter_shape(doc: &Document) -> bool {
+    let [fill, layer] = doc.layers() else {
+        return false;
+    };
+    let named = |l: &Layer, names: &dyn Fn(Lang) -> String| {
+        Lang::ALL.into_iter().any(|lang| l.name() == names(lang))
+    };
+    let plain = |l: &Layer| {
+        l.visible()
+            && l.opacity() == 1.0
+            && l.blend_mode() == BlendMode::Normal
+            && l.channel_blends().next().is_none()
+            && l.mask().is_none()
+            && l.filters().is_empty()
+            && l.locks() == Default::default()
+    };
+    !doc.can_undo()
+        && !doc.can_redo()
+        && fill.kind() == LayerKind::Fill
+        && fill.fill_values().eq([(Channel::Color, STARTER_WHITE)])
+        && named(fill, &starter_white_name)
+        && plain(fill)
+        && layer.kind() == LayerKind::Raster
+        && named(layer, &|l| format!("{} 1", l.t("state-layer")))
+        && plain(layer)
+        && !crate::engine::layer_has_pixels(layer)
+}
+
+/// まだ編集していない文書（1 枚の形か初めの形。履歴が空で Redo も無い）の既定の名前のレイヤーを、新しい言語の名前にする。付けた名前・
+/// 描いた文書は変えない。Redo の段がある（描いて Undo した）文書は、名前を替えて履歴を消すと Redo が消えるので、名前を替えない。
+fn retitle_untouched_layers(doc: &mut Document, old: Lang, new: Lang) {
+    let layer = |l: Lang| format!("{} 1", l.t("state-layer"));
+    if doc.can_undo() || doc.can_redo() {
+        return;
+    }
+    let starter = is_starter_shape(doc);
+    if !starter && doc.layers().len() != 1 {
+        return;
+    }
+    let renames: Vec<_> = doc
+        .layers()
+        .iter()
+        .filter_map(|l| {
+            let (from, to) = match l.kind() {
+                LayerKind::Fill if starter => (starter_white_name(old), starter_white_name(new)),
+                _ => (layer(old), layer(new)),
+            };
+            (l.name() == from).then(|| (l.id(), to))
+        })
+        .collect();
+    let mut renamed = false;
+    for (id, name) in renames {
+        renamed |= doc.set_layer_name(id, &name).is_ok();
+    }
+    if renamed {
+        // 最初のレイヤーを足したことと同じく、名前の付け直しも取り消せない履歴にしない
+        let _ = doc.clear_history();
+    }
 }
 
 /// 新しい文書の既定の大きさ。
@@ -850,34 +1118,26 @@ pub const DEFAULT_DOCUMENT_SIZE: u32 = 2048;
 
 impl AppState {
     /// 表示の言語を替える。既定の名前のまま（利用者が付けていない。復旧から開いて、まだ保存していない名前を含む）のプロジェクト名・最初のテクスチャセット・
-    /// まだ編集していない文書の最初のレイヤーは、新しい言語の名前にする（付けた名前・開いたファイルの名前・編集した文書は変えない）。
+    /// まだ編集していない文書の最初のレイヤー（初めの形なら白の単色も）は、新しい言語の名前にする（付けた名前・開いたファイルの名前・編集した文書は変えない）。
     pub fn set_language(&mut self, lang: Lang) {
         let old = self.lang;
         if old == lang {
             return;
         }
         self.lang = lang;
-        let untitled = |l: Lang| l.pick("名称未設定", "Untitled");
-        if self.project.is_none() && self.project_name == untitled(old) {
-            self.project_name = untitled(lang).into();
+        let untitled = |l: Lang| l.t("state-untitled");
+        if self.session.project.is_none() && self.session.project_name == untitled(old) {
+            self.session.project_name = untitled(lang).into();
         }
         // 復旧から開いた文書（保存先がまだ無い）の既定の名前も、言語に追従する
-        if self.project.as_ref().is_some_and(|p| !p.is_file())
-            && self.project_name == crate::recovery::recovered_name(old)
+        if self.session.project.as_ref().is_some_and(|p| !p.is_file())
+            && self.session.project_name == crate::recovery::recovered_name(old)
         {
-            self.project_name = crate::recovery::recovered_name(lang).into();
+            self.session.project_name = crate::recovery::recovered_name(lang).into();
         }
-        self.sets.retitle_defaults(old, lang);
-        let first_layer = |l: Lang| format!("{} 1", l.pick("レイヤー", "Layer"));
-        if self.project.is_none() && !self.doc.can_undo() && self.doc.layers().len() == 1 {
-            let layer = &self.doc.layers()[0];
-            if layer.name() == first_layer(old) {
-                let id = layer.id();
-                // 最初のレイヤーを足したことと同じく、名前の付け直しも取り消せない履歴にしない
-                if self.doc.set_layer_name(id, &first_layer(lang)).is_ok() {
-                    let _ = self.doc.clear_history();
-                }
-            }
+        self.session.sets.retitle_defaults(old, lang);
+        if self.session.project.is_none() {
+            retitle_untouched_layers(&mut self.session.doc, old, lang);
         }
     }
 
@@ -888,6 +1148,17 @@ impl AppState {
     /// 言語を決めて作る（最初のレイヤー・テクスチャセット・プロジェクトの名前がその言語になる）。
     pub fn new_in(width: u32, height: u32, lang: Lang) -> AppState {
         let (doc, first) = blank_document_in(width, height, lang);
+        Self::from_document(doc, first, lang)
+    }
+
+    /// 起動の文書: 既定の大きさの、初めの形（白の単色の上に空のレイヤー。`starter_document_in`）。`new_in` はテストの土台が使うので
+    /// 1 枚の形のまま残し、アプリの起動はこちらを呼ぶ。
+    pub fn starter_in(lang: Lang) -> AppState {
+        let (doc, first) = starter_document_in(DEFAULT_DOCUMENT_SIZE, DEFAULT_DOCUMENT_SIZE, lang);
+        Self::from_document(doc, first, lang)
+    }
+
+    fn from_document(doc: Document, first: Option<LayerId>, lang: Lang) -> AppState {
         let sets = TextureSets::first_in(&doc, lang);
         AppState {
             lang,
@@ -896,50 +1167,32 @@ impl AppState {
             region: Default::default(),
             subtools: Default::default(),
             ramp_sets: Default::default(),
-            doc,
-            doc_epoch: 0,
-            stroke: None,
-            selected_layer: first,
+            session: crate::project::Session::new(
+                doc,
+                first,
+                sets,
+                lang.t("state-untitled").into(),
+            ),
             tool: Tool::Brush,
             brush: BrushState::default(),
             color: ColorState::default(),
             colorsets: crate::colorsets::ColorSets::default(),
             view: ViewState::default(),
             message: String::new(),
-            toast: crate::toast::Toast::default(),
-            usage: crate::usage::Usage::default(),
-            property_tab: 0,
-            sections: HashMap::new(),
-            renaming: None,
-            rename_started: false,
-            layer_scroll: 0.0,
+            last_notice: None,
+            notice_log: Default::default(),
+            ui: UiState {
+                property_tab: crate::panels::properties::TAB_LAYER,
+                ..UiState::default()
+            },
+            services: Services::default(),
+            outbox: Outbox::default(),
             canvas: CanvasInput::default(),
-            popup: None,
-            popup_was_open: false,
-            project_name: lang.pick("名称未設定", "Untitled").into(),
-            modified: false,
-            rewritten_sets: 0,
-            reset_layout: false,
+            places: Default::default(),
+            recent_projects: Default::default(),
             quit: false,
-            layer_drag: None,
-            canvas_rect: None,
-            canvas_visible: false,
-            canvas_drawn: false,
-            dock_grab: [false; 2],
-            canvas_frame: None,
-            sets,
-            renaming_set: None,
-            rename_set_started: false,
-            set_scroll: 0.0,
-            model: None,
-            link: LinkView::default(),
-            link_request: None,
-            ops: Default::default(),
-            link_originals: Default::default(),
-            resolution_chosen: false,
-            project: None,
-            dialog_request: None,
             view3d: View3dState::default(),
+            clone: Default::default(),
             shelf: ShelfState::default(),
             library: Default::default(),
             sel: crate::selection::SelState::default(),
@@ -947,7 +1200,6 @@ impl AppState {
             export: Default::default(),
             psd: Default::default(),
             distribute: Default::default(),
-            save: Default::default(),
             stencil: crate::stencil::StencilState::default(),
             fx: crate::fx::FxState::default(),
             np: Default::default(),
@@ -958,71 +1210,149 @@ impl AppState {
             fillfx: Default::default(),
             gradient: Default::default(),
             drafting: Default::default(),
-            update: crate::update::UpdateState::detect(),
+            rulers: Default::default(),
             prefs: crate::prefs::PrefsState::default(),
             uv_wireframe: crate::uv_wireframe::Wireframe::default(),
-            shortcuts: crate::shortcuts::ShortcutWindow::default(),
-            pressure: crate::pen::window::PressureWindow::default(),
+            uv_overlap: Default::default(),
+            pen_lost: Vec::new(),
             clip: crate::clipboard::ClipState::default(),
             brushes: crate::brushes::BrushesState::default(),
-            crash: Default::default(),
-            recovery: Default::default(),
+            toolset: Default::default(),
+            automation: Default::default(),
+            text: Default::default(),
+            mode: Default::default(),
+            edit_tool: Default::default(),
+            pie: Default::default(),
+            objects: Default::default(),
+            keys: Default::default(),
+            temp_tool: Default::default(),
+            tool_epoch: 0,
+            dropin: Default::default(),
         }
     }
 
-    /// 保存の間なら、`what`（断る操作の言い方）と理由（`busy_reason`）を `message` に書いて true。選ぶ窓を開く前の操作が使う。
+    /// 保存の間なら、`what`（断る操作の言い方）と理由（`refusals::saving`）を `message` に書いて true。選ぶウィンドウを開く前の操作が使う。
     fn refuse_while_saving(&mut self, what: &str) -> bool {
         if !self.is_saving() {
             return false;
         }
-        self.message = format!("{what}: {}", crate::project::busy_reason(self.lang));
+        let text = self
+            .lang
+            .with_reason(what, crate::lang::refusals::saving(self.lang));
+        self.refuse(Source::Save, text);
         true
+    }
+
+    /// .pgt を開く（描いている最中は断る）。
+    fn open_project(&mut self, path: PathBuf) {
+        if self.is_stroking() {
+            let text = crate::lang::refusals::during_stroke(self.lang);
+            return self.refuse(Source::Edit, text);
+        }
+        crate::project::open_into(self, &path);
+    }
+
+    /// 最近開いたプロジェクトから開く。ファイルが無ければ開かずに断って一覧から外し、あれば（保存していない変更を聞いてから開くよう）頼みを残す。
+    fn open_recent(&mut self, path: PathBuf) {
+        if self.is_stroking() {
+            let text = crate::lang::refusals::during_stroke(self.lang);
+            return self.refuse(Source::Edit, text);
+        }
+        if self.refuse_while_saving(self.lang.t("state-cannot-open-a-project")) {
+            return;
+        }
+        if !path.is_file() {
+            let lang = self.lang;
+            self.recent_projects.remove(&path);
+            self.refuse(
+                crate::notice::Source::Open,
+                lang.with_reason(
+                    crate::project::cannot_open(lang, &path),
+                    crate::lang::refusals::file_missing(lang),
+                ),
+            );
+            return;
+        }
+        self.outbox.dialog_request = Some(DialogRequest::OpenPath(path));
+    }
+
+    /// UI を隠す・戻す（`UiState::hide_ui`）。描いている間は切り替えない。
+    fn toggle_ui(&mut self) {
+        if self.is_stroking() {
+            self.refuse(
+                Source::Canvas,
+                crate::lang::refusals::during_stroke(self.lang),
+            );
+            return;
+        }
+        self.ui.hide_ui = !self.ui.hide_ui;
     }
 
     /// 描いている最中か（ストロークと移動・変形のドラッグ。ほかの編集・取り消し・保存を断る）。
     pub fn is_stroking(&self) -> bool {
-        self.canvas.stroke.is_some()
-            || self.doc.has_active_stroke()
-            || self.transform.drag.is_some()
-            || self.region.job.is_some() || self.region.leftover_drag.is_some()
-            || self.path.drag.is_some()
-            || self.drafting.drag.is_some()
+        self.session.doc.has_active_stroke() || crate::features::stroking(self)
+    }
+
+    /// パネルの部品の見た目を描き始める前のまま保つ間か（描いている間と、3D ビューでポーズのギズモをドラッグしている間）。
+    pub fn holds_panel_look(&self) -> bool {
+        self.is_stroking() || self.view3d.pose.drag.is_some()
     }
 
     /// ドックのタブの見出しをつかんでいる最中か、離した直後のフレームか（このあいだ、ビューは描き始め・回し始めない）。
     pub fn dock_grabbed(&self) -> bool {
-        self.dock_grab[0] || self.dock_grab[1]
+        self.ui.dock_grab[0] || self.ui.dock_grab[1]
     }
 
-    /// 道具を替える（どの経路も通る 1 つの口）。ブラシと消しゴムは道具ごとに最後のブラシへ（ストロークの最中に替わるなら断って false）。
+    /// ツールを替える（どの経路も通る 1 つの口）。ブラシと消しゴムはツールごとに最後のブラシへ（ストロークの最中に替わるなら断って false）。
     /// 替わるときは、途中の選択の形・移動と変形のドラッグ・パスの途中のドラッグと選んだ点を捨てる。`keep_effect` なら、選んでいる効果の行と
-    /// 「ID の色」を選んでいる状態は残す（効果の欄から ID マップを読む道具へ移るとき。そうでなければ道具の欄へ戻す）。
+    /// 「ID の色」を選んでいる状態は残す（効果の欄から ID マップを読むツールへ移るとき。そうでなければツールの欄へ戻す）。
     pub(crate) fn switch_tool(&mut self, tool: Tool, keep_effect: bool) -> bool {
-        if tool != self.tool && !self.brush_for_tool(tool) {
+        let slot = self.toolset.set.slot_for_tool(tool);
+        self.switch_to(tool, slot, keep_effect)
+    }
+
+    /// ツールを、ツールの列の `slot`（列に無いツールをキーで使うときは None）へ替える。ブラシ・消しゴムのツールは、そのツールの最後のブラシへ
+    /// （ストロークの最中にブラシが替わるなら断って false）。編集・ポーズのモードからは、ペイントのモードへ戻る（戻せなければツールも替えない）。
+    pub(crate) fn switch_to(
+        &mut self,
+        tool: Tool,
+        slot: Option<crate::toolset::SlotId>,
+        keep_effect: bool,
+    ) -> bool {
+        if !self.set_mode(crate::mode::EditorMode::Paint) {
             return false;
         }
+        let changes = tool != self.tool || slot != self.toolset.set.active();
+        if changes && !self.brush_for_slot(tool, slot) {
+            return false;
+        }
+        self.toolset.set.set_active(slot);
         if tool != self.tool {
-            // 今の道具の設定を覚え、入る道具の今のサブツールの設定を今の設定にする（ブラシと消しゴムは `brush_for_tool` が済ませた）
+            // 今のツールの設定を覚え、入るツールの今のサブツールの設定を今の設定にする（ブラシと消しゴムは `brush_for_tool` が済ませた）
             self.subtool_leave(self.tool);
-            self.sel_tool_changed();
             if !keep_effect {
-                self.fx.selected = None; // 選んだ効果の欄は道具を替えたら閉じる
+                self.fx.selected = None; // 選んだ効果の欄はツールを替えたら閉じる
                 self.fx.id_pick = None;
             }
-            self.transform_cancel_drag();
-            self.path_tool_changed();
-            self.gradient_cancel_drag();
-            self.drafting_cancel();
+            // 機能ごとの途中の形・ドラッグを捨てる（効果の欄の 2 つは、どの機能の片づけも読み書きしない）
+            crate::features::tool_left(self);
             self.subtool_enter(tool);
         }
-        self.tool = tool;
+        self.put_tool(tool);
         true
+    }
+
+    /// ツールの値を書く口（替えた印の `tool_epoch` も進める）。離れるツールの設定を覚える・途中の形を捨てるのは呼ぶ側で、普段は
+    /// `switch_to` を通す。
+    pub(crate) fn put_tool(&mut self, tool: Tool) {
+        self.tool = tool;
+        self.tool_epoch += 1;
     }
 
     /// 描ける先が 3D の面だけか（3D のタブが出ていてモデルがあり、キャンバスのタブは出ていない）。ドックを分けて両方が出ているあいだは、
     /// 2D にも描けるので偽。2D だけの設定（対称など）は、真のあいだだけ無効にする。
     pub fn paints_only_in_3d(&self) -> bool {
-        self.view3d.paintable_on_screen() && !self.canvas_visible
+        self.view3d.paintable_on_screen() && !self.ui.canvas_visible
     }
 
     /// 取り消せるか（多角形の点を打っている間は最後の点、ポーズのモードではポーズの取り消し）。
@@ -1032,118 +1362,211 @@ impl AppState {
         }
         match &self.view3d.pose.session {
             Some(s) if crate::view3d::pose::owns_undo(self) => s.can_undo(),
-            _ => self.doc.can_undo(),
+            _ => self.session.doc.can_undo(),
         }
     }
 
     pub fn can_redo(&self) -> bool {
         match &self.view3d.pose.session {
             Some(s) if crate::view3d::pose::owns_undo(self) => s.can_redo(),
-            _ => self.doc.can_redo(),
+            _ => self.session.doc.can_redo(),
         }
+    }
+
+    /// ヒストリーの行へ移る（`Action::HistoryGoTo`）: 文書の保持された位置 `target` まで、取り消し・やり直しを続けて当てる。ポーズの
+    /// 取り消しと打っている多角形の点は見ない（いつも文書の履歴）。移るときは、打っている文字を取り消しと同じく先に打ち終える。位置が
+    /// 履歴の外なら何もしない。
+    fn history_go_to(&mut self, target: usize, stroking: bool) {
+        if stroking {
+            let text = crate::lang::refusals::during_stroke(self.lang);
+            return self.refuse(Source::Edit, text);
+        }
+        let doc = &self.session.doc;
+        if target > doc.undo_count() + doc.redo_count() {
+            return;
+        }
+        if target != doc.undo_count() {
+            self.text_commit();
+        }
+        while target != self.session.doc.undo_count() {
+            let result = if target < self.session.doc.undo_count() {
+                self.session.doc.undo()
+            } else {
+                self.session.doc.redo()
+            };
+            match result {
+                Ok(true) => self.session.mark_content_modified(),
+                Ok(false) => break,
+                Err(e) => {
+                    let text = self.lang.core_error(&e);
+                    self.notify(crate::notice::Kind::of_core(&e), Source::Edit, text);
+                    break;
+                }
+            }
+        }
+        self.ensure_selection();
     }
 
     pub fn section_open(&self, key: &'static str, default: bool) -> bool {
-        *self.sections.get(key).unwrap_or(&default)
+        *self.ui.sections.get(key).unwrap_or(&default)
     }
 
-    /// 選んでいるレイヤー（消えていれば一番上を選び直す）。
+    /// 選んでいるレイヤー 1 つ（グループは中身ごと）を消し、同じレイヤーセットの、消したまとまりのすぐ下のレイヤー（無ければ一番下）を選ぶ。
+    /// レイヤーセットのレイヤーが無くなったら選ばない。何も残らなくなる削除は断る。
+    fn delete_single_layer(&mut self, id: LayerId) {
+        // グループは中身ごと消える。何も残らなくなる削除は断る
+        let size = crate::m2::subtree_len(&self.session.doc, id);
+        if self.session.doc.layers().len() <= size {
+            self.refuse(
+                Source::Layer,
+                self.lang.t("state-cannot-delete-the-last-layer"),
+            );
+            return;
+        }
+        // 消したあとに選ぶのは、同じレイヤーセットの、消したまとまりのすぐ下のレイヤー（無ければ一番下）。レイヤーセットのレイヤーが
+        // 無くなったら選ばない
+        let set = self.layer_set();
+        let in_set = |doc: &Document| -> Vec<LayerId> {
+            doc.layers()
+                .iter()
+                .filter(|l| l.layer_set() == set)
+                .map(|l| l.id())
+                .collect()
+        };
+        let start = self.session.doc.layer_index(id).and_then(|i| {
+            let first = self.session.doc.layers()[(i + 1).saturating_sub(size)].id();
+            in_set(&self.session.doc).iter().position(|l| *l == first)
+        });
+        match self.session.doc.remove_layer(id) {
+            Ok(()) => {
+                let left = in_set(&self.session.doc);
+                self.session.selected_layer = start.and_then(|i| {
+                    left.get(i.saturating_sub(1).min(left.len().saturating_sub(1)))
+                        .copied()
+                });
+                self.session.layer_set = Some(set);
+                self.set_edit_mask(false);
+                self.session.mark_content_modified();
+            }
+            Err(e) => self.notify(
+                crate::notice::Kind::of_core(&e),
+                Source::Layer,
+                self.lang.core_error(&e),
+            ),
+        }
+    }
+
+    /// 選んでいるレイヤー（消えていれば、今のレイヤーセットの一番上を選び直す。空のレイヤーセットなら選ばない）。
     pub fn ensure_selection(&mut self) {
         self.ensure_m2_selection();
         let alive = self
+            .session
             .selected_layer
-            .is_some_and(|id| self.doc.layer(id).is_some());
+            .is_some_and(|id| self.session.doc.layer(id).is_some());
         if !alive {
-            self.selected_layer = self.doc.layers().last().map(|l| l.id());
+            let set = self.layer_set();
+            self.session.selected_layer =
+                crate::m2::layersets::top_layer_of(&self.session.doc, set);
         }
+        self.remember_layer_set();
     }
 
     pub fn layer_name_for_new(&self) -> String {
         format!(
             "{} {}",
-            self.lang.pick("レイヤー", "Layer"),
-            self.doc.layers().len() + 1
+            self.lang.t("state-layer"),
+            self.session.doc.layers().len() + 1
         )
     }
 
     /// 今のツールで描くブラシの設定（ペンの消しゴムの端なら消す）。
     pub fn stroke_settings(&self, pen_eraser: bool) -> BrushSettings {
-        self.brush
-            .settings(self.color.main, self.tool.erases() || pen_eraser)
+        self.brush.settings(
+            self.color.main,
+            self.tool.erases() || pen_eraser || self.m2.erase_mode,
+        )
     }
 
-    /// `message` を書く操作の入口。前の文を預かって `message` を空にする（出口で、書かれたかを前と同じ文でも見分けて、知らせにする）。
-    /// 操作の中では、前の操作の文は見えない。
-    pub fn message_begin(&mut self) -> String {
-        self.toast.begin(&mut self.message)
-    }
-
-    /// `message_begin` の出口。書かれていれば新しい知らせとして出し、書かれていなければ前の文を戻す。
-    pub fn message_end(&mut self, prior: String) {
-        self.toast.end(&mut self.message, prior);
-    }
-
-    /// `message` を明示して空にする（操作の中では、空のまま終わっても前の文を戻さない。保存の結果が書かれたかを見分ける所が使う）。
-    pub fn clear_message(&mut self) {
-        self.toast.clear(&mut self.message);
-    }
-
-    /// 操作を当てる（`message` に書かれた文は、前と同じ文でも新しい知らせとして出る）。描いている最中は、表示と色の操作のほかは断る。
+    /// 操作を当てる（`message` に書かれた文は、前と同じ文でも新しい知らせとして出る）。描いている最中は、表示と色の操作のほかは断る（離した後の残りを塗っている間は、先に確定する）。
     pub fn apply(&mut self, action: Action) {
+        // 離した後の残りを塗っている 3D のストローク（確定待ち）は、先に残りを塗って確定してから、この操作を通す（断らない・捨てない）
+        crate::view3d::input::settle(self);
         let prior = self.message_begin();
+        // 記録中なら、命令にできる操作を記録する（入れ子の操作は外の操作として 1 回）
+        let pending = crate::automation::record::before(self, &action);
         self.apply_action(action);
+        self.drop_foreign_ruler_selection();
+        crate::automation::record::after(self, pending);
         self.message_end(prior);
+    }
+
+    /// 読むだけのセットで文書を変える操作を断った（断りを知らせた）か。ポーズのモードの取り消し・やり直しは文書を変えない
+    /// （ポーズの並びを戻す）ので、読むだけのセットでも断らない。描いている最中は、その操作の側で断る。
+    fn refused_as_read_only(&mut self, action: &Action, stroking: bool) -> bool {
+        let pose_undo =
+            matches!(action, Action::Undo | Action::Redo) && crate::view3d::pose::owns_undo(self);
+        if !action.edits_document() || stroking || pose_undo {
+            return false;
+        }
+        let Some(reason) = self.read_only_reason() else {
+            return false;
+        };
+        let text = crate::lang::refusals::read_only_set(self.lang, reason);
+        self.refuse(Source::Edit, text);
+        true
     }
 
     fn apply_action(&mut self, action: Action) {
         crate::crash::action(action.kind_name());
         let stroking = self.is_stroking();
-        let refuse = |s: &mut AppState| {
-            s.message = crate::crash::problem(
-                s.lang
-                    .pick("描いている間はできません。", "Not while drawing."),
-            )
-            .into()
-        };
-        // ポーズのモードの取り消し・やり直しは文書を変えない（ポーズの並びを戻す）ので、読むだけのセットでも断らない
-        let pose_undo =
-            matches!(action, Action::Undo | Action::Redo) && crate::view3d::pose::owns_undo(self);
-        if action.edits_document() && !stroking && !pose_undo {
-            if let Some(reason) = self.read_only_reason() {
-                self.message = format!(
-                    "{}: {reason}",
-                    self.lang
-                        .pick("読むだけのテクスチャセットです", "Read-only texture set")
-                );
-                return;
-            }
+        let refuse =
+            |s: &mut AppState| s.refuse(Source::Edit, crate::lang::refusals::during_stroke(s.lang));
+        if self.refused_as_read_only(&action, stroking) {
+            return;
         }
         match action {
-            Action::OpenLogFolder => self.crash.request = Some(crate::crash::window::Request::Folder),
-            Action::ToggleUvWireframe => self.prefs.settings.uv_wireframe = !self.prefs.settings.uv_wireframe,
-            Action::ShowShortcuts => self.shortcuts.open = true,
+            Action::OpenLogFolder => {
+                self.services.crash.request = Some(crate::crash::window::Request::Folder)
+            }
+            Action::ToggleUvWireframe => {
+                self.prefs.settings.uv_wireframe = !self.prefs.settings.uv_wireframe
+            }
+            Action::ToggleUvOverlap => {
+                self.prefs.settings.uv_overlap = !self.prefs.settings.uv_overlap
+            }
+            Action::ShowShortcuts => self.prefs_apply(crate::prefs::PrefsAction::OpenAt(
+                crate::prefs::Category::Shortcuts,
+            )),
             Action::M2(edit) => self.m2_edit(edit),
             Action::M2Ui(op) => self.m2_ui(op),
             Action::Mat(a) => self.mat_apply(a),
             Action::Look(op) => self.look_apply(op),
+            Action::Dock(op) => self.ui.dock_ops.push(op),
             Action::Region(a) => self.region_apply(a),
             Action::Shelf(op) => self.shelf_apply(op),
             Action::Fx(op) => self.fx_apply(op),
             Action::Stencil(op) => self.stencil_op(op),
             Action::Brush(action) => self.brush_action(action),
+            Action::Tools(action) => self.toolset_action(action),
             Action::SubTool(action) => self.subtool_action(action),
             Action::Sel(action) => self.sel_action(action),
             Action::Path(a) => self.path_apply(a),
+            Action::Text(a) => self.text_apply(a),
             Action::Fill(op) => self.fill_apply(op),
             Action::LayerMenu(op) => self.layer_menu_apply(op),
             Action::Gradient(op) => self.gradient_apply(op),
-            Action::ToggleRulerSnap => self.toggle_snap(),
+            // 定規のつまみのドラッグ中などに、文書を変える定規の操作（Ctrl+4 の切り替えなど）が通ると、離したときに古い値で書き戻される。
+            // 取り消しと同じく断る
+            Action::Ruler(op) if stroking && op.edits_document() => refuse(self),
+            Action::Ruler(op) => self.ruler_action(op),
             Action::Clip(action) => self.clip_action(action),
             Action::Quit => self.quit = true,
             Action::Undo => {
                 if stroking {
                     return refuse(self);
                 }
+                // 打っている文字は、打ち終えてから（打った分が 1 回の取り消し）
+                self.text_commit();
                 // 多角形の途中なら、文書でなく最後の点を取り消す（Photoshop と同じ）
                 if self.sel_undo_polygon_point() {
                     return;
@@ -1151,13 +1574,17 @@ impl AppState {
                 if crate::view3d::pose::owns_undo(self) {
                     return self.apply(Action::Pose(crate::view3d::pose::PoseAction::Undo));
                 }
-                match self.doc.undo() {
+                match self.session.doc.undo() {
                     Ok(true) => {
-                        self.message = self.lang.pick("取り消しました。", "Undone.").into();
-                        self.modified = true;
+                        self.info(Source::Edit, self.lang.t("state-undone"));
+                        self.session.mark_content_modified();
                     }
                     Ok(false) => {}
-                    Err(e) => self.message = self.lang.core_error(&e),
+                    Err(e) => self.notify(
+                        crate::notice::Kind::of_core(&e),
+                        Source::Edit,
+                        self.lang.core_error(&e),
+                    ),
                 }
                 self.ensure_selection();
             }
@@ -1165,16 +1592,21 @@ impl AppState {
                 if stroking {
                     return refuse(self);
                 }
+                self.text_commit();
                 if crate::view3d::pose::owns_undo(self) {
                     return self.apply(Action::Pose(crate::view3d::pose::PoseAction::Redo));
                 }
-                match self.doc.redo() {
+                match self.session.doc.redo() {
                     Ok(true) => {
-                        self.message = self.lang.pick("やり直しました。", "Redone.").into();
-                        self.modified = true;
+                        self.info(Source::Edit, self.lang.t("state-redone"));
+                        self.session.mark_content_modified();
                     }
                     Ok(false) => {}
-                    Err(e) => self.message = self.lang.core_error(&e),
+                    Err(e) => self.notify(
+                        crate::notice::Kind::of_core(&e),
+                        Source::Edit,
+                        self.lang.core_error(&e),
+                    ),
                 }
                 self.ensure_selection();
             }
@@ -1183,9 +1615,11 @@ impl AppState {
                     return refuse(self);
                 }
                 let name = self.layer_name_for_new();
-                if let Ok(id) = self.doc.add_layer_above(&name, self.selected_layer) {
-                    self.selected_layer = Some(id);
-                    self.modified = true;
+                // 今のレイヤーセットに足す（選んでいるレイヤーのすぐ上。空のレイヤーセットなら、その一番上）
+                if let Ok(id) = self.add_in_current_set(|d, above| d.add_layer_above(&name, above))
+                {
+                    self.session.selected_layer = Some(id);
+                    self.session.mark_content_modified();
                 }
             }
             Action::DeleteLayer => {
@@ -1193,43 +1627,20 @@ impl AppState {
                     return refuse(self);
                 }
                 if self.has_multiple_layers_selected() {
-                    let revision = self.doc.revision();
+                    let revision = self.session.doc.revision();
                     if let Err(e) = self.delete_selected_layers() {
-                        self.message = self.lang.core_error(&e);
+                        self.notify(
+                            crate::notice::Kind::of_core(&e),
+                            Source::Layer,
+                            self.lang.core_error(&e),
+                        );
                     }
-                    if self.doc.revision() != revision {
-                        self.modified = true;
-                    }
+                    self.session.mark_content_modified_if_changed(revision);
                     self.ensure_selection();
                     return;
                 }
-                if let Some(id) = self.selected_layer {
-                    // グループは中身ごと消える。何も残らなくなる削除は断る
-                    let size = crate::m2::subtree_len(&self.doc, id);
-                    if self.doc.layers().len() <= size {
-                        self.message = self
-                            .lang
-                            .pick(
-                                "最後のレイヤーは消せません。",
-                                "Cannot delete the last layer.",
-                            )
-                            .into();
-                        return;
-                    }
-                    let start = self
-                        .doc
-                        .layer_index(id)
-                        .map(|i| (i + 1).saturating_sub(size));
-                    match self.doc.remove_layer(id) {
-                        Ok(()) => {
-                            let layers = self.doc.layers();
-                            self.selected_layer = start
-                                .map(|i| layers[i.saturating_sub(1).min(layers.len() - 1)].id());
-                            self.set_edit_mask(false);
-                            self.modified = true;
-                        }
-                        Err(e) => self.message = self.lang.core_error(&e),
-                    }
+                if let Some(id) = self.session.selected_layer {
+                    self.delete_single_layer(id);
                 }
             }
             Action::LayerUp | Action::LayerDown => {
@@ -1237,23 +1648,31 @@ impl AppState {
                     return refuse(self);
                 }
                 if self.has_multiple_layers_selected() {
-                    // 選んだ層をまとめて 1 段（それぞれの兄弟の中で。選んだ層どうしは追い越さない）
+                    // 選んだレイヤーをまとめて 1 段（それぞれの兄弟の中で。選んだレイヤーどうしは追い越さない）
                     let ids = self.selected_layers();
-                    if let Ok(true) = self.doc.step_layers(&ids, action == Action::LayerUp) {
-                        self.modified = true;
+                    if let Ok(true) = self
+                        .session
+                        .doc
+                        .step_layers(&ids, action == Action::LayerUp)
+                    {
+                        self.session.mark_content_modified();
                     }
                     return;
                 }
-                if let Some(id) = self.selected_layer {
+                if let Some(id) = self.session.selected_layer {
                     // 同じグループの兄弟の中で動かす（グループの外へは出さない）
-                    let parent = self.doc.layer(id).and_then(|l| l.parent());
-                    let siblings = self.doc.children_of(parent).unwrap_or_default();
+                    let layer = self.session.doc.layer(id);
+                    let parent = layer.and_then(|l| l.parent());
+                    // 位置はレイヤーセットの中で数える（`move_layer` と同じ数え方）
+                    let siblings = layer
+                        .and_then(|l| self.session.doc.children_in_set(l.layer_set(), parent).ok())
+                        .unwrap_or_default();
                     if let Some(i) = siblings.iter().position(|v| *v == id) {
                         let up = action == Action::LayerUp;
                         let to = if up { i + 1 } else { i.wrapping_sub(1) };
                         if to < siblings.len() {
-                            let _ = self.doc.move_layer(id, to);
-                            self.modified = true;
+                            let _ = self.session.doc.move_layer(id, to);
+                            self.session.mark_content_modified();
                         }
                     }
                 }
@@ -1262,24 +1681,28 @@ impl AppState {
                 if stroking {
                     return refuse(self);
                 }
-                if let Some(visible) = self.doc.layer(id).map(|l| l.visible()) {
-                    let _ = self.doc.set_layer_visible(id, !visible);
-                    self.modified = true;
+                if let Some(visible) = self.session.doc.layer(id).map(|l| l.visible()) {
+                    let _ = self.session.doc.set_layer_visible(id, !visible);
+                    self.session.mark_content_modified();
                 }
             }
             Action::SetBlend(id, mode) => {
                 if stroking {
                     return refuse(self);
                 }
-                if let Err(e) = self.doc.set_layer_blend_mode(id, mode) {
-                    self.message = self.lang.core_error(&e);
+                if let Err(e) = self.session.doc.set_layer_blend_mode(id, mode) {
+                    self.notify(
+                        crate::notice::Kind::of_core(&e),
+                        Source::Layer,
+                        self.lang.core_error(&e),
+                    );
                     return;
                 }
-                self.modified = true;
+                self.session.mark_content_modified();
             }
             Action::StartRename(id) => {
-                self.renaming = Some(id);
-                self.rename_started = false;
+                self.ui.renaming = Some(id);
+                self.ui.rename_started = false;
             }
             Action::ZoomIn => self
                 .view
@@ -1293,13 +1716,10 @@ impl AppState {
             | Action::ResetRotation
             | Action::FlipView => {
                 if stroking || self.canvas.rotating.is_some() {
-                    self.message = self
-                        .lang
-                        .pick(
-                            "描いている間・ドラッグの間は回せません。",
-                            "Cannot rotate during a stroke or drag.",
-                        )
-                        .into();
+                    self.refuse(
+                        Source::Canvas,
+                        crate::lang::refusals::during_stroke_or_drag(self.lang),
+                    );
                     return;
                 }
                 match action {
@@ -1310,15 +1730,16 @@ impl AppState {
                     _ => self.view.flip_horizontally(),
                 }
             }
+            Action::ToggleUi => self.toggle_ui(),
             Action::ScreenPick(mode) => crate::screen_pick::request(self, mode),
-            Action::ResetLayout => self.reset_layout = true,
-            Action::SelectTool(tool) => {
-                self.switch_tool(tool, false);
-            }
+            Action::ResetLayout => self.outbox.reset_layout = true,
+            // 描くツールを選んだら、ペイントのモードへ（`switch_to`）
+            Action::SelectTool(tool) => _ = self.switch_tool(tool, false),
             Action::SwapColors => self.color.swap(),
             Action::DefaultColors => self.color.defaults(),
             Action::BrushSmaller => self.brush.radius = (self.brush.radius / 1.15).max(0.5),
             Action::BrushLarger => self.brush.radius = (self.brush.radius * 1.15).min(MAX_RADIUS),
+            Action::ToggleEraseMode => self.m2.erase_mode = !self.m2.erase_mode,
             Action::ToggleColorWheel => self.color.wheel = !self.color.wheel,
             Action::LoadDemoModel => {
                 if stroking {
@@ -1327,13 +1748,7 @@ impl AppState {
                 self.view3d.load_demo();
                 // 試しの立方体はファイルのモデルではない（プロジェクトのモデルの参照は外す）
                 self.np.model_file = None;
-                self.message = self
-                    .lang
-                    .pick(
-                        "3D ビューに試しの立方体を読みました。",
-                        "Test cube loaded in the 3D View.",
-                    )
-                    .into();
+                self.info(Source::View3d, self.lang.t("state-test-cube-loaded-in-the"));
             }
             Action::FrameModel => {
                 if stroking {
@@ -1342,33 +1757,35 @@ impl AppState {
                 self.view3d.frame_model();
             }
             Action::Pose(a) => crate::view3d::pose::apply_action(self, a),
-            Action::View3d(op) => self.view3d.display.apply(op),
+            Action::View3d(op) => crate::view3d::display::apply_display(self, op),
             Action::About => {
-                self.message = crate::usage::about_text(self.lang, env!("CARGO_PKG_VERSION"));
+                self.info(
+                    Source::Edit,
+                    crate::usage::about_text(self.lang, env!("CARGO_PKG_VERSION")),
+                );
             }
             Action::SelectSet(uid) => {
-                if let Some(i) = self.sets.index_of(uid) {
+                if let Some(i) = self.session.sets.index_of(uid) {
                     if let Err(e) = self.switch_set(i) {
-                        self.message = e;
+                        self.refuse(Source::TextureSet, e);
                     }
                 }
             }
             Action::ToggleSetVisible(uid) => self.toggle_set_visible(uid),
-            Action::StartRenameSet(uid) => match self.sets.by_uid(uid) {
+            Action::StartRenameSet(uid) => match self.session.sets.by_uid(uid) {
                 Some(set) if set.read_only.is_some() => {
-                    self.message = self
-                        .lang
-                        .pick("読むだけのテクスチャセットです。", "This texture set is read-only.")
-                        .into()
+                    let reason = set.read_only.as_deref().unwrap_or_default();
+                    let text = crate::lang::refusals::read_only_set(self.lang, reason);
+                    self.refuse(Source::TextureSet, text);
                 }
                 Some(_) => {
-                    self.renaming_set = Some(uid);
-                    self.rename_set_started = false;
+                    self.ui.renaming_set = Some(uid);
+                    self.ui.rename_set_started = false;
                 }
                 None => {}
             },
             Action::ToggleLiveLink => {
-                self.link_request = Some(if self.link.is_on() {
+                self.services.link_request = Some(if self.services.link.is_on() {
                     LinkRequest::Stop
                 } else {
                     LinkRequest::Start
@@ -1378,11 +1795,11 @@ impl AppState {
                 if stroking {
                     return refuse(self);
                 }
-                // 保存の間は、選んでから断るのではなく、窓を開く前に断る
-                if self.refuse_while_saving(self.lang.pick("新しいプロジェクトを作れません", "Cannot create a new project")) {
+                // 保存の間は、選んでから断るのではなく、ウィンドウを開く前に断る
+                if self.refuse_while_saving(self.lang.t("state-cannot-create-a-new-project")) {
                     return;
                 }
-                self.dialog_request = Some(DialogRequest::New)
+                self.outbox.dialog_request = Some(DialogRequest::New)
             }
             Action::NewProject => {
                 if stroking {
@@ -1394,34 +1811,28 @@ impl AppState {
                 if stroking {
                     return refuse(self);
                 }
-                if self.refuse_while_saving(self.lang.pick("開けません", "Cannot open")) {
+                if self.refuse_while_saving(self.lang.t("state-cannot-open-a-project")) {
                     return;
                 }
-                self.dialog_request = Some(DialogRequest::Open)
+                self.outbox.dialog_request = Some(DialogRequest::Open)
             }
             Action::SaveProjectAsDialog => {
                 if stroking {
                     return refuse(self);
                 }
-                if self.refuse_while_saving(self.lang.pick("保存できません", "Cannot save")) {
+                if self.refuse_while_saving(self.lang.t("state-cannot-save-the-project")) {
                     return;
                 }
-                self.dialog_request = Some(DialogRequest::SaveAs)
-            }
-            Action::OpenProject(path) => {
-                if stroking {
-                    return refuse(self);
-                }
-                crate::project::open_into(self, &path);
+                self.outbox.dialog_request = Some(DialogRequest::SaveAs)
             }
             Action::ImportYlpDialog => {
                 if stroking {
                     return refuse(self);
                 }
-                if self.refuse_while_saving(self.lang.pick("取り込めません", "Cannot import")) {
+                if self.refuse_while_saving(self.lang.t("state-cannot-import-a-project")) {
                     return;
                 }
-                self.dialog_request = Some(DialogRequest::ImportYlp);
+                self.outbox.dialog_request = Some(DialogRequest::ImportYlp);
             }
             Action::ImportYlp(path) => {
                 if stroking {
@@ -1429,17 +1840,26 @@ impl AppState {
                 }
                 crate::project::import_ylp_into(self, &path);
             }
+            Action::OpenProject(path) => self.open_project(path),
+            Action::OpenRecent(path) => self.open_recent(path),
+            Action::ClearRecent => self.recent_projects.clear(),
             Action::SaveProject => {
                 if stroking {
                     return refuse(self);
                 }
-                // 保存の間は、保存先を選ぶ窓（まだファイルが無いプロジェクト）も開かずに断る
-                if self.refuse_while_saving(self.lang.pick("保存できません", "Cannot save")) {
+                // 保存の間は、保存先を選ぶウィンドウ（まだファイルが無いプロジェクト）も開かずに断る
+                if self.refuse_while_saving(self.lang.t("state-cannot-save-the-project")) {
                     return;
                 }
-                match self.project.as_ref().filter(|p| p.is_file()).map(|p| p.path().to_path_buf()) {
+                match self
+                    .session
+                    .project
+                    .as_ref()
+                    .filter(|p| p.is_file())
+                    .map(|p| p.path().to_path_buf())
+                {
                     Some(path) => crate::project::save_from(self, &path),
-                    None => self.dialog_request = Some(DialogRequest::SaveAs),
+                    None => self.outbox.dialog_request = Some(DialogRequest::SaveAs),
                 }
             }
             Action::SaveProjectAs(path) => {
@@ -1457,6 +1877,20 @@ impl AppState {
             Action::Prefs(a) => self.prefs_apply(a),
             Action::Pressure(a) => self.pressure_apply(a),
             Action::Recovery(a) => self.recovery_apply(a),
+            Action::Automation(op) => self.automation_apply(op),
+            Action::Mode(op) => self.mode_apply(op),
+            Action::Pie(op) => self.pie_apply(op),
+            Action::View3dNav(op) => crate::view3d::navigation::apply(self, op),
+            Action::Object(op) => self.objects_apply(op),
+            Action::Hide(op) => crate::view3d::hide::apply(self, op),
+            Action::ToolKeyMode(command, mode) => self.keys_tool_mode(command, mode),
+            Action::HistoryGoTo(target) => self.history_go_to(target, stroking),
+            Action::Keys(edit) => self.keys_apply(edit),
+            Action::RenameLayer(id, name) => self.rename_layer(id, &name),
+            Action::RenameSet(uid, name) => self.rename_set_apply(uid, &name),
+            Action::Warp(commit) => self.warp_apply(commit),
+            Action::Draft(op) => self.draft_apply(op),
+            Action::DropIn(op) => self.dropin_apply(op),
         }
     }
 }
@@ -1499,6 +1933,55 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_shift_hold_stays_on_the_pressed_point_then_locks_the_first_direction_to_45_degrees() {
+        let mut hold = ShiftHold {
+            origin: (100.0, 100.0),
+            locks: true,
+            direction: None,
+        };
+        // 押した点のぶれ（画面の点で数画素まで）は、向きも点も動かさない
+        assert_eq!(hold.constrain((103.0, 101.0), true), Some((100.0, 100.0)));
+        assert_eq!(hold.direction, None);
+        // 超えて動いた最初の向きを 45° 刻みに丸めて固定し、その線の上へ落とす
+        let (x, y) = hold.constrain((140.0, 112.0), false).unwrap();
+        assert!(
+            (x - 140.0).abs() < 1e-9 && y.abs() > 0.0 && (y - 100.0).abs() < 1e-9,
+            "{x} {y}"
+        );
+        let direction = hold.direction.expect("向きを決めた");
+        assert!((direction.0 - 1.0).abs() < 1e-9 && direction.1.abs() < 1e-9);
+        // 向きを決めたあとは、近くへ戻っても向きを変えない
+        let (x, y) = hold.constrain((130.0, 150.0), true).unwrap();
+        assert!(
+            (x - 130.0).abs() < 1e-9 && (y - 100.0).abs() < 1e-9,
+            "{x} {y}"
+        );
+        // 斜めは 45°
+        let mut diagonal = ShiftHold {
+            origin: (0.0, 0.0),
+            locks: true,
+            direction: None,
+        };
+        let (x, y) = diagonal.constrain((50.0, 40.0), false).unwrap();
+        assert!(
+            (x - 45.0).abs() < 1e-9 && (y - 45.0).abs() < 1e-9,
+            "{x} {y}"
+        );
+    }
+
+    #[test]
+    fn a_shift_hold_from_a_previous_end_lets_go_when_it_moves_past_the_jitter() {
+        let mut hold = ShiftHold {
+            origin: (100.0, 100.0),
+            locks: false,
+            direction: None,
+        };
+        assert_eq!(hold.constrain((102.0, 100.0), true), Some((100.0, 100.0)));
+        // 前の終点からの線は押した点で終わっている: 超えて動いたら、続きは普通に描く
+        assert_eq!(hold.constrain((140.0, 112.0), false), None);
+    }
+
+    #[test]
     fn hsv_round_trip_and_hex() {
         for c in [
             [1.0, 0.0, 0.0],
@@ -1531,20 +2014,20 @@ mod tests {
     #[test]
     fn layer_actions() {
         let mut s = AppState::new(64, 64);
-        let first = s.selected_layer.unwrap();
+        let first = s.session.selected_layer.unwrap();
         s.apply(Action::NewLayer);
-        let second = s.selected_layer.unwrap();
+        let second = s.session.selected_layer.unwrap();
         assert_ne!(first, second);
-        assert_eq!(s.doc.layers().len(), 2);
+        assert_eq!(s.session.doc.layers().len(), 2);
         s.apply(Action::LayerDown);
-        assert_eq!(s.doc.layers()[0].id(), second);
+        assert_eq!(s.session.doc.layers()[0].id(), second);
         s.apply(Action::DeleteLayer);
-        assert_eq!(s.doc.layers().len(), 1);
-        assert_eq!(s.selected_layer, Some(first));
+        assert_eq!(s.session.doc.layers().len(), 1);
+        assert_eq!(s.session.selected_layer, Some(first));
         s.apply(Action::DeleteLayer);
-        assert_eq!(s.doc.layers().len(), 1, "最後のレイヤーは消さない");
+        assert_eq!(s.session.doc.layers().len(), 1, "最後のレイヤーは消さない");
         s.apply(Action::Undo);
-        assert_eq!(s.doc.layers().len(), 2);
+        assert_eq!(s.session.doc.layers().len(), 2);
     }
 
     #[test]

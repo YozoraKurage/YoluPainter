@@ -1,14 +1,15 @@
 //! 名前を付けて文書に残した選択範囲。今のテクスチャセット
 //! （文書）ごとに、名前と選択範囲の札を持ち、呼び出すときは新規・追加・削除・共通のどれかで今の選択範囲と組み合わせる（1 回の Undo）。
 //!
-//! 持ち主は core の `Document`（`save_selection`・`rename_saved_selection`・`delete_saved_selection`。どれも 1 回の Undo で、画布の大きさを
+//! 持ち主は core の `Document`（`save_selection`・`rename_saved_selection`・`delete_saved_selection`。どれも 1 回の Undo で、キャンバスの大きさを
 //! 変える操作は残した選択範囲も作り直す）。.pgt には使う文書だけを形式 8 で保存する（`sets/<ID>/selections.json`。`io`）。ここは画面と、
 //! 全体の予算（`SAVED_BUDGET_BYTES`。プロジェクト全体の合計）の確かめだけ。
 
 use egui::{pos2, vec2, Id, Key, Rect, Vec2};
 
 use super::{combine_name, SelAction, SelEdit};
-use crate::engine::{CoreError, SelectionCombine, SelectionMask};
+use crate::engine::{SelectionCombine, SelectionMask};
+use crate::notice::Source;
 use crate::state::{Action, AppState};
 use crate::ui::scroll::Scroll;
 use crate::ui::theme as t;
@@ -19,7 +20,7 @@ use crate::ui::window::{self, Spec};
 pub use pigmentra_core::{SavedSelection, MAX_SAVED_SELECTIONS as MAX_SAVED};
 pub const SAVED_BUDGET_BYTES: u64 = 256 << 20;
 
-/// 窓（開いていれば）の状態。
+/// ウィンドウ（開いていれば）の状態。
 #[derive(Clone, Debug, Default)]
 pub struct SavedWindow {
     /// 名前の入力欄。
@@ -45,7 +46,10 @@ pub enum SavedOp {
     /// 消す（1 回の Undo）。
     Delete(usize),
     /// 名前を変える（1 回の Undo。ほかの選択範囲と同じ名前は断る）。
-    Rename { index: usize, name: String },
+    Rename {
+        index: usize,
+        name: String,
+    },
 }
 
 impl SavedOp {
@@ -79,7 +83,7 @@ pub fn creation_icon(mode: SelectionCombine) -> &'static str {
 impl AppState {
     /// 今の文書に残した選択範囲。
     pub fn saved_selections(&self) -> &[SavedSelection] {
-        self.doc.saved_selections()
+        self.session.doc.saved_selections()
     }
 
     /// 残した選択範囲を呼び出すための札（今の文書と大きさが合うときだけ。大きさを変える操作は残した選択範囲も作り直すので、
@@ -87,21 +91,14 @@ impl AppState {
     pub(super) fn saved_mask(&self, index: usize) -> Result<SelectionMask, String> {
         let lang = self.lang;
         let Some(saved) = self.saved_selections().get(index) else {
-            return Err(lang
-                .pick("覚えた選択範囲がありません。", "No such saved selection.")
-                .into());
+            return Err(lang.t("selection-no-such-saved-selection").into());
         };
         let m = &saved.mask;
-        if m.width() != self.doc.width()
-            || m.height() != self.doc.height()
-            || m.tile_size() != self.doc.tile_size()
+        if m.width() != self.session.doc.width()
+            || m.height() != self.session.doc.height()
+            || m.tile_size() != self.session.doc.tile_size()
         {
-            return Err(lang
-                .pick(
-                    "覚えたときと文書の大きさが違います。",
-                    "The document size differs from when it was saved.",
-                )
-                .into());
+            return Err(lang.t("selection-the-canvas-size-differs-from").into());
         }
         Ok(m.clone())
     }
@@ -123,8 +120,8 @@ impl AppState {
                 if self.refuse_while_stroking() {
                     return;
                 }
-                let Some(mask) = self.doc.selection().cloned() else {
-                    self.message = lang.pick("選択範囲がありません。", "No selection.").into();
+                let Some(mask) = self.session.doc.selection().cloned() else {
+                    self.refuse(Source::Selection, lang.t("selection-no-selection"));
                     return;
                 };
                 let name = name.trim().to_owned();
@@ -135,30 +132,35 @@ impl AppState {
                 };
                 let existing = self.saved_selections().iter().position(|s| s.name == name);
                 if existing.is_none() && self.saved_selections().len() >= MAX_SAVED {
-                    self.message = lang
-                        .pick("覚えられる数の上限です。", "Too many saved selections.")
-                        .into();
+                    self.refuse(
+                        Source::Selection,
+                        lang.t("selection-too-many-saved-selections"),
+                    );
                     return;
                 }
-                if self.saved_bytes_without(existing) + mask.allocated_bytes() > self.sel.saved_budget {
-                    self.message = lang
-                        .pick(
-                            "覚えた選択範囲が大きすぎます。",
-                            "The saved selections are too large.",
-                        )
-                        .into();
+                if self.saved_bytes_without(existing) + mask.allocated_bytes()
+                    > self.sel.saved_budget
+                {
+                    self.refuse(
+                        Source::Selection,
+                        lang.t("selection-the-saved-selections-are-too"),
+                    );
                     return;
                 }
-                let revision = self.doc.revision();
-                match self.doc.save_selection(&name) {
+                let revision = self.session.doc.revision();
+                match self.session.doc.save_selection(&name) {
                     Ok(_) => {
-                        self.message = format!(
-                            "{}: {name}",
-                            lang.pick("選択範囲を覚えました", "Remembered")
+                        self.info(
+                            Source::Selection,
+                            format!("{}: {name}", lang.t("selection-remembered")),
                         );
-                        self.modified |= self.doc.revision() != revision;
+                        self.session.mark_modified_if_changed(revision);
                     }
-                    Err(e) => self.message = self.saved_error(&e),
+                    Err(e) => self.notify(
+                        crate::notice::Kind::of_core(&e),
+                        Source::Selection,
+                        self.lang.core_error(&e),
+                    ),
                 }
                 let next = self.default_saved_name();
                 if let Some(win) = self.sel.saved_window.as_mut() {
@@ -172,10 +174,13 @@ impl AppState {
                 let Some(gone) = self.saved_selections().get(index).map(|s| s.name.clone()) else {
                     return;
                 };
-                match self.doc.delete_saved_selection(index) {
+                match self.session.doc.delete_saved_selection(index) {
                     Ok(()) => {
-                        self.message = format!("{}: {gone}", lang.pick("削除", "Removed"));
-                        self.modified = true;
+                        self.info(
+                            Source::Selection,
+                            format!("{}: {gone}", lang.t("selection-removed")),
+                        );
+                        self.session.mark_modified();
                         if let Some(win) = self.sel.saved_window.as_mut() {
                             // 消した行より後ろの名前の変更は、番号が 1 つずれる
                             match win.rename {
@@ -185,26 +190,38 @@ impl AppState {
                             }
                         }
                     }
-                    Err(e) => self.message = self.saved_error(&e),
+                    Err(e) => self.notify(
+                        crate::notice::Kind::of_core(&e),
+                        Source::Selection,
+                        self.lang.core_error(&e),
+                    ),
                 }
             }
             SavedOp::Rename { index, name } => {
                 if self.refuse_while_stroking() {
                     return;
                 }
-                let Some(current) = self.saved_selections().get(index).map(|s| s.name.clone()) else {
+                let Some(current) = self.saved_selections().get(index).map(|s| s.name.clone())
+                else {
                     return;
                 };
                 let name = name.trim().to_owned();
                 if name == current {
                     return;
                 }
-                match self.doc.rename_saved_selection(index, &name) {
+                match self.session.doc.rename_saved_selection(index, &name) {
                     Ok(()) => {
-                        self.message = format!("{}: {name}", lang.pick("名前を変えました", "Renamed"));
-                        self.modified = true;
+                        self.info(
+                            Source::Selection,
+                            format!("{}: {name}", lang.t("selection-renamed")),
+                        );
+                        self.session.mark_modified();
                     }
-                    Err(e) => self.message = self.saved_error(&e),
+                    Err(e) => self.notify(
+                        crate::notice::Kind::of_core(&e),
+                        Source::Selection,
+                        self.lang.core_error(&e),
+                    ),
                 }
             }
         }
@@ -213,36 +230,21 @@ impl AppState {
     /// 描いている間はできない（知らせて true）。
     fn refuse_while_stroking(&mut self) -> bool {
         if self.is_stroking() {
-            self.message = self
-                .lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(
+                Source::Selection,
+                crate::lang::refusals::during_stroke(self.lang),
+            );
             return true;
         }
         false
     }
 
-    /// 残す・名前を変える・消すが断られた理由（名前の決まり・重なり・上限）。
-    fn saved_error(&self, e: &CoreError) -> String {
-        let lang = self.lang;
-        match e {
-            CoreError::InvalidArgument("選択範囲の名前が長すぎる") => lang.pick(
-                format!("名前が長すぎます（{} 文字まで）。", pigmentra_core::MAX_SAVED_NAME_CHARS),
-                format!("The name is too long (up to {} characters).", pigmentra_core::MAX_SAVED_NAME_CHARS),
-            ),
-            CoreError::InvalidArgument("同じ名前の選択範囲がある") => lang
-                .pick("同じ名前の選択範囲があります。", "A saved selection with that name exists.")
-                .into(),
-            other => lang.core_error(other),
-        }
-    }
-
     /// 残した選択範囲のバイト数の合計（プロジェクト全体）から、今のセットの `skip` 番目（入れ替える選択範囲）を除いたもの。
     fn saved_bytes_without(&self, skip: Option<usize>) -> u64 {
-        let current = self.sets.current().uid;
-        (0..self.sets.len())
+        let current = self.session.sets.current().uid;
+        (0..self.session.sets.len())
             .flat_map(|i| {
-                let uid = self.sets.get(i).map(|s| s.uid);
+                let uid = self.session.sets.get(i).map(|s| s.uid);
                 let skip = (uid == Some(current)).then_some(skip).flatten();
                 self.set_doc(i)
                     .saved_selections()
@@ -259,13 +261,13 @@ impl AppState {
     fn default_saved_name(&self) -> String {
         let used = self.saved_selections();
         (1..)
-            .map(|n| format!("{} {n}", self.lang.pick("選択範囲", "Selection")))
+            .map(|n| format!("{} {n}", self.lang.t("selection-selection")))
             .find(|name| !used.iter().any(|s| &s.name == name))
             .expect("無限の列")
     }
 }
 
-// ───────── 窓 ─────────
+// ───────── ウィンドウ ─────────
 
 const WIDTH: f32 = 420.0;
 const ROW: f32 = 28.0;
@@ -275,38 +277,39 @@ fn window_id() -> Id {
     Id::new("pigmentra.sel-saved")
 }
 
-/// 最後に描いた窓の矩形（開いていなければ None）。試験が位置を知るために読む。
+/// 最後に描いたウィンドウの矩形（開いていなければ None）。試験が位置を知るために読む。
 pub fn last_rect(ctx: &egui::Context) -> Option<Rect> {
     window::last_rect(ctx, window_id())
 }
 
-/// 窓の名前（見出し・メニュー）。
+/// ウィンドウの名前（見出し・メニュー）。
 pub fn window_title(lang: crate::lang::Lang) -> &'static str {
-    lang.pick("覚えた選択範囲", "Remembered Selections")
+    lang.t("selection-remembered-selections")
 }
 
-/// 開いていれば窓を描き、押されたものを `Action` として当てる。
+/// 開いていればウィンドウを描き、押されたものを `Action` として当てる。
 pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
     let Some(mut win) = app.sel.saved_window.clone() else {
         return;
     };
     let lang = app.lang;
-    let any_selection = app.doc.selection().is_some();
+    let any_selection = app.session.doc.selection().is_some();
     let can_edit = app.can_edit();
     let rows = app.saved_selections().len();
     let shown = rows.clamp(1, VISIBLE_ROWS);
     let list_h = if rows == 0 { 0.0 } else { shown as f32 * ROW };
     let height = window::HEADER_HEIGHT + 14.0 + 28.0 + 10.0 + list_h + 14.0;
     let keys_free = !ctx.egui_wants_keyboard_input();
-    // 名前を変えている間の Esc は名前の欄のもの（欄がやめて元の表示へ戻る。窓は閉じない）
-    let esc_pressed = keys_free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
+    // 名前を変えている間の Esc は名前の欄のもの（欄がやめて元の表示へ戻る。ウィンドウは閉じない）
+    let esc_pressed =
+        keys_free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape));
     let esc = esc_pressed && win.rename.is_none();
     let spec = Spec {
         title: window_title(lang),
         icon: Some("save"),
         size: vec2(WIDTH, height),
         modal: false,
-        close_label: lang.pick("閉じる", "Close"),
+        close_label: lang.t("selection-close"),
     };
     let id = window_id();
     let mut offset = win.offset;
@@ -315,9 +318,9 @@ pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
         .saved_selections()
         .iter()
         .map(|s| {
-            let fits = s.mask.width() == app.doc.width()
-                && s.mask.height() == app.doc.height()
-                && s.mask.tile_size() == app.doc.tile_size();
+            let fits = s.mask.width() == app.session.doc.width()
+                && s.mask.height() == app.session.doc.height()
+                && s.mask.tile_size() == app.session.doc.tile_size();
             (s.name.clone(), fits)
         })
         .collect();
@@ -335,7 +338,7 @@ pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
             field,
             id.with("name"),
             &win.name,
-            Some(lang.pick("選択範囲の名前", "Selection name")),
+            Some(lang.t("selection-selection-name-tip")),
             win.focus,
         );
         win.focus = false;
@@ -347,16 +350,13 @@ pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
             ui,
             save_rect,
             id.with("save"),
-            lang.pick("覚える", "Remember"),
+            lang.t("selection-remember"),
             true,
             any_selection && !app.is_stroking(),
             Some(if any_selection {
-                lang.pick(
-                    "今の選択範囲を、この名前で覚える",
-                    "Remember the current selection under this name",
-                )
+                lang.t("selection-remember-the-current-selection-under-tip")
             } else {
-                lang.pick("選択範囲なし", "No selection")
+                lang.t("selection-no-selection-tip")
             }),
             None,
         )
@@ -395,7 +395,14 @@ pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
                 // 名前を変えている行: 名前の欄（Enter か外を押して決める。Esc でやめる）
                 let first = !win.rename_started;
                 win.rename_started = true;
-                let out = w::text_field(ui, label.shrink2(vec2(0.0, 2.0)), (id, "rename", i), name, None, first);
+                let out = w::text_field(
+                    ui,
+                    label.shrink2(vec2(0.0, 2.0)),
+                    (id, "rename", i),
+                    name,
+                    None,
+                    first,
+                );
                 if let Some(next) = out.committed {
                     rename_op = Some((i, next));
                 }
@@ -437,17 +444,35 @@ pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
             }
             x += 4.0;
             let at = Rect::from_min_size(pos2(x, row.top()), vec2(28.0, ROW));
-            let tip = format!("{}: {name}", lang.pick("名前を変える", "Rename"));
-            if w::icon_button(ui, at, (id, "rename-button", i), "edit", &tip, win.rename == Some(i), can_edit, 16.0)
-                .clicked()
+            let tip = format!("{}: {name}", lang.t("selection-rename-tip"));
+            if w::icon_button(
+                ui,
+                at,
+                (id, "rename-button", i),
+                "edit",
+                &tip,
+                win.rename == Some(i),
+                can_edit,
+                16.0,
+            )
+            .clicked()
             {
                 start_rename = Some(i);
             }
             x += 28.0;
             let at = Rect::from_min_size(pos2(x, row.top()), vec2(28.0, ROW));
-            let tip = format!("{} {name}", lang.pick("消す:", "Remove:"));
-            if w::icon_button(ui, at, (id, "delete", i), "delete", &tip, false, can_edit, 16.0)
-                .clicked()
+            let tip = format!("{} {name}", lang.t("selection-remove-tip"));
+            if w::icon_button(
+                ui,
+                at,
+                (id, "delete", i),
+                "delete",
+                &tip,
+                false,
+                can_edit,
+                16.0,
+            )
+            .clicked()
             {
                 actions.push(Action::Sel(SelAction::Saved(SavedOp::Delete(i))));
             }
@@ -460,9 +485,12 @@ pub fn show_window(ctx: &egui::Context, app: &mut AppState) {
         win.rename_started = false;
     }
     if let Some((index, name)) = rename_op {
-        actions.push(Action::Sel(SelAction::Saved(SavedOp::Rename { index, name })));
+        actions.push(Action::Sel(SelAction::Saved(SavedOp::Rename {
+            index,
+            name,
+        })));
     }
-    // 動かした窓の状態を戻す（操作で閉じた・窓を替えたあとは上書きしない）
+    // 動かしたウィンドウの状態を戻す（操作で閉じた・ウィンドウを替えたあとは上書きしない）
     if app.sel.saved_window.is_some() {
         app.sel.saved_window = Some(win);
     }

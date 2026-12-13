@@ -3,7 +3,7 @@
 //! 設定のファイルは `キー=値` を 1 行ずつ。**既定の値は書かない**（言語は常に書く）ので、何も変えていない間は今までと同じ中身で、
 //! 知らないキーは読み飛ばす（新しい版が足した項目で壊れない）。正しくない値は、その項目だけを既定へ戻して理由（`Problem`）を返し、
 //! ほかの項目は生かす。読んだだけではファイルに触らず、設定を変えて書き直すときに置き換える。
-use std::io::{self, Read, Write};
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -16,7 +16,14 @@ use crate::pen::adjust::{PressureAdjust, MIN_SPAN};
 
 /// 設定のファイルの場所（設定のフォルダが分からなければ None）。
 pub fn path() -> Option<PathBuf> {
-    config_path(std::env::consts::OS, |key| std::env::var_os(key).map(PathBuf::from))
+    config_path(std::env::consts::OS, |key| {
+        std::env::var_os(key).map(PathBuf::from)
+    })
+}
+
+/// 最近開いたプロジェクトの一覧（`recent`）を残す、設定のフォルダの `recent.conf`（設定のフォルダが分からなければ None）。
+pub fn recent_path() -> Option<PathBuf> {
+    path().map(|p| p.with_file_name("recent.conf"))
 }
 
 fn config_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
@@ -29,13 +36,19 @@ fn config_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBu
 }
 
 fn config_path(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
-    Some(config_base(os, env)?.join("Pigmentra").join("settings.conf"))
+    Some(
+        config_base(os, env)?
+            .join("Pigmentra")
+            .join("settings.conf"),
+    )
 }
 
 /// 棚の場所の既定（設定のフォルダの下の Library）。設定のフォルダが分からなければ None。
 pub fn default_library_folder() -> Option<PathBuf> {
-    config_base(std::env::consts::OS, |key| std::env::var_os(key).map(PathBuf::from))
-        .map(|base| base.join("Pigmentra").join("Library"))
+    config_base(std::env::consts::OS, |key| {
+        std::env::var_os(key).map(PathBuf::from)
+    })
+    .map(|base| base.join("Pigmentra").join("Library"))
 }
 
 // ───────── 値の種類 ─────────
@@ -128,9 +141,58 @@ impl Compositing {
     }
 }
 
-/// 書き出しの余白に選べる値（テクセル。-1 は届くかぎり全部、0 は塗り広げない）。
+/// Windows でペンの筆圧・傾きなどを読む方式（設定「ペンの入力」。Windows だけで効くが、設定のファイルには同じ書き方で残す）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum PenApi {
+    /// Windows Ink（WM_POINTER）。
+    #[default]
+    Ink,
+    /// WinTab（`Wintab32.dll`。Wacom などのドライバーが出す）。使えない機械では Windows Ink に戻る。
+    WinTab,
+}
+
+impl PenApi {
+    pub const ALL: [PenApi; 2] = [PenApi::Ink, PenApi::WinTab];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            PenApi::Ink => "ink",
+            PenApi::WinTab => "wintab",
+        }
+    }
+}
+
+/// ディスクキャッシュに使う量の上限の指定: 自動（64 GiB と、置き場所の起動したときの空きの半分の小さい方）か GiB。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiskLimit {
+    Auto,
+    Gib(u32),
+}
+
+impl DiskLimit {
+    /// 選択肢（自動のほかに並べる GiB）。
+    pub const CHOICES: [u32; 8] = [4, 8, 16, 32, 64, 128, 256, 512];
+    /// 指定できる GiB の範囲。
+    pub const RANGE: (u32, u32) = (1, 4096);
+    /// 自動の上限（GiB）。
+    pub const AUTO_MAX_GIB: u32 = 64;
+
+    /// バイト。自動は 64 GiB と、空き（分かれば）の半分の小さい方。
+    pub fn bytes(self, free: Option<u64>) -> u64 {
+        const GIB: u64 = 1 << 30;
+        match self {
+            DiskLimit::Auto => {
+                let most = DiskLimit::AUTO_MAX_GIB as u64 * GIB;
+                free.map_or(most, |f| (f / 2).min(most))
+            }
+            DiskLimit::Gib(n) => n as u64 * GIB,
+        }
+    }
+}
+
+/// 書き出しのパディングに選べる値（テクセル。-1 は無限に広げる、0 は塗り広げない）。
 pub const EXPORT_PADDINGS: [i32; 8] = [0, 2, 4, 8, 16, 32, 64, -1];
-/// 書き出しの余白の既定。
+/// 書き出しのパディングの既定。
 pub const DEFAULT_EXPORT_PADDING: i32 = -1;
 /// CPU のスレッドの数の上限（論理プロセッサの数より多くてもよい。多すぎると遅くなるだけ）。
 pub const MAX_CPU_THREADS: u32 = 1024;
@@ -142,8 +204,10 @@ pub const DEFAULT_MIN_UNDO_STEPS: u32 = 5;
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     pub lang: Lang,
-    /// 書き出しで UV の外へ色を塗り広げるテクセルの数（-1 は届くかぎり全部）。
+    /// 書き出しで UV の外へ色を塗り広げるテクセルの数（-1 は無限に広げる）。
     pub export_padding: i32,
+    /// 書き出しのウィンドウで最後に選んだ出力テンプレート（次に開いたときの選び。文書ごとではなく設定に覚える）。設定のウィンドウの区分には出さない（書き出しのウィンドウが持つ）。
+    pub export_form: crate::export::ExportForm,
     pub undo_budget: Budget,
     pub source_budget: Budget,
     pub stroke_budget: Budget,
@@ -152,14 +216,27 @@ pub struct Settings {
     /// CPU の処理に使うスレッドの数（None は自動 = 論理プロセッサの数。起動のときに決まる）。
     pub cpu_threads: Option<u32>,
     pub compositing: Compositing,
+    /// 画面の更新を、モニターの垂直同期まで待たせるか（既定は待たない。待たないと画面の上下のずれ〔テアリング〕が出うる代わりに、
+    /// ペンの入力から線が画面に出るまでの遅れが短い）。ウィンドウの面を作るときに決まるので、変えた値は次の起動から効く
+    /// （`view3d::render::wgpu_configuration`）。
+    pub vsync: bool,
     /// 棚の場所（None は既定。`default_library_folder`）。
     pub library_folder: Option<PathBuf>,
     /// 上書き保存で置き換えた前の版（退避）をいくつ残すか。
     pub backups: BackupKeep,
-    /// 選択範囲の下のボタンの帯を出すか（「選択範囲」メニューで切り替える。設定の窓には無い）。
+    /// 選択範囲の下のボタンの帯を出すか（「選択範囲」メニューで切り替える。設定のウィンドウには無い）。
     pub selection_bar: bool,
-    /// 全体の筆圧の調整（端末ごと。ペンの筆圧を、ブラシへ渡す前に下限・上限と曲線で直す。「表示 → 筆圧の調整…」の窓）。
+    /// 選択のツールのツールプロパティで、作成方法を 4 つ（新規・追加・削除・共通）出すか（切は共通を畳む。設定のウィンドウには無い。
+    /// 「共通」を選んでいるあいだは、この設定によらず 4 つ出す）。
+    pub selection_all_modes: bool,
+    /// 全体の筆圧の調整（端末ごと。ペンの筆圧を、ブラシへ渡す前に下限・上限と曲線で直す。設定の「ペン」の筆圧の調整）。
     pub pressure: PressureAdjust,
+    /// macOS のタブレット（Wacom・XP-Pen などのドライバー）の筆圧・傾き・消しゴムの端を NSEvent から読むか（試し。既定は入。`pen::mac_tablet`）。切ると、ペンはマウスと同じに描く。
+    /// macOS 以外では使わないが、設定のファイルには同じ書き方で残す（OS をまたいで設定のフォルダを共有しても消さない）。
+    pub tablet_pressure: bool,
+    /// Windows でペンを Windows Ink と WinTab のどちらで読むか（`pen::win_tab`。既定は Windows Ink）。Windows 以外では使わないが、
+    /// 設定のファイルには同じ書き方で残す（OS をまたいで設定のフォルダを共有しても消さない）。
+    pub pen_input: PenApi,
     pub navigation: crate::view3d::navigation::Preferences,
     /// 3D の絵の仕上げ（アンチエイリアス・ブルーム。「3D ビューの設定 → 画質」）。
     pub view3d_post: crate::view3d::display::PostFx,
@@ -167,17 +244,32 @@ pub struct Settings {
     pub view3d_paint: pigmentra_core::geometry::ProjectionSettings,
     pub uv_wireframe: bool,
     pub uv_wireframe_color: [u8; 4],
-    /// 起動時に Live Link を待ち受けるか（--livelink はこの設定より優先）。
+    /// 重なった UV のテクセルとアイランドの縁を 2D のキャンバスに出すか（表示のメニュー）と、その色。
+    pub uv_overlap: bool,
+    pub uv_overlap_color: [u8; 4],
+    /// Unity からの Live Link の頼みを受けるか（設定のファイルのキーは前の版と同じ `livelink_on_startup`。--livelink で起動すると、
+    /// この設定によらず受ける）。
     pub livelink_on_startup: bool,
     /// Live Link で Unity から受けたマテリアルの値を .pgt に保存するか（`look.json` の `received`。既定は保存する）。
     pub livelink_keep_values: bool,
-    /// 外からの操作（CLI・MCP のクライアントなど、同じ PC の同じユーザーのプログラムからの命令）を受けるか。既定は切。入っている間だけ待ち受ける
-    /// （`opslive`）。
+    /// 外からの操作（MCP のクライアント・コマンドラインなど、同じ PC のプログラムからの命令）を受けるか。既定は切。入っている間だけ
+    /// `http://127.0.0.1:<external_ops_port>/mcp` で待つ（`mcp_server`）。
     pub external_ops: bool,
+    /// 外からの操作を待つ番号（1024〜65535。既定は `pigmentra_mcp::DEFAULT_PORT`）。
+    pub external_ops_port: u16,
     /// カラーの欄を色相の円と中の四角で出すか（切ると四角と色相の帯）。
     pub color_wheel: bool,
     /// GPU のメモリ（3D の絵・キャンバスの GPU の合成・棚のサムネイルへ配る合計。配り方は `gpu_memory`）。
     pub gpu_memory: GpuMemory,
+    /// ベイクで GPU の RT コア（ray query）を使うか（既定は入。使えない GPU や、自己照合に通らないときは compute に戻る。切ると常に compute。
+    /// ドライバーが固まる PC で切る。環境変数 `PIGMENTRA_BAKE_RAY_QUERY=0` でも既定が切になる）。画面の描画の方式は変えない。
+    pub bake_ray_query: bool,
+    /// メモリの予算（レイヤーのメモリ＋取り消し履歴）を超えた分のタイルの中身を、ディスクへ逃がすか（`pigmentra_core::tile_cache`）。既定は入。
+    pub disk_cache: bool,
+    /// ディスクキャッシュのファイルを置くフォルダ（None は OS の一時フォルダ）。
+    pub disk_cache_folder: Option<PathBuf>,
+    /// ディスクキャッシュに使う量の上限。
+    pub disk_cache_limit: DiskLimit,
 }
 
 impl Default for Settings {
@@ -185,26 +277,38 @@ impl Default for Settings {
         Self {
             lang: Lang::default(),
             export_padding: DEFAULT_EXPORT_PADDING,
+            export_form: crate::export::ExportForm::default(),
             undo_budget: Budget::Auto,
             source_budget: Budget::Auto,
             stroke_budget: Budget::Auto,
             min_undo_steps: DEFAULT_MIN_UNDO_STEPS,
             cpu_threads: None,
             compositing: Compositing::Auto,
+            vsync: false,
             library_folder: None,
             backups: BackupKeep::All,
             selection_bar: true,
+            selection_all_modes: false,
             pressure: PressureAdjust::default(),
+            tablet_pressure: true,
+            pen_input: PenApi::default(),
             navigation: crate::view3d::navigation::Preferences::default(),
             view3d_post: crate::view3d::display::PostFx::default(),
             view3d_paint: pigmentra_core::geometry::ProjectionSettings::default(),
             uv_wireframe: true,
             uv_wireframe_color: crate::uv_wireframe::DEFAULT_COLOR,
+            uv_overlap: false,
+            uv_overlap_color: crate::uv_wireframe::DEFAULT_OVERLAP_COLOR,
             livelink_on_startup: true,
             livelink_keep_values: true,
             external_ops: false,
+            external_ops_port: pigmentra_mcp::DEFAULT_PORT,
             color_wheel: true,
             gpu_memory: GpuMemory::Auto,
+            bake_ray_query: true,
+            disk_cache: true,
+            disk_cache_folder: None,
+            disk_cache_limit: DiskLimit::Auto,
         }
     }
 }
@@ -243,16 +347,41 @@ impl Settings {
         }
     }
 
-    /// 読み込み（.pgt を開く・書き出しが写した文書を戻す）で 1 つの文書に許す層の画素のバイト数: 設定の予算と core の既定の大きい方。
+    /// 読み込み（.pgt を開く・書き出しが写した文書を戻す）で 1 つの文書に許すレイヤーの画素のバイト数: 設定の予算と core の既定の大きい方。
     /// 設定を上げれば大きな文書も読める。設定を下げても、読めていた文書は読める（今の画素が予算を超えるときは `sync_budgets` が
     /// 予算をその量まで広げて知らせる）。
     pub fn load_source_bytes(&self, ram_mib: u64) -> u64 {
-        self.budgets(ram_mib).source.max(DEFAULT_SOURCE_BUDGET_BYTES)
+        self.budgets(ram_mib)
+            .source
+            .max(DEFAULT_SOURCE_BUDGET_BYTES)
     }
 
     /// 棚の場所（設定になければ既定。設定のフォルダも分からなければ None）。
     pub fn library_folder(&self) -> Option<PathBuf> {
         self.library_folder.clone().or_else(default_library_folder)
+    }
+
+    /// ディスクキャッシュの置き場所（設定になければ OS の一時フォルダ）。
+    pub fn disk_cache_folder(&self) -> PathBuf {
+        self.disk_cache_folder
+            .clone()
+            .unwrap_or_else(std::env::temp_dir)
+    }
+
+    /// タイルの中身を逃がす係に入れる設定。メモリの上限は、レイヤーのメモリと取り消し履歴の予算の和。`free` は置き場所の、起動した
+    /// ときの空き（自動のディスクの上限の元。分からなければ None）。
+    pub fn cache_settings(
+        &self,
+        ram_mib: u64,
+        free: Option<u64>,
+    ) -> pigmentra_core::tile_cache::CacheSettings {
+        let budgets = self.budgets(ram_mib);
+        pigmentra_core::tile_cache::CacheSettings {
+            enabled: self.disk_cache,
+            folder: Some(self.disk_cache_folder()),
+            memory_limit: budgets.source.saturating_add(budgets.undo),
+            disk_limit: self.disk_cache_limit.bytes(free),
+        }
     }
 }
 
@@ -298,7 +427,10 @@ fn detect_memory_mib() -> Option<u64> {
 
 #[cfg(target_os = "macos")]
 fn detect_memory_mib() -> Option<u64> {
-    let out = std::process::Command::new("sysctl").args(["-n", "hw.memsize"]).output().ok()?;
+    let out = std::process::Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()?;
     let bytes: u64 = String::from_utf8(out.stdout).ok()?.trim().parse().ok()?;
     Some(bytes / (1024 * 1024))
 }
@@ -327,21 +459,21 @@ impl Problem {
     /// 状態の帯の短い文。
     pub fn text(&self, lang: Lang) -> String {
         match self {
-            Self::Unreadable => lang.pick("設定を読めません。", "Cannot read the settings.").into(),
-            Self::Language(_) => lang.pick("言語の設定を読めません。", "Cannot read the language setting.").into(),
+            Self::Unreadable => lang.t("settings-cannot-read-the-settings").into(),
+            Self::Language(_) => lang.t("settings-cannot-read-the-language-setting").into(),
             Self::Invalid { key, value } => {
                 let shown: String = value.chars().take(12).collect();
                 let name = setting_name(lang, key);
-                lang.pick(
-                    format!("{name}の設定が正しくありません（{shown}）。既定に戻します。"),
-                    format!("Invalid {name} setting ({shown}); using the default."),
+                lang.f(
+                    "settings-invalid-setting-using-the-default",
+                    &[("name", &name), ("shown", &shown)],
                 )
             }
             Self::Backups(value) => {
                 let shown: String = value.chars().take(12).collect();
-                lang.pick(
-                    format!("退避を残す数の設定が正しくありません（{shown}）。すべて残します。"),
-                    format!("Invalid Backups to Keep setting ({shown}); keeping all."),
+                lang.f(
+                    "settings-invalid-backups-to-keep-setting",
+                    &[("shown", &shown)],
                 )
             }
         }
@@ -351,35 +483,47 @@ impl Problem {
 /// 設定のキーの、画面での名前。
 pub fn setting_name(lang: Lang, key: &str) -> &'static str {
     match key {
-        "language" => lang.pick("言語", "Language"),
-        "view3d_orbit" => lang.pick("回転の中心", "Orbit center"),
-        "view3d_zoom" => lang.pick("ズームの中心", "Zoom center"),
-        "view3d_antialias" => lang.pick("アンチエイリアス", "Anti-aliasing"),
-        "view3d_bloom" => lang.pick("ブルーム", "Bloom"),
-        "view3d_bloom_strength" => lang.pick("ブルームの強さ", "Bloom strength"),
-        "view3d_bloom_threshold" => lang.pick("ブルームのしきい値", "Bloom threshold"),
-        "view3d_paint_hidden" => lang.pick("隠れた所も塗る", "Paint hidden areas"),
-        "view3d_paint_backfaces" => lang.pick("裏の面も塗る", "Paint back faces"),
-        "view3d_paint_falloff" => lang.pick("面の向きで弱める", "Fade by angle"),
-        "view3d_paint_falloff_start" => lang.pick("弱め始め", "Fade start"),
-        "view3d_paint_falloff_end" => lang.pick("塗らない角度", "Fade end"),
-        "view3d_paint_seam_bleed" => lang.pick("継ぎ目のにじみ", "Seam bleed"),
-        "export_padding" => lang.pick("書き出しの余白", "Export padding"),
-        "undo_budget_mib" => lang.pick("取り消し履歴", "Undo history"),
-        "source_budget_mib" => lang.pick("レイヤーのメモリ", "Layer memory"),
-        "stroke_budget_mib" => lang.pick("1 回の操作", "One operation"),
-        "min_undo_steps" => lang.pick("最小の取り消し段数", "Minimum undo steps"),
-        "cpu_threads" => lang.pick("CPU のスレッド", "CPU threads"),
-        "compositing" => lang.pick("表示の合成", "Display compositing"),
-        "library_folder" => lang.pick("棚の場所", "Library folder"),
-        "backups" => lang.pick("退避を残す数", "Backups to Keep"),
-        "gpu_memory" => lang.pick("GPU のメモリ", "GPU memory"),
-        "external_ops" => lang.pick("外からの操作を受ける", "Accept external commands"),
-        "uv_wireframe_color" => lang.pick("UV ワイヤーフレームの色", "UV wireframe color"),
-        "pressure_low" => lang.pick("筆圧の下限", "Pen pressure low"),
-        "pressure_high" => lang.pick("筆圧の上限", "Pen pressure high"),
-        "pressure_curve" => lang.pick("筆圧の曲線", "Pen pressure curve"),
-        _ => lang.pick("設定", "Setting"),
+        "language" => lang.t("settings-language"),
+        "view3d_orbit" => lang.t("settings-orbit-center"),
+        "view3d_zoom" => lang.t("settings-zoom-center"),
+        "view3d_axis_ortho" => lang.t("settings-orthographic-on-axis-views"),
+        "view3d_antialias" => lang.t("settings-anti-aliasing"),
+        "view3d_bloom" => lang.t("settings-bloom"),
+        "view3d_bloom_strength" => lang.t("settings-bloom-strength"),
+        "view3d_bloom_threshold" => lang.t("settings-bloom-threshold"),
+        "view3d_paint_hidden" => lang.t("settings-paint-hidden-areas"),
+        "view3d_paint_backfaces" => lang.t("settings-paint-back-faces"),
+        "view3d_paint_falloff" => lang.t("settings-fade-by-angle"),
+        "view3d_paint_falloff_start" => lang.t("settings-fade-start"),
+        "view3d_paint_falloff_end" => lang.t("settings-fade-end"),
+        "view3d_paint_seam_bleed" => lang.t("settings-seam-bleed"),
+        "view3d_paint_alignment" => lang.t("settings-alignment"),
+        "export_padding" => lang.t("settings-export-padding"),
+        "export_form" => lang.t("settings-output-template"),
+        "undo_budget_mib" => lang.t("settings-undo-history"),
+        "source_budget_mib" => lang.t("settings-layer-memory"),
+        "stroke_budget_mib" => lang.t("settings-one-operation"),
+        "min_undo_steps" => lang.t("settings-minimum-undo-steps"),
+        "cpu_threads" => lang.t("settings-cpu-threads"),
+        "compositing" => lang.t("settings-display-compositing"),
+        "vsync" => lang.t("settings-vsync"),
+        "library_folder" => lang.t("settings-library-folder"),
+        "backups" => lang.t("settings-backups-to-keep"),
+        "gpu_memory" => lang.t("settings-gpu-memory"),
+        "bake_ray_query" => lang.t("settings-use-rt-cores-for-baking"),
+        "external_ops" => lang.t("settings-accept-external-commands"),
+        "external_ops_port" => lang.t("settings-port"),
+        "uv_wireframe_color" => lang.t("settings-uv-wireframe-color"),
+        "uv_overlap_color" => lang.t("settings-overlapping-uv-color"),
+        "pressure_low" => lang.t("settings-pen-pressure-low"),
+        "pressure_high" => lang.t("settings-pen-pressure-high"),
+        "pressure_curve" => lang.t("settings-pen-pressure-curve"),
+        "tablet_pressure" => lang.t("settings-tablet-pressure-experimental"),
+        "pen_input" => lang.t("settings-pen-input"),
+        "disk_cache" => lang.t("settings-disk-cache"),
+        "disk_cache_folder" => lang.t("settings-cache-folder"),
+        "disk_cache_limit_gib" => lang.t("settings-cache-limit"),
+        _ => lang.t("settings-setting"),
     }
 }
 
@@ -387,10 +531,26 @@ pub fn setting_name(lang: Lang, key: &str) -> &'static str {
 
 /// 設定のファイルを読む。無ければ既定。値が正しくない項目は既定へ戻して `Problem` を返す（ファイルは、設定を変えて書き直すまで触らない）。
 pub fn load(path: &Path) -> (Settings, Vec<Problem>) {
+    let (settings, problems, _) = load_marked(path);
+    (settings, problems)
+}
+
+/// アプリの起動で設定を読む。`load` と同じで、設定に言語が読めなかったとき（ファイルが無い・読めない・`language` の行が無い・値が正しくない）だけ、
+/// 言語を `system`（OS の言語。`lang::system_lang`）にする。`language=ja|en|zh-TW` が読めたなら、いつもそれが先。
+pub fn load_for_startup(path: &Path, system: Lang) -> (Settings, Vec<Problem>) {
+    let (mut settings, problems, has_language) = load_marked(path);
+    if !has_language {
+        settings.lang = system;
+    }
+    (settings, problems)
+}
+
+/// `load` に、言語をファイルから読めたかを添えたもの。
+fn load_marked(path: &Path) -> (Settings, Vec<Problem>, bool) {
     match read(path) {
-        Ok(text) => parse(&text),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => (Settings::default(), Vec::new()),
-        Err(_) => (Settings::default(), vec![Problem::Unreadable]),
+        Ok(text) => parse_marked(&text),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (Settings::default(), Vec::new(), false),
+        Err(_) => (Settings::default(), vec![Problem::Unreadable], false),
     }
 }
 
@@ -399,35 +559,72 @@ fn read(path: &Path) -> io::Result<String> {
     let mut text = String::new();
     file.take(MAX_FILE_BYTES + 1).read_to_string(&mut text)?;
     if text.len() as u64 > MAX_FILE_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, "settings too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "settings too large",
+        ));
     }
     Ok(text)
 }
 
 const MAX_FILE_BYTES: u64 = 4096;
 
+#[cfg(test)]
 fn parse(text: &str) -> (Settings, Vec<Problem>) {
+    let (settings, problems, _) = parse_marked(text);
+    (settings, problems)
+}
+
+/// 3D の塗りの設定の鍵（`parse_paint` が読む）。
+const PAINT_KEYS: [&str; 7] = [
+    "view3d_paint_hidden",
+    "view3d_paint_backfaces",
+    "view3d_paint_falloff",
+    "view3d_paint_falloff_start",
+    "view3d_paint_falloff_end",
+    "view3d_paint_seam_bleed",
+    "view3d_paint_alignment",
+];
+
+/// `parse` に、言語（`language=ja|en|zh-TW`）を読めたかを添えたもの。読めなかった設定の言語は既定のまま（呼ぶ側が決める）。
+fn parse_marked(text: &str) -> (Settings, Vec<Problem>, bool) {
     let mut settings = Settings::default();
     let mut problems = Vec::new();
+    let mut has_language = false;
     // 筆圧の調整は 3 つの項目が組で意味を持つので、読み終えてからまとめて作る
     let (mut low, mut high, mut curve) = (None, None, None);
     for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
         let Some((key, value)) = line.split_once('=') else {
-            return (Settings::default(), vec![Problem::Unreadable]);
+            return (Settings::default(), vec![Problem::Unreadable], false);
         };
         let value = value.trim();
-        let mut invalid = |key: &'static str| problems.push(Problem::Invalid { key, value: value.to_owned() });
+        let mut invalid = |key: &'static str| {
+            problems.push(Problem::Invalid {
+                key,
+                value: value.to_owned(),
+            })
+        };
         match key.trim() {
-            "language" => match value {
-                "ja" => settings.lang = Lang::Ja,
-                "en" => settings.lang = Lang::En,
-                _ => problems.push(Problem::Language(value.to_owned())),
+            "language" => match Lang::from_code(value) {
+                Some(lang) => {
+                    settings.lang = lang;
+                    has_language = true;
+                }
+                None => problems.push(Problem::Language(value.to_owned())),
             },
             "export_padding" => match parse_padding(value) {
                 Some(v) => settings.export_padding = v,
                 None => invalid("export_padding"),
             },
-            "min_undo_steps" => match value.parse::<u32>().ok().filter(|n| *n <= MAX_MIN_UNDO_STEPS) {
+            "export_form" => match crate::export::ExportForm::from_key(value) {
+                Some(form) => settings.export_form = form,
+                None => invalid("export_form"),
+            },
+            "min_undo_steps" => match value
+                .parse::<u32>()
+                .ok()
+                .filter(|n| *n <= MAX_MIN_UNDO_STEPS)
+            {
                 Some(v) => settings.min_undo_steps = v,
                 None => invalid("min_undo_steps"),
             },
@@ -439,6 +636,8 @@ fn parse(text: &str) -> (Settings, Vec<Problem>) {
                 Some(c) => settings.compositing = c,
                 None => invalid("compositing"),
             },
+            // 入れたときだけ書く行（既定は待たない）。読めない値は待たないまま
+            "vsync" => settings.vsync = value == "on",
             "library_folder" => match parse_folder(value) {
                 Some(v) => settings.library_folder = v,
                 None => invalid("library_folder"),
@@ -449,11 +648,21 @@ fn parse(text: &str) -> (Settings, Vec<Problem>) {
             },
             // 切ったときだけ書く行。読めない値は出す（既定）のまま、理由は出さない
             "selection_bar" => settings.selection_bar = value != "off",
-            "pressure_low" => match value.parse::<f32>().ok().filter(|v| (0.0..=1.0 - MIN_SPAN).contains(v)) {
+            // 入れたときだけ書く行（既定は切）。読めない値は切のまま
+            "selection_all_modes" => settings.selection_all_modes = value == "on",
+            "pressure_low" => match value
+                .parse::<f32>()
+                .ok()
+                .filter(|v| (0.0..=1.0 - MIN_SPAN).contains(v))
+            {
                 Some(v) => low = Some(v),
                 None => invalid("pressure_low"),
             },
-            "pressure_high" => match value.parse::<f32>().ok().filter(|v| (MIN_SPAN..=1.0).contains(v)) {
+            "pressure_high" => match value
+                .parse::<f32>()
+                .ok()
+                .filter(|v| (MIN_SPAN..=1.0).contains(v))
+            {
                 Some(v) => high = Some(v),
                 None => invalid("pressure_high"),
             },
@@ -463,8 +672,14 @@ fn parse(text: &str) -> (Settings, Vec<Problem>) {
                 Some(points) => curve = Some(points),
                 None => invalid("pressure_curve"),
             },
-            "view3d_orbit" | "view3d_zoom" => settings.navigation.parse(key.trim(), value, &mut problems),
-            "view3d_antialias" => match value.parse::<u32>().ok().filter(|n| crate::view3d::display::SAMPLE_CHOICES.contains(n)) {
+            "view3d_orbit" | "view3d_zoom" | "view3d_axis_ortho" => {
+                settings.navigation.parse(key.trim(), value, &mut problems)
+            }
+            "view3d_antialias" => match value
+                .parse::<u32>()
+                .ok()
+                .filter(|n| crate::view3d::display::SAMPLE_CHOICES.contains(n))
+            {
                 Some(n) => settings.view3d_post.antialias = n,
                 None => invalid("view3d_antialias"),
             },
@@ -473,29 +688,67 @@ fn parse(text: &str) -> (Settings, Vec<Problem>) {
                 "off" => settings.view3d_post.bloom = false,
                 _ => invalid("view3d_bloom"),
             },
-            "view3d_bloom_strength" => match value.parse::<f32>().ok().filter(|v| (0.0..=crate::view3d::display::BLOOM_STRENGTH_MAX).contains(v)) {
+            "view3d_bloom_strength" => match value
+                .parse::<f32>()
+                .ok()
+                .filter(|v| (0.0..=crate::view3d::display::BLOOM_STRENGTH_MAX).contains(v))
+            {
                 Some(v) => settings.view3d_post.bloom_strength = v,
                 None => invalid("view3d_bloom_strength"),
             },
-            "view3d_bloom_threshold" => match value.parse::<f32>().ok().filter(|v| (0.0..=crate::view3d::display::BLOOM_THRESHOLD_MAX).contains(v)) {
+            "view3d_bloom_threshold" => match value
+                .parse::<f32>()
+                .ok()
+                .filter(|v| (0.0..=crate::view3d::display::BLOOM_THRESHOLD_MAX).contains(v))
+            {
                 Some(v) => settings.view3d_post.bloom_threshold = v,
                 None => invalid("view3d_bloom_threshold"),
             },
-            "view3d_paint_hidden" | "view3d_paint_backfaces" | "view3d_paint_falloff" | "view3d_paint_falloff_start" | "view3d_paint_falloff_end" | "view3d_paint_seam_bleed" => {
+            k if PAINT_KEYS.contains(&k) => {
                 if let Some(key) = parse_paint(&mut settings.view3d_paint, key.trim(), value) {
                     invalid(key);
                 }
             }
             "uv_wireframe" => settings.uv_wireframe = value != "off",
-            "uv_wireframe_color" => match crate::uv_wireframe::parse_color(value) { Some(c) => settings.uv_wireframe_color = c, None => invalid("uv_wireframe_color") },
+            "uv_wireframe_color" => match crate::uv_wireframe::parse_color(value) {
+                Some(c) => settings.uv_wireframe_color = c,
+                None => invalid("uv_wireframe_color"),
+            },
+            "uv_overlap" => settings.uv_overlap = value == "on",
+            "uv_overlap_color" => match crate::uv_wireframe::parse_color(value) {
+                Some(c) => settings.uv_overlap_color = c,
+                None => invalid("uv_overlap_color"),
+            },
             "livelink_on_startup" => settings.livelink_on_startup = value != "off",
             "livelink_keep_values" => settings.livelink_keep_values = value != "off",
             // 入れたときだけ書く行（既定は切）。読めない値は切のまま
             "external_ops" => settings.external_ops = value == "on",
+            "external_ops_port" => match value.parse::<u16>() {
+                Ok(port) if pigmentra_mcp::valid_port(port) => settings.external_ops_port = port,
+                _ => invalid("external_ops_port"),
+            },
             "color_wheel" => settings.color_wheel = value != "off",
+            // 切ったときだけ書く行（既定は入）。読めない値は入のまま
+            "tablet_pressure" => settings.tablet_pressure = value != "off",
+            "pen_input" => match PenApi::ALL.into_iter().find(|a| a.key() == value) {
+                Some(a) => settings.pen_input = a,
+                None => invalid("pen_input"),
+            },
             "gpu_memory" => match GpuMemory::parse(value) {
                 Some(v) => settings.gpu_memory = v,
                 None => invalid("gpu_memory"),
+            },
+            // 切ったときだけ書く行（既定は入）。環境変数と同じく 0・false・off・no が切で、ほかの値は入のまま
+            "bake_ray_query" => settings.bake_ray_query = !pigmentra_gpu::is_off_value(value),
+            // 切ったときだけ書く行（既定は入）。読めない値は入のまま
+            "disk_cache" => settings.disk_cache = value != "off",
+            "disk_cache_folder" => match parse_folder(value) {
+                Some(v) => settings.disk_cache_folder = v,
+                None => invalid("disk_cache_folder"),
+            },
+            "disk_cache_limit_gib" => match parse_disk_limit(value) {
+                Some(v) => settings.disk_cache_limit = v,
+                None => invalid("disk_cache_limit_gib"),
             },
             other => {
                 if let Some(kind) = BudgetKind::ALL.into_iter().find(|k| k.key() == other) {
@@ -519,17 +772,26 @@ fn parse(text: &str) -> (Settings, Vec<Problem>) {
             value: format!("{high}"),
         }),
     }
-    (settings, problems)
+    (settings, problems, has_language)
 }
 
 /// 3D の塗りの切り替えの 1 項目を読む（読めなければ、その項目は既定のまま、正しくない項目のキーを返す）。
-fn parse_paint(paint: &mut pigmentra_core::geometry::ProjectionSettings, key: &str, value: &str) -> Option<&'static str> {
+fn parse_paint(
+    paint: &mut pigmentra_core::geometry::ProjectionSettings,
+    key: &str,
+    value: &str,
+) -> Option<&'static str> {
     let switch = |value: &str| match value {
         "on" => Some(true),
         "off" => Some(false),
         _ => None,
     };
-    let angle = |value: &str| value.parse::<f32>().ok().filter(|v| (0.0..=90.0).contains(v));
+    let angle = |value: &str| {
+        value
+            .parse::<f32>()
+            .ok()
+            .filter(|v| (0.0..=90.0).contains(v))
+    };
     match key {
         "view3d_paint_hidden" => match switch(value) {
             Some(v) => paint.paint_hidden = v,
@@ -551,7 +813,18 @@ fn parse_paint(paint: &mut pigmentra_core::geometry::ProjectionSettings, key: &s
             Some(v) => paint.angle_end = v,
             None => return Some("view3d_paint_falloff_end"),
         },
-        _ => match value.parse::<u32>().ok().filter(|n| *n <= pigmentra_core::geometry::MAX_SEAM_BLEED) {
+        "view3d_paint_alignment" => match pigmentra_core::geometry::SurfaceAlignment::ALL
+            .into_iter()
+            .find(|a| alignment_key(*a) == value)
+        {
+            Some(a) => paint.alignment = a,
+            None => return Some("view3d_paint_alignment"),
+        },
+        _ => match value
+            .parse::<u32>()
+            .ok()
+            .filter(|n| *n <= pigmentra_core::geometry::MAX_SEAM_BLEED)
+        {
             Some(n) => paint.seam_bleed = n,
             None => return Some("view3d_paint_seam_bleed"),
         },
@@ -574,6 +847,16 @@ fn parse_budget(kind: BudgetKind, value: &str) -> Option<Budget> {
     let n: u32 = value.parse().ok()?;
     let (lo, hi) = kind.range();
     (lo..=hi).contains(&n).then_some(Budget::Mib(n))
+}
+
+/// `auto` か、範囲の中の GiB。
+fn parse_disk_limit(value: &str) -> Option<DiskLimit> {
+    if value == "auto" {
+        return Some(DiskLimit::Auto);
+    }
+    let n: u32 = value.parse().ok()?;
+    let (lo, hi) = DiskLimit::RANGE;
+    (lo..=hi).contains(&n).then_some(DiskLimit::Gib(n))
 }
 
 /// `auto` か 1〜上限の数（Some(None) が自動）。
@@ -605,7 +888,7 @@ fn parse_folder(value: &str) -> Option<Option<PathBuf>> {
 
 /// 書く内容。言語は常に、ほかは既定でないものだけ（何も変えていない間は今までと同じ中身）。
 fn render(settings: &Settings) -> String {
-    let mut text = format!("language={}\n", settings.lang.pick("ja", "en"));
+    let mut text = format!("language={}\n", settings.lang.t("settings-en"));
     let default = Settings::default();
     if settings.export_padding != default.export_padding {
         let value = if settings.export_padding < 0 {
@@ -615,6 +898,9 @@ fn render(settings: &Settings) -> String {
         };
         text += &format!("export_padding={value}\n");
     }
+    if settings.export_form != default.export_form {
+        text += &format!("export_form={}\n", settings.export_form.key());
+    }
     for kind in BudgetKind::ALL {
         if let Budget::Mib(n) = settings.budget(kind) {
             let (lo, hi) = kind.range();
@@ -622,7 +908,10 @@ fn render(settings: &Settings) -> String {
         }
     }
     if settings.min_undo_steps != default.min_undo_steps {
-        text += &format!("min_undo_steps={}\n", settings.min_undo_steps.min(MAX_MIN_UNDO_STEPS));
+        text += &format!(
+            "min_undo_steps={}\n",
+            settings.min_undo_steps.min(MAX_MIN_UNDO_STEPS)
+        );
     }
     if let Some(n) = settings.cpu_threads {
         text += &format!("cpu_threads={}\n", n.clamp(1, MAX_CPU_THREADS));
@@ -630,11 +919,17 @@ fn render(settings: &Settings) -> String {
     if settings.compositing != default.compositing {
         text += &format!("compositing={}\n", settings.compositing.key());
     }
+    if settings.vsync {
+        text += "vsync=on\n";
+    }
     if let BackupKeep::Count(n) = settings.backups {
         text += &format!("backups={}\n", n.min(MAX_BACKUPS_TO_KEEP));
     }
     if !settings.selection_bar {
         text += "selection_bar=off\n";
+    }
+    if settings.selection_all_modes {
+        text += "selection_all_modes=on\n";
     }
     let pressure = &settings.pressure;
     if pressure.low() != 0.0 {
@@ -644,7 +939,19 @@ fn render(settings: &Settings) -> String {
         text += &format!("pressure_high={}\n", pressure.high());
     }
     if !pressure.curve().is_empty() {
-        text += &format!("pressure_curve={}\n", crate::brushes::store::curve_text(pressure.curve()));
+        text += &format!(
+            "pressure_curve={}\n",
+            crate::brushes::store::curve_text(pressure.curve())
+        );
+    }
+    if !settings.tablet_pressure {
+        text += "tablet_pressure=off\n";
+    }
+    if settings.pen_input != default.pen_input {
+        text += &format!("pen_input={}\n", settings.pen_input.key());
+    }
+    if !settings.bake_ray_query {
+        text += "bake_ray_query=off\n";
     }
     settings.navigation.write(&mut text);
     write_post(&mut text, &settings.view3d_post);
@@ -659,6 +966,9 @@ fn render(settings: &Settings) -> String {
     if settings.external_ops {
         text += "external_ops=on\n";
     }
+    if settings.external_ops_port != default.external_ops_port {
+        text += &format!("external_ops_port={}\n", settings.external_ops_port);
+    }
     if !settings.color_wheel {
         text += "color_wheel=off\n";
     }
@@ -672,6 +982,23 @@ fn render(settings: &Settings) -> String {
             text += &format!("library_folder={shown}\n");
         }
     }
+    if !settings.disk_cache {
+        text += "disk_cache=off\n";
+    }
+    if let DiskLimit::Gib(n) = settings.disk_cache_limit {
+        let (lo, hi) = DiskLimit::RANGE;
+        text += &format!("disk_cache_limit_gib={}\n", n.clamp(lo, hi));
+    }
+    if let Some(folder) = settings
+        .disk_cache_folder
+        .as_ref()
+        .filter(|p| p.is_absolute())
+    {
+        let shown = folder.to_string_lossy();
+        if !shown.contains('\n') {
+            text += &format!("disk_cache_folder={shown}\n");
+        }
+    }
     text
 }
 
@@ -683,13 +1010,21 @@ fn write_post(text: &mut String, post: &crate::view3d::display::PostFx) {
         *text += &format!("view3d_antialias={}\n", post.antialias);
     }
     if post.bloom != default.bloom {
-        *text += if post.bloom { "view3d_bloom=on\n" } else { "view3d_bloom=off\n" };
+        *text += if post.bloom {
+            "view3d_bloom=on\n"
+        } else {
+            "view3d_bloom=off\n"
+        };
     }
     let value = |v: f32, max: f32| v.is_finite().then(|| v.clamp(0.0, max));
-    if let Some(v) = value(post.bloom_strength, BLOOM_STRENGTH_MAX).filter(|v| *v != default.bloom_strength) {
+    if let Some(v) =
+        value(post.bloom_strength, BLOOM_STRENGTH_MAX).filter(|v| *v != default.bloom_strength)
+    {
         *text += &format!("view3d_bloom_strength={v}\n");
     }
-    if let Some(v) = value(post.bloom_threshold, BLOOM_THRESHOLD_MAX).filter(|v| *v != default.bloom_threshold) {
+    if let Some(v) =
+        value(post.bloom_threshold, BLOOM_THRESHOLD_MAX).filter(|v| *v != default.bloom_threshold)
+    {
         *text += &format!("view3d_bloom_threshold={v}\n");
     }
 }
@@ -717,27 +1052,35 @@ fn write_paint(text: &mut String, paint: &pigmentra_core::geometry::ProjectionSe
     if paint.seam_bleed != default.seam_bleed {
         *text += &format!("view3d_paint_seam_bleed={}\n", paint.seam_bleed);
     }
+    if paint.alignment != default.alignment {
+        *text += &format!(
+            "view3d_paint_alignment={}\n",
+            alignment_key(paint.alignment)
+        );
+    }
+}
+
+/// 3D の塗りのアライメントの、設定のファイルの値。
+fn alignment_key(alignment: pigmentra_core::geometry::SurfaceAlignment) -> &'static str {
+    match alignment {
+        pigmentra_core::geometry::SurfaceAlignment::Camera => "camera",
+        pigmentra_core::geometry::SurfaceAlignment::TangentWrap => "tangent_wrap",
+    }
 }
 
 pub fn save(path: &Path, settings: &Settings) -> io::Result<()> {
-    let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "settings directory missing"))?;
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "settings directory missing"))?;
     std::fs::create_dir_all(parent)?;
     let text = render(settings);
     if text.len() as u64 > MAX_FILE_BYTES {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "settings too large"));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "settings too large",
+        ));
     }
-    let pending = path.with_extension(format!("{}.pending", std::process::id()));
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&pending)?;
-    let result = (|| {
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&pending, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&pending);
-    }
-    result
+    pigmentra_io::atomic::replace_bytes(path, text.as_bytes())
 }
 
 /// 起動のときに、設定のファイルの CPU のスレッドの数を rayon の全体のスレッドプールに入れる（最初の rayon の利用より前に 1 回。
@@ -746,8 +1089,16 @@ pub fn apply_thread_setting() {
     let Some(path) = path() else { return };
     let (settings, _) = load(&path);
     if let Some(n) = settings.cpu_threads {
-        let _ = rayon::ThreadPoolBuilder::new().num_threads(n as usize).build_global();
+        let _ = rayon::ThreadPoolBuilder::new()
+            .num_threads(n as usize)
+            .build_global();
     }
+}
+
+/// 起動のときに、設定のファイルの「垂直同期」を返す（ウィンドウの面を作る前に 1 回。読めない設定・項目が無いときは待たない）。
+/// `apply_thread_setting` と同じく、アプリが後で読む設定と同じファイルを見る。
+pub fn startup_vsync() -> bool {
+    path().is_some_and(|path| load(&path).0.vsync)
 }
 
 #[cfg(test)]
@@ -755,28 +1106,36 @@ mod tests {
     use super::*;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../target/settings-tests").join(format!("{}-{tag}", std::process::id()));
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/settings-tests")
+            .join(format!("{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
 
     fn with_lang(lang: Lang) -> Settings {
-        Settings { lang, ..Settings::default() }
+        Settings {
+            lang,
+            ..Settings::default()
+        }
     }
 
     fn custom(dir: &Path) -> Settings {
         Settings {
             lang: Lang::En,
             export_padding: 8,
+            export_form: crate::export::ExportForm::LilToon,
             undo_budget: Budget::Mib(512),
             source_budget: Budget::Mib(4096),
             stroke_budget: Budget::Auto,
             min_undo_steps: 12,
             cpu_threads: Some(4),
             compositing: Compositing::Cpu,
+            vsync: true,
             library_folder: Some(dir.join("shelf")),
             backups: BackupKeep::Count(7),
             selection_bar: true,
+            selection_all_modes: true,
             pressure: PressureAdjust::new(
                 0.125,
                 0.875,
@@ -801,14 +1160,24 @@ mod tests {
                 angle_start: 60.0,
                 angle_end: 75.0,
                 seam_bleed: 4,
+                alignment: pigmentra_core::geometry::SurfaceAlignment::TangentWrap,
             },
             uv_wireframe: true,
             uv_wireframe_color: crate::uv_wireframe::DEFAULT_COLOR,
+            uv_overlap: true,
+            uv_overlap_color: [10, 20, 30, 40],
             livelink_on_startup: true,
             livelink_keep_values: false,
             external_ops: true,
+            external_ops_port: 23456,
             color_wheel: true,
+            tablet_pressure: false,
+            pen_input: PenApi::WinTab,
             gpu_memory: GpuMemory::Mib(1536),
+            bake_ray_query: false,
+            disk_cache: false,
+            disk_cache_folder: Some(dir.join("cache")),
+            disk_cache_limit: DiskLimit::Gib(16),
         }
     }
 
@@ -817,10 +1186,206 @@ mod tests {
         let dir = temp_dir("livelinkvalues");
         let path = dir.join("settings.conf");
         assert!(load(&path).0.livelink_keep_values);
-        let off = Settings { livelink_keep_values: false, ..Settings::default() };
+        let off = Settings {
+            livelink_keep_values: false,
+            ..Settings::default()
+        };
         save(&path, &off).unwrap();
         assert_eq!(load(&path), (off, vec![]));
-        assert!(std::fs::read_to_string(&path).unwrap().contains("livelink_keep_values=off"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("livelink_keep_values=off"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_overlapping_uvs_default_off_and_survive_restart_when_turned_on() {
+        let dir = temp_dir("uvoverlap");
+        let path = dir.join("settings.conf");
+        assert!(!load(&path).0.uv_overlap, "ファイルが無ければ切");
+        let on = Settings {
+            uv_overlap: true,
+            ..Settings::default()
+        };
+        save(&path, &on).unwrap();
+        assert_eq!(load(&path), (on, vec![]));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("uv_overlap=on"));
+        // 切は書かない（行が無い設定ファイルと同じ）
+        save(&path, &Settings::default()).unwrap();
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("uv_overlap="));
+        // 前の版が書いた切も、行の無い設定も切として読む
+        assert!(!parse("uv_overlap=off\n").0.uv_overlap);
+        assert!(!parse("language=ja\n").0.uv_overlap);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_tablet_pressure_defaults_on_and_survives_restart_when_switched_off() {
+        let dir = temp_dir("tabletpressure");
+        let path = dir.join("settings.conf");
+        assert!(load(&path).0.tablet_pressure, "ファイルが無ければ入");
+        let off = Settings {
+            tablet_pressure: false,
+            ..Settings::default()
+        };
+        save(&path, &off).unwrap();
+        assert_eq!(load(&path), (off, vec![]));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("tablet_pressure=off"));
+        // 入は書かない（行が無い設定ファイルと同じ）
+        save(&path, &Settings::default()).unwrap();
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("tablet_pressure"));
+        // この項目を知らない古い設定は入として読む。読めない値も入
+        assert!(parse("language=ja\n").0.tablet_pressure);
+        let (settings, problems) = parse("tablet_pressure=maybe\nlanguage=en\n");
+        assert!(
+            settings.tablet_pressure && problems.is_empty(),
+            "{problems:?}"
+        );
+        // 画面の名前は日英とも「試し」と分かる
+        assert!(setting_name(Lang::Ja, "tablet_pressure").contains("試し"));
+        assert!(setting_name(Lang::En, "tablet_pressure").contains("experimental"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_rt_cores_for_baking_default_on_and_survive_a_restart_when_switched_off() {
+        let dir = temp_dir("bakeraytracing");
+        let path = dir.join("settings.conf");
+        assert!(Settings::default().bake_ray_query);
+        assert!(load(&path).0.bake_ray_query, "ファイルが無ければ入");
+        let off = Settings {
+            bake_ray_query: false,
+            ..Settings::default()
+        };
+        save(&path, &off).unwrap();
+        assert_eq!(load(&path), (off, vec![]));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("bake_ray_query=off"));
+        // 入は書かない（行が無い設定ファイルと同じ）
+        save(&path, &Settings::default()).unwrap();
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("bake_ray_query"));
+        // この項目を知らない古い設定は入として読む。読めない値も入
+        assert!(parse("language=ja\nbackups=3\n").0.bake_ray_query);
+        let (settings, problems) = parse("bake_ray_query=maybe\nlanguage=en\n");
+        assert!(
+            settings.bake_ray_query && problems.is_empty(),
+            "{problems:?}"
+        );
+        for off in ["off", "0", "false", "no", " OFF "] {
+            assert!(
+                !parse(&format!("bake_ray_query={off}\n")).0.bake_ray_query,
+                "{off:?}"
+            );
+        }
+        for on in ["on", "1", "true", "yes"] {
+            assert!(
+                parse(&format!("bake_ray_query={on}\n")).0.bake_ray_query,
+                "{on:?}"
+            );
+        }
+        assert!(setting_name(Lang::Ja, "bake_ray_query").contains("RT コア"));
+        assert!(setting_name(Lang::En, "bake_ray_query").contains("RT cores"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_export_form_defaults_to_the_channel_png_and_a_bad_value_resets_only_it() {
+        use crate::export::ExportForm;
+        let dir = temp_dir("exportform");
+        let path = dir.join("settings.conf");
+        // 項目が無ければ「PNG（今のチャンネル）」。既定は書かない
+        assert_eq!(parse("language=ja\n").0.export_form, ExportForm::ChannelPng);
+        save(&path, &with_lang(Lang::En)).unwrap();
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("export_form"));
+        // 選んだ形は次の起動で戻る（テンプレートの形はテンプレートの ID）
+        for form in ExportForm::ALL {
+            save(
+                &path,
+                &Settings {
+                    export_form: form,
+                    ..with_lang(Lang::En)
+                },
+            )
+            .unwrap();
+            assert_eq!(load(&path).0.export_form, form, "{form:?}");
+        }
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .any(|l| l == "export_form=liltoon"));
+        // 読めない値は、その項目だけ既定に戻して名前つきで知らせる
+        let (settings, problems) = parse("language=en\nexport_form=psd\nexport_padding=8\n");
+        assert_eq!(settings.export_form, ExportForm::ChannelPng);
+        assert_eq!(settings.export_padding, 8, "ほかの項目は生きる");
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(matches!(
+            &problems[0],
+            Problem::Invalid {
+                key: "export_form",
+                ..
+            }
+        ));
+        assert_eq!(setting_name(Lang::Ja, "export_form"), "出力テンプレート");
+        assert_eq!(setting_name(Lang::En, "export_form"), "Output template");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_pen_input_defaults_to_windows_ink_and_keeps_wintab_across_a_restart() {
+        let dir = temp_dir("peninput");
+        let path = dir.join("settings.conf");
+        assert_eq!(
+            load(&path).0.pen_input,
+            PenApi::Ink,
+            "ファイルが無ければ Windows Ink"
+        );
+        let wintab = Settings {
+            pen_input: PenApi::WinTab,
+            ..Settings::default()
+        };
+        save(&path, &wintab).unwrap();
+        assert_eq!(load(&path), (wintab, vec![]));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .any(|l| l == "pen_input=wintab"));
+        // Windows Ink は書かない（行が無い設定ファイルと同じ）
+        save(&path, &Settings::default()).unwrap();
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("pen_input"));
+        // この項目を知らない古い設定は Windows Ink として読む。書き方は 2 つだけ
+        assert_eq!(parse("language=ja\n").0.pen_input, PenApi::Ink);
+        assert_eq!(parse("pen_input=ink\n").0.pen_input, PenApi::Ink);
+        assert_eq!(parse("pen_input=wintab\n").0.pen_input, PenApi::WinTab);
+        // 知らない値は既定へ戻して、正しくない項目として知らせる（大文字は別の値）
+        for bad in ["pen_input=tablet", "pen_input=WinTab", "pen_input="] {
+            let (settings, problems) = parse(&format!("{bad}\nlanguage=en\n"));
+            assert_eq!(settings.pen_input, PenApi::Ink, "{bad}");
+            assert_eq!(settings.lang, Lang::En, "ほかの行は読む: {bad}");
+            assert!(
+                problems
+                    .iter()
+                    .any(|p| format!("{p:?}").contains("pen_input")),
+                "{bad}: {problems:?}"
+            );
+        }
+        // 画面の名前は日英で出る
+        assert_eq!(setting_name(Lang::Ja, "pen_input"), "ペンの入力");
+        assert_eq!(setting_name(Lang::En, "pen_input"), "Pen input");
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -829,18 +1394,88 @@ mod tests {
         let dir = temp_dir("externalops");
         let path = dir.join("settings.conf");
         assert!(!load(&path).0.external_ops, "ファイルが無ければ切");
-        let on = Settings { external_ops: true, ..Settings::default() };
+        let on = Settings {
+            external_ops: true,
+            ..Settings::default()
+        };
         save(&path, &on).unwrap();
         assert_eq!(load(&path), (on, vec![]));
-        assert!(std::fs::read_to_string(&path).unwrap().contains("external_ops=on"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("external_ops=on"));
         // 切は書かない（行が無い設定ファイルと同じ）
         save(&path, &Settings::default()).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("external_ops"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("external_ops"));
         // この項目を知らない古い設定は切として読む。読めない値も切
-        assert!(!parse("language=ja\nlivelink_keep_values=off\n").0.external_ops);
+        assert!(
+            !parse("language=ja\nlivelink_keep_values=off\n")
+                .0
+                .external_ops
+        );
         let (settings, problems) = parse("external_ops=maybe\nlanguage=en\n");
-        assert!(!settings.external_ops && problems.is_empty(), "{problems:?}");
+        assert!(
+            !settings.external_ops && problems.is_empty(),
+            "{problems:?}"
+        );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn vsync_defaults_off_and_survives_restart_only_when_on() {
+        let dir = temp_dir("vsync");
+        let path = dir.join("settings.conf");
+        assert!(!Settings::default().vsync, "既定は垂直同期を待たない");
+        assert!(!load(&path).0.vsync, "ファイルが無ければ待たない");
+        let on = Settings {
+            vsync: true,
+            ..Settings::default()
+        };
+        save(&path, &on).unwrap();
+        assert_eq!(load(&path), (on, vec![]));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .lines()
+            .any(|l| l == "vsync=on"));
+        // 待たないは書かない（行が無い設定ファイルと同じ中身）
+        save(&path, &with_lang(Lang::En)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=en\n");
+        // この項目を知らない前の版の設定は、待たないとして読む。ほかの項目は前のまま生きる
+        let (old, problems) = parse("language=ja\ncpu_threads=4\nexternal_ops=on\n");
+        assert!(!old.vsync && problems.is_empty(), "{problems:?}");
+        assert_eq!((old.cpu_threads, old.external_ops), (Some(4), true));
+        // 読めない値・大文字・空は、待たないまま（知らせる問題にはしない）
+        for bad in ["maybe", "ON", "", "1", "true", "off"] {
+            let (read, problems) = parse(&format!("language=ja\nvsync={bad}\n"));
+            assert!(!read.vsync, "vsync={bad:?}");
+            assert!(problems.is_empty(), "vsync={bad:?}: {problems:?}");
+        }
+        // 画面の名前は日英で出る
+        assert_eq!(setting_name(Lang::Ja, "vsync"), "垂直同期");
+        assert_eq!(setting_name(Lang::En, "vsync"), "VSync");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_external_commands_port_defaults_to_the_standard_one_and_is_kept_only_when_changed() {
+        assert_eq!(
+            Settings::default().external_ops_port,
+            pigmentra_mcp::DEFAULT_PORT
+        );
+        let (settings, problems) = parse("external_ops_port=23456\n");
+        assert_eq!((settings.external_ops_port, problems), (23456, vec![]));
+        assert!(!render(&Settings::default()).contains("external_ops_port"));
+        // 1024 より下・番号でない値は既定へ戻し、その項目を知らせる
+        for bad in ["80", "0", "70000", "port"] {
+            let (settings, problems) = parse(&format!("external_ops_port={bad}\n"));
+            assert_eq!(
+                settings.external_ops_port,
+                pigmentra_mcp::DEFAULT_PORT,
+                "{bad}"
+            );
+            assert_eq!(problems.len(), 1, "{bad}: {problems:?}");
+        }
     }
 
     #[test]
@@ -848,13 +1483,20 @@ mod tests {
         let dir = temp_dir("livelink");
         let path = dir.join("settings.conf");
         assert!(load(&path).0.livelink_on_startup);
-        let off = Settings { livelink_on_startup: false, ..Settings::default() };
+        let off = Settings {
+            livelink_on_startup: false,
+            ..Settings::default()
+        };
         save(&path, &off).unwrap();
         assert_eq!(load(&path), (off, vec![]));
-        assert!(std::fs::read_to_string(&path).unwrap().contains("livelink_on_startup=off"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("livelink_on_startup=off"));
         save(&path, &Settings::default()).unwrap();
         assert_eq!(load(&path), (Settings::default(), vec![]));
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("livelink_on_startup"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("livelink_on_startup"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -863,12 +1505,19 @@ mod tests {
         let dir = temp_dir("colorwheel");
         let path = dir.join("settings.conf");
         assert!(load(&path).0.color_wheel);
-        let off = Settings { color_wheel: false, ..Settings::default() };
+        let off = Settings {
+            color_wheel: false,
+            ..Settings::default()
+        };
         save(&path, &off).unwrap();
         assert_eq!(load(&path), (off, vec![]));
-        assert!(std::fs::read_to_string(&path).unwrap().contains("color_wheel=off"));
+        assert!(std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("color_wheel=off"));
         save(&path, &Settings::default()).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("color_wheel"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("color_wheel"));
         // 切り替えは AppState の設定に出て、読んだ設定は AppState へ入る
         let mut state = crate::state::AppState::new(8, 8);
         assert!(state.color.wheel && state.settings().color_wheel);
@@ -890,11 +1539,23 @@ mod tests {
             "XDG_CONFIG_HOME" => Some(PathBuf::from("relative")),
             _ => None,
         };
-        assert_eq!(config_path("linux", env).unwrap(), home.join(".config/Pigmentra/settings.conf"));
-        assert_eq!(config_path("macos", env).unwrap(), home.join("Library/Application Support/Pigmentra/settings.conf"));
-        assert_eq!(config_path("windows", env).unwrap(), base.join("roaming/Pigmentra/settings.conf"));
+        assert_eq!(
+            config_path("linux", env).unwrap(),
+            home.join(".config/Pigmentra/settings.conf")
+        );
+        assert_eq!(
+            config_path("macos", env).unwrap(),
+            home.join("Library/Application Support/Pigmentra/settings.conf")
+        );
+        assert_eq!(
+            config_path("windows", env).unwrap(),
+            base.join("roaming/Pigmentra/settings.conf")
+        );
         assert!(config_path("linux", |_| None).is_none());
-        assert_eq!(config_path("linux", |_| Some(base.join("config"))).unwrap(), base.join("config/Pigmentra/settings.conf"));
+        assert_eq!(
+            config_path("linux", |_| Some(base.join("config"))).unwrap(),
+            base.join("config/Pigmentra/settings.conf")
+        );
     }
 
     #[test]
@@ -907,14 +1568,98 @@ mod tests {
             save(&path, &with_lang(lang)).unwrap();
             assert_eq!(load(&path), (with_lang(lang), vec![]));
         }
-        let pending = path.with_extension(format!("{}.pending", std::process::id()));
-        std::fs::write(&pending, "busy").unwrap();
-        assert!(save(&path, &with_lang(Lang::Ja)).is_err());
+        // 置き換える前に失敗しても、前のファイルのまま（一時ファイルも残らない）
+        assert!(pigmentra_io::atomic::failing(|| save(&path, &with_lang(Lang::Ja))).is_err());
         assert_eq!(load(&path).0.lang, Lang::En);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
         std::fs::write(&path, "language=unknown").unwrap();
-        assert_eq!(load(&path), (Settings::default(), vec![Problem::Language("unknown".into())]));
+        assert_eq!(
+            load(&path),
+            (
+                Settings::default(),
+                vec![Problem::Language("unknown".into())]
+            )
+        );
         std::fs::write(&path, vec![b'a'; 4097]).unwrap();
-        assert_eq!(load(&path), (Settings::default(), vec![Problem::Unreadable]));
+        assert_eq!(
+            load(&path),
+            (Settings::default(), vec![Problem::Unreadable])
+        );
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 起動で設定を読むとき、言語が読めなかった（ファイルが無い・読めない・行が無い・値が正しくない）ときだけ OS の言語になる。
+    /// 言語が書いてあれば OS の言語によらずそれ。ほかの項目は `load` と同じ。
+    #[test]
+    fn startup_uses_the_system_language_only_when_the_file_has_none() {
+        let dir = temp_dir("startup-language");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.conf");
+        let startup = |text: Option<&str>, system| {
+            match text {
+                Some(text) => std::fs::write(&path, text).unwrap(),
+                None => drop(std::fs::remove_file(&path)),
+            }
+            load_for_startup(&path, system)
+        };
+        for system in Lang::ALL {
+            // 初めての起動（ファイルが無い）
+            assert_eq!(startup(None, system), (with_lang(system), vec![]));
+            // ファイルはあるが言語の行が無い（ほかの項目は読む）
+            let (settings, problems) = startup(Some("export_padding=8\n"), system);
+            assert_eq!((settings.lang, settings.export_padding), (system, 8));
+            assert_eq!(problems, vec![]);
+            // 言語が書いてあれば、OS の言語によらずそれ
+            for saved in Lang::ALL {
+                let text = format!("language={}\nexport_padding=8\n", saved.code());
+                let (settings, problems) = startup(Some(&text), system);
+                assert_eq!((settings.lang, settings.export_padding), (saved, 8));
+                assert_eq!(problems, vec![]);
+            }
+            // 言語の値が正しくない: 知らせは残し、言語は OS の言語
+            assert_eq!(
+                startup(Some("language=unknown\n"), system),
+                (with_lang(system), vec![Problem::Language("unknown".into())])
+            );
+            assert_eq!(
+                startup(Some("language=\n"), system),
+                (with_lang(system), vec![Problem::Language(String::new())])
+            );
+            // 読めないファイル（`キー=値` でない行・大きすぎる）: 設定は全部既定で、言語は OS の言語
+            assert_eq!(
+                startup(Some("garbage\n"), system),
+                (with_lang(system), vec![Problem::Unreadable])
+            );
+            // 言語の行より後ろに壊れた行があっても、読めなかったファイルの言語は使わない
+            assert_eq!(
+                startup(Some("language=ja\ngarbage\n"), system),
+                (with_lang(system), vec![Problem::Unreadable])
+            );
+            std::fs::write(&path, vec![b'a'; 4097]).unwrap();
+            assert_eq!(
+                load_for_startup(&path, system),
+                (with_lang(system), vec![Problem::Unreadable])
+            );
+        }
+        // 読み込みの口（`load`）は今までどおり、言語が無ければ既定の日本語
+        assert_eq!(load(&dir.join("none.conf")).0.lang, Lang::Ja);
+        std::fs::write(&path, "export_padding=8\n").unwrap();
+        assert_eq!(load(&path).0.lang, Lang::Ja);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// 言語が無いまま始めた設定は、設定を変えて書くまでファイルを作らず、書いた後は書いた言語が先になる。
+    #[test]
+    fn the_language_a_first_start_chose_is_kept_once_written() {
+        let dir = temp_dir("startup-written");
+        let path = dir.join("settings.conf");
+        let (first, _) = load_for_startup(&path, Lang::En);
+        assert_eq!(first.lang, Lang::En);
+        assert!(!path.exists(), "読むだけではファイルを作らない");
+        save(&path, &first).unwrap();
+        for system in Lang::ALL {
+            assert_eq!(load_for_startup(&path, system).0.lang, Lang::En);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -931,17 +1676,68 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=ja\n");
         // 1 つずつ変えると、その行だけが書かれて読み直せる
         let cases = [
-            (PostFx { antialias: 1, ..default }, "view3d_antialias=1"),
-            (PostFx { antialias: 2, ..default }, "view3d_antialias=2"),
-            (PostFx { antialias: 8, ..default }, "view3d_antialias=8"),
-            (PostFx { bloom: true, ..default }, "view3d_bloom=on"),
-            (PostFx { bloom_strength: 0.0, ..default }, "view3d_bloom_strength=0"),
-            (PostFx { bloom_strength: 2.0, ..default }, "view3d_bloom_strength=2"),
-            (PostFx { bloom_threshold: 0.0, ..default }, "view3d_bloom_threshold=0"),
-            (PostFx { bloom_threshold: 3.5, ..default }, "view3d_bloom_threshold=3.5"),
+            (
+                PostFx {
+                    antialias: 1,
+                    ..default
+                },
+                "view3d_antialias=1",
+            ),
+            (
+                PostFx {
+                    antialias: 2,
+                    ..default
+                },
+                "view3d_antialias=2",
+            ),
+            (
+                PostFx {
+                    antialias: 8,
+                    ..default
+                },
+                "view3d_antialias=8",
+            ),
+            (
+                PostFx {
+                    bloom: true,
+                    ..default
+                },
+                "view3d_bloom=on",
+            ),
+            (
+                PostFx {
+                    bloom_strength: 0.0,
+                    ..default
+                },
+                "view3d_bloom_strength=0",
+            ),
+            (
+                PostFx {
+                    bloom_strength: 2.0,
+                    ..default
+                },
+                "view3d_bloom_strength=2",
+            ),
+            (
+                PostFx {
+                    bloom_threshold: 0.0,
+                    ..default
+                },
+                "view3d_bloom_threshold=0",
+            ),
+            (
+                PostFx {
+                    bloom_threshold: 3.5,
+                    ..default
+                },
+                "view3d_bloom_threshold=3.5",
+            ),
         ];
         for (post, line) in cases {
-            let settings = Settings { view3d_post: post, ..with_lang(Lang::Ja) };
+            let settings = Settings {
+                view3d_post: post,
+                ..with_lang(Lang::Ja)
+            };
             save(&path, &settings).unwrap();
             let written = std::fs::read_to_string(&path).unwrap();
             assert_eq!(written, format!("language=ja\n{line}\n"), "{post:?}");
@@ -965,7 +1761,10 @@ mod tests {
         assert_eq!(settings.view3d_post, PostFx::default());
         // 読んで書き直しても、前の項目の値は同じ（仕上げは既定のままなので行は増えない）
         let written = render(&settings);
-        assert!(!written.contains("view3d_antialias") && !written.contains("view3d_bloom"), "{written}");
+        assert!(
+            !written.contains("view3d_antialias") && !written.contains("view3d_bloom"),
+            "{written}"
+        );
         assert_eq!(parse(&written), (settings, vec![]));
     }
 
@@ -983,17 +1782,40 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(keys, ["view3d_antialias", "view3d_bloom", "view3d_bloom_strength", "view3d_bloom_threshold"]);
+        assert_eq!(
+            keys,
+            [
+                "view3d_antialias",
+                "view3d_bloom",
+                "view3d_bloom_strength",
+                "view3d_bloom_threshold"
+            ]
+        );
         for lang in Lang::ALL {
             for key in keys.iter().copied() {
                 let name = setting_name(lang, key);
-                assert_ne!(name, setting_name(lang, "unknown_key"), "{key} に名前がある");
+                assert_ne!(
+                    name,
+                    setting_name(lang, "unknown_key"),
+                    "{key} に名前がある"
+                );
             }
         }
         // 範囲の外の値は書かない（読めなくなる）。範囲へ収めて書く
-        let wild = Settings { view3d_post: PostFx { bloom_strength: 99.0, bloom_threshold: f32::NAN, ..PostFx::default() }, ..Settings::default() };
+        let wild = Settings {
+            view3d_post: PostFx {
+                bloom_strength: 99.0,
+                bloom_threshold: f32::NAN,
+                ..PostFx::default()
+            },
+            ..Settings::default()
+        };
         let written = render(&wild);
-        assert!(written.contains("view3d_bloom_strength=2\n") && !written.contains("view3d_bloom_threshold"), "{written}");
+        assert!(
+            written.contains("view3d_bloom_strength=2\n")
+                && !written.contains("view3d_bloom_threshold"),
+            "{written}"
+        );
     }
 
     #[test]
@@ -1007,24 +1829,87 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=ja\n");
         // 1 つずつ変えると、その行だけが書かれて読み直せる（範囲の端も）
         let cases = [
-            (ProjectionSettings { paint_hidden: true, ..default }, "view3d_paint_hidden=on"),
-            (ProjectionSettings { paint_backfaces: true, ..default }, "view3d_paint_backfaces=on"),
-            (ProjectionSettings { angle_falloff: false, ..default }, "view3d_paint_falloff=off"),
-            (ProjectionSettings { angle_start: 0.0, ..default }, "view3d_paint_falloff_start=0"),
-            (ProjectionSettings { angle_end: 90.0, ..default }, "view3d_paint_falloff_end=90"),
-            (ProjectionSettings { seam_bleed: 0, ..default }, "view3d_paint_seam_bleed=0"),
-            (ProjectionSettings { seam_bleed: pigmentra_core::geometry::MAX_SEAM_BLEED, ..default }, "view3d_paint_seam_bleed=16"),
+            (
+                ProjectionSettings {
+                    paint_hidden: true,
+                    ..default
+                },
+                "view3d_paint_hidden=on",
+            ),
+            (
+                ProjectionSettings {
+                    paint_backfaces: true,
+                    ..default
+                },
+                "view3d_paint_backfaces=on",
+            ),
+            (
+                ProjectionSettings {
+                    angle_falloff: false,
+                    ..default
+                },
+                "view3d_paint_falloff=off",
+            ),
+            (
+                ProjectionSettings {
+                    angle_start: 0.0,
+                    ..default
+                },
+                "view3d_paint_falloff_start=0",
+            ),
+            (
+                ProjectionSettings {
+                    angle_end: 90.0,
+                    ..default
+                },
+                "view3d_paint_falloff_end=90",
+            ),
+            (
+                ProjectionSettings {
+                    seam_bleed: 0,
+                    ..default
+                },
+                "view3d_paint_seam_bleed=0",
+            ),
+            (
+                ProjectionSettings {
+                    seam_bleed: pigmentra_core::geometry::MAX_SEAM_BLEED,
+                    ..default
+                },
+                "view3d_paint_seam_bleed=16",
+            ),
+            (
+                ProjectionSettings {
+                    alignment: pigmentra_core::geometry::SurfaceAlignment::TangentWrap,
+                    ..default
+                },
+                "view3d_paint_alignment=tangent_wrap",
+            ),
         ];
         for (paint, line) in cases {
-            let settings = Settings { view3d_paint: paint, ..with_lang(Lang::Ja) };
+            let settings = Settings {
+                view3d_paint: paint,
+                ..with_lang(Lang::Ja)
+            };
             save(&path, &settings).unwrap();
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), format!("language=ja\n{line}\n"), "{paint:?}");
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                format!("language=ja\n{line}\n"),
+                "{paint:?}"
+            );
             assert_eq!(load(&path), (settings, vec![]), "{paint:?}");
         }
         // 画面の切り替えは AppState の設定に出て、読んだ設定は AppState へ入る（起動し直しても同じ）
         let mut state = crate::state::AppState::new(8, 8);
         assert_eq!(state.settings().view3d_paint, default);
-        let changed = ProjectionSettings { paint_hidden: true, angle_start: 70.0, angle_end: 88.0, seam_bleed: 5, ..default };
+        let changed = ProjectionSettings {
+            paint_hidden: true,
+            angle_start: 70.0,
+            angle_end: 88.0,
+            seam_bleed: 5,
+            alignment: pigmentra_core::geometry::SurfaceAlignment::TangentWrap,
+            ..default
+        };
         state.view3d.projection = changed;
         save(&path, &state.settings()).unwrap();
         let mut again = crate::state::AppState::new(8, 8);
@@ -1038,17 +1923,30 @@ mod tests {
         let old = "language=en\nexport_padding=8\nview3d_antialias=8\nuv_wireframe=off\n";
         let (settings, problems) = parse(old);
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!(settings.view3d_paint, pigmentra_core::geometry::ProjectionSettings::default());
-        assert_eq!((settings.export_padding, settings.view3d_post.antialias), (8, 8));
+        assert_eq!(
+            settings.view3d_paint,
+            pigmentra_core::geometry::ProjectionSettings::default()
+        );
+        assert_eq!(
+            (settings.export_padding, settings.view3d_post.antialias),
+            (8, 8)
+        );
         assert!(!render(&settings).contains("view3d_paint"));
     }
 
     #[test]
     fn a_bad_3d_paint_value_resets_only_that_item_and_names_it() {
         use pigmentra_core::geometry::ProjectionSettings;
-        let text = "language=en\nview3d_paint_hidden=yes\nview3d_paint_backfaces=on\nview3d_paint_falloff=1\nview3d_paint_falloff_start=91\nview3d_paint_falloff_end=nan\nview3d_paint_seam_bleed=17\nexport_padding=8\n";
+        let text = "language=en\nview3d_paint_hidden=yes\nview3d_paint_backfaces=on\nview3d_paint_falloff=1\nview3d_paint_falloff_start=91\nview3d_paint_falloff_end=nan\nview3d_paint_seam_bleed=17\nview3d_paint_alignment=planar\nexport_padding=8\n";
         let (settings, problems) = parse(text);
-        assert_eq!(settings.view3d_paint, ProjectionSettings { paint_backfaces: true, ..ProjectionSettings::default() }, "正しい項目は生かす");
+        assert_eq!(
+            settings.view3d_paint,
+            ProjectionSettings {
+                paint_backfaces: true,
+                ..ProjectionSettings::default()
+            },
+            "正しい項目は生かす"
+        );
         assert_eq!(settings.export_padding, 8);
         let keys: Vec<&str> = problems
             .iter()
@@ -1059,17 +1957,35 @@ mod tests {
             .collect();
         assert_eq!(
             keys,
-            ["view3d_paint_hidden", "view3d_paint_falloff", "view3d_paint_falloff_start", "view3d_paint_falloff_end", "view3d_paint_seam_bleed"]
+            [
+                "view3d_paint_hidden",
+                "view3d_paint_falloff",
+                "view3d_paint_falloff_start",
+                "view3d_paint_falloff_end",
+                "view3d_paint_seam_bleed",
+                "view3d_paint_alignment"
+            ]
         );
         for lang in Lang::ALL {
             for key in keys.iter().copied() {
-                assert_ne!(setting_name(lang, key), setting_name(lang, "unknown_key"), "{key} に名前がある");
+                assert_ne!(
+                    setting_name(lang, key),
+                    setting_name(lang, "unknown_key"),
+                    "{key} に名前がある"
+                );
             }
         }
         // 塗らない角度が弱め始めより小さいファイルは、弱め始めに揃えて読む
-        let (settings, problems) = parse("view3d_paint_falloff_start=70\nview3d_paint_falloff_end=50\n");
+        let (settings, problems) =
+            parse("view3d_paint_falloff_start=70\nview3d_paint_falloff_end=50\n");
         assert!(problems.is_empty(), "{problems:?}");
-        assert_eq!((settings.view3d_paint.angle_start, settings.view3d_paint.angle_end), (70.0, 70.0));
+        assert_eq!(
+            (
+                settings.view3d_paint.angle_start,
+                settings.view3d_paint.angle_end
+            ),
+            (70.0, 70.0)
+        );
     }
 
     #[test]
@@ -1086,11 +2002,13 @@ mod tests {
         for line in [
             "language=en",
             "export_padding=8",
+            "export_form=liltoon",
             "undo_budget_mib=512",
             "source_budget_mib=4096",
             "min_undo_steps=12",
             "cpu_threads=4",
             "compositing=cpu",
+            "vsync=on",
             "backups=7",
             "gpu_memory=1536",
             "pressure_low=0.125",
@@ -1106,7 +2024,16 @@ mod tests {
             "view3d_paint_falloff_start=60",
             "view3d_paint_falloff_end=75",
             "view3d_paint_seam_bleed=4",
+            "view3d_paint_alignment=tangent_wrap",
+            "uv_overlap=on",
+            "uv_overlap_color=10,20,30,40",
             "external_ops=on",
+            "tablet_pressure=off",
+            "pen_input=wintab",
+            "bake_ray_query=off",
+            "disk_cache=off",
+            "disk_cache_limit_gib=16",
+            "external_ops_port=23456",
         ] {
             assert!(written.lines().any(|l| l == line), "{line}\n{written}");
         }
@@ -1115,19 +2042,31 @@ mod tests {
         // 選び直して既定に戻すと、行が消える
         let mut back = all.clone();
         back.export_padding = DEFAULT_EXPORT_PADDING;
+        back.export_form = crate::export::ExportForm::default();
         back.undo_budget = Budget::Auto;
         back.source_budget = Budget::Auto;
         back.min_undo_steps = DEFAULT_MIN_UNDO_STEPS;
         back.cpu_threads = None;
         back.compositing = Compositing::Auto;
+        back.vsync = false;
         back.library_folder = None;
         back.backups = BackupKeep::All;
         back.gpu_memory = GpuMemory::Auto;
         back.pressure = PressureAdjust::default();
         back.livelink_keep_values = true;
+        back.tablet_pressure = true;
+        back.pen_input = PenApi::Ink;
+        back.bake_ray_query = true;
         back.external_ops = false;
+        back.external_ops_port = pigmentra_mcp::DEFAULT_PORT;
         back.view3d_post = crate::view3d::display::PostFx::default();
         back.view3d_paint = pigmentra_core::geometry::ProjectionSettings::default();
+        back.disk_cache = true;
+        back.disk_cache_folder = None;
+        back.disk_cache_limit = DiskLimit::Auto;
+        back.uv_overlap = false;
+        back.uv_overlap_color = crate::uv_wireframe::DEFAULT_OVERLAP_COLOR;
+        back.selection_all_modes = false;
         save(&path, &back).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=en\n");
         // 範囲の端の値
@@ -1142,10 +2081,13 @@ mod tests {
         };
         save(&path, &edge).unwrap();
         assert_eq!(load(&path), (edge.clone(), vec![]));
-        // 届くかぎり全部（-1）は既定なので書かず、fill と書いても読める
+        // 無限に広げる（-1）は既定なので書かず、fill と書いても読める
         edge.export_padding = -1;
         assert!(!render(&edge).contains("export_padding"));
-        assert_eq!(parse("export_padding=fill\n"), (Settings::default(), vec![]));
+        assert_eq!(
+            parse("export_padding=fill\n"),
+            (Settings::default(), vec![])
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1155,10 +2097,27 @@ mod tests {
         assert_eq!(read.lang, Lang::En);
         assert_eq!(read.compositing, Compositing::Cpu, "正しい項目は生かす");
         assert_eq!(read.undo_budget, Budget::Auto);
-        assert_eq!(problems, [Problem::Invalid { key: "undo_budget_mib", value: "lots".into() }]);
+        assert_eq!(
+            problems,
+            [Problem::Invalid {
+                key: "undo_budget_mib",
+                value: "lots".into()
+            }]
+        );
         // 範囲の外・負・小数・空・大文字・16 進・桁あふれ
         let cases: [(&'static str, &[&str]); 10] = [
-            ("undo_budget_mib", &["-1", "16385", "1.5", "", "AUTO", "0x10", "99999999999999999999"]),
+            (
+                "undo_budget_mib",
+                &[
+                    "-1",
+                    "16385",
+                    "1.5",
+                    "",
+                    "AUTO",
+                    "0x10",
+                    "99999999999999999999",
+                ],
+            ),
             ("source_budget_mib", &["15", "65537", "0"]),
             ("stroke_budget_mib", &["7", "8193"]),
             ("min_undo_steps", &["101", "-1", "auto", ""]),
@@ -1167,24 +2126,53 @@ mod tests {
             ("compositing", &["both", "GPU", ""]),
             ("pressure_low", &["-0.1", "0.95", "x", "", "NaN"]),
             ("pressure_high", &["0.05", "1.5", "x", ""]),
-            ("pressure_curve", &["0:0", "0:0,1:2", "0:0,0.5:0.5", "0:0;1:1", "a:b", "", "0:0,0.001:0.5,1:1"]),
+            (
+                "pressure_curve",
+                &[
+                    "0:0",
+                    "0:0,1:2",
+                    "0:0,0.5:0.5",
+                    "0:0;1:1",
+                    "a:b",
+                    "",
+                    "0:0,0.001:0.5,1:1",
+                ],
+            ),
         ];
         for (key, values) in cases {
             for bad in values {
                 let (read, problems) = parse(&format!("language=ja\n{key}={bad}\n"));
                 assert_eq!(read, Settings::default(), "{key}={bad:?}");
-                assert_eq!(problems, [Problem::Invalid { key, value: (*bad).into() }], "{key}={bad:?}");
+                assert_eq!(
+                    problems,
+                    [Problem::Invalid {
+                        key,
+                        value: (*bad).into()
+                    }],
+                    "{key}={bad:?}"
+                );
             }
         }
         // 棚の場所: 相対パスは断る（どこからの相対か決まらない）、空は既定
         for bad in ["shelf", "./shelf", "../shelf"] {
             let (read, problems) = parse(&format!("library_folder={bad}\n"));
             assert_eq!(read.library_folder, None);
-            assert_eq!(problems, [Problem::Invalid { key: "library_folder", value: bad.into() }]);
+            assert_eq!(
+                problems,
+                [Problem::Invalid {
+                    key: "library_folder",
+                    value: bad.into()
+                }]
+            );
         }
         assert_eq!(parse("library_folder=\n"), (Settings::default(), vec![]));
         let absolute = std::env::current_dir().unwrap().join("shelf");
-        assert_eq!(parse(&format!("library_folder={}\n", absolute.display())).0.library_folder, Some(absolute));
+        assert_eq!(
+            parse(&format!("library_folder={}\n", absolute.display()))
+                .0
+                .library_folder,
+            Some(absolute)
+        );
         // 複数の壊れた値は、全部の理由。書いていない項目は既定で理由を出さない
         let (read, problems) = parse("language=fr\ncpu_threads=0\nmin_undo_steps=-3\n");
         assert_eq!(read, Settings::default());
@@ -1192,21 +2180,39 @@ mod tests {
             problems,
             [
                 Problem::Language("fr".into()),
-                Problem::Invalid { key: "cpu_threads", value: "0".into() },
-                Problem::Invalid { key: "min_undo_steps", value: "-3".into() },
+                Problem::Invalid {
+                    key: "cpu_threads",
+                    value: "0".into()
+                },
+                Problem::Invalid {
+                    key: "min_undo_steps",
+                    value: "-3".into()
+                },
             ]
         );
         // 空白・空行・知らないキー（読み飛ばす。新しい版が足した項目で壊れない）・後ろの行が勝つ
-        let (read, problems) = parse("\n  language = en \n future=1\n cpu_threads = 2 \ncpu_threads=3\n");
+        let (read, problems) =
+            parse("\n  language = en \n future=1\n cpu_threads = 2 \ncpu_threads=3\n");
         assert_eq!((read.lang, read.cpu_threads), (Lang::En, Some(3)));
         assert!(problems.is_empty());
         // `キー=値` ではない行は、読めないファイル（全部既定）
-        assert_eq!(parse("language=en\njunk\n"), (Settings::default(), vec![Problem::Unreadable]));
+        assert_eq!(
+            parse("language=en\njunk\n"),
+            (Settings::default(), vec![Problem::Unreadable])
+        );
         // 筆圧の下限と上限は組: 1 つずつは範囲内でも、近すぎれば調整は全部既定に戻して理由を出す。ほかの項目は生かす
-        let (read, problems) = parse("cpu_threads=2\npressure_low=0.5\npressure_high=0.55\npressure_curve=0:0,0.5:0.8,1:1\n");
+        let (read, problems) = parse(
+            "cpu_threads=2\npressure_low=0.5\npressure_high=0.55\npressure_curve=0:0,0.5:0.8,1:1\n",
+        );
         assert_eq!(read.pressure, PressureAdjust::default());
         assert_eq!(read.cpu_threads, Some(2));
-        assert_eq!(problems, [Problem::Invalid { key: "pressure_high", value: "0.55".into() }]);
+        assert_eq!(
+            problems,
+            [Problem::Invalid {
+                key: "pressure_high",
+                value: "0.55".into()
+            }]
+        );
         // 片方だけ書いてあっても読める
         let (read, problems) = parse("pressure_high=0.8\n");
         assert_eq!((read.pressure.low(), read.pressure.high()), (0.0, 0.8));
@@ -1222,17 +2228,28 @@ mod tests {
         let path = dir.join("settings.conf");
         let (c, k) = ops::add_point(&Curve::identity(), 0.373_737_373_7, 0.616_161_616_1).unwrap();
         let c = ops::move_point(&c, k, 0.412_345_678_91, 0.777_777_777_7).unwrap();
-        let pressure = PressureAdjust::new(0.1, 0.9, vec![]).unwrap().with_curve_shape(c).unwrap();
-        let settings = Settings { pressure, ..Settings::default() };
+        let pressure = PressureAdjust::new(0.1, 0.9, vec![])
+            .unwrap()
+            .with_curve_shape(c)
+            .unwrap();
+        let settings = Settings {
+            pressure,
+            ..Settings::default()
+        };
         save(&path, &settings).unwrap();
         assert_eq!(load(&path), (settings.clone(), vec![]));
         // 直線へ戻すと、曲線の行は消える
         let straight = Settings {
-            pressure: settings.pressure.with_curve_shape(Curve::identity()).unwrap(),
+            pressure: settings
+                .pressure
+                .with_curve_shape(Curve::identity())
+                .unwrap(),
             ..Settings::default()
         };
         save(&path, &straight).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("pressure_curve"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("pressure_curve"));
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1240,21 +2257,36 @@ mod tests {
     fn backups_to_keep_is_written_only_when_it_is_not_the_default_and_restored() {
         let dir = temp_dir("backups");
         let path = dir.join("settings.conf");
-        let with = |lang, backups| Settings { lang, backups, ..Settings::default() };
+        let with = |lang, backups| Settings {
+            lang,
+            backups,
+            ..Settings::default()
+        };
         // 既定（すべて残す）は書かない。今までのファイルと同じ中身
         save(&path, &with(Lang::En, BackupKeep::All)).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=en\n");
-        for keep in [BackupKeep::Count(0), BackupKeep::Count(1), BackupKeep::Count(37), BackupKeep::Count(MAX_BACKUPS_TO_KEEP)] {
+        for keep in [
+            BackupKeep::Count(0),
+            BackupKeep::Count(1),
+            BackupKeep::Count(37),
+            BackupKeep::Count(MAX_BACKUPS_TO_KEEP),
+        ] {
             save(&path, &with(Lang::Ja, keep)).unwrap();
             assert_eq!(load(&path), (with(Lang::Ja, keep), vec![]), "{keep:?}");
         }
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=ja\nbackups=1000\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language=ja\nbackups=1000\n"
+        );
         // 選び直して「すべて」に戻すと、行は消える
         save(&path, &with(Lang::Ja, BackupKeep::All)).unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=ja\n");
         // 上限を超えて渡されても、書くのは上限
         save(&path, &with(Lang::Ja, BackupKeep::Count(5000))).unwrap();
-        assert_eq!(load(&path).0.backups, BackupKeep::Count(MAX_BACKUPS_TO_KEEP));
+        assert_eq!(
+            load(&path).0.backups,
+            BackupKeep::Count(MAX_BACKUPS_TO_KEEP)
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1263,31 +2295,90 @@ mod tests {
         let dir = temp_dir("selection-bar");
         let path = dir.join("settings.conf");
         save(&path, &with_lang(Lang::Ja)).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=ja\n", "出す（既定）は書かない");
-        let off = Settings { selection_bar: false, backups: BackupKeep::Count(3), ..with_lang(Lang::En) };
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language=ja\n",
+            "出す（既定）は書かない"
+        );
+        let off = Settings {
+            selection_bar: false,
+            backups: BackupKeep::Count(3),
+            ..with_lang(Lang::En)
+        };
         save(&path, &off).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=en\nbackups=3\nselection_bar=off\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language=en\nbackups=3\nselection_bar=off\n"
+        );
         assert_eq!(load(&path), (off, vec![]));
         // 知らない値は既定（出す）。理由は出さない
-        assert_eq!(parse("selection_bar=maybe\n"), (Settings::default(), vec![]));
+        assert_eq!(
+            parse("selection_bar=maybe\n"),
+            (Settings::default(), vec![])
+        );
         assert_eq!(parse("selection_bar=on\n"), (Settings::default(), vec![]));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_selection_modes_are_written_only_when_all_four_are_shown_and_restored() {
+        let dir = temp_dir("selection-modes");
+        let path = dir.join("settings.conf");
+        assert!(!Settings::default().selection_all_modes, "既定は畳む");
+        save(&path, &with_lang(Lang::Ja)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language=ja\n",
+            "畳む（既定）は書かない"
+        );
+        let all = Settings {
+            selection_all_modes: true,
+            ..with_lang(Lang::En)
+        };
+        save(&path, &all).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language=en\nselection_all_modes=on\n"
+        );
+        assert_eq!(load(&path), (all, vec![]));
+        // 読めない値は既定（畳む）。理由は出さない
+        assert_eq!(
+            parse("selection_all_modes=maybe\n"),
+            (Settings::default(), vec![])
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn a_broken_backups_value_falls_back_to_keeping_all_with_a_reason_and_the_rest_is_kept() {
         let (read, problems) = parse("language=en\nbackups=many\ncompositing=cpu\n");
-        assert_eq!((read.lang, read.backups, read.compositing), (Lang::En, BackupKeep::All, Compositing::Cpu));
+        assert_eq!(
+            (read.lang, read.backups, read.compositing),
+            (Lang::En, BackupKeep::All, Compositing::Cpu)
+        );
         assert_eq!(problems, [Problem::Backups("many".into())]);
         // 範囲の外・負・小数・空・大文字・16 進・桁あふれ・上限の次
-        for bad in ["-1", "1001", "5000", "2.5", "", "ALL", "0x10", "99999999999999999999"] {
+        for bad in [
+            "-1",
+            "1001",
+            "5000",
+            "2.5",
+            "",
+            "ALL",
+            "0x10",
+            "99999999999999999999",
+        ] {
             let (read, problems) = parse(&format!("backups={bad}\n"));
             assert_eq!(read.backups, BackupKeep::All, "{bad:?}");
             assert_eq!(problems, [Problem::Backups(bad.into())], "{bad:?}");
         }
         assert_eq!(parse("backups=7\n").0.backups, BackupKeep::Count(7));
         assert_eq!(parse("backups=all\n"), (Settings::default(), vec![]));
-        assert_eq!(parse("backups = 12 \nbackups=13\n").0.backups, BackupKeep::Count(13), "後ろの行が勝つ");
+        assert_eq!(
+            parse("backups = 12 \nbackups=13\n").0.backups,
+            BackupKeep::Count(13),
+            "後ろの行が勝つ"
+        );
     }
 
     #[test]
@@ -1295,8 +2386,14 @@ mod tests {
         let problems = [
             Problem::Unreadable,
             Problem::Language("x".into()),
-            Problem::Invalid { key: "undo_budget_mib", value: "5000".into() },
-            Problem::Invalid { key: "library_folder", value: "rel".into() },
+            Problem::Invalid {
+                key: "undo_budget_mib",
+                value: "5000".into(),
+            },
+            Problem::Invalid {
+                key: "library_folder",
+                value: "rel".into(),
+            },
             Problem::Backups("5000".into()),
         ];
         for lang in Lang::ALL {
@@ -1307,22 +2404,50 @@ mod tests {
             }
             assert!(texts[2].contains("5000") && texts[4].contains("5000"));
         }
-        assert_eq!(problems[4].text(Lang::Ja), "退避を残す数の設定が正しくありません（5000）。すべて残します。");
-        assert_eq!(problems[4].text(Lang::En), "Invalid Backups to Keep setting (5000); keeping all.");
-        assert_eq!(problems[2].text(Lang::Ja), "取り消し履歴の設定が正しくありません（5000）。既定に戻します。");
-        assert_eq!(problems[2].text(Lang::En), "Invalid Undo history setting (5000); using the default.");
+        assert_eq!(
+            problems[4].text(Lang::Ja),
+            "退避を残す数の設定が正しくありません（5000）。すべて残します。"
+        );
+        assert_eq!(
+            problems[4].text(Lang::En),
+            "Invalid Backups to Keep setting (5000); keeping all."
+        );
+        assert_eq!(
+            problems[2].text(Lang::Ja),
+            "取り消し履歴の設定が正しくありません（5000）。既定に戻します。"
+        );
+        assert_eq!(
+            problems[2].text(Lang::En),
+            "Invalid Undo history setting (5000); using the default."
+        );
         // 長い値は切って、帯を溢れさせない
-        let long = Problem::Invalid { key: "cpu_threads", value: "9".repeat(500) }.text(Lang::En);
+        let long = Problem::Invalid {
+            key: "cpu_threads",
+            value: "9".repeat(500),
+        }
+        .text(Lang::En);
         assert!(long.len() < 100, "{long}");
         let long = Problem::Backups("9".repeat(500)).text(Lang::En);
         assert!(long.len() < 100, "{long}");
         // どのキーにも名前がある
-        for key in ["language", "export_padding", "min_undo_steps", "cpu_threads", "compositing", "library_folder", "backups"]
-            .into_iter()
-            .chain(BudgetKind::ALL.iter().map(|k| k.key()))
+        for key in [
+            "language",
+            "export_padding",
+            "min_undo_steps",
+            "cpu_threads",
+            "compositing",
+            "library_folder",
+            "backups",
+        ]
+        .into_iter()
+        .chain(BudgetKind::ALL.iter().map(|k| k.key()))
         {
             for lang in Lang::ALL {
-                assert_ne!(setting_name(lang, key), setting_name(lang, "unknown"), "{key}");
+                assert_ne!(
+                    setting_name(lang, key),
+                    setting_name(lang, "unknown"),
+                    "{key}"
+                );
             }
         }
     }
@@ -1340,9 +2465,21 @@ mod tests {
             (131072, 16384, 65536, 4096),
             (1 << 20, 16384, 65536, 4096),
         ] {
-            assert_eq!(BudgetKind::Undo.automatic_mib(ram), undo, "取り消し @ {ram}");
-            assert_eq!(BudgetKind::Source.automatic_mib(ram), source, "レイヤーのメモリ @ {ram}");
-            assert_eq!(BudgetKind::Stroke.automatic_mib(ram), stroke, "1 回の操作 @ {ram}");
+            assert_eq!(
+                BudgetKind::Undo.automatic_mib(ram),
+                undo,
+                "取り消し @ {ram}"
+            );
+            assert_eq!(
+                BudgetKind::Source.automatic_mib(ram),
+                source,
+                "レイヤーのメモリ @ {ram}"
+            );
+            assert_eq!(
+                BudgetKind::Stroke.automatic_mib(ram),
+                stroke,
+                "1 回の操作 @ {ram}"
+            );
         }
         // 設定からバイトへ: 自動はメモリから、数はそのまま
         let s = Settings {
@@ -1352,17 +2489,27 @@ mod tests {
         };
         assert_eq!(
             s.budgets(16384),
-            Budgets { undo: 2048 << 20, source: 100 << 20, stroke: 1024 << 20, min_undo_steps: 7 }
+            Budgets {
+                undo: 2048 << 20,
+                source: 100 << 20,
+                stroke: 1024 << 20,
+                min_undo_steps: 7
+            }
         );
         // 自動の最大は範囲の中で、選択肢にもある（自動で出る値を、そのまま選び直せる）
         for kind in BudgetKind::ALL {
             let (lo, hi) = kind.range();
             let top = kind.automatic_mib(1 << 24);
-            assert!((lo..=hi).contains(&top), "{kind:?}: 自動の最大 {top} は範囲 {lo}..={hi} の中");
+            assert!(
+                (lo..=hi).contains(&top),
+                "{kind:?}: 自動の最大 {top} は範囲 {lo}..={hi} の中"
+            );
             assert!(kind.choices().contains(&top), "{kind:?}: 選択肢に {top}");
         }
         assert_eq!(BudgetKind::Source.range().1, 65536);
-        assert!(BudgetKind::Source.choices().ends_with(&[16384, 32768, 65536]));
+        assert!(BudgetKind::Source
+            .choices()
+            .ends_with(&[16384, 32768, 65536]));
         assert!(BudgetKind::Undo.choices().ends_with(&[8192, 16384]));
         assert!(BudgetKind::Stroke.choices().ends_with(&[2048, 4096]));
         // 選択肢は範囲の中で、昇順
@@ -1377,28 +2524,42 @@ mod tests {
     #[test]
     fn budget_values_written_before_the_raise_still_read_and_the_new_top_is_accepted() {
         // 古い設定ファイルの MiB の指定は、そのまま読める（自動へ直さない）
-        let (read, problems) = parse("source_budget_mib=8192\nundo_budget_mib=2048\nstroke_budget_mib=512\n");
+        let (read, problems) =
+            parse("source_budget_mib=8192\nundo_budget_mib=2048\nstroke_budget_mib=512\n");
         assert_eq!(problems, vec![]);
         assert_eq!(
             (read.source_budget, read.undo_budget, read.stroke_budget),
             (Budget::Mib(8192), Budget::Mib(2048), Budget::Mib(512))
         );
         // 新しい上限まで書けて、1 つ上は断る
-        let (read, problems) = parse("source_budget_mib=65536\nundo_budget_mib=16384\nstroke_budget_mib=4096\n");
+        let (read, problems) =
+            parse("source_budget_mib=65536\nundo_budget_mib=16384\nstroke_budget_mib=4096\n");
         assert_eq!(problems, vec![]);
         assert_eq!(read.source_budget, Budget::Mib(65536));
         let (read, problems) = parse("source_budget_mib=65537\n");
         assert_eq!(read.source_budget, Budget::Auto);
-        assert_eq!(problems, [Problem::Invalid { key: "source_budget_mib", value: "65537".into() }]);
+        assert_eq!(
+            problems,
+            [Problem::Invalid {
+                key: "source_budget_mib",
+                value: "65537".into()
+            }]
+        );
         // 大きい予算も、設定から文書へ渡すバイトで桁あふれしない
-        let big = Settings { source_budget: Budget::Mib(65536), ..Settings::default() };
+        let big = Settings {
+            source_budget: Budget::Mib(65536),
+            ..Settings::default()
+        };
         assert_eq!(big.budgets(1 << 20).source, 65536u64 << 20);
         assert_eq!(big.load_source_bytes(1 << 20), 65536u64 << 20);
     }
 
     #[test]
     fn the_memory_is_read_from_meminfo_and_has_a_floor() {
-        assert_eq!(parse_meminfo("MemTotal:       16384000 kB\nMemFree: 1 kB\n"), Some(16000));
+        assert_eq!(
+            parse_meminfo("MemTotal:       16384000 kB\nMemFree: 1 kB\n"),
+            Some(16000)
+        );
         assert_eq!(parse_meminfo("MemFree: 1 kB\n"), None);
         assert_eq!(parse_meminfo("MemTotal: many kB\n"), None);
         assert!(system_memory_mib() >= 1024);
@@ -1409,7 +2570,10 @@ mod tests {
         let mut s = Settings::default();
         assert_eq!(s.library_folder(), default_library_folder());
         if let Some(default) = default_library_folder() {
-            assert!(default.ends_with("Pigmentra/Library") || default.ends_with("Pigmentra\\Library"), "{default:?}");
+            assert!(
+                default.ends_with("Pigmentra/Library") || default.ends_with("Pigmentra\\Library"),
+                "{default:?}"
+            );
         }
         let chosen = std::env::current_dir().unwrap().join("mine");
         s.library_folder = Some(chosen.clone());
@@ -1420,16 +2584,35 @@ mod tests {
     fn the_gpu_memory_survives_a_restart_and_the_default_is_not_written() {
         let dir = temp_dir("gpu-memory");
         let path = dir.join("settings.conf");
-        assert_eq!(load(&path).0.gpu_memory, GpuMemory::Auto, "ファイルが無ければ自動");
-        for choice in [GpuMemory::Low, GpuMemory::Standard, GpuMemory::High, GpuMemory::Mib(256), GpuMemory::Mib(1536), GpuMemory::Mib(crate::gpu_memory::MAX_TOTAL_MIB)] {
-            let settings = Settings { gpu_memory: choice, ..Settings::default() };
+        assert_eq!(
+            load(&path).0.gpu_memory,
+            GpuMemory::Auto,
+            "ファイルが無ければ自動"
+        );
+        for choice in [
+            GpuMemory::Low,
+            GpuMemory::Standard,
+            GpuMemory::High,
+            GpuMemory::Mib(256),
+            GpuMemory::Mib(1536),
+            GpuMemory::Mib(crate::gpu_memory::MAX_TOTAL_MIB),
+        ] {
+            let settings = Settings {
+                gpu_memory: choice,
+                ..Settings::default()
+            };
             save(&path, &settings).unwrap();
             assert_eq!(load(&path), (settings, vec![]), "{choice:?}");
-            assert!(std::fs::read_to_string(&path).unwrap().lines().any(|l| l == format!("gpu_memory={}", choice.key())));
+            assert!(std::fs::read_to_string(&path)
+                .unwrap()
+                .lines()
+                .any(|l| l == format!("gpu_memory={}", choice.key())));
         }
         // 自動へ戻すと行が消え、今までと同じ中身になる
         save(&path, &Settings::default()).unwrap();
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("gpu_memory"));
+        assert!(!std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("gpu_memory"));
         assert_eq!(load(&path), (Settings::default(), vec![]));
         std::fs::remove_dir_all(dir).unwrap();
     }
@@ -1438,24 +2621,58 @@ mod tests {
     fn a_settings_file_from_before_the_gpu_memory_reads_as_automatic_without_a_reason() {
         let (read, problems) = parse("language=en\nundo_budget_mib=512\ncompositing=cpu\n");
         assert_eq!((read.gpu_memory, problems), (GpuMemory::Auto, vec![]));
-        assert_eq!(read.undo_budget, Budget::Mib(512), "ほかの項目は今までどおり");
+        assert_eq!(
+            read.undo_budget,
+            Budget::Mib(512),
+            "ほかの項目は今までどおり"
+        );
         // 値の無い行・空の値は壊れた値の扱い
         let (read, problems) = parse("gpu_memory=\n");
         assert_eq!(read.gpu_memory, GpuMemory::Auto);
-        assert_eq!(problems, vec![Problem::Invalid { key: "gpu_memory", value: String::new() }]);
+        assert_eq!(
+            problems,
+            vec![Problem::Invalid {
+                key: "gpu_memory",
+                value: String::new()
+            }]
+        );
     }
 
     #[test]
     fn a_broken_gpu_memory_falls_back_to_automatic_with_a_reason_and_keeps_the_rest() {
-        for bad in ["medium", "AUTO", "255", "32769", "-1", "1e3", "12.5", "99999999999999999999", "1024MiB"] {
+        for bad in [
+            "medium",
+            "AUTO",
+            "255",
+            "32769",
+            "-1",
+            "1e3",
+            "12.5",
+            "99999999999999999999",
+            "1024MiB",
+        ] {
             let (read, problems) = parse(&format!("language=en\ngpu_memory={bad}\nbackups=3\n"));
             assert_eq!(read.gpu_memory, GpuMemory::Auto, "{bad}");
-            assert_eq!(problems, vec![Problem::Invalid { key: "gpu_memory", value: bad.to_owned() }], "{bad}");
-            assert_eq!((read.lang, read.backups), (Lang::En, BackupKeep::Count(3)), "ほかの項目は生かす: {bad}");
+            assert_eq!(
+                problems,
+                vec![Problem::Invalid {
+                    key: "gpu_memory",
+                    value: bad.to_owned()
+                }],
+                "{bad}"
+            );
+            assert_eq!(
+                (read.lang, read.backups),
+                (Lang::En, BackupKeep::Count(3)),
+                "ほかの項目は生かす: {bad}"
+            );
             // 理由は短い文で、設定の名前を言う
             let ja = problems[0].text(Lang::Ja);
             let en = problems[0].text(Lang::En);
-            assert!(ja.contains("GPU のメモリ") && en.contains("GPU memory"), "{ja} / {en}");
+            assert!(
+                ja.contains("GPU のメモリ") && en.contains("GPU memory"),
+                "{ja} / {en}"
+            );
         }
         // 読み直して書き直すと、壊れた行は消える（直前まで読めた値は残る）
         let dir = temp_dir("gpu-memory-broken");
@@ -1465,7 +2682,99 @@ mod tests {
         let (read, problems) = load(&path);
         assert_eq!(problems.len(), 1);
         save(&path, &read).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=en\nbackups=3\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "language=en\nbackups=3\n"
+        );
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_disk_cache_settings_survive_a_restart_and_broken_values_fall_back_one_by_one() {
+        let dir = temp_dir("disk-cache");
+        let path = dir.join("settings.conf");
+        let folder = dir.join("cache");
+        let chosen = Settings {
+            lang: Lang::En,
+            disk_cache: false,
+            disk_cache_folder: Some(folder.clone()),
+            disk_cache_limit: DiskLimit::Gib(16),
+            ..Settings::default()
+        };
+        save(&path, &chosen).unwrap();
+        assert_eq!(load(&path), (chosen.clone(), vec![]));
+        let written = std::fs::read_to_string(&path).unwrap();
+        for line in ["disk_cache=off", "disk_cache_limit_gib=16"] {
+            assert!(written.lines().any(|l| l == line), "{line}\n{written}");
+        }
+        assert!(written.contains("disk_cache_folder="), "{written}");
+        // 既定（入・一時フォルダ・自動）は書かない
+        save(&path, &with_lang(Lang::En)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "language=en\n");
+        // 正しくない値は、その項目だけ既定へ
+        for (line, key) in [
+            ("disk_cache_limit_gib=0", "disk_cache_limit_gib"),
+            ("disk_cache_limit_gib=5000", "disk_cache_limit_gib"),
+            ("disk_cache_limit_gib=lots", "disk_cache_limit_gib"),
+            ("disk_cache_folder=relative/cache", "disk_cache_folder"),
+        ] {
+            let (read, problems) = parse(&format!("language=en\n{line}\nbackups=3\n"));
+            assert_eq!(read.disk_cache_limit, DiskLimit::Auto, "{line}");
+            assert_eq!(read.disk_cache_folder, None, "{line}");
+            assert_eq!(read.backups, BackupKeep::Count(3), "{line}");
+            assert!(
+                matches!(&problems[..], [Problem::Invalid { key: k, .. }] if *k == key),
+                "{line}: {problems:?}"
+            );
+        }
+        assert!(
+            parse("disk_cache=nonsense\n").0.disk_cache,
+            "読めない値は入のまま"
+        );
+        for lang in Lang::ALL {
+            for key in ["disk_cache", "disk_cache_folder", "disk_cache_limit_gib"] {
+                assert_ne!(
+                    setting_name(lang, key),
+                    setting_name(lang, "unknown"),
+                    "{key}"
+                );
+            }
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_cache_limits_follow_the_budgets_and_the_free_space() {
+        const GIB: u64 = 1 << 30;
+        let s = Settings {
+            undo_budget: Budget::Mib(512),
+            source_budget: Budget::Mib(4096),
+            ..Settings::default()
+        };
+        let c = s.cache_settings(16384, Some(100 * GIB));
+        assert!(c.enabled);
+        assert_eq!(
+            c.memory_limit,
+            (512 + 4096) * 1024 * 1024,
+            "レイヤーのメモリと取り消し履歴の和"
+        );
+        assert_eq!(c.disk_limit, 50 * GIB, "自動は空きの半分");
+        assert_eq!(
+            s.cache_settings(16384, Some(1000 * GIB)).disk_limit,
+            64 * GIB,
+            "自動は 64 GiB まで"
+        );
+        assert_eq!(s.cache_settings(16384, None).disk_limit, 64 * GIB);
+        assert_eq!(c.folder, Some(std::env::temp_dir()));
+        let chosen = Settings {
+            disk_cache: false,
+            disk_cache_limit: DiskLimit::Gib(8),
+            disk_cache_folder: Some(PathBuf::from("/cache")),
+            ..s
+        };
+        let c = chosen.cache_settings(16384, Some(GIB));
+        assert!(!c.enabled);
+        assert_eq!(c.disk_limit, 8 * GIB, "指定は空きによらない");
+        assert_eq!(c.folder, Some(PathBuf::from("/cache")));
     }
 }

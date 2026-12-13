@@ -15,11 +15,18 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / 'target/third-party'
 CONFIG = ROOT / 'tools/licenses-reviewed.json'
 TARGET = 'x86_64-pc-windows-gnu'
-# Ubuntu は egui 標準書体について承認された例外。
-# BSL-1.0 と Hack 書体の Bitstream Vera は 2026-10-04 にユーザーが追加承認。
+# 1 つの配布物を、複数の Rust のターゲットで作った実行ファイルをまとめて作る対象。universal-apple-darwin は Apple Silicon と Intel の
+# 実行ファイルを 1 つにした macOS の .app なので、依存は 2 つのターゲットの木の和を数える。
+COMPONENTS = {'universal-apple-darwin': ('aarch64-apple-darwin', 'x86_64-apple-darwin')}
+# Ubuntu は egui 標準フォントについて承認された例外。
+# BSL-1.0 と Hack フォントの Bitstream Vera は 2026-10-04 にユーザーが追加承認。
 ALLOWED = {'MIT', 'Apache-2.0', '0BSD', 'BSD-2-Clause', 'BSD-3-Clause', 'Zlib',
            'ISC', 'Unicode-DFS-2016', 'Unicode-3.0', 'OFL-1.1', 'Ubuntu-font-1.0',
-           'BSL-1.0', 'Bitstream-Vera'}
+           'BSL-1.0', 'Bitstream-Vera',
+           # D3D12 のシェーダーのコンパイラー DXC（mach-dxcompiler-rs が静的にリンクする。LLVM 由来の University of Illinois/NCSA）。全文を同梱する
+           'NCSA',
+           # Linux の wayland-protocols-plasma・misc の protocol XML（生成された結びつきが入る）。本文と元の入手先を同梱する
+           'LGPL-2.1-or-later'}
 
 
 def cargo(*args):
@@ -31,13 +38,26 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def triples(target):
+    """配布の対象を作る Rust のターゲット（1 つの対象は自分自身、まとめて作る対象は構成するターゲット）。"""
+    return COMPONENTS.get(target, (target,))
+
+
 def dependency_keys(package, edges, offline, built_with=None):
-    """`package` が入れる依存の集合。`built_with` を指すと、その製品と同じ cargo の組み（機能が合わさる）で作った物の、`package` の部分木。"""
+    """`package` が入れる依存の集合。`built_with` を指すと、その製品と同じ cargo のビルド（機能が合わさる）で作った物の、`package` の部分木。
+    複数のターゲットで作る対象（`COMPONENTS`）は、ターゲットごとの木の和。"""
+    keys = set()
+    for triple in triples(TARGET):
+        keys |= target_keys(package, edges, offline, built_with, triple)
+    return keys
+
+
+def target_keys(package, edges, offline, built_with, triple):
     if built_with:
-        text = cargo('tree', '--locked', *(['--offline'] if offline else []), '--target', TARGET,
+        text = cargo('tree', '--locked', *(['--offline'] if offline else []), '--target', triple,
                      '-p', built_with, '-p', package, '-e', edges, '--prefix', 'depth', '--no-dedupe', '--format', '{p}')
         return subtree_keys(text, package)
-    text = cargo('tree', '--locked', *(['--offline'] if offline else []), '--target', TARGET,
+    text = cargo('tree', '--locked', *(['--offline'] if offline else []), '--target', triple,
                  '-p', package, '-e', edges, '--prefix', 'none', '--format', '{p}')
     keys = set()
     for line in text.splitlines():
@@ -70,8 +90,20 @@ def subtree_keys(text, package):
     return keys
 
 
+# 上流が許諾の本文を持たないクレートのために、上流の記載（Cargo.toml の license と authors）から組み立てた文を置くフォルダ（リポジトリの中）。
+# 文の頭に、上流の原文ではないことを書く。`licenses-reviewed.json` の `repo` の指定は、このフォルダの下のファイルだけ。
+LICENSE_TEXTS = 'tools/license-texts'
+
+
 def read_source(package, spec, offline):
-    if 'path' in spec:
+    if 'repo' in spec:
+        folder = (ROOT / LICENSE_TEXTS).resolve()
+        path = (ROOT / spec['repo']).resolve()
+        if not path.is_relative_to(folder):
+            raise ValueError(f'リポジトリの文は {LICENSE_TEXTS}/ の下だけです')
+        data = path.read_bytes()
+        origin = 'repo:' + spec['repo']
+    elif 'path' in spec:
         base = Path(package['manifest_path']).parent.resolve()
         path = (base / spec['path']).resolve()
         if not path.is_relative_to(base):
@@ -162,7 +194,7 @@ def review_packages(keys, normal, metadata, config, offline):
     for item in metadata['packages']:
         key = item['name'] + '@' + item['version']
         if key in keys and key in packages:
-            raise ValueError('同じ名前・版で取得元が異なる依存は要確認: ' + key)
+            raise ValueError('同じ名前・バージョンで取得元が異なる依存は要確認: ' + key)
         packages[key] = item
     records, texts, errors = [], [], []
     for key in sorted(keys):
@@ -176,7 +208,7 @@ def review_packages(keys, normal, metadata, config, offline):
         if not p['source'] or not p['source'].startswith('registry+'):
             record['issues'].append('未確認の取得元（path/git 依存）')
         if not review or review['declared'] != p['license']:
-            record['issues'].append('版または宣言した許諾が未確認')
+            record['issues'].append('バージョンまたは宣言した許諾が未確認')
         else:
             record['selected'] = review['selected']
             record['issues'].extend(review['blocked'])
@@ -200,13 +232,13 @@ def review_packages(keys, normal, metadata, config, offline):
 
 
 def audit_lock(metadata, config, offline):
-    """lock 全件を、対象の通常・ビルド依存、試験依存、対象外に分類する。"""
+    """lock 全件を、対象の通常・ビルド依存、テスト依存、対象外に分類する。"""
     targets = config['targets']
     runtime, development = set(), set()
     membership = {}
     for target in targets:
         membership[target] = {}
-        for role, edges in [('通常・ビルド', 'normal,build'), ('試験込み', 'normal,build,dev')]:
+        for role, edges in [('通常・ビルド', 'normal,build'), ('テスト込み', 'normal,build,dev')]:
             output = cargo('tree', '--locked', *(['--offline'] if offline else []),
                            '--workspace', '--target', target, '-e', edges,
                            '--prefix', 'none', '--format', '{p}')
@@ -228,14 +260,14 @@ def audit_lock(metadata, config, offline):
             continue
         key = p['name'] + '@' + p['version']
         if key in all_keys:
-            raise ValueError('同じ名前・版で取得元が異なる依存は要確認: ' + key)
+            raise ValueError('同じ名前・バージョンで取得元が異なる依存は要確認: ' + key)
         all_keys.add(key)
         if key not in reviewed:
             reviewed[key] = {'crate': p['name'], 'version': p['version'], 'declared': p['license'],
                              'selected': [], 'issues': [], 'role': '対象外（未承認）'}
         r = reviewed[key]
-        r['scope'] = '通常・ビルド' if key in runtime else '試験のみ' if key in development else '対象外'
-        r['targets'] = [t for t in targets if key in membership[t]['試験込み']]
+        r['scope'] = '通常・ビルド' if key in runtime else 'テストのみ' if key in development else '対象外'
+        r['targets'] = [t for t in targets if key in membership[t]['テスト込み']]
     # metadata の対象外が黙って欠落したときも、lock 全件を確認した扱いにしない。
     lock_keys = set()
     for block in (ROOT / 'Cargo.lock').read_text(encoding='utf-8').split('[[package]]')[1:]:
@@ -257,16 +289,30 @@ def audit_lock(metadata, config, offline):
     return 1 if errors else 0
 
 
+def merged_metadata(offline):
+    """対象を作る Rust のターゲットごとの `cargo metadata`（そのターゲットの依存だけに絞った物）を 1 つにまとめる。"""
+    merged = None
+    for triple in triples(TARGET):
+        metadata = json.loads(cargo('metadata', '--locked', '--format-version', '1',
+                                    '--filter-platform', triple, *(['--offline'] if offline else [])))
+        if merged is None:
+            merged = metadata
+            continue
+        known = {item['id'] for item in merged['packages']}
+        merged['packages'] += [item for item in metadata['packages'] if item['id'] not in known]
+    return merged
+
+
 def markdown(package, records, errors, lock_hash, built_with=None):
     counts = Counter(' AND '.join(r['selected']) or '未確認' for r in records)
     lines = [f'## {package} の依存一覧', '', f'対象: `{TARGET}`、通常の機能。Cargo.lock SHA-256: `{lock_hash}`。', '',
-             f'外部クレート {len(records)} 件（同名の別版は別件）。実行時 {sum(r["role"] == "実行時" for r in records)} 件。', '',
-             'ビルド用・手続きマクロ用も取りこぼしを避けて全文束に含める。試験用の依存は除く。', '',
-             *([f'`{built_with}` と同じ cargo の組み（`-p {built_with} -p {package}`）で機能が合わさった、`{package}` の部分木。', ''] if built_with else []),
+             f'外部クレート {len(records)} 件（同名の別バージョンは別件）。実行時 {sum(r["role"] == "実行時" for r in records)} 件。', '',
+             'ビルド用・手続きマクロ用も取りこぼしを避けて全文束に含める。テスト用の依存は除く。', '',
+             *([f'`{built_with}` と同じ cargo のビルド（`-p {built_with} -p {package}`）で機能が合わさった、`{package}` の部分木。', ''] if built_with else []),
              '| 選択した許諾（追加条件を含む） | 件数 |', '|---|---:|']
     lines += [f'| {license_id} | {count} |' for license_id, count in sorted(counts.items())]
     lines += ['', '状態: ' + ('要確認。配布用全文束は生成しない。' if errors else 'クレートの許諾照合は成功。'), '',
-              '| クレート | 版 | 用途 | 宣言された許諾 | 選択・追加条件 | 確認 |', '|---|---|---|---|---|---|']
+              '| クレート | バージョン | 用途 | 宣言された許諾 | 選択・追加条件 | 確認 |', '|---|---|---|---|---|---|']
     for r in records:
         lines.append(f'| {r["crate"]} | {r["version"]} | {r["role"]} | {r["declared"]} | {" AND ".join(r["selected"])} | {" / ".join(r["issues"]) or "確認済み"} |')
     return '\n'.join(lines) + '\n'
@@ -284,29 +330,30 @@ def main():
     global TARGET
     use_utf8_output()
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--package', choices=['pigmentra-app', 'pigmentra-bridge', 'pigmentra-update', 'pigmentra-cli', 'xtask', 'all'], default='all')
-    parser.add_argument('--audit-lock', action='store_true', help='3 対象の試験依存も照合し、lock 全件の分類を lock-inventory.json に記録する（配布用全文束は作らない）')
+    parser.add_argument('--package', choices=['pigmentra-app', 'pigmentra-update', 'pigmentra-cli', 'xtask', 'all'], default='all')
+    parser.add_argument('--audit-lock', action='store_true', help='登録した全ターゲット（Windows・Linux・macOS）のテスト依存も照合し、lock 全件の分類を lock-inventory.json に記録する（配布用全文束は作らない）')
     parser.add_argument('--bundle', action='store_true', help='照合成功時だけ配布用 THIRD_PARTY_LICENSES.txt を作る')
     parser.add_argument('--offline', action='store_true', help='取得済みの原文だけを使う')
-    parser.add_argument('--target', choices=['x86_64-pc-windows-gnu', 'x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu'])
+    parser.add_argument('--target', choices=['x86_64-pc-windows-gnu', 'x86_64-pc-windows-msvc', 'x86_64-unknown-linux-gnu',
+                                             'aarch64-unknown-linux-gnu', 'aarch64-apple-darwin', 'x86_64-apple-darwin', 'universal-apple-darwin'])
     parser.add_argument('--include-update', action='store_true', help='将来組み込む更新クレートも全文束に含める')
     parser.add_argument('--include-cli', action='store_true', help='同じ配布物に入るコマンドライン（pigmentra-cli）の依存も全文束に含める')
-    parser.add_argument('--built-with', choices=['pigmentra-app', 'pigmentra-bridge', 'pigmentra-update', 'pigmentra-cli'],
-                        help='指した製品と同じ cargo の命令で組む物として、--package の依存を数える（機能が合わさって、単独の木に無い依存が入る。'
-                             '`cargo build -p pigmentra-app -p pigmentra-cli` で組む pigmentra-cli の .mcpb 用）')
+    parser.add_argument('--built-with', choices=['pigmentra-app', 'pigmentra-update', 'pigmentra-cli'],
+                        help='指した製品と同じ cargo の命令でビルドする物として、--package の依存を数える（機能が合わさって、単独の木に無い依存が入る。'
+                             '`cargo build -p pigmentra-app -p pigmentra-cli` でビルドする pigmentra-cli の .mcpb 用）')
     args = parser.parse_args()
     if args.built_with and (args.package == 'all' or args.built_with == args.package):
         parser.error('--built-with は、別の製品を指した --package と一緒に使います')
     TARGET = args.target or 'x86_64-pc-windows-gnu'
     output = OUT / TARGET if args.target else OUT
     output.mkdir(parents=True, exist_ok=True)
-    selected = ['pigmentra-app', 'pigmentra-bridge', 'pigmentra-cli'] if args.package == 'all' else [args.package]
+    selected = ['pigmentra-app', 'pigmentra-cli'] if args.package == 'all' else [args.package]
     if args.audit_lock:
         if args.bundle or args.target or args.package != 'all' or args.include_update or args.include_cli or args.built_with:
             parser.error('--audit-lock は --offline 以外と併用できません')
         config = json.loads(CONFIG.read_text(encoding='utf-8'))
         if config['schema'] != 1:
-            raise ValueError('設定の版が違います')
+            raise ValueError('設定のバージョンが違います')
         metadata = json.loads(cargo('metadata', '--locked', '--format-version', '1',
                                    *(['--offline'] if args.offline else [])))
         return audit_lock(metadata, config, args.offline)
@@ -314,10 +361,10 @@ def main():
     for package in selected:
         (output / package / 'THIRD_PARTY_LICENSES.txt').unlink(missing_ok=True)
     config = json.loads(CONFIG.read_text(encoding='utf-8'))
-    if config['schema'] != 1 or TARGET not in config.get('targets', [config.get('target')]):
-        raise ValueError('設定の版または対象が違います')
-    metadata = json.loads(cargo('metadata', '--locked', '--format-version', '1',
-                               '--filter-platform', TARGET, *(['--offline'] if args.offline else [])))
+    registered = config.get('targets', [config.get('target')])
+    if config['schema'] != 1 or any(triple not in registered for triple in triples(TARGET)):
+        raise ValueError('設定のバージョンまたは対象が違います')
+    metadata = merged_metadata(args.offline)
     lock_hash = digest((ROOT / 'Cargo.lock').read_bytes())
     failures = 0
     for package in selected:

@@ -1,16 +1,13 @@
-//! 窓の外枠（Unity 版の Shell）: メニューの中身、オプションバー（今のツールの設定を 1 行で）、ツールの帯、ステータスバー、
+//! ウィンドウの外枠（Unity 版の Shell）: メニューの中身、オプションバー（今のツールの設定を 1 行で）、ツールの帯、ステータスバー、
 //! キーの割り当て。
 
-use egui::{pos2, vec2, Modifiers, Rect, Sense, Ui};
+use egui::{pos2, vec2, Rect, Sense, Ui};
 
-use pigmentra_core::export::ExportTemplate;
-
-use crate::bake::BakeAction;
 use crate::export::ExportAction;
 use crate::lang::Lang;
-use crate::layerops::{lock_name, Xform, LOCK_FLAGS};
+use crate::layerops::{menu_lock_name, Xform, LOCK_FLAGS};
 use crate::livelink::LinkIndicator;
-use crate::m2::{Edit, UiOp};
+use crate::m2::Edit;
 use crate::pathtool::PathAction;
 use crate::psd::{PsdAction, PsdTarget};
 use crate::shelf::ShelfOp;
@@ -19,185 +16,175 @@ use crate::ui::menu::Entry;
 use crate::ui::theme as t;
 use crate::ui::widgets::{self as w, Align};
 use crate::update::UpdateAction;
-use crate::view3d::pose::PoseAction;
 
 /// メニューバーの見出し（日本語）。
-pub const MENU_TITLES: [&str; 7] = [
+pub const MENU_TITLES: [&str; 8] = [
     "ファイル",
     "編集",
     "レイヤー",
     "選択範囲",
     "フィルター",
     "表示",
+    "ウィンドウ",
     "ヘルプ",
 ];
 
+/// 「ウィンドウ」の見出しの番号。
+pub const WINDOW_MENU: usize = 6;
+
 /// ヘルプの見出しの番号。
-pub const HELP_MENU: usize = 6;
+pub const HELP_MENU: usize = 7;
 
 /// 言語ごとのメニューバーの見出し。
-pub fn menu_titles(lang: Lang) -> [&'static str; 7] {
+pub fn menu_titles(lang: Lang) -> [&'static str; 8] {
     [
-        lang.pick("ファイル", "File"),
-        lang.pick("編集", "Edit"),
-        lang.pick("レイヤー", "Layer"),
-        lang.pick("選択範囲", "Select"),
-        lang.pick("フィルター", "Filter"),
-        lang.pick("表示", "View"),
-        lang.pick("ヘルプ", "Help"),
+        lang.t("shell-file"),
+        lang.t("shell-edit"),
+        lang.t("shell-layer"),
+        lang.t("shell-select"),
+        lang.t("shell-filter"),
+        lang.t("shell-view"),
+        lang.t("shell-window"),
+        lang.t("shell-help"),
     ]
 }
 
-/// ファイルメニューの読み込み（.ylp・PSD）と書き出し（テンプレートの画像・PSD）。
+/// 操作の名前とキーの文字で作るメニューの項目（名前は `commands` の表のもの）。
+fn command_item(lang: Lang, id: &str, action: Action) -> Entry<Action> {
+    Entry::item(crate::commands::label_of(id, lang), action).command_key(id)
+}
+
+/// ファイルメニューのインポート（入れ子のメニュー。YoluPainter の .ylp・PSD を新しいテクスチャセットに・今のテクスチャセットに）と書き出し（テクスチャを書き出す・PSD）。
+/// 見出しは置かず、インポートと書き出しは同じ組に並べる。
 fn import_export_entries(app: &AppState) -> Vec<Entry<Action>> {
     let free = !app.is_stroking();
     let idle = free && !app.is_saving();
     let l = app.lang;
-    let ylp_entry = Entry::item(
-        l.pick(
-            "YoluPainter プロジェクト (.ylp)…",
-            "YoluPainter Project (.ylp)…",
-        ),
-        Action::ImportYlpDialog,
-    )
-    .enabled(idle);
+    let ylp_entry =
+        Entry::item(l.t("shell-yolupainter-project"), Action::ImportYlpDialog).enabled(idle);
     let ylp_entry = if app.is_saving() {
-        ylp_entry.tooltip(crate::project::busy_reason(l))
+        ylp_entry.tooltip(crate::lang::refusals::saving(l))
     } else {
         ylp_entry
     };
-    let mut entries = vec![
-        Entry::Separator,
-        Entry::Heading(l.pick("読み込み", "Import").to_owned()),
-        ylp_entry,
-        Entry::item(
-            l.pick(
-                "PSD を新しいテクスチャセットへ…",
-                "PSD as a New Texture Set…",
-            ),
-            Action::Psd(PsdAction::ImportDialog(PsdTarget::NewSet)),
+    vec![
+        Entry::submenu(
+            l.t("shell-import"),
+            vec![
+                ylp_entry,
+                Entry::item(
+                    l.t("shell-psd-as-a-new-texture"),
+                    Action::Psd(PsdAction::ImportDialog(PsdTarget::NewSet)),
+                )
+                .enabled(free),
+                Entry::item(
+                    l.t("shell-psd-into-the-current-texture"),
+                    Action::Psd(PsdAction::ImportDialog(PsdTarget::CurrentSet)),
+                )
+                .enabled(free && app.read_only_reason().is_none()),
+            ],
         )
         .enabled(free),
+        command_item(l, "file.export", Action::Export(ExportAction::OpenWindow)).enabled(free),
+        command_item(l, "file.export_again", Action::Export(ExportAction::Again)).enabled(free),
         Entry::item(
-            l.pick(
-                "PSD を今のセットの文書へ…",
-                "PSD as the Current Set's Document…",
-            ),
-            Action::Psd(PsdAction::ImportDialog(PsdTarget::CurrentSet)),
-        )
-        .enabled(free && app.read_only_reason().is_none()),
-        Entry::Heading(l.pick("書き出し", "Export").to_owned()),
-        Entry::item(
-            l.pick("チャンネルを PNG…", "Channel as PNG…"),
-            Action::Export(ExportAction::ChannelDialog),
+            l.t("shell-export-psd"),
+            Action::Psd(PsdAction::ExportDialog),
         )
         .enabled(free),
-        Entry::item(
-            l.pick("全チャンネルを画像に…", "All Channels as Images…"),
-            Action::Export(ExportAction::ChannelsDialog),
-        )
-        .enabled(free),
-    ];
-    for template in ExportTemplate::built_in() {
-        entries.push(
-            Entry::item(
-                format!("{}: {}…", l.pick("テンプレート", "Template"), template.name),
-                Action::Export(ExportAction::Template(template.id)),
-            )
-            .enabled(free),
-        );
-    }
-    entries.push(
-        Entry::item(l.pick("PSD…", "PSD…"), Action::Psd(PsdAction::ExportDialog)).enabled(free),
-    );
-    entries
+    ]
+}
+
+/// ファイルのメニューの「最近開いたプロジェクト」（新しい順に最大 10。項目はファイル名、ツールチップにフルパス。最後に区切りと一覧を消す。
+/// 一覧が空なら押せない）。
+fn recent_entry(app: &AppState, enabled: bool) -> Entry<Action> {
+    let l = app.lang;
+    let mut entries: Vec<Entry<Action>> = app
+        .recent_projects
+        .items()
+        .iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            Entry::item(name, Action::OpenRecent(path.clone())).tooltip(path.display().to_string())
+        })
+        .collect();
+    entries.push(Entry::Separator);
+    entries.push(Entry::item(l.t("shell-clear-recent"), Action::ClearRecent));
+    Entry::submenu(l.t("shell-open-recent"), entries)
+        .enabled(enabled && !app.recent_projects.is_empty())
+}
+
+/// ファイルのメニューの「復旧…」（保存の間・描いている間は押せない。復旧が無効のときも押せない）。
+fn recovery_entry(app: &AppState, idle: bool) -> Entry<Action> {
+    Entry::item(
+        app.lang.t("shell-recovery"),
+        Action::Recovery(crate::recovery::RecoveryAction::OpenWindow),
+    )
+    .enabled(idle && app.services.recovery.is_enabled())
 }
 
 /// メニューバーの見出しの中身。
 pub fn menu_entries(app: &AppState, index: usize) -> Vec<Entry<Action>> {
+    // 項目のキーの文字は、今のモードで効く行から（編集のモードの H は印を隠すので、表示を左右反転に H を添えない）
+    let _mode = crate::shortcuts::menu_mode(app.mode);
     let free = !app.is_stroking();
     // 保存の間は、プロジェクトを入れ替える・もう 1 度保存する・配布用に保存するは断る（描く・見るは止めない）
     let idle = free && !app.is_saving();
     let l = app.lang;
     // 保存のために押せない項目は、理由をツールチップに出す
     let why = |entry: Entry<Action>| match app.is_saving() {
-        true => entry.tooltip(crate::project::busy_reason(l)),
+        true => entry.tooltip(crate::lang::refusals::saving(l)),
         false => entry,
     };
     match index {
         0 => {
             let mut entries = vec![
-                why(Entry::item(
-                    l.pick("新規プロジェクト…", "New Project…"),
-                    Action::NewProjectDialog,
-                )
-                .shortcut("Ctrl+N")
-                .enabled(idle)),
-                why(Entry::item(l.pick("開く…", "Open…"), Action::OpenProjectDialog)
-                    .shortcut("Ctrl+O")
-                    .enabled(idle)),
-                why(Entry::item(
-                    l.pick("復旧…", "Recovery…"),
-                    Action::Recovery(crate::recovery::RecoveryAction::OpenWindow),
-                )
-                .enabled(idle && app.recovery.is_enabled())),
+                why(command_item(l, "file.new_project", Action::NewProjectDialog).enabled(idle)),
+                why(command_item(l, "file.open", Action::OpenProjectDialog).enabled(idle)),
+                why(recent_entry(app, idle)),
+                why(recovery_entry(app, idle)),
                 Entry::Separator,
-                why(Entry::item(l.pick("保存", "Save"), Action::SaveProject)
-                    .shortcut("Ctrl+S")
-                    .enabled(idle)),
+                why(command_item(l, "file.save", Action::SaveProject).enabled(idle)),
+                why(command_item(l, "file.save_as", Action::SaveProjectAsDialog).enabled(idle)),
                 why(Entry::item(
-                    l.pick("別名で保存…", "Save As…"),
-                    Action::SaveProjectAsDialog,
-                )
-                .shortcut("Ctrl+Shift+S")
-                .enabled(idle)),
-                why(Entry::item(
-                    l.pick("配布用に保存…", "Save for Distribution…"),
+                    l.t("shell-save-for-distribution"),
                     Action::Distribute(crate::distribute::DistributeAction::Start),
                 )
                 .enabled(idle && !app.distribute.is_open() && !app.distribute.is_busy())),
                 Entry::Separator,
+            ];
+            // インポート・書き出し。そのあと、プロジェクト設定は Live Link のすぐ上
+            entries.extend(import_export_entries(app));
+            entries.extend([
+                Entry::Separator,
                 Entry::item(
-                    l.pick("プロジェクト設定…", "Project Configuration…"),
+                    l.t("shell-project-configuration"),
                     Action::Project(crate::newproject::NpAction::OpenConfigure),
                 )
                 .enabled(free),
                 Entry::Separator,
-                Entry::item("Live Link", Action::ToggleLiveLink).checked(app.link.is_on()),
+                Entry::item("Live Link", Action::ToggleLiveLink).checked(app.services.link.is_on()),
                 Entry::Separator,
-                Entry::item(l.pick("終了", "Quit"), Action::Quit).shortcut("Ctrl+Q"),
-            ];
-            // 読み込み・書き出しは Live Link の前の区切りの前に入れる
-            if let Some(at) = entries.iter().position(|e| {
-                matches!(
-                    e,
-                    Entry::Item {
-                        action: Action::ToggleLiveLink,
-                        ..
-                    }
-                )
-            }) {
-                entries.splice(at - 1..at - 1, import_export_entries(app));
-            }
+                command_item(l, "app.quit", Action::Quit),
+            ]);
             entries
         }
         1 => {
             let mut entries = vec![
-                Entry::item(l.pick("取り消し", "Undo"), Action::Undo)
-                    .shortcut("Ctrl+Z")
-                    .enabled(free && app.can_undo()),
-                Entry::item(l.pick("やり直し", "Redo"), Action::Redo)
-                    .shortcut("Ctrl+Shift+Z / Ctrl+Y")
-                    .enabled(free && app.can_redo()),
+                command_item(l, "edit.undo", Action::Undo).enabled(free && app.can_undo()),
+                command_item(l, "edit.redo", Action::Redo).enabled(free && app.can_redo()),
                 Entry::Separator,
             ];
             entries.extend(crate::clipboard::menu_entries(app));
             entries.extend(crate::screen_pick::menu_entries(app));
             entries.push(Entry::Separator);
-            // 道具の項目は、名前もキーも道具の表（`tools`）のとおり（メニューにキーを重ねて書かない）
+            // ツールの項目は、名前もキーもツールの表（`tools`）のとおり（メニューにキーを重ねて書かない）
             let tool_entry = |tool: Tool| {
                 Entry::item(tool.name_in(l), Action::SelectTool(tool))
-                    .shortcut(tool.key())
+                    .command_key(crate::commands::tool_command(tool))
                     .radio(app.tool == tool)
             };
             entries.extend([
@@ -216,104 +203,65 @@ pub fn menu_entries(app: &AppState, index: usize) -> Vec<Entry<Action>> {
                 transform_entry(l, Xform::Rotate90 { clockwise: false }, free),
                 tool_entry(Tool::Eyedropper),
                 tool_entry(Tool::Path),
+                tool_entry(Tool::Text),
                 Entry::Separator,
-                Entry::item(
-                    l.pick("メインとサブの色を入れ替え", "Swap Main and Sub Colors"),
-                    Action::SwapColors,
-                )
-                .shortcut("X"),
-                Entry::item(
-                    l.pick("初期設定の色", "Default Colors"),
-                    Action::DefaultColors,
-                )
-                .shortcut("D"),
+                command_item(l, "color.swap", Action::SwapColors),
+                command_item(l, "color.default", Action::DefaultColors),
                 // 設定は、Unity の Edit ▸ Preferences と同じく編集のメニューの一番下（区切りの後）
                 Entry::Separator,
-                Entry::item(
-                    l.pick("設定…", "Settings…"),
+                command_item(
+                    l,
+                    "app.settings",
                     Action::Prefs(crate::prefs::PrefsAction::Open),
-                )
-                .shortcut("Ctrl+,"),
+                ),
             ]);
             entries
         }
         // 選んでいるレイヤーの右クリックと同じ項目（選んでいなければ、足す項目とグループだけ）
-        2 => layer_menu(app, app.selected_layer),
+        2 => layer_menu(app, app.session.selected_layer),
         3 => crate::selection::menu::select_menu(app),
         4 => crate::fx::menu::menu_entries(app),
         5 => vec![
             crate::uv_wireframe::menu_entry(app),
-            Entry::item(l.pick("ズームイン", "Zoom In"), Action::ZoomIn).shortcut("Ctrl++"),
-            Entry::item(l.pick("ズームアウト", "Zoom Out"), Action::ZoomOut).shortcut("Ctrl+-"),
-            Entry::item(l.pick("画面に合わせる", "Fit to Screen"), Action::FitView)
-                .shortcut("Ctrl+0")
-                .enabled(free),
+            crate::uv_wireframe::overlap::menu_entry(app),
+            command_item(l, "view.zoom_in", Action::ZoomIn),
+            command_item(l, "view.zoom_out", Action::ZoomOut),
+            command_item(l, "view.fit", Action::FitView).enabled(free),
             Entry::Separator,
-            Entry::item(
-                l.pick("表示を左に回す", "Rotate View Left"),
-                Action::RotateLeft,
-            )
-            .shortcut("-")
-            .enabled(free),
-            Entry::item(
-                l.pick("表示を右に回す", "Rotate View Right"),
-                Action::RotateRight,
-            )
-            .shortcut("^")
-            .enabled(free),
-            Entry::item(
-                l.pick("回転を戻す", "Reset Rotation"),
-                Action::ResetRotation,
-            )
-            .shortcut("Shift+R")
-            .enabled(free && app.view.angle != 0.0),
-            Entry::item(l.pick("定規にスナップ", "Snap to Ruler"), Action::ToggleRulerSnap)
-                .shortcut("Ctrl+1").checked(app.drafting.snap).enabled(free),
-            Entry::item(l.pick("表示を左右反転", "Flip View"), Action::FlipView)
-                .shortcut("H")
+            command_item(l, "view.rotate_left", Action::RotateLeft).enabled(free),
+            command_item(l, "view.rotate_right", Action::RotateRight).enabled(free),
+            command_item(l, "view.reset_rotation", Action::ResetRotation)
+                .enabled(free && app.view.angle != 0.0),
+            command_item(l, "view.flip", Action::FlipView)
                 .checked(app.view.flip)
                 .enabled(free),
             Entry::Separator,
-            // 試しの立方体・人形は試験の口（`Action::LoadDemoModel`・`PoseAction::LoadFigure`）で、メニューには置かない
-            Entry::item(
-                l.pick("3D ビューに FBX を開く…", "Open an FBX in the 3D View…"),
-                Action::Pose(PoseAction::OpenFbx),
+            command_item(
+                l,
+                "view.ruler_snap",
+                Action::Ruler(crate::rulers::RulerAction::ToggleSnapRuler),
+            )
+            .checked(app.rulers.snap_ruler)
+            .enabled(free),
+            command_item(
+                l,
+                "view.special_ruler_snap",
+                Action::Ruler(crate::rulers::RulerAction::ToggleSnapSpecial),
+            )
+            .checked(app.rulers.snap_special)
+            .enabled(free),
+            command_item(
+                l,
+                "view.switch_special_ruler",
+                Action::Ruler(crate::rulers::RulerAction::SwitchSpecial),
             )
             .enabled(free),
-            Entry::item(
-                l.pick("ポーズのモード", "Pose Mode"),
-                Action::Pose(PoseAction::ToggleMode),
-            )
-            .checked(app.view3d.pose.mode)
-            .enabled(free && app.view3d.pose.session.is_some()),
-            Entry::item(
-                l.pick(
-                    "3D ビューでモデル全体を見る",
-                    "Frame the Model in the 3D View",
-                ),
-                Action::FrameModel,
-            )
-            .enabled(free && app.view3d.model.is_some()),
-            Entry::item(
-                l.pick("メッシュマップをベイク…", "Bake Mesh Maps…"),
-                Action::Bake(BakeAction::OpenWindow),
-            ),
             Entry::Separator,
-            Entry::Heading(l.pick("言語", "Language").to_owned()),
-            Entry::item(Lang::Ja.name(), Action::M2Ui(UiOp::Language(Lang::Ja)))
-                .radio(l == Lang::Ja),
-            Entry::item(Lang::En.name(), Action::M2Ui(UiOp::Language(Lang::En)))
-                .radio(l == Lang::En),
-            Entry::Separator,
-            Entry::item(
-                l.pick("筆圧の調整…", "Pen Pressure…"),
-                Action::Pressure(crate::pen::window::PressureAction::Open),
-            ),
-            Entry::item(
-                l.pick("パネルの並びを戻す", "Reset Panel Layout"),
-                Action::ResetLayout,
-            ),
+            crate::mode::view_menu_entry(app),
+            Entry::item(l.t("shell-frame-the-model-in-the"), Action::FrameModel)
+                .enabled(free && app.view3d.model.is_some()),
         ],
+        WINDOW_MENU => crate::detach::menu::window_entries(app),
         _ => help_entries(app),
     }
 }
@@ -321,20 +269,16 @@ pub fn menu_entries(app: &AppState, index: usize) -> Vec<Entry<Action>> {
 /// ヘルプのメニュー。更新の項目は、公開鍵を組み込んだビルドだけに出る（新しい版があれば先頭に）。
 fn help_entries(app: &AppState) -> Vec<Entry<Action>> {
     let l = app.lang;
-    let about = Entry::item(
-        l.pick("Pigmentra について", "About Pigmentra"),
-        Action::About,
-    );
-    if !app.update.enabled() {
+    let about = Entry::item(l.t("shell-about-pigmentra-tip"), Action::About);
+    if !app.services.update.enabled() {
         return vec![
-            crate::shortcuts::menu_entry(l),
-            Entry::item(l.pick("ログのフォルダを開く", "Open Log Folder"), Action::OpenLogFolder),
+            Entry::item(l.t("shell-open-log-folder-tip"), Action::OpenLogFolder),
             about,
         ];
     }
-    let busy = app.update.is_busy();
+    let busy = app.services.update.is_busy();
     let mut entries = Vec::new();
-    if let Some(label) = app.update.install_label(l) {
+    if let Some(label) = app.services.update.install_label(l) {
         entries.push(
             Entry::item(label, Action::Update(UpdateAction::Install))
                 .enabled(!busy && !app.is_stroking()),
@@ -343,54 +287,55 @@ fn help_entries(app: &AppState) -> Vec<Entry<Action>> {
     }
     entries.push(
         Entry::item(
-            l.pick("更新を確かめる…", "Check for Updates…"),
+            l.t("shell-check-for-updates-tip"),
             Action::Update(UpdateAction::Check),
         )
         .enabled(!busy),
     );
-    let on = app.update.preference() == crate::update::Preference::On;
-    entries.push(
-        Entry::item(
-            l.pick("起動時に更新を確かめる", "Check for Updates at Startup"),
-            Action::Update(UpdateAction::SetCheckOnStartup(!on)),
-        )
-        .checked(on),
-    );
-    let beta = app.update.beta();
-    entries.push(
-        Entry::item(
-            l.pick("試験版を使う", "Use Beta Versions"),
-            Action::Update(UpdateAction::SetBeta(!beta)),
-        )
-        .checked(beta)
-        .tooltip(l.pick(
-            "正式版より前の試験版も、更新の候補にします。切ると正式版だけを見ます",
-            "Also offers beta versions as updates. When off, only stable releases are offered",
-        )),
-    );
     entries.push(Entry::Separator);
-    entries.push(crate::shortcuts::menu_entry(l));
-    entries.push(Entry::item(l.pick("ログのフォルダを開く", "Open Log Folder"), Action::OpenLogFolder));
+    entries.push(Entry::item(
+        l.t("shell-open-log-folder-tip"),
+        Action::OpenLogFolder,
+    ));
     entries.push(about);
     entries
 }
 
 /// ポップアップの中身（メニューバー・合成モード・レイヤーの右クリック）。
 pub fn popup_entries(app: &AppState, kind: PopupKind) -> Vec<Entry<Action>> {
+    // 描いている間の判断は項目ごとに求めず、ここで 1 回だけ
+    let free = !app.is_stroking();
     match kind {
         PopupKind::MenuBar(i) => menu_entries(app, i),
         PopupKind::BlendMode(id) => {
-            // 描くチャンネルが自分の合成を持っていれば、そのチャンネルの値を替える（層の値は変えない）
+            // 描くチャンネルが自分の合成を持っていれば、そのチャンネルの値を替える（レイヤーの値は変えない）
             let channel = app.m2.paint_channel;
-            let layer = app.doc.layer(id);
+            let layer = app.session.doc.layer(id);
             let own = layer.is_some_and(|l| !l.channel_blend(channel).is_empty());
             let current = layer.map(|l| l.blend_mode_in(channel));
             let group = layer.is_some_and(|l| l.is_group());
-            crate::m2::blend_choices(group)
+            // 頭: 描くチャンネルだけの合成モードと不透明度にする・レイヤーの値に戻す
+            let name = crate::m2::channel_name(app.lang, &app.session.doc, channel);
+            let lang = app.lang;
+            let own_item = Entry::item(
+                lang.f("shell-only", &[("name", &name)]),
+                Action::M2(Edit::OwnBlend {
+                    id,
+                    channel,
+                    own: !own,
+                }),
+            )
+            .checked(own)
+            .tooltip(if own {
+                lang.f("shell-only-its-own-blend-mode-tip", &[("name", &name)])
+            } else {
+                lang.f("shell-the-layer-s-blend-mode-tip", &[("name", &name)])
+            });
+            [own_item, Entry::Separator]
                 .into_iter()
-                .map(|m| {
+                .chain(crate::m2::blend_choices(group).into_iter().map(|m| {
                     Entry::item(
-                        crate::m2::blend_label(app.lang, m),
+                        crate::m2::blend_label(lang, m),
                         Action::M2(Edit::BlendMode {
                             id,
                             channel: own.then_some(channel),
@@ -398,170 +343,236 @@ pub fn popup_entries(app: &AppState, kind: PopupKind) -> Vec<Entry<Action>> {
                         }),
                     )
                     .radio(current == Some(m))
-                })
+                }))
                 .collect()
         }
         PopupKind::M2(popup) => crate::m2_menu::entries(app, popup),
         PopupKind::SetContext(uid) => {
-            let set = app.sets.by_uid(uid);
+            let set = app.session.sets.by_uid(uid);
             let visible = set.is_some_and(|s| s.visible);
             let writable = set.is_some_and(|s| s.read_only.is_none());
             let l = app.lang;
             vec![
-                Entry::item(l.pick("名前を変更", "Rename"), Action::StartRenameSet(uid))
-                    .enabled(!app.is_stroking() && writable),
+                Entry::item(l.t("shell-rename"), Action::StartRenameSet(uid))
+                    .enabled(free && writable),
                 Entry::item(
                     if visible {
-                        l.pick("隠す", "Hide")
+                        l.t("shell-hide")
                     } else {
-                        l.pick("見せる", "Show")
+                        l.t("shell-show")
                     },
                     Action::ToggleSetVisible(uid),
                 ),
                 Entry::Separator,
+                // 下の帯のベイクのボタンは、帯が狭いと隠れる。ここからも開ける（ベイクのウィンドウで、焼くセットを選ぶ）
                 Entry::item(
-                    l.pick("消す…", "Remove…"),
+                    l.t("shell-bake-mesh-maps"),
+                    Action::Bake(crate::bake::BakeAction::OpenWindow),
+                )
+                .command_key("bake.open"),
+                Entry::Separator,
+                Entry::item(
+                    l.t("shell-remove"),
                     Action::Project(crate::newproject::NpAction::RemoveSets(vec![uid])),
                 )
-                .enabled(!app.is_stroking() && app.sets.len() > 1),
+                .enabled(free && app.session.sets.len() > 1),
             ]
         }
         PopupKind::LayerContext(id) => layer_context(app, id),
+        PopupKind::RulerLayer(id) => crate::rulers::layer_icon::menu_entries(app, id),
         PopupKind::Shelf => crate::panels::assets::menu_entries(app),
         PopupKind::View3dShading => crate::view3d::display::entries(app),
-        PopupKind::Symmetry => crate::selection::menu::symmetry_menu(app),
+        PopupKind::HidePreset(id) => crate::view3d::hide::shelf::hide_entries(app, id, free),
+        PopupKind::PosePreset(id) => crate::view3d::hide::shelf::pose_entries(app, id, free),
         PopupKind::LiveLink => link_entries(app),
+        PopupKind::BakeIsland {
+            set, island, map, ..
+        } => crate::bake::overlap::menu_entries(app, set, island, map),
+        PopupKind::DockTab(tab) => crate::detach::menu::tab_entries(app, tab),
+        PopupKind::Mode => crate::mode::entries(app),
+        PopupKind::ToolKeyMode(command) => {
+            crate::shortcuts::editor::tool_mode_entries(app, command)
+        }
+        // パイと G/R/S は項目の並びでなく、自分で描く（`pie::show`・`objects::transform::show`）
+        PopupKind::Pie | PopupKind::Transform | PopupKind::KeyCapture => Vec::new(),
     }
 }
 
 /// 変形のメニューの項目（左右反転・上下反転・90° 回転）。
 fn transform_entry(l: Lang, x: Xform, free: bool) -> Entry<Action> {
     let name = match x {
-        Xform::Flip { horizontal: true } => l.pick("左右反転", "Flip Horizontal"),
-        Xform::Flip { horizontal: false } => l.pick("上下反転", "Flip Vertical"),
-        Xform::Rotate90 { clockwise: true } => {
-            l.pick("時計回りに 90° 回転", "Rotate 90° Clockwise")
-        }
-        _ => l.pick("反時計回りに 90° 回転", "Rotate 90° Counter-clockwise"),
+        Xform::Flip { horizontal: true } => l.t("shell-flip-horizontal"),
+        Xform::Flip { horizontal: false } => l.t("shell-flip-vertical"),
+        Xform::Rotate90 { clockwise: true } => l.t("shell-rotate-90-clockwise"),
+        _ => l.t("shell-rotate-90-counter-clockwise"),
     };
     Entry::item(name, Action::M2(Edit::Transform(x))).enabled(free)
 }
 
-/// レイヤーの右クリックのメニュー（複数選んでいれば、複製・グループ化・結合・ロック・変形・表示・削除は選んだ層の全部に効く）。
+/// レイヤーの右クリックのメニュー（複数選んでいれば、複製・グループ化・結合・ロック・表示・削除は選んだレイヤーの全部に効く）。
 fn layer_context(app: &AppState, id: crate::engine::LayerId) -> Vec<Entry<Action>> {
     layer_menu(app, Some(id))
 }
 
+/// レイヤーのメニューのマスクの項目（マスクが無ければ白・黒の追加、あれば「マスクをコピー」。貼り付けは、コピーしたマスクがあるときだけ押せる。
+/// `targets` は貼り付ける先（複数選んでいれば選んだ全部。マスクがあれば置き換える）。
+fn mask_menu_entries(
+    app: &AppState,
+    id: crate::engine::LayerId,
+    has_mask: bool,
+    free: bool,
+    targets: &[crate::engine::LayerId],
+) -> Vec<Entry<Action>> {
+    let lang = app.lang;
+    let mut v = Vec::new();
+    if has_mask {
+        v.push(
+            Entry::item(lang.t("shell-copy-mask"), Action::M2(Edit::CopyMask(id))).enabled(free),
+        );
+    } else {
+        v.push(
+            Entry::item(
+                lang.t("shell-add-white-layer-mask"),
+                Action::M2(Edit::AddMask(id)),
+            )
+            .enabled(free),
+        );
+        v.push(
+            Entry::item(
+                lang.t("shell-add-black-layer-mask"),
+                Action::M2(Edit::AddMaskBlack(id)),
+            )
+            .enabled(free),
+        );
+    }
+    v.push(
+        Entry::item(
+            lang.t("shell-paste-to-mask"),
+            Action::M2(Edit::PasteMask(targets.to_vec())),
+        )
+        .enabled(free && app.clip.mask.is_some()),
+    );
+    v
+}
+
 /// 「レイヤー」のメニューの全体（メニューバーの「レイヤー」・レイヤーの右クリック・一覧の空白の右クリックが同じ関数を使う）。
 /// 並びは 足す（新規レイヤー・塗りつぶし ▸・調整 ▸）→ 効果（フィルター ▸・ジェネレーター ▸・アンカー）→ グループ → 複製・結合など →
-/// 属性（参照レイヤー・クリッピング・マスク・ロック）→ 変形 → 名前・表示 → 順序・削除。選んだ層が無い（`None`）ときは、層に要らない
+/// 属性（参照レイヤー・クリッピング・マスク・ロック）→ 名前・表示 → 順序・削除（左右反転・回転は「編集」のメニュー）。選んだレイヤーが無い（`None`）ときは、レイヤーに要らない
 /// 先頭の足す項目とグループだけ。
 pub fn layer_menu(app: &AppState, id: Option<crate::engine::LayerId>) -> Vec<Entry<Action>> {
     use crate::m2::{self, UiOp};
     let lang = app.lang;
     let free = !app.is_stroking();
     let mut v = crate::layermenu::creation_entries(app);
-    let new_group = Entry::item(
-        lang.pick("新規グループ", "New Group"),
-        Action::M2(Edit::NewGroup),
-    )
-    .enabled(free);
-    let Some(id) = id.filter(|id| app.doc.layer(*id).is_some()) else {
+    let new_group =
+        Entry::item(lang.t("shell-new-group"), Action::M2(Edit::NewGroup)).enabled(free);
+    let Some(id) = id.filter(|id| app.session.doc.layer(*id).is_some()) else {
         v.push(Entry::Separator);
         v.push(new_group);
         return v;
     };
-    let layer = app.doc.layer(id);
+    let layer = app.session.doc.layer(id);
     let visible = layer.map(|l| l.visible()).unwrap_or(true);
     let group = layer.is_some_and(|l| l.is_group());
     let has_mask = layer.is_some_and(|l| l.mask().is_some());
     let mask = layer.and_then(|l| l.mask());
-    let editing = app.m2.edit_mask && app.selected_layer == Some(id);
+    let editing = app.m2.edit_mask && app.session.selected_layer == Some(id);
     let selected = app.selected_layers();
     let multi = selected.len() > 1 && selected.contains(&id);
-    let members = app.doc.topmost_of(&selected).unwrap_or_default();
-    // 効果（選んでいる層に足す。アンカーを置く・外す）
+    let members = app.session.doc.topmost_of(&selected).unwrap_or_default();
+    // 効果（選んでいるレイヤーに足す。アンカーを置く・外す）
     v.push(Entry::Separator);
     v.extend(crate::fx::menu::layer_entries(app, id));
-    // グループ（新規グループは層ではないので、足す組でなくここ）
+    // グループ（新規グループはレイヤーではないので、足す組でなくここ）
     v.push(Entry::Separator);
     v.push(new_group);
     if group && !multi {
-        v.push(
-            Entry::item(
-                lang.pick("グループ解除", "Ungroup"),
-                Action::M2(Edit::Ungroup(id)),
-            )
-            .shortcut("Ctrl+Shift+G")
-            .enabled(free),
-        );
+        let ungroup = Entry::item(
+            crate::commands::label_of("layer.ungroup", lang),
+            Action::M2(Edit::Ungroup(id)),
+        )
+        .enabled(free);
+        // Ctrl+Shift+G は選んでいるレイヤーのグループ解除なので、右クリックしたグループが選んでいるレイヤーと同じときだけ出す
+        v.push(if app.session.selected_layer == Some(id) {
+            ungroup.command_key("layer.ungroup")
+        } else {
+            ungroup
+        });
     } else {
         v.push(
-            Entry::item(
-                lang.pick("レイヤーをグループ化", "Group Layers"),
-                Action::M2(Edit::GroupSelected),
-            )
-            .shortcut("Ctrl+G")
-            .enabled(free && app.selected_layer == Some(id)),
+            command_item(lang, "layer.group", Action::M2(Edit::GroupSelected))
+                .enabled(free && app.session.selected_layer == Some(id)),
         );
     }
     v.push(Entry::Separator);
     let duplicate = Entry::item(
-        lang.pick("複製", "Duplicate"),
+        crate::commands::duplicate_name(app, Some(id)),
         Action::M2(Edit::DuplicateSelected),
     )
     .enabled(free);
     // 選択範囲があるあいだの Ctrl+J は「コピーして新しいレイヤー」（選択範囲のメニューと帯）。複製のキーは、選択範囲が無いときだけ出す
-    v.push(if app.doc.selection().is_some() {
+    v.push(if app.session.doc.selection().is_some() {
         duplicate
     } else {
-        duplicate.shortcut("Ctrl+J")
+        duplicate.command_key("layer.duplicate")
     });
-    // 結合（できない理由は、押したあとに短い文で言う。複数選んでいればその層を、グループならグループを、そうでなければ下の層と）
-    let merge_label = if members.len() > 1 {
-        lang.pick("レイヤーを結合", "Merge Layers")
-    } else if group {
-        lang.pick("グループを結合", "Merge Group")
-    } else {
-        lang.pick("下のレイヤーと結合", "Merge Down")
-    };
-    v.push(
-        Entry::item(merge_label, Action::M2(Edit::MergeDown))
-            .shortcut("Ctrl+E")
-            .enabled(free && app.selected_layer == Some(id)),
-    );
+    // 結合（できない理由は、押したあとに短い文で言う。複数選んでいればそのレイヤーを、グループならグループを、そうでなければ下のレイヤーと）
     v.push(
         Entry::item(
-            lang.pick("表示レイヤーを結合", "Merge Visible"),
-            Action::M2(Edit::MergeVisible),
+            crate::commands::merge_down_name(app, Some(id)),
+            Action::M2(Edit::MergeDown),
         )
-        .shortcut("Ctrl+Shift+E")
-        .enabled(free),
+        .command_key("layer.merge_down")
+        .enabled(free && app.session.selected_layer == Some(id)),
     );
+    v.push(command_item(lang, "layer.merge_visible", Action::M2(Edit::MergeVisible)).enabled(free));
     if layer.is_some_and(|l| l.path().is_some()) {
+        // 塗りつぶしレイヤーのパスは画素にできない（パスの欄のボタンと同じ条件）
+        let can = app.path_can_rasterize(id);
+        let mut entry = Entry::item(
+            lang.t("shell-rasterize-path"),
+            Action::Path(PathAction::Rasterize(id)),
+        )
+        .enabled(free && can);
+        if !can {
+            entry = entry.tooltip(lang.t("shell-a-path-on-a-fill-tip"));
+        }
+        v.push(entry);
+    }
+    if layer.is_some_and(|l| l.text().is_some()) {
         v.push(
             Entry::item(
-                lang.pick("パスをラスタライズ", "Rasterize Path"),
-                Action::Path(PathAction::Rasterize(id)),
+                lang.t("shell-rasterize-text"),
+                Action::Text(crate::textlayer::TextAction::Rasterize(id)),
             )
             .enabled(free),
         );
     }
-    // アセットの棚へ（層のまとまり・マスク）
+    // アセットの棚へ（レイヤーのまとまり・マスク）
     v.push(
         Entry::item(
-            lang.pick("スマートマテリアルとして保存", "Save as Smart Material"),
+            lang.t("shell-save-as-smart-material"),
             Action::Shelf(ShelfOp::SaveMaterial(id)),
         )
         .enabled(free),
     );
+    // 塗りつぶしレイヤーだけ、マテリアルとしてライブラリへ（ほかの種類には出さない。保存できない塗りつぶしは押せなくし、理由はツールチップ）
+    if let Some(l) = layer.filter(|l| l.kind() == crate::engine::LayerKind::Fill) {
+        let refusal = crate::library::ops::material_refusal(lang, l);
+        let entry = Entry::item(
+            lang.t("shell-save-as-material"),
+            Action::Shelf(ShelfOp::SaveAsMaterial(id)),
+        )
+        .enabled(free && refusal.is_none());
+        v.push(match refusal {
+            Some(reason) => entry.tooltip(reason),
+            None => entry,
+        });
+    }
     if has_mask {
         v.push(
             Entry::item(
-                lang.pick(
-                    "マスクをスマートマスクとして保存",
-                    "Save Mask as Smart Mask",
-                ),
+                lang.t("shell-save-mask-as-smart-mask"),
                 Action::Shelf(ShelfOp::SaveMask(id)),
             )
             .enabled(free),
@@ -571,25 +582,26 @@ pub fn layer_menu(app: &AppState, id: Option<crate::engine::LayerId>) -> Vec<Ent
     v.push(Entry::Separator);
     v.push(
         Entry::item(
-            lang.pick("参照レイヤー", "Reference Layer"),
+            lang.t("shell-reference-layer"),
             Action::Region(crate::region::RegionAction::ReferenceLayer(id)),
         )
-        .checked(app.region.references.contains(&(app.doc.id(), id)))
+        .checked(app.region.references.contains(&(app.session.doc.id(), id)))
         .enabled(free),
     );
     v.push(
         Entry::item(
-            lang.pick("クリッピング", "Clipping"),
+            lang.t("shell-clipping"),
             Action::M2(Edit::Clipping(id, !layer.is_some_and(|l| l.clipping()))),
         )
         .checked(layer.is_some_and(|l| l.clipping()))
         .enabled(free),
     );
+    let targets = if multi { selected.clone() } else { vec![id] };
     v.push(Entry::Separator);
     if has_mask {
         v.push(
             Entry::item(
-                lang.pick("マスクに描く", "Paint on Mask"),
+                lang.t("shell-paint-on-mask"),
                 Action::M2Ui(UiOp::EditMask(!editing)),
             )
             .checked(editing)
@@ -597,7 +609,7 @@ pub fn layer_menu(app: &AppState, id: Option<crate::engine::LayerId>) -> Vec<Ent
         );
         v.push(
             Entry::item(
-                lang.pick("マスクを有効にする", "Enable Mask"),
+                lang.t("shell-enable-mask"),
                 Action::M2(Edit::MaskEnabled(id, !mask.is_some_and(|m| m.enabled()))),
             )
             .checked(mask.is_some_and(|m| m.enabled()))
@@ -605,7 +617,7 @@ pub fn layer_menu(app: &AppState, id: Option<crate::engine::LayerId>) -> Vec<Ent
         );
         v.push(
             Entry::item(
-                lang.pick("マスクを反転", "Invert Mask"),
+                lang.t("shell-invert-mask"),
                 Action::M2(Edit::MaskInverted(id, !mask.is_some_and(|m| m.inverted()))),
             )
             .checked(mask.is_some_and(|m| m.inverted()))
@@ -613,31 +625,25 @@ pub fn layer_menu(app: &AppState, id: Option<crate::engine::LayerId>) -> Vec<Ent
         );
         v.push(
             Entry::item(
-                lang.pick("レイヤーマスクを削除", "Delete Layer Mask"),
+                lang.t("shell-delete-layer-mask"),
                 Action::M2(Edit::RemoveMask(id)),
             )
             .enabled(free),
         );
-    } else {
-        v.push(
-            Entry::item(
-                lang.pick("レイヤーマスクを追加", "Add Layer Mask"),
-                Action::M2(Edit::AddMask(id)),
-            )
-            .enabled(free),
-        );
     }
-    // ロック（選んでいる層の全部に効く。持っているロックにチェック）
-    let targets = if multi { selected.clone() } else { vec![id] };
+    v.extend(mask_menu_entries(app, id, has_mask, free, &targets));
+    // ロック（選んでいるレイヤーの全部に効く。持っているロックにチェック）
     v.push(Entry::Separator);
-    v.push(Entry::Heading(lang.pick("ロック", "Lock").to_owned()));
     for flag in LOCK_FLAGS {
-        let own = targets
-            .iter()
-            .all(|t| app.doc.layer(*t).is_some_and(|l| l.locks().contains(flag)));
+        let own = targets.iter().all(|t| {
+            app.session
+                .doc
+                .layer(*t)
+                .is_some_and(|l| l.locks().contains(flag))
+        });
         v.push(
             Entry::item(
-                lock_name(lang, flag),
+                menu_lock_name(lang, flag),
                 Action::M2(Edit::Lock {
                     ids: targets.clone(),
                     flag,
@@ -649,74 +655,45 @@ pub fn layer_menu(app: &AppState, id: Option<crate::engine::LayerId>) -> Vec<Ent
         );
     }
     v.push(Entry::Separator);
-    v.push(Entry::Heading(
-        lang.pick("変形", "Transform").to_owned(),
-    ));
-    for x in [
-        Xform::Flip { horizontal: true },
-        Xform::Flip { horizontal: false },
-        Xform::Rotate90 { clockwise: true },
-        Xform::Rotate90 { clockwise: false },
-    ] {
-        v.push(transform_entry(lang, x, free && app.selected_layer == Some(id)));
-    }
+    v.push(Entry::item(lang.t("shell-rename"), Action::StartRename(id)).enabled(free));
+    let (visibility, toggle) = match (multi, visible) {
+        (true, _) => (
+            lang.t("shell-toggle-visibility"),
+            Action::M2(Edit::ToggleSelectedVisible),
+        ),
+        (false, true) => (lang.t("shell-hide-2"), Action::ToggleVisible(id)),
+        (false, false) => (lang.t("shell-show-2"), Action::ToggleVisible(id)),
+    };
+    v.push(Entry::item(visibility, toggle).enabled(free));
     v.push(Entry::Separator);
-    v.push(Entry::item(lang.pick("名前を変更", "Rename"), Action::StartRename(id)).enabled(free));
-    if multi {
-        v.push(
-            Entry::item(
-                lang.pick("表示を切り替え", "Toggle Visibility"),
-                Action::M2(Edit::ToggleSelectedVisible),
-            )
-            .enabled(free),
-        );
-    } else {
-        v.push(
-            Entry::item(
-                if visible {
-                    lang.pick("非表示にする", "Hide")
-                } else {
-                    lang.pick("表示する", "Show")
-                },
-                Action::ToggleVisible(id),
-            )
-            .enabled(free),
-        );
-    }
-    v.push(Entry::Separator);
-    v.push(
-        Entry::item(
-            lang.pick("レイヤーを上へ", "Move Layer Up"),
-            Action::LayerUp,
-        )
-        .enabled(free),
-    );
-    v.push(
-        Entry::item(
-            lang.pick("レイヤーを下へ", "Move Layer Down"),
-            Action::LayerDown,
-        )
-        .enabled(free),
-    );
+    // レイヤーセットが 2 つ以上あるとき: 選んでいるレイヤー（グループは中身ごと）を別のレイヤーセットへ
+    v.extend(crate::m2_menu::layer_set_move_submenu(app, targets.clone()));
+    v.push(Entry::item(lang.t("shell-move-layer-up"), Action::LayerUp).enabled(free));
+    v.push(Entry::item(lang.t("shell-move-layer-down"), Action::LayerDown).enabled(free));
     let removed: usize = members
         .iter()
-        .map(|m| m2::subtree_len(&app.doc, *m))
+        .map(|m| m2::subtree_len(&app.session.doc, *m))
         .sum::<usize>()
-        .max(m2::subtree_len(&app.doc, id));
+        .max(m2::subtree_len(&app.session.doc, id));
     v.push(
-        Entry::item(
-            lang.pick("レイヤーを削除", "Delete Layer"),
-            Action::DeleteLayer,
-        )
-        .enabled(free && app.doc.layers().len() > removed),
+        Entry::item(lang.t("shell-delete-layer"), Action::DeleteLayer)
+            .enabled(free && app.session.doc.layers().len() > removed),
     );
     v
 }
 
 /// キーの割り当て（文字を打っている間・メニューを開いている間は見ない。メニューは自分でキーを見る）。割り当ては `keymap` の表。
 pub fn handle_shortcuts(ctx: &egui::Context, app: &mut AppState) {
+    // ツールのキーを押している間だけの切り替え: 離したか、戻す条件が揃ったかを先に見る（下の早い戻りでも離しを見落とさない）
+    crate::toolkeys::update(ctx, app);
+    // ショートカットの設定で割り当てに使ったキーは、離すまで繰り返しの押しを表へ渡さない
+    crate::shortcuts::editor::swallow_held(ctx, app);
+    // メニューなどから頼まれたパイを、ポインタの所に開く。外から閉じられた G/R/S はそこまでで決め、頼まれた G/R/S を始める
+    crate::pie::open_requested(ctx, app);
+    crate::objects::transform::settle(app);
+    crate::objects::transform::start_requested(ctx, app);
     if ctx.egui_wants_keyboard_input()
-        || app.popup.is_some()
+        || app.ui.popup.is_some()
         || app.sel.dialog.is_some()
         || crate::windows::modal_open(app)
     {
@@ -724,40 +701,63 @@ pub fn handle_shortcuts(ctx: &egui::Context, app: &mut AppState) {
         return;
     }
     let mut actions = Vec::new();
-    // 移動・変形の道具: 矢印キーで 1 画素（Shift で 10）。ドラッグの途中・描いている間は動かさない。キャンバスのタブが後ろにあって
+    // ツールのキーのうち、押している間だけの動き方のもの（切り替えと離しの戻しは `toolkeys` が持つ）
+    let mut holds = Vec::new();
+    // 移動・変形のツール: 矢印キーで 1 画素（Shift で 10）。ドラッグの途中・描いている間は動かさない。キャンバスのタブが後ろにあって
     // 見えていない（3D ビューなどが前）ときも動かさない（このフレームの前に描いていなければ後ろ。複数パスの同じフレームは前）
-    let canvas_shown = app
-        .canvas_frame
-        .is_some_and(|f| ctx.cumulative_frame_nr().saturating_sub(f) <= 1);
+    let canvas_shown = app.ui.canvas_frame.is_some_and(|f| {
+        ctx.cumulative_frame_nr_for(egui::ViewportId::ROOT)
+            .saturating_sub(f)
+            <= 1
+    });
     let arrows_move = app.tool == Tool::Move
         && canvas_shown
         && !app.is_stroking()
         && app.transform.drag.is_none();
     let mut arrows: Vec<((f64, f64), bool)> = Vec::new();
+    // 右ボタンを押して 3D の視点を動かしている間は、W/A/S/D/Q/E を視点の移動に使う（ツールの切り替えなどの表のキーに渡さない）
+    let flying = crate::view3d::navigation::flying(app);
     ctx.input_mut(|i| {
-        // コピー・カット・ペースト（X などの修飾なしのキーより先に取る）
-        actions.extend(crate::clipboard::keys::shortcut_actions(i, &mut app.clip));
+        // キーの段 1「途中の操作」: 右を押している間の W/A/S/D/Q/E は視点の移動（表の `Scope::During` の行。下の段へ渡さない）
+        crate::keymap::take_fly_keys(i, &mut app.view3d.view.input.fly_held, flying);
+        // ツールのキーを押している間の、そのキーの繰り返しの押し（修飾を先に離したあとも）は、表のほかの割り当てへ渡さない
+        crate::toolkeys::swallow_repeats(i, app);
+        // コピー・カット・ペースト（X などの修飾なしのキーより先に取る）。画素を変えるカット・ペーストは、ペイントのモードだけ
+        let paints = app.mode.paints();
+        actions.extend(
+            crate::clipboard::keys::shortcut_actions(i, &mut app.clip)
+                .into_iter()
+                .filter(|a| {
+                    paints || !matches!(a, Action::Clip(c) if crate::keymap::changes_pixels(*c))
+                }),
+        );
         if arrows_move {
-            for (k, dir) in crate::keymap::MOVE_KEYS {
-                if i.consume_key(Modifiers::SHIFT, k) {
-                    arrows.push((dir, true));
-                } else if i.consume_key(Modifiers::NONE, k) {
-                    arrows.push((dir, false));
+            for nudge in crate::keymap::NUDGES {
+                if crate::keymap::consume_command(i, app, nudge.command) {
+                    arrows.push((nudge.direction, nudge.shift));
                 }
             }
         }
-        actions.extend(crate::keymap::dispatch(i, app));
-        // ^ はキーの位置が配列で違うので文字で見る（JIS の ^ のキー、US の Shift+6）
-        if i.events
-            .iter()
-            .any(|e| matches!(e, egui::Event::Text(s) if s == crate::keymap::ROTATE_RIGHT_TEXT))
-        {
-            actions.push(Action::RotateRight);
+        // キーの段 2〜4「場面」「モード」「どこでも」（判定の順は `keymap::Keymap::order`）。^ の文字の入力（キーの位置が配列で違う）も、表の行として判定に入る
+        for fired in crate::keymap::dispatch_fired(&crate::keymap::current(), i, app) {
+            if fired.mode == crate::toolkeys::ToolKeyMode::Tap {
+                actions.push(fired.action);
+            } else {
+                holds.push(fired);
+            }
         }
     });
     for a in actions {
         app.apply(a);
     }
+    for fired in holds {
+        crate::toolkeys::press(ctx, app, fired);
+    }
+    // 押したのと同じフレームで離していたら、ここで戻す条件を見る
+    crate::toolkeys::update(ctx, app);
+    // キーで開いたパイ（Ctrl+Tab など）は、そのキーを押している間に開く（押したまま離すと、指している項目を実行する）。G/R/S はポインタの所から始める
+    crate::pie::open_requested(ctx, app);
+    crate::objects::transform::start_requested(ctx, app);
     for (dir, shift) in arrows {
         crate::transform::canvas::arrow(app, dir, shift);
     }
@@ -768,7 +768,30 @@ pub fn options_bar(ui: &mut Ui, app: &mut AppState, r: Rect) {
     let p = ui.painter().clone();
     w::fill(&p, r, t::PANEL_BG);
     w::hline(&p, r.left(), r.right(), r.bottom() - 1.0, t::BORDER);
-    let mut x = r.left() + 8.0;
+    // 左端はモードのドロップダウン
+    let mut x = crate::mode::dropdown(ui, app, r, r.left() + 8.0) + 8.0;
+    w::vline(&p, x - 4.0, r.top() + 6.0, r.bottom() - 6.0, t::SEPARATOR);
+    x += 4.0;
+    if app.mode == crate::mode::EditorMode::Hide {
+        // ハイド: 今の選ぶツールのアイコン
+        crate::view3d::hide::strip::options(ui, app, r, x);
+        return;
+    }
+    if !app.mode.paints() {
+        // 編集・ポーズ: 今のツールのアイコン（ツールの設定は無い）
+        w::icon(
+            &p,
+            Rect::from_min_size(pos2(x, r.top()), vec2(22.0, r.height())),
+            crate::mode::EditTool::shown(app).icon(),
+            t::TEXT,
+            20.0,
+        );
+        x += 30.0;
+        w::vline(&p, x - 4.0, r.top() + 6.0, r.bottom() - 6.0, t::SEPARATOR);
+        // G/R/S のスナップ（常にする・刻み）
+        crate::mode::snap_options(ui, app, r, x);
+        return;
+    }
     w::icon(
         &p,
         Rect::from_min_size(pos2(x, r.top()), vec2(22.0, r.height())),
@@ -778,74 +801,145 @@ pub fn options_bar(ui: &mut Ui, app: &mut AppState, r: Rect) {
     );
     x += 30.0;
     w::vline(&p, x - 4.0, r.top() + 6.0, r.bottom() - 6.0, t::SEPARATOR);
-    // 道具ごとの項目は道具の表（`tools`）が持つ
+    // ツールごとの項目はツールの表（`tools`）が持つ
     (app.tool.def().options)(ui, app, r, x);
 }
 
-/// ツールの帯（左）。
-pub fn tool_strip(ui: &mut Ui, app: &mut AppState, r: Rect) {
+/// ツールの帯（左）。`free` は描いていない間（ハイドのモードの帯の、押せるかを決める）。
+pub fn tool_strip(ui: &mut Ui, app: &mut AppState, r: Rect, free: bool) {
     let p = ui.painter().clone();
     w::fill(&p, r, t::PANEL_BG);
     w::vline(&p, r.right() - 1.0, r.top(), r.bottom(), t::BORDER);
-    // 描く道具と選ぶ道具・選ぶ道具と動かす道具（移動・変形とパス）の区切り（道具の表の `starts_group`）
-    let starts_group = |tool: Tool| tool.def().starts_group;
-    let separators = Tool::ALL.iter().filter(|t| starts_group(**t)).count() as f32;
-    // 道具が増えても、窓の最小の高さ（帯が一番低くなる所）で最後のボタンが切れないよう、足りなければ間隔を詰める（ボタンの間は 2 点）。
-    // 帯の下の端に付く 2 枚の色の分の高さを先に取る
-    let step = ((r.height() - 6.0 - 4.0 - separators * 9.0 - crate::panels::color_swatch::reserved_height())
-        / Tool::ALL.len() as f32)
-        .clamp(24.0, 34.0);
-    let mut y = r.top() + 6.0;
-    for tool in Tool::ALL {
-        if starts_group(tool) {
-            w::strip_separator(
-                &p,
-                Rect::from_min_size(pos2(r.left(), y), vec2(r.width(), 9.0)),
-            );
-            y += 9.0;
+    // ツールの列はツールの並び（`toolset`）のとおり（区切りはツールごとの「前に区切り」）。帯の下の端に付く 2 枚の色の分の高さを先に取る
+    let bottom = r.bottom() - crate::panels::color_swatch::reserved_height();
+    if app.mode.paints() {
+        crate::toolset::ui::strip(ui, app, r, bottom);
+        crate::panels::color_swatch::draw(ui, app, crate::panels::color_swatch::area(r));
+    } else {
+        // 編集・ポーズ: 選択・移動・回転・拡縮。ハイド: UV アイランドの選び・隠す。色の 2 枚は暗くして押せない
+        if app.mode == crate::mode::EditorMode::Hide {
+            crate::view3d::hide::strip::show(ui, app, r, bottom, free);
+        } else {
+            crate::mode::edit_strip(ui, app, r, bottom);
         }
-        let at = Rect::from_min_size(pos2(r.left() + 5.0, y), vec2(r.width() - 10.0, step - 2.0));
-        let tip = app.lang.pick(
-            format!("{}（{}）", tool.name_in(app.lang), tool.key()),
-            format!("{} ({})", tool.name_in(app.lang), tool.key()),
-        );
-        if w::tool_button(ui, at, tool.id(), &tip, app.tool == tool).clicked() {
-            app.apply(Action::SelectTool(tool));
-        }
-        y += step;
+        let area = crate::panels::color_swatch::area(r);
+        w::enabled_scope(ui, "mode.swatch", false, |ui| {
+            crate::panels::color_swatch::draw(ui, app, area)
+        });
+        crate::mode::dimmed_reason(ui, app, area, "swatch");
     }
-    crate::panels::color_swatch::draw(ui, app, crate::panels::color_swatch::area(r));
 }
 
-/// 直前の操作の結果と理由（`message`）。状態の帯の左には出さず、小さな知らせ（`toast`）が短く出して消す。試験が読む口はここ。
+/// 直前の操作の結果と理由（`message`）。状態の帯の左に、知らせ（`toast`）が短く出して消す。テストが読む口はここ。
 pub fn status_text(app: &AppState) -> &str {
     &app.message
 }
 
-/// 状態の帯: 左は何も出さない。右端に、版とビルド・使っているメモリ（`usage` が決める項目。ツールチップに内訳。実際の窓だけで、測れない値は出さない）。
+/// 状態の帯の右端の項目の置き場（右から左へ。幅は文字で決まる）。
+pub struct StatusLayout {
+    /// UI を隠している間（Tab）だけ、右の項目の左に出す印のアイコンと文字の矩形と文字。
+    pub hidden_note: Option<(Rect, Rect, String)>,
+    /// 外からの操作の印（丸）。
+    pub dot: Option<Rect>,
+    /// 使っているメモリなどの項目と、その文字の矩形。
+    pub items: Vec<(crate::usage::Item, Rect)>,
+    /// 右の項目の左の端（これより左は空き。知らせ `toast` が使う）。項目の間と同じ 16 の間をあけてある。
+    pub free_right: f32,
+}
+
+/// 状態の帯の、右の項目の手前の x（知らせ `toast` を、右の項目に重ならない幅で置くため）。
+pub fn status_free_right(ctx: &egui::Context, app: &AppState) -> f32 {
+    let screen = ctx.content_rect();
+    let bar = Rect::from_min_max(
+        pos2(screen.left(), screen.bottom() - t::STATUS_BAR_HEIGHT),
+        screen.max,
+    );
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::new("pigmentra.toast.measure"),
+    ));
+    status_layout(&painter, app, bar).free_right
+}
+
+/// 状態の帯 `r` の右端の項目の置き場。
+pub fn status_layout(p: &egui::Painter, app: &AppState, r: Rect) -> StatusLayout {
+    let mut right = r.right() - 10.0;
+    let mut dot = None;
+    if app.services.ops.indicator().is_some() {
+        let d = Rect::from_center_size(
+            pos2(right - OPS_DOT / 2.0, r.center().y),
+            vec2(OPS_DOT, OPS_DOT),
+        );
+        right = d.left() - 16.0;
+        dot = Some(d);
+    }
+    let mut items = Vec::new();
+    for item in app.services.usage.items(app.lang) {
+        let width = w::text_width(p, &item.text, t::LABEL_DIM);
+        let at = Rect::from_min_max(pos2(right - width, r.top()), pos2(right, r.bottom()));
+        right = at.left() - 16.0;
+        items.push((item, at));
+    }
+    let hidden_note = app.ui.hide_ui.then(|| {
+        let text = hidden_note_text(app.lang);
+        let width = w::text_width(p, &text, t::LABEL);
+        let at = Rect::from_min_max(pos2(right - width, r.top()), pos2(right, r.bottom()));
+        let icon =
+            Rect::from_center_size(pos2(at.left() - 6.0 - 7.0, r.center().y), vec2(14.0, 14.0));
+        right = icon.left() - 16.0;
+        (icon, at, text)
+    });
+    StatusLayout {
+        hidden_note,
+        dot,
+        items,
+        free_right: right,
+    }
+}
+
+/// UI を隠している間の、状態の帯の左端の文（戻すキーは割り当ての表から引く。割り当てが無ければキーを書かない）。
+fn hidden_note_text(lang: Lang) -> String {
+    match crate::shortcuts::shortcut_text(&Action::ToggleUi) {
+        Some(key) => lang.f("shell-ui-hidden", &[("key", &key)]),
+        None => lang.t("shell-ui-hidden-no-key").to_string(),
+    }
+}
+
+/// 状態の帯: 左は、直前の操作の知らせ（`toast`。出ているあいだだけ）。右の項目の左に、UI を隠している間（Tab）の印。右端に、バージョンとビルド・使っているメモリ（`usage` が決める項目。ツールチップに内訳。
+/// 実際のウィンドウだけで、測れない値は出さない）。
 pub fn status_bar(ui: &mut Ui, app: &AppState, r: Rect) {
     let p = ui.painter().clone();
     w::fill(&p, r, t::MENU_BG);
     w::hline(&p, r.left(), r.right(), r.top(), t::BORDER);
-    let mut right = r.right() - 10.0;
+    let layout = status_layout(&p, app, r);
+    if let Some((icon, at, text)) = &layout.hidden_note {
+        w::icon(&p, *icon, "warning_circle", t::ERROR, 14.0);
+        w::text(&p, *at, text, t::LABEL, Align::Left);
+        let response = ui.interact(
+            at.union(*icon),
+            ui.id().with("status.hidden_ui"),
+            Sense::hover(),
+        );
+        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, text));
+    }
     // 外からの操作を受けている間だけ、右端に小さな丸（待っている・つながっている・受けられない。色が状態。説明はツールチップ）
-    if let Some(indicator) = app.ops.indicator() {
-        let tip = app.ops.tooltip(app.lang);
-        let dot = Rect::from_center_size(pos2(right - OPS_DOT / 2.0, r.center().y), vec2(OPS_DOT, OPS_DOT));
+    if let (Some(indicator), Some(dot)) = (app.services.ops.indicator(), layout.dot) {
+        let tip = app.services.ops.tooltip(app.lang);
         p.circle_filled(dot.center(), OPS_DOT / 2.0, ops_indicator_color(indicator));
         let response = ui.interact(dot.expand(4.0), ui.id().with("status.ops"), Sense::hover());
         response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &tip));
         response.on_hover_text(&tip);
-        right = dot.left() - 16.0;
     }
-    for item in app.usage.items(app.lang) {
-        let width = w::text_width(&p, &item.text, t::LABEL_DIM);
-        let at = Rect::from_min_max(pos2(right - width, r.top()), pos2(right, r.bottom()));
-        w::text(&p, at, &item.text, t::LABEL_DIM, Align::Right);
-        let response = ui.interact(at.expand2(vec2(4.0, 0.0)), ui.id().with(("status", item.key)), Sense::hover());
-        response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &item.text));
+    for (item, at) in &layout.items {
+        w::text(&p, *at, &item.text, t::LABEL_DIM, Align::Right);
+        let response = ui.interact(
+            at.expand2(vec2(4.0, 0.0)),
+            ui.id().with(("status", item.key)),
+            Sense::hover(),
+        );
+        response
+            .widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, &item.text));
         response.on_hover_text(&item.tip);
-        right = at.left() - 16.0;
     }
 }
 
@@ -853,8 +947,8 @@ pub fn status_bar(ui: &mut Ui, app: &AppState, r: Rect) {
 const OPS_DOT: f32 = 8.0;
 
 /// 外からの操作の印の色。
-pub fn ops_indicator_color(indicator: crate::opslive::OpsIndicator) -> egui::Color32 {
-    use crate::opslive::OpsIndicator;
+pub fn ops_indicator_color(indicator: crate::mcp_server::OpsIndicator) -> egui::Color32 {
+    use crate::mcp_server::OpsIndicator;
     match indicator {
         OpsIndicator::Waiting => t::ACCENT_DIM,
         OpsIndicator::Connected => t::OK,
@@ -867,8 +961,8 @@ pub fn link_indicator_color(indicator: LinkIndicator) -> egui::Color32 {
     match indicator {
         LinkIndicator::Off => t::TEXT_DISABLED,
         LinkIndicator::Waiting => t::ACCENT_DIM,
-        LinkIndicator::Connected => t::OK,
-        LinkIndicator::Mismatch | LinkIndicator::Skewed => t::WARNING,
+        LinkIndicator::Linked => t::OK,
+        LinkIndicator::Problems => t::WARNING,
         LinkIndicator::Failed => t::ERROR,
     }
 }
@@ -877,7 +971,7 @@ pub fn link_indicator_color(indicator: LinkIndicator) -> egui::Color32 {
 #[derive(Clone, Copy, Debug)]
 pub struct LinkIcon {
     pub rect: Rect,
-    /// このフレームで押された（窓を開いているあいだは受け皿が上にあるので、生の入力で見る）。
+    /// このフレームで押された（ウィンドウを開いているあいだは受け皿が上にあるので、生の入力で見る）。
     pub pressed: bool,
 }
 
@@ -891,12 +985,10 @@ pub fn link_icon(ui: &mut Ui, bar: Rect, left_of: f32, app: &AppState, open: boo
         pos2(left_of - LINK_ICON_SLOT, bar.top() + 1.0),
         vec2(LINK_ICON_WIDTH, bar.height() - 3.0),
     );
-    let link = &app.link;
+    let link = &app.services.link;
     let tip = link.tooltip(app.lang);
     let response = ui.interact(rect, ui.id().with("menubar.livelink"), Sense::hover());
-    response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, &tip)
-    });
+    response.widget_info(|| egui::WidgetInfo::selected(egui::WidgetType::Button, true, open, &tip));
     let hover = response.hovered();
     let pressed = ui.input(|i| {
         i.pointer.primary_pressed() && i.pointer.press_origin().is_some_and(|at| rect.contains(at))
@@ -910,31 +1002,24 @@ pub fn link_icon(ui: &mut Ui, bar: Rect, left_of: f32, app: &AppState, open: boo
     LinkIcon { rect, pressed }
 }
 
-/// Live Link の窓（入口の印を押すと開く）の中身: 状態・つながっている Unity・受け取ったモデルの名前と、待つ／切るの切り替え。
-/// 文は名前と状態だけ（手順は README）。
+/// Live Link のウィンドウ（入口の印を押すと開く）の中身: 「Live Link: 状態」・開いている Unity のオブジェクト（「Unity: 名前」）と、受け付ける／
+/// 受け付けないの切り替え。文は名前と状態だけ（合わなかった物の理由は入口の印のツールチップ）。
 pub fn link_entries(app: &AppState) -> Vec<Entry<Action>> {
     let l = app.lang;
-    let link = &app.link;
+    let link = &app.services.link;
     let on = link.is_on();
-    let mut entries = vec![Entry::Heading(link.state_label(l).to_owned())];
-    if let Some(unity) = link.unity_name() {
-        entries.push(Entry::Heading(unity));
-    }
-    if let Some(model) = app.model.as_ref().filter(|m| m.is_link() && m.live) {
-        entries.push(Entry::Heading(format!(
-            "{}: {}",
-            l.pick("モデル", "Model"),
-            model.name
-        )));
+    let mut entries = vec![Entry::Heading(link.heading(l))];
+    if let Some(target) = link.target_line() {
+        entries.push(Entry::Heading(target));
     }
     entries.push(Entry::Separator);
     entries.push(
-        Entry::item(l.pick("待つ", "Wait"), Action::ToggleLiveLink)
+        Entry::item(l.t("shell-accept"), Action::ToggleLiveLink)
             .radio(on)
             .enabled(!on),
     );
     entries.push(
-        Entry::item(l.pick("切る", "Stop"), Action::ToggleLiveLink)
+        Entry::item(l.t("shell-don-t-accept"), Action::ToggleLiveLink)
             .radio(!on)
             .enabled(on),
     );

@@ -1,23 +1,27 @@
-//! グラデーションの道具のキャンバスの入力（押す・動く・離す・Esc）と、ドラッグ中の線の表示。形は画布の座標（左下が原点）で決まり、
-//! 表示を回している・反転しているときは回って見える。ストロークの最中・読むだけのセットでは始めない。フォーカスを失う・Esc・道具の
+//! グラデーションのツールのキャンバスの入力（押す・動く・離す・Esc）と、ドラッグ中の線の表示。形はキャンバスの座標（左下が原点）で決まり、
+//! 表示を回している・反転しているときは回って見える。ストロークの最中・読むだけのセットでは始めない。フォーカスを失う・Esc・ツールの
 //! 切り替えで、途中の線は何も塗らずに捨てる（取り残さない）。
 
 use egui::{Color32, Painter, Pos2, Shape, Stroke};
 
 use super::{GradientDrag, GradientOp};
 use crate::canvas::view::CanvasView;
+use crate::notice::Source;
 use crate::state::{Action, AppState, StrokeSource, Tool};
 
 /// 押した（ペン・マウス）。
 pub fn press(app: &mut AppState, view: &CanvasView, pos: Pos2, source: StrokeSource) {
-    if app.is_stroking() || app.tool != Tool::Gradient || app.gradient.drag.is_some() {
+    if app.is_stroking()
+        || app.tool != Tool::Gradient
+        || app.gradient.drag.is_some()
+        || app.view3d.view.input.draft.is_some()
+    {
         return;
     }
     if let Some(reason) = app.read_only_reason().map(str::to_owned) {
-        app.message = format!(
-            "{}: {reason}",
-            app.lang
-                .pick("読むだけのテクスチャセットです", "Read-only texture set")
+        app.refuse(
+            Source::Gradient,
+            crate::lang::refusals::read_only_set(app.lang, &reason),
         );
         return;
     }
@@ -87,10 +91,7 @@ pub fn pen_sample(
 pub fn cancel(app: &mut AppState) -> bool {
     let any = app.gradient_cancel_drag();
     if any {
-        app.message = app
-            .lang
-            .pick("グラデーションをやめました。", "Gradient cancelled.")
-            .into();
+        app.info(Source::Gradient, app.lang.t("gradient-gradient-cancelled"));
     }
     any
 }
@@ -105,6 +106,11 @@ pub fn paint_overlay(painter: &Painter, view: &CanvasView, app: &AppState) {
     };
     let a = view.to_screen(drag.start.0, drag.start.1);
     let b = view.to_screen(drag.current.0, drag.current.1);
+    paint_line(painter, a, b);
+}
+
+/// ドラッグ中の始点から今の点までの線（2D のキャンバスと 3D ビューで同じ見た目）。
+pub(crate) fn paint_line(painter: &Painter, a: Pos2, b: Pos2) {
     painter.add(Shape::line_segment(
         [a, b],
         Stroke::new(3.0, Color32::from_black_alpha(140)),

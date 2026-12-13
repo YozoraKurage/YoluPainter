@@ -1,11 +1,12 @@
 use super::*;
-use std::path::PathBuf;
 use pigmentra_core::curve::{Curve, CurvePoint};
 use pigmentra_core::generator::{ColorStop, LuminanceCorrection, MixMode, OpacityStop};
 use pigmentra_core::Rgba8;
+use std::path::PathBuf;
 
 fn temp(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pigmentra-rampsets-{name}-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("pigmentra-rampsets-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

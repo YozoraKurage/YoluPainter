@@ -1,11 +1,11 @@
 //! 効果（フィルター・Generator・Anchor）を持つ文書の合成の速さ。4096² の人工の文書で、最初の合成・同じものの 2 回目（キャッシュ）・
-//! 1 タイルを描いたあと・Anchor を読む層の最初の合成を測る。`cargo run --release -p pigmentra-core --example effects_bench`
-use std::time::Instant;
+//! 1 タイルを描いたあと・Anchor を読むレイヤーの最初の合成を測る。`cargo run --release -p pigmentra-core --example effects_bench`
 use pigmentra_core::generator::{self, Settings};
 use pigmentra_core::{
     AnchorPlacement, BrushSettings, Channel, Document, EffectSettings, FilterSpec, FilterTarget,
     Rect, Rgba8,
 };
+use std::time::Instant;
 
 fn main() {
     let threads: usize = std::env::var("EFFECT_THREADS")
@@ -90,10 +90,22 @@ fn run() {
         ..Default::default()
     };
     let mut s = doc.begin_stroke_in(base, Channel::Color, &brush).unwrap();
-    s.add_point(&mut doc, 2000.0, 2000.0, 1.0, pigmentra_core::glam::DVec2::ZERO)
-        .unwrap();
-    s.add_point(&mut doc, 2010.0, 2005.0, 1.0, pigmentra_core::glam::DVec2::ZERO)
-        .unwrap();
+    s.add_point(
+        &mut doc,
+        2000.0,
+        2000.0,
+        1.0,
+        pigmentra_core::glam::DVec2::ZERO,
+    )
+    .unwrap();
+    s.add_point(
+        &mut doc,
+        2010.0,
+        2005.0,
+        1.0,
+        pigmentra_core::glam::DVec2::ZERO,
+    )
+    .unwrap();
     doc.end_stroke(s).unwrap();
     let since = doc.change_serial();
     let _ = since;
@@ -106,7 +118,7 @@ fn run() {
         doc.effect_counters().blocks_evaluated
     );
 
-    // Anchor: 下の層の Color の Anchor を、上の層の Height（出力は別のチャンネル）が読む
+    // Anchor: 下のレイヤーの Color の Anchor を、上のレイヤーの Height（出力は別のチャンネル）が読む
     let a = doc
         .add_anchor(base, AnchorPlacement::Layer, None, None)
         .unwrap();
@@ -137,12 +149,17 @@ fn run() {
             for p in b.as_chunks_mut::<4>().0 {
                 p.copy_from_slice(&paint_top.to_array());
             }
-            doc.import_tile(top, Channel::Height, pigmentra_core::TileCoord::new(tx, ty), &b)
-                .unwrap();
+            doc.import_tile(
+                top,
+                Channel::Height,
+                pigmentra_core::TileCoord::new(tx, ty),
+                &b,
+            )
+            .unwrap();
         }
     }
     time(
-        "Anchor を読む層（Height）の最初の合成（Anchor のタイルを合成して読む）",
+        "Anchor を読むレイヤー（Height）の最初の合成（Anchor のタイルを合成して読む）",
         || doc.composite_channel(Channel::Height, rect).unwrap(),
     );
     time("2 回目", || {

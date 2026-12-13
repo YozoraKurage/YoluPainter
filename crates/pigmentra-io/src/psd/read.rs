@@ -74,7 +74,7 @@ impl State<'_> {
     }
     fn metadata(&mut self, n: usize) -> Result<()> {
         if self.copy.is_some() {
-            // 写しとしての取り込みは、付加情報を持ち続けない（層ごと・タグごとに読んで捨てる）ので、合計の予算は掛けない
+            // 写しとしての取り込みは、付加情報を持ち続けない（レイヤーごと・タグごとに読んで捨てる）ので、合計の予算は掛けない
             return Ok(());
         }
         self.metadata = self
@@ -193,7 +193,7 @@ fn parse(bytes: &[u8], s: &mut State) -> Result<Option<Document>> {
     let mut r = Reader::new(bytes);
     check(r.key()? == *b"8BPS", "PSD シグネチャが不正です")?;
     let version = r.u16()?;
-    check(version == 1 || version == 2, "PSD 版が不正です")?;
+    check(version == 1 || version == 2, "PSD バージョンが不正です")?;
     r.zeros(6)?;
     let channels = r.u16()?;
     let height = r.u32()?;
@@ -412,7 +412,7 @@ pub(super) struct Record {
     pub(super) adjustment_seen: bool,
     pub(super) fill_seen: bool,
     protection: u32,
-    /// 明るさ・コントラストの 2 つの記録（`brit` と `CgEd`）。層のタグを読み終えてから突き合わせる。
+    /// 明るさ・コントラストの 2 つの記録（`brit` と `CgEd`）。レイヤーのタグを読み終えてから突き合わせる。
     brightness: BrightnessRecords,
     /// 塗りの不透明度（`iOpa`。既定は 255）。写しとしての取り込みが不透明度に掛ける。
     pub(super) fill_opacity: u8,
@@ -712,7 +712,11 @@ fn mask(mut r: Reader, s: &mut State) -> Result<Option<Mask>> {
     if s.copy.is_some() && !matches!(color, 0 | 255) {
         // 写しとしての取り込み: 0・255 以外の既定値は、近いほうへ寄せる（矩形の外の見え方が変わるので知らせる）
         color = if color >= 128 { 255 } else { 0 };
-        s.copy_note(import::ImportFeature::MaskDefault, import::ImportAction::Changed, None)
+        s.copy_note(
+            import::ImportFeature::MaskDefault,
+            import::ImportAction::Changed,
+            None,
+        )
     }
     check(matches!(color, 0 | 255), "マスク既定値は0または255です")?;
     let flags = r.u8()?;
@@ -836,6 +840,309 @@ pub(super) fn decode(
     }
     Ok(())
 }
+
+/// 行を並べて確かめる、RLE のチャンネルの圧縮した行の合計の下限（これより小さければ 1 本で確かめる）。
+const PARALLEL_CHECK_BYTES: usize = 1 << 20;
+
+/// 無圧縮か RLE のチャンネルを、行ごとに並べて復号する形（`decode` と同じ所へ同じ値を書き、同じ誤りを返す）。RLE の行は互いに独立
+/// （表に行ごとの長さがある）なので、行の区間を先に切り出し（`decode` が順に切り出すのと同じ確かめ）、行の展開をワーカーへ分ける。
+/// 誤りは、`decode` が先に出会うもの: 展開に失敗した一番上の行、無ければ行を切り出せなかった所・末尾の余り。
+pub(super) struct ChannelRows<'a> {
+    reader: Reader<'a>,
+    width: usize,
+    height: usize,
+    /// RLE の行の区間（読み手の中の位置）。無圧縮なら空。
+    rows: Vec<(usize, usize)>,
+    raw: bool,
+    /// 行の区間を切り出したあとの誤り（切り出せなかった行・末尾の余り）。それより上の行の展開の誤りが先。
+    after: Option<Error>,
+}
+
+impl<'a> ChannelRows<'a> {
+    /// 圧縮の種類と行の区間を読む。無圧縮・RLE でなければ（ZIP・未対応）、幅か高さが 0 なら None（`decode` で 1 本ずつ）。
+    pub(super) fn new(mut r: Reader<'a>, w: u32, h: u32) -> Result<Option<ChannelRows<'a>>> {
+        let compression = r.u16()?;
+        let (w, h) = (w as usize, h as usize);
+        if w == 0 || h == 0 || compression > 1 {
+            return Ok(None);
+        }
+        let mut rows = Vec::new();
+        let mut after = None;
+        if compression == 0 {
+            check(r.remaining() == w * h, "raw チャンネル長が矩形と不一致です")?;
+        } else {
+            let mut table = r.slice(h * 2)?;
+            rows.reserve(h);
+            for _ in 0..h {
+                let n = table.u16()? as usize;
+                match r.slice(n) {
+                    Ok(row) => rows.push((row.pos, row.end)),
+                    Err(e) => {
+                        after = Some(e);
+                        break;
+                    }
+                }
+            }
+            if after.is_none() {
+                after = check(r.remaining() == 0, "RLE チャンネルに余分なデータ").err();
+            }
+        }
+        Ok(Some(ChannelRows {
+            reader: r,
+            width: w,
+            height: h,
+            rows,
+            raw: compression == 0,
+            after,
+        }))
+    }
+
+    /// `decode` と同じ誤りを返すが、画素はどこにも書かない（無圧縮は `new` で長さを確かめ済み。RLE の行はワーカーごとの 1 行の場所へ展開する）。
+    /// RLE の圧縮した行の合計が `parallel_from` より小さければ、1 本で確かめる。
+    fn check(self, parallel_from: usize) -> Result<()> {
+        use rayon::prelude::*;
+        if self.raw {
+            return Ok(());
+        }
+        let (w, r) = (self.width, &self.reader);
+        let unpack = |row: &mut Vec<u8>, (y, &(pos, end)): (usize, &(usize, usize))| {
+            let line = Reader {
+                data: r.data,
+                pos,
+                end,
+                lenient: r.lenient,
+            };
+            packbits(line, w, row, 0, 1).err().map(|e| (y, e))
+        };
+        let packed = match (self.rows.first(), self.rows.last()) {
+            (Some(first), Some(last)) => last.1 - first.0,
+            _ => 0,
+        };
+        // 小さなチャンネルは 1 本で（展開は書かずに読むだけで速く、並べる手間と、ほかの仕事で混んだ機械でワーカーを待つ時間のほうが大きい）
+        let first = if packed < parallel_from {
+            let mut row = vec![0u8; w];
+            self.rows
+                .iter()
+                .enumerate()
+                .find_map(|item| unpack(&mut row, item))
+        } else {
+            self.rows
+                .par_iter()
+                .enumerate()
+                .map_init(|| vec![0u8; w], unpack)
+                .flatten()
+                .min_by_key(|(y, _)| *y)
+        };
+        match (first, self.after) {
+            (Some((_, e)), _) | (None, Some(e)) => Err(e),
+            (None, None) => Ok(()),
+        }
+    }
+
+    /// 行ごとに並べて、out（幅 × stride のバイトの行が上から並ぶ面）の component へ展開する。
+    pub(super) fn decode(self, out: &mut [u8], component: usize, stride: usize) -> Result<()> {
+        use rayon::prelude::*;
+        let (w, r) = (self.width, &self.reader);
+        if self.raw {
+            let start = r.pos;
+            out.par_chunks_mut(w * stride)
+                .take(self.height)
+                .enumerate()
+                .for_each(|(y, row)| {
+                    let src = &r.data[start + y * w..start + (y + 1) * w];
+                    for (x, v) in src.iter().enumerate() {
+                        row[component + x * stride] = *v;
+                    }
+                });
+            return Ok(());
+        }
+        let first = out
+            .par_chunks_mut(w * stride)
+            .zip(self.rows.par_iter())
+            .enumerate()
+            .filter_map(|(y, (row, &(pos, end)))| {
+                let line = Reader {
+                    data: r.data,
+                    pos,
+                    end,
+                    lenient: r.lenient,
+                };
+                packbits(line, w, row, component, stride)
+                    .err()
+                    .map(|e| (y, e))
+            })
+            .min_by_key(|(y, _)| *y);
+        match (first, self.after) {
+            (Some((_, e)), _) | (None, Some(e)) => Err(e),
+            (None, None) => Ok(()),
+        }
+    }
+}
+
+/// `decode_rows` の、復号できるかだけを見る形（誤り・知らせは同じ）。無圧縮・RLE は画素を書かずに確かめる（RLE の行はワーカーごとの
+/// 1 行の場所へ展開する）。ほかの圧縮は `plane` を面の大きさにして `decode` で復号する。
+pub(super) fn check_rows(
+    r: Reader,
+    w: u32,
+    h: u32,
+    plane: &mut Vec<u8>,
+    s: &mut State,
+) -> Result<()> {
+    check_rows_from(r, w, h, plane, s, PARALLEL_CHECK_BYTES)
+}
+/// `check_rows` の、行を並べる大きさの下限を渡す形（試験が 1 本の道と並べる道の両方を通す）。
+fn check_rows_from(
+    r: Reader,
+    w: u32,
+    h: u32,
+    plane: &mut Vec<u8>,
+    s: &mut State,
+    parallel_from: usize,
+) -> Result<()> {
+    match ChannelRows::new(r.clone(), w, h)? {
+        Some(rows) => rows.check(parallel_from),
+        None => {
+            // 中身は使わないので、前のチャンネルの中身は消さずに大きさだけ合わせる
+            plane.resize(w as usize * h as usize, 0);
+            decode(r, w, h, plane, 0, 1, s)
+        }
+    }
+}
+/// チャンネルの矩形（幅 × 高さ）の中の範囲（x は `x0..x1`、y は `y0..y1`。矩形の左上が原点）。
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Window {
+    pub x0: usize,
+    pub x1: usize,
+    pub y0: usize,
+    pub y1: usize,
+}
+impl Window {
+    pub(super) fn width(&self) -> usize {
+        self.x1 - self.x0
+    }
+    pub(super) fn height(&self) -> usize {
+        self.y1 - self.y0
+    }
+}
+/// 矩形の 1 行（y 行目）の範囲の部分を `out` の component へ写す。範囲の外に 0 でない値があれば true。
+fn window_row(
+    window: Window,
+    out: &mut [u8],
+    component: usize,
+    stride: usize,
+    y: usize,
+    row: &[u8],
+) -> bool {
+    if (window.y0..window.y1).contains(&y) {
+        let dest = &mut out[(y - window.y0) * window.width() * stride..];
+        for (i, v) in row[window.x0..window.x1].iter().enumerate() {
+            dest[i * stride + component] = *v;
+        }
+        row[..window.x0].iter().any(|v| *v != 0) || row[window.x1..].iter().any(|v| *v != 0)
+    } else {
+        row.iter().any(|v| *v != 0)
+    }
+}
+/// `decode_window` の、無圧縮（圧縮 0）のチャンネルをファイルから 1 行ずつ読む形。`len` は圧縮の種類（2 バイト。呼び手が読み済み）を除いたバイト数。
+/// チャンネルの全バイトを持たず、持つのは行 1 本。書く値・誤りの文は `decode_window` の無圧縮と同じ。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn decode_window_raw<R: Read>(
+    r: &mut R,
+    len: usize,
+    w: u32,
+    h: u32,
+    window: Window,
+    out: &mut [u8],
+    component: usize,
+    stride: usize,
+) -> Result<bool> {
+    let (w, h) = (w as usize, h as usize);
+    check(len == w * h, "raw チャンネル長が矩形と不一致です")?;
+    let mut outside = false;
+    let mut row = vec![0u8; w];
+    for y in 0..h {
+        r.read_exact(&mut row)?;
+        outside |= window_row(window, out, component, stride, y, &row);
+    }
+    Ok(outside)
+}
+/// `decode` の、矩形の中の範囲だけを `out`（範囲の幅 × stride のバイトの行が上から並ぶ面）の component へ書く形。矩形全体の面は持たず、1 行ずつ展開して範囲を写す
+/// （キャンバスよりずっと大きなレイヤーを、全画素のメモリを取らずに読む）。書く値・誤り・知らせは `decode` と同じ。範囲の外に 0 でない値があれば true。
+#[allow(clippy::too_many_arguments)]
+pub(super) fn decode_window(
+    mut r: Reader,
+    w: u32,
+    h: u32,
+    window: Window,
+    out: &mut [u8],
+    component: usize,
+    stride: usize,
+    s: &mut State,
+) -> Result<bool> {
+    let compression = r.u16()?;
+    let (w, h) = (w as usize, h as usize);
+    let mut outside = false;
+    let mut visit = |y: usize, row: &[u8]| {
+        outside |= window_row(window, out, component, stride, y, row);
+    };
+    match compression {
+        0 => {
+            check(r.remaining() == w * h, "raw チャンネル長が矩形と不一致です")?;
+            for y in 0..h {
+                visit(y, r.take(w)?);
+            }
+        }
+        1 => {
+            let mut table = r.slice(h * 2)?;
+            let mut row = vec![0u8; w];
+            for y in 0..h {
+                let n = table.u16()? as usize;
+                packbits(r.slice(n)?, w, &mut row, 0, 1)?;
+                visit(y, &row);
+            }
+            check(r.remaining() == 0, "RLE チャンネルに余分なデータ")?
+        }
+        2 | 3 if s.copy.is_some() => {
+            if w > 0 && h > 0 {
+                let mut zlib = flate2::read::ZlibDecoder::new(&r.data[r.pos..r.end]);
+                let mut row = vec![0u8; w];
+                for y in 0..h {
+                    zlib.read_exact(&mut row)
+                        .map_err(|_| Error::InvalidData("ZIP チャンネルを展開できません".into()))?;
+                    if compression == 3 {
+                        // 予測: 行の中で、左の画素との差で持っている
+                        for x in 1..w {
+                            row[x] = row[x].wrapping_add(row[x - 1])
+                        }
+                    }
+                    visit(y, &row);
+                }
+            }
+        }
+        _ => s.preserve(
+            "Compression",
+            format!("未対応の圧縮 {compression}"),
+            r.pos - 2,
+            0,
+        ),
+    }
+    Ok(outside)
+}
+/// `decode` の、無圧縮・RLE のチャンネルを行ごとに並べて復号する形（ほかの圧縮は `decode` で 1 本ずつ）。書く値・誤り・知らせは `decode` と同じ。
+pub(super) fn decode_rows(
+    r: Reader,
+    w: u32,
+    h: u32,
+    out: &mut [u8],
+    component: usize,
+    stride: usize,
+    s: &mut State,
+) -> Result<()> {
+    match ChannelRows::new(r.clone(), w, h)? {
+        Some(rows) => rows.decode(out, component, stride),
+        None => decode(r, w, h, out, component, stride, s),
+    }
+}
 fn decode_composite(
     mut r: Reader,
     w: u32,
@@ -885,16 +1192,29 @@ fn packbits(mut r: Reader, w: usize, out: &mut [u8], offset: usize, stride: usiz
             (1 - i16::from(control)) as usize
         };
         check(n <= w - x, "RLE 行が幅を超えています")?;
+        // 1 面へ（stride 1）はまとめて写す・埋める
+        let at = offset + x * stride;
         if control >= 0 {
-            for b in r.take(n)? {
-                out[offset + x * stride] = *b;
-                x += 1
+            let src = r.take(n)?;
+            if stride == 1 {
+                out[at..at + n].copy_from_slice(src);
+                x += n;
+            } else {
+                for b in src {
+                    out[offset + x * stride] = *b;
+                    x += 1
+                }
             }
         } else {
             let b = r.u8()?;
-            for _ in 0..n {
-                out[offset + x * stride] = b;
-                x += 1
+            if stride == 1 {
+                out[at..at + n].fill(b);
+                x += n;
+            } else {
+                for _ in 0..n {
+                    out[offset + x * stride] = b;
+                    x += 1
+                }
             }
         }
     }
@@ -1061,7 +1381,7 @@ fn tags(mut r: Reader, mut record: Option<&mut Record>, s: &mut State) -> Result
         if sig != *b"8BIM" || record.is_none() {
             if sig == *b"8BIM" && matches!(&key, b"Patt" | b"Pat2" | b"Pat3" | b"Txt2" | b"FMsk") {
                 s.omitted(
-                    format!("文書タグ {}", String::from_utf8_lossy(&key)),
+                    format!("ドキュメントタグ {}", String::from_utf8_lossy(&key)),
                     start,
                     length,
                 )
@@ -1091,8 +1411,19 @@ fn tags(mut r: Reader, mut record: Option<&mut Record>, s: &mut State) -> Result
                     continue;
                 }
                 let n = b.u32()? as usize;
-                check_budget(n <= s.limits.max_name_code_units, "Unicode名長の予算超過")?;
-                rec.layer.name = b.utf16(n)?;
+                let max = s.limits.max_name_code_units;
+                // 写しとしての取り込みは、長すぎる名前でファイル全体を断らず、上限まで切り詰めて知らせる（原本を保つ読みは、原本の名前を変えられないので断る）
+                let cut = n > max && s.copy.is_some();
+                check_budget(n <= max || cut, "Unicode名長の予算超過")?;
+                // 切り詰めるときは上限までの単位だけを読む（長い名前の全体を String にしない）
+                rec.layer.name = if cut {
+                    b.utf16_prefix(n, max)?
+                } else {
+                    b.utf16(n)?
+                };
+                if cut {
+                    s.preserve("NameTruncated", "luni が長すぎます", start, length);
+                }
                 if b.remaining() > 3 {
                     s.preserve("UnicodeNameTail", "未知のluni末尾", b.pos, b.remaining())
                 } else {
@@ -1190,7 +1521,7 @@ fn tags(mut r: Reader, mut record: Option<&mut Record>, s: &mut State) -> Result
                 if rec.brightness.at == (0, 0) {
                     rec.brightness.at = (start, length)
                 }
-                // 突き合わせは層のタグを読み終えてから（`resolve_brightness_contrast`）
+                // 突き合わせはレイヤーのタグを読み終えてから（`resolve_brightness_contrast`）
                 if &key == b"brit" {
                     match brit_record(b)? {
                         Ok(v) => rec.brightness.brit = Some(v),
@@ -1287,7 +1618,7 @@ fn tags(mut r: Reader, mut record: Option<&mut Record>, s: &mut State) -> Result
 fn levels(mut r: Reader, s: &mut State, start: usize, len: usize) -> Result<Option<Adjustment>> {
     check(r.remaining() >= 292, "levl が29レコードより短いです")?;
     if r.u16()? != 2 {
-        s.preserve("Levels", "未知のlevl版", start, len);
+        s.preserve("Levels", "未知のlevlバージョン", start, len);
         return Ok(None);
     }
     fn item(r: &mut Reader) -> Result<[u16; 5]> {
@@ -1358,7 +1689,7 @@ pub(super) const HUE_RANGES: [[i16; 4]; 6] = [
 fn hue(mut r: Reader, s: &mut State, start: usize, len: usize) -> Result<Option<Adjustment>> {
     check(r.remaining() >= 100, "hue2 が短すぎます")?;
     if r.u16()? != 2 {
-        s.preserve("HueSaturation", "未知のhue2版", start, len);
+        s.preserve("HueSaturation", "未知のhue2バージョン", start, len);
         return Ok(None);
     }
     let colorize = r.u8()?;
@@ -1457,11 +1788,11 @@ fn brit_record(mut r: Reader) -> Parsed<BritRecord> {
     }))
 }
 /// 明るさ・コントラストの新しい式の記録（`CgEd`: 版 16 と、明るさ `Brgh`・コントラスト `Cntr`・平均値 `means`・Lab `Lab `・旧式 `useLegacy`・
-/// 自動 `auto`・版 `Vrsn` だけの平らな記述子）。ほかの項目や入れ子を持つものは、この道具の知らない内容なので対応しない。
+/// 自動 `auto`・版 `Vrsn` だけの平らな記述子）。ほかの項目や入れ子を持つものは、このツールの知らない内容なので対応しない。
 fn cged_record(mut r: Reader) -> Parsed<CgedRecord> {
     use super::descriptor::Scalar;
     if r.remaining() < 4 || r.u32()? != 16 {
-        return unsupported("未知のCgEd版");
+        return unsupported("未知のCgEdバージョン");
     }
     let items = match super::descriptor::flat(&mut r) {
         Ok(Some(items)) => items,
@@ -1507,8 +1838,8 @@ fn cged_record(mut r: Reader) -> Parsed<CgedRecord> {
     }
     Ok(Ok(record))
 }
-/// 層のタグを読み終えてから、明るさ・コントラストの `brit` と `CgEd` を突き合わせて調整にする。編集できるのは、新しい式（`CgEd` があり、
-/// 旧式・自動・Lab でない）で、`brit` があれば同じ値のものだけ。`brit` だけ（旧式）・旧式の `CgEd`・範囲外・読めない記録は、この道具の式で
+/// レイヤーのタグを読み終えてから、明るさ・コントラストの `brit` と `CgEd` を突き合わせて調整にする。編集できるのは、新しい式（`CgEd` があり、
+/// 旧式・自動・Lab でない）で、`brit` があれば同じ値のものだけ。`brit` だけ（旧式）・旧式の `CgEd`・範囲外・読めない記録は、このツールの式で
 /// 表せないので、ほかの対応しないタグと同じく原本を保つ。
 fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
     let BrightnessRecords {
@@ -1521,7 +1852,7 @@ fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
         return;
     }
     let mut refuse = |why: &str| {
-        // 写しとしての取り込みが、この層を明るさ・コントラストの調整として仕分けられるように
+        // 写しとしての取り込みが、このレイヤーを明るさ・コントラストの調整として仕分けられるように
         s.key = *b"brit";
         s.preserve(
             "TaggedBlock",
@@ -1548,12 +1879,12 @@ fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
                 || i64::from(b.brightness) != cged.brightness
                 || i64::from(b.contrast) != cged.contrast
         });
-    // コントラストの下限は −50（この道具の範囲。Photoshop は −100〜100）
+    // コントラストの下限は −50（このツールの範囲。Photoshop は −100〜100）
     if bad || !(-150..=150).contains(&cged.brightness) || !(-50..=100).contains(&cged.contrast) {
         return refuse("旧式・自動・Lab・範囲外・brit と CgEd の食い違い");
     }
     s.omitted(
-        "明るさ・コントラストの平均値（旧式の式の入力。この道具の式は使わない）",
+        "明るさ・コントラストの平均値（旧式の式の入力。このツールの式は使わない）",
         start,
         length,
     );
@@ -1599,7 +1930,7 @@ fn curves(mut r: Reader) -> Parsed {
     let version = r.u16()?;
     let channels = r.u32()?;
     if is_map != 0 || version != 1 || channels & !0xf != 0 || channels == 0 {
-        return unsupported("表の形式・版・チャンネルが対応しません");
+        return unsupported("表の形式・バージョン・チャンネルが対応しません");
     }
     let mut curves: [Vec<[u8; 2]>; 4] = Default::default();
     for (i, curve) in curves.iter_mut().enumerate() {
@@ -1631,8 +1962,8 @@ fn curves(mut r: Reader) -> Parsed {
         if !curve.windows(2).all(|w| w[0][0] < w[1][0]) {
             return unsupported("入力が昇順でありません");
         }
-        // PSD として正しくても、この道具が表せる曲線（core の `Curve`: 点は 16 まで・両端の入力は 0 と 255・隣の点は 6 刻み以上）でなければ
-        // 編集できる層にしない（Photoshop の「自動」は両端を動かすので、よくある形）。原本を保つ
+        // PSD として正しくても、このツールが表せる曲線（core の `Curve`: 点は 16 まで・両端の入力は 0 と 255・隣の点は 6 刻み以上）でなければ
+        // 編集できるレイヤーにしない（Photoshop の「自動」は両端を動かすので、よくある形）。原本を保つ
         let points = curve
             .iter()
             .map(|p| pigmentra_core::curve::CurvePoint {
@@ -1642,7 +1973,7 @@ fn curves(mut r: Reader) -> Parsed {
             .collect();
         if pigmentra_core::curve::Curve::new(points).is_err() {
             return unsupported(
-                "この道具が表せない曲線です（点は 16 まで・両端の入力は 0 と 255・隣の点は 6 刻み以上）",
+                "このツールが表せない曲線です（点は 16 まで・両端の入力は 0 と 255・隣の点は 6 刻み以上）",
             );
         }
     }
@@ -1703,7 +2034,7 @@ fn gradient_map(mut r: Reader, s: &mut State, start: usize, len: usize) -> Parse
     }
     let name = r.utf16(name_len)?;
     if version != 1 || reverse > 1 || dither != 0 {
-        return unsupported("未知の版・ディザ・逆向きの印");
+        return unsupported("未知のバージョン・ディザ・逆向きの印");
     }
     let count = r.u16()? as usize;
     if !(1..=256).contains(&count) || r.remaining() < count * 20 + 2 {
@@ -1799,7 +2130,7 @@ fn gradient_map(mut r: Reader, s: &mut State, start: usize, len: usize) -> Parse
 }
 fn solid(mut r: Reader, s: &mut State, start: usize, len: usize) -> Result<Option<[u8; 3]>> {
     if r.u32()? != 16 {
-        s.preserve("FillLayer", "未知のSoCo版", start, len);
+        s.preserve("FillLayer", "未知のSoCoバージョン", start, len);
         return Ok(None);
     }
     match super::descriptor::color(&mut r) {
@@ -1893,7 +2224,7 @@ mod tests {
 
     #[test]
     fn brightness_and_contrast_need_the_new_record_and_agree_with_the_old_one() {
-        // 新しい式の記録だけ（Photoshop の新しい書き方）・両方が同じ値（この道具の書き方）は調整になる
+        // 新しい式の記録だけ（Photoshop の新しい書き方）・両方が同じ値（このツールの書き方）は調整になる
         for brit in [None, Some((-37, 81, false))] {
             let (a, unsupported) = resolved(record(brit, Some(cged(-37, 81))));
             assert_eq!(
@@ -1990,5 +2321,208 @@ mod tests {
         ));
         assert!(!curves_extra_matches(&same[..same.len() - 3], 0xf, &base));
         assert!(!curves_extra_matches(b"XXXXrest", 0xf, &base));
+    }
+
+    /// PackBits で 1 行を詰める（3 つ以上続く値は繰り返し、ほかは直書き。どちらも 128 まで）。
+    fn pack(row: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut i = 0;
+        while i < row.len() {
+            let mut run = 1;
+            while i + run < row.len() && row[i + run] == row[i] && run < 128 {
+                run += 1;
+            }
+            if run >= 3 {
+                out.push((257 - run) as u8);
+                out.push(row[i]);
+                i += run;
+                continue;
+            }
+            let start = i;
+            while i < row.len() && i - start < 128 {
+                if i + 2 < row.len() && row[i] == row[i + 1] && row[i] == row[i + 2] {
+                    break;
+                }
+                i += 1;
+            }
+            out.push((i - start - 1) as u8);
+            out.extend_from_slice(&row[start..i]);
+        }
+        out
+    }
+
+    /// RLE のチャンネル（圧縮の番号・行の長さの表・行）。rows は詰めた行。
+    fn rle(rows: &[Vec<u8>]) -> Vec<u8> {
+        let mut out = vec![0, 1];
+        for r in rows {
+            out.extend((r.len() as u16).to_be_bytes());
+        }
+        for r in rows {
+            out.extend(r);
+        }
+        out
+    }
+
+    fn packed_rows(w: usize, h: usize) -> Vec<Vec<u8>> {
+        let mut seed = 0x9e37_79b9u32;
+        (0..h)
+            .map(|y| {
+                let row: Vec<u8> = (0..w)
+                    .map(|x| {
+                        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                        if (x / 5 + y) % 3 == 0 {
+                            (y * 3) as u8
+                        } else {
+                            (seed >> 24) as u8
+                        }
+                    })
+                    .collect();
+                let mut p = pack(&row);
+                if y % 4 == 1 {
+                    // 何もしない印（-128）も読み飛ばす
+                    p.insert(0, 0x80);
+                }
+                p
+            })
+            .collect()
+    }
+
+    /// 行ごとに並べる復号（`decode_rows`）が、1 本ずつの `decode` と同じ値を書き、同じ誤り（文まで）を返す。壊れ方が 2 つあれば、
+    /// `decode` が先に出会うほう（上の行・行の切り出し・末尾の余り）。
+    #[test]
+    fn decoding_rows_in_parallel_matches_decoding_in_order() {
+        let (w, h) = (37usize, 23usize);
+        let good = packed_rows(w, h);
+        let bad_row = |rows: &mut Vec<Vec<u8>>, y: usize, longer: bool| {
+            if longer {
+                rows[y].extend([0, 7]);
+            } else {
+                rows[y] = pack(&vec![1; w - 2]);
+            }
+        };
+        let mut cases: Vec<(&str, Vec<u8>)> = vec![("good", rle(&good))];
+        for (name, edits) in [
+            ("long", vec![(5, true)]),
+            ("short", vec![(9, false)]),
+            ("two", vec![(12, true), (4, false)]),
+            ("last", vec![(22, false)]),
+        ] {
+            let mut rows = good.clone();
+            for (y, longer) in edits {
+                bad_row(&mut rows, y, longer);
+            }
+            cases.push((name, rle(&rows)));
+        }
+        // 表は行の長さを大きく言うが、データが足りない（15 行目で切り出せない）。上の行が壊れていればそちらが先
+        for bad in [None, Some(3), Some(18)] {
+            let mut rows = good.clone();
+            if let Some(y) = bad {
+                bad_row(&mut rows, y, true);
+            }
+            let mut bytes = rle(&rows);
+            let at = 2 + 15 * 2;
+            let n = u16::from_be_bytes([bytes[at], bytes[at + 1]]) + 2000;
+            bytes[at..at + 2].copy_from_slice(&n.to_be_bytes());
+            cases.push(("cut", bytes));
+        }
+        // 末尾の余り（上の行が壊れていればそちらが先）
+        for bad in [None, Some(20)] {
+            let mut rows = good.clone();
+            if let Some(y) = bad {
+                bad_row(&mut rows, y, false);
+            }
+            let mut bytes = rle(&rows);
+            bytes.extend([1, 2, 3]);
+            cases.push(("tail", bytes));
+        }
+        // 直書きの途中で行が終わる（行の中の位置つきの誤り）
+        let mut rows = good.clone();
+        rows[7] = vec![10, 1, 2];
+        cases.push(("literal", rle(&rows)));
+        // 表が切れている・無圧縮（長さが合う・合わない）・未対応の圧縮・空
+        cases.push(("table", rle(&good)[..20].to_vec()));
+        let raw: Vec<u8> = (0..w * h).map(|i| (i * 7) as u8).collect();
+        cases.push(("raw", [vec![0, 0], raw.clone()].concat()));
+        cases.push(("raw short", [vec![0, 0], raw[1..].to_vec()].concat()));
+        cases.push(("zip", vec![0, 2, 1, 2, 3]));
+        cases.push(("empty", vec![0]));
+        let limits = Limits::default();
+        for threads in [1, 4] {
+            let pool = rayon::ThreadPoolBuilder::new()
+                .num_threads(threads)
+                .build()
+                .unwrap();
+            for (name, bytes) in &cases {
+                for (component, stride) in [(0, 1), (2, 4)] {
+                    let mut expected = vec![0xa5u8; w * h * stride];
+                    let mut got = expected.clone();
+                    let mut s = state(&limits);
+                    let e = decode(
+                        Reader::lenient(bytes),
+                        w as u32,
+                        h as u32,
+                        &mut expected,
+                        component,
+                        stride,
+                        &mut s,
+                    );
+                    let mut s2 = state(&limits);
+                    let g = pool.install(|| {
+                        decode_rows(
+                            Reader::lenient(bytes),
+                            w as u32,
+                            h as u32,
+                            &mut got,
+                            component,
+                            stride,
+                            &mut s2,
+                        )
+                    });
+                    assert_eq!(
+                        format!("{g:?}"),
+                        format!("{e:?}"),
+                        "{name} {stride} {threads}"
+                    );
+                    assert_eq!(s2.notes, s.notes, "{name}");
+                    if e.is_ok() {
+                        assert!(got == expected, "{name} {stride} {threads}");
+                    }
+                    // 画素を書かずに確かめる形も、同じ誤り・知らせ（行を並べる道と 1 本の道の両方）。場所は ZIP など 1 本ずつ
+                    // 復号するときだけ取る
+                    for parallel_from in [0, usize::MAX] {
+                        let (mut plane, mut s3) = (Vec::new(), state(&limits));
+                        let c = pool.install(|| {
+                            check_rows_from(
+                                Reader::lenient(bytes),
+                                w as u32,
+                                h as u32,
+                                &mut plane,
+                                &mut s3,
+                                parallel_from,
+                            )
+                        });
+                        let what = format!("{name} {threads} {parallel_from}");
+                        assert_eq!(format!("{c:?}"), format!("{e:?}"), "{what}");
+                        assert_eq!(s3.notes, s.notes, "{what}");
+                        let decoded_in_order = bytes.len() >= 2 && bytes[1] > 1;
+                        assert_eq!(plane.is_empty(), !decoded_in_order, "{what}");
+                    }
+                }
+            }
+        }
+        assert!(
+            cases.iter().filter(|(n, _)| *n == "good").count() == 1
+                && decode_rows(
+                    Reader::lenient(&cases[0].1),
+                    w as u32,
+                    h as u32,
+                    &mut vec![0; w * h],
+                    0,
+                    1,
+                    &mut state(&limits)
+                )
+                .is_ok(),
+            "壊れていない並びは読める"
+        );
     }
 }

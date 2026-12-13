@@ -3,11 +3,14 @@
 //! 画面の文字は名前・状態・短い理由だけで、説明はツールチップに置く。さらに、開発用の数（メモリの MiB・上げたタイル・三角形の数・
 //! 合成の方式）を、状態の帯とビューの隅に出さない。
 //!
-//! 見る範囲: `src/` の（試験を除く）ソースの文字列リテラルすべて。日本語と英語は `lang.pick("日本語", "English")` で並べて書くので、
-//! 両方を見る。ツールチップに渡す文字（`tooltip`・`on_hover_text` などの引数、`tooltip:` の欄、`let tip = …`、名前に tooltip・tip を
-//! 含む関数の中）は、説明を置く場所なので見ない。ツールチップの引数の場所は、ソースの関数の定義（引数の名前が tooltip・tip・hint）から
-//! 読む。
-//! 見ない範囲: ツールチップ、ボタンやメニューの名前、組み立て方が上の書き方に当たらない文（変数に入れてから別の場所で出す文）。
+//! 見る範囲: `src/` の（テストを除く）ソースの文字列リテラルすべてと、ソースがキーで引く .ftl の文（`lang.t("キー")`・
+//! `lang.f("キー", …)` の所に、そのキーの日英の文があるものとして見る。core の断りの理由の英語の文 `reason-*` も見る）。
+//! ツールチップに渡す文字（`tooltip`・`on_hover_text` などの引数、`tooltip:` の欄、`let tip = …`、名前に tooltip・tip を
+//! 含む関数の中）は、説明を置く場所なので見ない。ソースの直書きの文は、ツールチップの引数の場所を、ソースの関数の定義（引数の名前が
+//! tooltip・tip・hint）から読む。.ftl の文は、キーの終わりが `-tip` ならツールチップ。
+//! 見ない範囲: ツールチップ、組み立て方が上の書き方に当たらない文（変数に入れてから別の場所で出す文）。ボタンやメニューや選択肢の名前も文字列としては
+//! 見る（指示の言葉を含まなければ通り、含めば引っかかる）。名前そのものが指示の言葉（「押す」「Tap」など）を含む選択肢だけは、`ALLOWED_NAMES` に
+//! 原文で並べて許す（断りの文の `ALLOWED` とは別。文は入れない）。
 //! 文として判定するのは「. か 。で終わる」か「. のあとに続きがある」文字列だけ（名前や状態の短い語は、指示の言葉があるときだけ見る）。
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -39,11 +42,52 @@ const JA_WORDS: [&str; 8] = [
 ];
 /// 命令形の動詞（文の頭・「; 」「, or 」のあと）。
 const VERBS: [&str; 46] = [
-    "Read", "Place", "Choose", "Select", "Wait", "Make", "Turn", "Check", "Unlock", "Bake", "Pick",
-    "Enter", "Type", "Switch", "Load", "Enable", "Disable", "Set", "Add", "Use", "Move", "Merge",
-    "Finish", "Show", "Hide", "Rasterize", "Redraw", "Reset", "Plan", "Try", "Reduce", "Remove",
-    "Open", "Close", "Apply", "Copy", "Edit", "Paint", "Restore", "Delete", "Create", "Reload",
-    "Export", "Rename", "Fix", "Drag",
+    "Read",
+    "Place",
+    "Choose",
+    "Select",
+    "Wait",
+    "Make",
+    "Turn",
+    "Check",
+    "Unlock",
+    "Bake",
+    "Pick",
+    "Enter",
+    "Type",
+    "Switch",
+    "Load",
+    "Enable",
+    "Disable",
+    "Set",
+    "Add",
+    "Use",
+    "Move",
+    "Merge",
+    "Finish",
+    "Show",
+    "Hide",
+    "Rasterize",
+    "Redraw",
+    "Reset",
+    "Plan",
+    "Try",
+    "Reduce",
+    "Remove",
+    "Open",
+    "Close",
+    "Apply",
+    "Copy",
+    "Edit",
+    "Paint",
+    "Restore",
+    "Delete",
+    "Create",
+    "Reload",
+    "Export",
+    "Rename",
+    "Fix",
+    "Drag",
 ];
 
 fn ascii_word_at(lower: &str, word: &str) -> bool {
@@ -122,7 +166,9 @@ fn looks_like_instruction(text: &str, sentence: bool) -> bool {
         return true;
     }
     // 「〜すると〜します。」「点を置くと、〜ます。」の使い方の説明（日本語の文）
-    if ["すると", "れば", "たら", "と、"].iter().any(|w| text.contains(w))
+    if ["すると", "れば", "たら", "と、"]
+        .iter()
+        .any(|w| text.contains(w))
         && (text.contains("ます。") || text.ends_with("ます"))
         && !text.contains("ません")
     {
@@ -168,9 +214,11 @@ fn looks_like_instruction(text: &str, sentence: bool) -> bool {
         }
         if let Some(again) = lower.find("again") {
             let before = &lower[..again];
-            if ["bake", "plan", "set", "redraw", "reset", "try", "choose", "select"]
-                .iter()
-                .any(|v| ascii_word_at(before, v))
+            if [
+                "bake", "plan", "set", "redraw", "reset", "try", "choose", "select",
+            ]
+            .iter()
+            .any(|v| ascii_word_at(before, v))
             {
                 return true;
             }
@@ -195,9 +243,14 @@ struct Literal {
 struct Frame {
     kind: char,
     call: String,
+    /// `x.call(` の形（メソッドの呼び出し）
+    method: bool,
     arg: usize,
     field: Option<String>,
 }
+
+/// .ftl のキーで文を引く口（`lang.t("キー")`・`lang.f("キー", …)`。メソッドの呼び出しだけ）。
+const KEY_CALLS: [&str; 2] = ["t", "f"];
 
 /// ツールチップの名前か（`tooltip`・`tip`・`hint`・`help` を、`_` で分けた語に含む。`own_tip`・`mode_tooltip`・`RANGE_TIP_JA` など）。
 fn tooltip_name(name: &str) -> bool {
@@ -262,7 +315,7 @@ fn strip_test_items(text: &str) -> String {
 }
 
 /// 試験を除いたソース（ファイル名が tests.rs で終わるファイルと、`#[cfg(test)]` を付けた項目を除く）。
-fn production_sources() -> Vec<(String, String)> {
+pub(crate) fn production_sources() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     source_files(&root, &mut files);
@@ -302,7 +355,9 @@ fn tooltip_parameters(sources: &[(String, String)]) -> BTreeMap<String, BTreeSet
                 .collect();
             let after = &rest[name.len()..];
             // ジェネリクス `<…>` を飛ばして `(` へ
-            let Some(open) = after.find('(') else { continue };
+            let Some(open) = after.find('(') else {
+                continue;
+            };
             if after[..open].contains(['{', ';']) {
                 continue;
             }
@@ -347,7 +402,10 @@ fn tooltip_parameters(sources: &[(String, String)]) -> BTreeMap<String, BTreeSet
                     continue;
                 }
                 let param = piece.split(':').next().unwrap().trim();
-                let param = param.trim_start_matches("mut ").trim_start_matches('&').trim();
+                let param = param
+                    .trim_start_matches("mut ")
+                    .trim_start_matches('&')
+                    .trim();
                 if param == "self" || param.ends_with("self") && !param.contains(' ') {
                     continue;
                 }
@@ -361,17 +419,50 @@ fn tooltip_parameters(sources: &[(String, String)]) -> BTreeMap<String, BTreeSet
     table
 }
 
+/// 画面に出ない記録の口（`PIGMENTRA_PEN_LOG` のファイルにだけ書く行の形）。記録の行の文字列は、ここにまとめて置く。
+const LOG_ONLY: [&str; 1] = ["pen/log.rs"];
+
 fn collect_literals() -> Vec<Literal> {
     let sources = production_sources();
     let table = tooltip_parameters(&sources);
+    let keys = crate::ftl_keys::texts_by_key();
     let mut out = Vec::new();
     for (file, text) in &sources {
-        lex(file, text, &table, &mut out);
+        if LOG_ONLY.contains(&file.as_str()) {
+            continue;
+        }
+        lex(file, text, &table, &keys, &mut out);
+    }
+    // core の断りの理由（`lang.reason(…)` が理由の種類から引く。キーはソースに無い）の日英の文。日本語の `Reason::ja` の写しのうち、
+    // 「ください」で終わる 2 キーだけは外す（core の文なので、core の文を直すときに外す）
+    const CORE_POLITE: [&str; 2] = [
+        "reason-anchor-reads-height-not-normal",
+        "reason-path-ribbon-invalid",
+    ];
+    for message in crate::ftl_keys::messages().into_iter().filter(|m| {
+        m.key.starts_with("reason-") && !(m.lang == "ja" && CORE_POLITE.contains(&m.key.as_str()))
+    }) {
+        let key = message.key;
+        for text in message.texts {
+            out.push(Literal {
+                file: format!("locales/{}/reason.ftl ({key})", message.lang),
+                line: 0,
+                text: crate::ftl_keys::rust_placeholders(&text),
+                tooltip: false,
+                function: None,
+            });
+        }
     }
     out
 }
 
-fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &mut Vec<Literal>) {
+fn lex(
+    file: &str,
+    src: &str,
+    table: &BTreeMap<String, BTreeSet<usize>>,
+    keys: &BTreeMap<String, Vec<String>>,
+    out: &mut Vec<Literal>,
+) {
     let chars: Vec<char> = src.chars().collect();
     let n = chars.len();
     let (mut i, mut line) = (0usize, 1usize);
@@ -380,10 +471,17 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
     let mut fns: Vec<(String, usize)> = Vec::new();
     let mut pending_fn: Option<String> = None;
     let mut last_ident: Option<String> = None;
+    // 直前の字句が `.` か・最後の名前が `.` の後ろか（`x.t(` を `t(` と見分ける）
+    let mut previous_was_dot = false;
+    let mut last_ident_method = false;
     let mut previous_was_fn = false;
     let mut let_name: Option<String> = None;
     let mut after_let = false;
-    let starts = |i: usize, s: &str| s.chars().enumerate().all(|(k, c)| chars.get(i + k) == Some(&c));
+    let starts = |i: usize, s: &str| {
+        s.chars()
+            .enumerate()
+            .all(|(k, c)| chars.get(i + k) == Some(&c))
+    };
     while i < n {
         let c = chars[i];
         if c == '\n' {
@@ -443,7 +541,9 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
             let start_line = line;
             let mut buf = String::new();
             if let Some((_, hashes)) = raw_prefix {
-                let closing: String = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
+                let closing: String = std::iter::once('"')
+                    .chain(std::iter::repeat_n('#', hashes))
+                    .collect();
                 while j < n && !starts(j, &closing) {
                     if chars[j] == '\n' {
                         line += 1;
@@ -508,15 +608,32 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
             tooltip |= let_name.as_deref().is_some_and(tooltip_name);
             let function = fns.last().map(|(name, _)| name.clone());
             tooltip |= function.as_deref().is_some_and(tooltip_name);
-            out.push(Literal {
-                file: file.to_owned(),
-                line: start_line,
-                text: buf,
-                tooltip,
-                function,
+            let key_call = frames.last().is_some_and(|f| {
+                f.kind == '(' && f.method && f.arg == 0 && KEY_CALLS.contains(&f.call.as_str())
             });
+            if key_call {
+                // .ftl のキー: そのキーの日英の文を、この場所の文として見る（ツールチップかはキーの `-tip`）
+                for text in keys.get(&buf).into_iter().flatten() {
+                    out.push(Literal {
+                        file: file.to_owned(),
+                        line: start_line,
+                        text: crate::ftl_keys::rust_placeholders(text),
+                        tooltip: buf.ends_with("-tip"),
+                        function: function.clone(),
+                    });
+                }
+            } else {
+                out.push(Literal {
+                    file: file.to_owned(),
+                    line: start_line,
+                    text: buf,
+                    tooltip,
+                    function,
+                });
+            }
             i = j;
             last_ident = None;
+            previous_was_dot = false;
             continue;
         }
         if c == '\'' {
@@ -560,6 +677,8 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
                 after_let = true;
             }
             previous_was_fn = word == "fn";
+            last_ident_method = previous_was_dot;
+            previous_was_dot = false;
             last_ident = Some(word);
             i = j;
             continue;
@@ -575,7 +694,12 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
             '(' | '[' | '{' => {
                 frames.push(Frame {
                     kind: c,
-                    call: if c == '(' { last_ident.clone().unwrap_or_default() } else { String::new() },
+                    call: if c == '(' {
+                        last_ident.clone().unwrap_or_default()
+                    } else {
+                        String::new()
+                    },
+                    method: c == '(' && last_ident.is_some() && last_ident_method,
                     arg: 0,
                     field: None,
                 });
@@ -621,6 +745,7 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
         }
         if !c.is_whitespace() {
             previous_was_fn = false;
+            previous_was_dot = c == '.';
         }
         i += 1;
     }
@@ -628,7 +753,10 @@ fn lex(file: &str, src: &str, table: &BTreeMap<String, BTreeSet<usize>>, out: &m
 
 /// 画面の文字として見るもの（日本語を含む、または英語の語句。コード・シェーダー・識別子は除く）。
 fn is_screen_text(text: &str) -> bool {
-    if text.chars().count() > 600 || text.contains("@group") || text.contains("fn ") && text.contains(';') {
+    if text.chars().count() > 600
+        || text.contains("@group")
+        || text.contains("fn ") && text.contains(';')
+    {
         return false;
     }
     let cjk = text.chars().any(|c| {
@@ -655,10 +783,30 @@ const ALLOWED: [&str; 2] = [
     "Cannot rotate during a stroke or drag.",
 ];
 
+/// 指示の言葉（「押す」「Tap」など）を名前の中に含むが、選択肢の名前そのもので、使い方の文ではない物（原文）。選択肢の名前だけを入れる。文は入れない。
+const ALLOWED_NAMES: [&str; 8] = [
+    // ブラシの詳細の水彩境界の行の名前（CLIP STUDIO PAINT の設定の名前）
+    "ドラッグ後に処理",
+    // ショートカットの設定の、ツールのキーの動き方の選択肢
+    "押すと切り替え",
+    "Switch on Press",
+    "押している間だけ",
+    "短く押すと切り替え・長押しで押している間だけ",
+    "Tap to Switch, Hold for Temporary",
+    "短押し／長押し",
+    "Tap / Hold",
+];
+
 fn offenders(filter: impl Fn(&Literal) -> bool, rule: impl Fn(&str) -> bool) -> Vec<String> {
     collect_literals()
         .into_iter()
-        .filter(|l| !l.tooltip && filter(l) && is_screen_text(&l.text) && !ALLOWED.contains(&l.text.as_str()))
+        .filter(|l| {
+            !l.tooltip
+                && filter(l)
+                && is_screen_text(&l.text)
+                && !ALLOWED.contains(&l.text.as_str())
+                && !ALLOWED_NAMES.contains(&l.text.as_str())
+        })
         .filter(|l| rule(&l.text))
         .map(|l| format!("{}:{}: {}", l.file, l.line, l.text.replace('\n', "\\n")))
         .collect()
@@ -672,11 +820,25 @@ fn texts_on_screen_are_names_states_and_reasons_not_instructions() {
     let literals = collect_literals();
     // 走査が空振りしていない: ソースの文字列を数百件以上見つけ、ツールチップの場所と画面の文字の場所を見分けている
     assert!(literals.len() > 2000, "リテラル {}", literals.len());
-    let screen = literals.iter().filter(|l| !l.tooltip && is_screen_text(&l.text)).count();
-    let tooltips = literals.iter().filter(|l| l.tooltip && is_screen_text(&l.text)).count();
-    assert!(screen > 800 && tooltips > 100, "画面 {screen}・ツールチップ {tooltips}");
+    let screen = literals
+        .iter()
+        .filter(|l| !l.tooltip && is_screen_text(&l.text))
+        .count();
+    let tooltips = literals
+        .iter()
+        .filter(|l| l.tooltip && is_screen_text(&l.text))
+        .count();
+    assert!(
+        screen > 800 && tooltips > 100,
+        "画面 {screen}・ツールチップ {tooltips}"
+    );
     // 見分けの例: 色の欄の「押すと…」はツールチップ、描くレイヤーが無いという理由は画面の文字
-    let find = |needle: &str| literals.iter().find(|l| l.text.contains(needle)).unwrap_or_else(|| panic!("{needle}"));
+    let find = |needle: &str| {
+        literals
+            .iter()
+            .find(|l| l.text.contains(needle))
+            .unwrap_or_else(|| panic!("{needle}"))
+    };
     assert!(find("押すとメインの色と入れ替えます").tooltip);
     assert!(find("Click to swap with the foreground color").tooltip);
     assert!(!find("描くレイヤーがありません。").tooltip);
@@ -694,7 +856,20 @@ fn texts_on_screen_are_names_states_and_reasons_not_instructions() {
 #[test]
 fn the_status_bar_and_the_view_corners_show_no_developer_numbers() {
     const DEVELOPER_WORDS: [&str; 14] = [
-        "MiB", "KiB", "GiB", "タイル", "tile", "三角形", "triangle", "頂点", "vertices", "CPU", "GPU", "compositing", "合成の方式", "メモリ",
+        "MiB",
+        "KiB",
+        "GiB",
+        "タイル",
+        "tile",
+        "三角形",
+        "triangle",
+        "頂点",
+        "vertices",
+        "CPU",
+        "GPU",
+        "compositing",
+        "合成の方式",
+        "メモリ",
     ];
     // 状態の帯・ビューの隅を描く関数の中の文字には、開発用の言葉が無い
     const CHROME: [(&str, &str); 4] = [
@@ -704,12 +879,24 @@ fn the_status_bar_and_the_view_corners_show_no_developer_numbers() {
         ("panels/view3d.rs", "corner"),
     ];
     let literals = collect_literals();
+    let sources = production_sources();
     for (file, function) in CHROME {
+        // 表の関数はソースにある（名前を変えたら表も直す。見つからないまま通すと、黙って確かめが外れる）
+        let source = sources
+            .iter()
+            .find(|(f, _)| f == file)
+            .unwrap_or_else(|| panic!("{file} が無い（CHROME の表を直す）"));
+        assert!(
+            [format!("fn {function}("), format!("fn {function}<")]
+                .iter()
+                .any(|head| source.1.contains(head.as_str())),
+            "{file} に関数 {function} が無い（CHROME の表を直す）"
+        );
         let inside: Vec<&Literal> = literals
             .iter()
             .filter(|l| l.file == file && l.function.as_deref() == Some(function))
             .collect();
-        // 3D の隅と状態の帯は固定の文字を持たないことがあるので、見つからないのは許すが、見つかったものは開発用の言葉を含まない
+        // 3D の隅と状態の帯は固定の文字を持たないことがある（関数はあるが文字が無いのは許す）。見つかったものは開発用の言葉を含まない
         for l in inside {
             for word in DEVELOPER_WORDS {
                 assert!(
@@ -730,53 +917,128 @@ fn the_status_bar_and_the_view_corners_show_no_developer_numbers() {
         .unwrap()
         .1;
     let start = shell.find("pub fn status_text").expect("status_text");
-    let end = shell[start..].find("/// Live Link の入口の印の色。").expect("次の関数") + start;
+    let end = shell[start..]
+        .find("/// Live Link の入口の印の色。")
+        .expect("次の関数")
+        + start;
     let body = &shell[start..end];
-    for forbidden in ["allocated_bytes", "history_bytes", "total_tiles", "stats", "uploaded", "doc.", "MiB"] {
-        assert!(!body.contains(forbidden), "状態の帯が {forbidden} を読んでいる");
+    for forbidden in [
+        "allocated_bytes",
+        "history_bytes",
+        "total_tiles",
+        "stats",
+        "uploaded",
+        "doc.",
+        "MiB",
+    ] {
+        assert!(
+            !body.contains(forbidden),
+            "状態の帯が {forbidden} を読んでいる"
+        );
     }
     // 画面の文字（ツールチップ以外）のうち、メモリの量・タイルの数・合成の方式は、理由として断る文にだけある（原文を確かめて足す）
-    const REASONS: [&str; 5] = [
+    const REASONS: [&str; 6] = [
         "ファイルが {} MiB を超えています",
+        // FBX を読まない理由（ファイルの大きさと上限。pigmentra-model の日本語の文の英語）
+        "File too large ({:.1} MiB, maximum {:.0} MiB)",
         "タイルの大きさ {} は共有メモリで使えません（16〜1024 の 2 の冪）",
         "Invalid shared tile size {} (power of two, 16–1024)",
         "3D を描けません（GPU なし）",
         "Cannot draw 3D (no GPU)",
     ];
-    // 設定の窓のメモリの予算の値（MiB は値の単位で、説明でも内部の数でもない。状態の帯・ビューの隅には出さない）
-    const SETTING_VALUES: [&str; 3] = ["自動（{mib} MiB）", "Auto ({mib} MiB)", "{n} MiB"];
+    // 設定のウィンドウのメモリの予算の値（MiB は値の単位で、説明でも内部の数でもない。状態の帯・ビューの隅には出さない）
+    const SETTING_VALUES: [&str; 3] = ["自動（{} MiB）", "Auto ({} MiB)", "{n} MiB"];
     let leaks: Vec<String> = literals
         .iter()
         .filter(|l| !l.tooltip && is_screen_text(&l.text))
-        .filter(|l| !l.file.starts_with("lang/") && !l.file.starts_with("bake/") && !l.file.starts_with("export/") && !l.file.starts_with("view3d/"))
-        .filter(|l| ["MiB", "CPU で合成", "CPU compositing", "上げたタイル", "Uploaded tiles", "Layers {", "History {"].iter().any(|w| l.text.contains(w)))
+        .filter(|l| {
+            [
+                "MiB",
+                "CPU で合成",
+                "CPU compositing",
+                "上げたタイル",
+                "Uploaded tiles",
+                "Layers {",
+                "History {",
+            ]
+            .iter()
+            .any(|w| l.text.contains(w))
+        })
         .filter(|l| !REASONS.contains(&l.text.as_str()))
-        .filter(|l| !(l.file == "prefs.rs" && SETTING_VALUES.contains(&l.text.as_str())))
+        .filter(|l| !(l.file == "prefs/mod.rs" && SETTING_VALUES.contains(&l.text.as_str())))
         .map(|l| format!("{}:{}: {}", l.file, l.line, l.text))
         .collect();
-    assert!(leaks.is_empty(), "開発用の数が画面の文字にある:\n{}", leaks.join("\n"));
+    assert!(
+        leaks.is_empty(),
+        "開発用の数が画面の文字にある:\n{}",
+        leaks.join("\n")
+    );
+}
+
+/// 名指しされた文言（`{}` は引数の置き場）。.ftl の文は `{}` に寄せてから比べる（`ftl_keys::rust_placeholders`）。
+const NAMED: [&str; 9] = [
+    "上げたタイル",
+    "Uploaded tiles",
+    "まだマテリアルに付いていない",
+    "Unassigned (slot",
+    "メイン  #",
+    "サブ  #",
+    "Main  #",
+    "Sub  #",
+    "{} 三角形",
+];
+
+fn named_texts(literals: &[Literal]) -> Vec<String> {
+    literals
+        .iter()
+        .filter(|l| !l.tooltip && NAMED.iter().any(|n| l.text.contains(n)))
+        .map(|l| format!("{}:{}: {}", l.file, l.line, l.text))
+        .collect()
 }
 
 /// ユーザーが名指しで「余計な文章やめろ」と言った文言は、ソースに画面の文字として無い（ツールチップは除く。`chrome.rs` が画面でも確かめる）。
 #[test]
 fn the_texts_the_user_named_are_not_screen_text_in_the_source() {
-    const NAMED: [&str; 9] = [
-        "上げたタイル",
-        "Uploaded tiles",
-        "まだマテリアルに付いていない",
-        "Unassigned (slot",
-        "メイン  #",
-        "サブ  #",
-        "Main  #",
-        "Sub  #",
-        "{} 三角形",
-    ];
-    let found: Vec<String> = collect_literals()
-        .into_iter()
-        .filter(|l| !l.tooltip && NAMED.iter().any(|n| l.text.contains(n)))
-        .map(|l| format!("{}:{}: {}", l.file, l.line, l.text))
-        .collect();
-    assert!(found.is_empty(), "名指しされた文言が画面の文字にある:\n{}", found.join("\n"));
+    let found = named_texts(&collect_literals());
+    assert!(
+        found.is_empty(),
+        "名指しされた文言が画面の文字にある:\n{}",
+        found.join("\n")
+    );
+}
+
+/// 止めた形の文（`{} 三角形`）を .ftl に入れると、`{ $名前 }`・選びの候補の中の置き場でも、名指しの照らし合わせが見つける。
+#[test]
+fn a_named_text_in_an_ftl_is_found_even_with_placeholders() {
+    let dir = std::env::temp_dir().join(format!("pigmentra-named-ftl-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sample.ftl");
+    std::fs::write(
+        &path,
+        "sample-triangles = { $count } 三角形\n\
+         sample-triangles-plural = { $count ->\n    [one] { $count } triangle\n   *[other] { $count } 三角形\n}\n\
+         sample-fine = { $count } 個\n",
+    )
+    .unwrap();
+    let (messages, errors) = crate::ftl_keys::parse("ja", &path);
+    std::fs::remove_dir_all(&dir).ok();
+    assert!(errors.is_empty(), "{errors:?}");
+    let keys: BTreeMap<String, Vec<String>> =
+        messages.into_iter().map(|m| (m.key, m.texts)).collect();
+    let source = r#"
+        fn show(ui: &mut Ui, lang: Lang, n: usize) {
+            ui.label(lang.f("sample-triangles", &[("count", &n)]));
+            ui.label(lang.f("sample-triangles-plural", &[("count", &n)]));
+            ui.label(lang.f("sample-fine", &[("count", &n)]));
+        }
+    "#;
+    let mut literals = Vec::new();
+    lex("sample.rs", source, &BTreeMap::new(), &keys, &mut literals);
+    let found = named_texts(&literals);
+    // 行 3（直の文）と行 4（選びの `other` の候補）だけが当たり、当たらない文（行 5・選びの `one` の候補）は当たらない
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].starts_with("sample.rs:3:") && found[1].starts_with("sample.rs:4:"));
+    assert!(found.iter().all(|f| f.ends_with("{} 三角形")), "{found:?}");
 }
 
 /// 規則が、止めたい文（ユーザーが挙げた例など）を捉え、状態と理由を通すこと。
@@ -866,14 +1128,40 @@ fn the_scan_tells_tooltips_from_screen_text() {
             x.on_hover_text("押すとやめます");
         }
         fn mode_tooltip(lang: Lang) -> &'static str { "ドラッグで回す" }
+        fn keys() {
+            ui.label(lang.t("sample-name"));
+            ui.label(lang.f("sample-loaded", &[("name", &name)]));
+            icon(ui, lang.t("sample-name"), lang.t("sample-swap-tip"), true);
+            t("_Invisible", 0.0, "非表示", "Invisible");
+        }
         "#
         .to_owned(),
     )];
     let table = tooltip_parameters(&sources);
     assert_eq!(table.get("icon"), Some(&BTreeSet::from([2])));
+    let keys = BTreeMap::from([
+        (
+            "sample-name".to_owned(),
+            vec!["キーの名前".to_owned(), "Key name".to_owned()],
+        ),
+        (
+            "sample-loaded".to_owned(),
+            vec!["{ $name } を読み込みました".to_owned()],
+        ),
+        (
+            "sample-swap-tip".to_owned(),
+            vec!["押すと入れ替えます".to_owned()],
+        ),
+        ("_Invisible".to_owned(), vec!["キーではない".to_owned()]),
+    ]);
     let mut out = Vec::new();
-    lex("sample.rs", &sources[0].1, &table, &mut out);
-    let tooltip_of = |text: &str| out.iter().find(|l| l.text == text).unwrap_or_else(|| panic!("{text}")).tooltip;
+    lex("sample.rs", &sources[0].1, &table, &keys, &mut out);
+    let tooltip_of = |text: &str| {
+        out.iter()
+            .find(|l| l.text == text)
+            .unwrap_or_else(|| panic!("{text}"))
+            .tooltip
+    };
     assert!(!tooltip_of("名前"));
     assert!(tooltip_of("クリックして切り替え"));
     assert!(!tooltip_of("クリックして点を追加"));
@@ -881,6 +1169,23 @@ fn the_scan_tells_tooltips_from_screen_text() {
     assert!(tooltip_of("ドラッグして動かす"));
     assert!(tooltip_of("押すとやめます"));
     assert!(tooltip_of("ドラッグで回す"));
+    // .ftl のキー: キーの文を、引いた所の文として見る（ツールチップかはキーの `-tip`）。キーの文字そのものは見ない
+    assert!(!tooltip_of("キーの名前") && !tooltip_of("Key name"));
+    assert!(!tooltip_of("{} を読み込みました"));
+    assert!(tooltip_of("押すと入れ替えます"));
+    assert_eq!(out.iter().filter(|l| l.text == "キーの名前").count(), 2);
+    assert!(out.iter().all(|l| !l.text.starts_with("sample-")));
+    assert_eq!(
+        out.iter()
+            .find(|l| l.text == "Key name")
+            .unwrap()
+            .function
+            .as_deref(),
+        Some("keys")
+    );
+    // メソッドでない `t(…)`（効果の表の関数など）はキーとして読まない
+    assert!(out.iter().any(|l| l.text == "_Invisible"));
+    assert!(out.iter().all(|l| l.text != "キーではない"));
 }
 
 /// 試験を除くのは `#[cfg(test)]` を付けた項目だけで、その後ろの本番のコードは見張りの対象に残る（`view3d/pose.rs` は、試験用の関数 1 つの
@@ -893,11 +1198,11 @@ fn before() { let a = \"本番の前\"; }
 #[cfg(test)]
 #[allow(dead_code)]
 pub(crate) fn wait() -> u32 {
-    let b = \"試験の関数\";
+    let b = \"テストの関数\";
     1
 }
 
-fn middle() { let c = \"試験の関数の後ろ\"; }
+fn middle() { let c = \"テストの関数の後ろ\"; }
 
 #[cfg(test)]
 use std::time::Duration;
@@ -908,23 +1213,31 @@ fn after_use() { let d = \"use の後ろ\"; }
 mod tests {
     use super::*;
     #[test]
-    fn t() { let e = \"試験のモジュール\"; }
+    fn t() { let e = \"テストのモジュール\"; }
 }
 ";
     let stripped = strip_test_items(sample);
-    assert_eq!(stripped.lines().count(), sample.lines().count(), "行番号が合う");
-    for kept in ["本番の前", "試験の関数の後ろ", "use の後ろ"] {
+    assert_eq!(
+        stripped.lines().count(),
+        sample.lines().count(),
+        "行番号が合う"
+    );
+    for kept in ["本番の前", "テストの関数の後ろ", "use の後ろ"] {
         assert!(stripped.contains(kept), "{kept} が残る");
     }
-    for dropped in ["試験の関数\"", "試験のモジュール", "Duration"] {
+    for dropped in ["テストの関数\"", "テストのモジュール", "Duration"] {
         assert!(!stripped.contains(dropped), "{dropped} が消える");
     }
 
     // 実物: pose.rs の試験用の関数の後ろの本番のコード（読み込みの知らせ）が、走査に入っている
     let literals = collect_literals();
-    let pose: Vec<&Literal> = literals.iter().filter(|l| l.file == "view3d/pose.rs").collect();
+    let pose: Vec<&Literal> = literals
+        .iter()
+        .filter(|l| l.file == "view3d/pose.rs")
+        .collect();
     assert!(
-        pose.iter().any(|l| l.text.contains("を読み込みました") && !l.tooltip),
+        pose.iter()
+            .any(|l| l.text.contains("を読み込みました") && !l.tooltip),
         "pose.rs の本番の知らせが走査に入っていない（{} 件）",
         pose.len()
     );
@@ -937,7 +1250,7 @@ mod tests {
         production_sources()
             .iter()
             .all(|(_, text)| !text.contains("mod tests {")),
-        "試験のモジュールが残っている"
+        "テストのモジュールが残っている"
     );
 }
 
@@ -945,7 +1258,10 @@ mod tests {
 #[test]
 #[ignore = "見直し用の一覧"]
 fn list_the_screen_texts() {
-    for l in collect_literals().into_iter().filter(|l| !l.tooltip && is_screen_text(&l.text)) {
+    for l in collect_literals()
+        .into_iter()
+        .filter(|l| !l.tooltip && is_screen_text(&l.text))
+    {
         println!("{}:{}: {}", l.file, l.line, l.text.replace('\n', "\\n"));
     }
 }

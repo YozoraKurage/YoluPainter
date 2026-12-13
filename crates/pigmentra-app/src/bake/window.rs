@@ -1,12 +1,13 @@
-//! 「メッシュマップをベイク」の窓（Unity 版の `MeshBakeWindow` と同じ並び: 上に焼くテクスチャセット、左に共通の設定と焼くマップの
+//! 「メッシュマップをベイク」のウィンドウ（Unity 版の `MeshBakeWindow` と同じ並び: 上に焼くテクスチャセット、左に共通の設定と焼くマップの
 //! 一覧、右に選んだ項目の設定、下に進み具合・取消・ベイク・閉じる）。値は `AppState::bake.settings` そのもの（保存したマップの
-//! 由来・古さの判定と同じ値）。窓を閉じてもベイクは続く（仕事の札に進み具合と取消が出る）。
+//! 由来・古さの判定と同じ値）。ウィンドウを閉じてもベイクは続く（仕事の札に進み具合と取消が出る）。
 //!
 //! 文言は名前・状態・短い理由だけ。マップの意味や設定の説明はツールチップ。高ポリの指定はまだ無い。
 
 use egui::{pos2, vec2, Id, Key, Rect, Ui, UiBuilder, Vec2};
 use pigmentra_core::mesh_maps::{
-    MeshBakeNote, MeshBakeReport, MeshMapKind, MeshMapState, MeshOcclusionFalloff,
+    MeshBakeNote, MeshBakeReport, MeshMapKind, MeshMapState, MeshOcclusionFalloff, MeshOverlapList,
+    MeshOverlapRule,
 };
 
 use super::{
@@ -21,7 +22,7 @@ use crate::ui::theme as t;
 use crate::ui::widgets::{self as w, Align, NumberFormat, SliderSpec};
 use crate::ui::window::{self, Frame, Spec};
 
-/// 窓の大きさ（Unity 版は 780 × 600）。
+/// ウィンドウの大きさ（Unity 版は 780 × 600）。
 pub const SIZE: Vec2 = vec2(760.0, 560.0);
 const LIST_WIDTH: f32 = 252.0;
 const FOOTER_HEIGHT: f32 = 52.0;
@@ -29,6 +30,9 @@ const ROW: f32 = 26.0;
 const SET_ROW: f32 = 24.0;
 /// 焼くテクスチャセットの欄の、見せる行の数の上限（それ以上は欄の中でスクロール）。
 const SET_ROWS_VISIBLE: usize = 5;
+/// 「重なった UV」の項目の、見取り図の左の一覧の幅と、見取り図の最小の辺。
+const MAP_LIST_WIDTH: f32 = 180.0;
+const MAP_MIN: f32 = 160.0;
 
 /// 右に出している項目。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -36,9 +40,11 @@ pub enum Page {
     #[default]
     Common,
     Map(MeshMapKind),
+    /// 重なった UV のテクセルの持ち主の決め方（今のセット）。
+    Overlap,
 }
 
-/// 窓の状態（右の項目・スクロール・動かした量）。
+/// ウィンドウの状態（右の項目・スクロール・動かした量）。
 #[derive(Default)]
 pub struct BakeWindow {
     pub page: Page,
@@ -48,9 +54,11 @@ pub struct BakeWindow {
     /// 右の項目の中身の高さ（前のフレームに描いたもの。つまみの長さとずらせる範囲の元）。
     page_content: f32,
     offset: Vec2,
+    /// 「重なった UV」の UV の見取り図（拡大・中心・選び替え）。
+    pub map: super::uvmap::MapUi,
 }
 
-/// 窓の 1 フレームぶんの表示データ（描く前に集める。描く途中で状態を借りないため）。
+/// ウィンドウの 1 フレームぶんの表示データ（描く前に集める。描く途中で状態を借りないため）。
 struct SetRow {
     uid: u32,
     name: String,
@@ -77,16 +85,29 @@ struct Place {
     last: Option<PlaceLine>,
 }
 
+/// 重なった UV の欄に出すもの（今のセットの文書のベイクの優先）。
+struct Overlap {
+    set: String,
+    rule: MeshOverlapRule,
+    skip_outside: bool,
+    rows: [(MeshOverlapList, Vec<super::overlap::IslandRow>); 2],
+    picking: Option<MeshOverlapList>,
+    /// 手で選んだアイランドが別のモデルのもの。
+    foreign: bool,
+    /// 変えられない理由（読むだけのセット・描いている間）。
+    locked: Option<String>,
+}
+
 /// 焼く場所の選びの並び。
 const BACKENDS: [BakeBackend; 3] = [BakeBackend::Auto, BakeBackend::Gpu, BakeBackend::Cpu];
 
-/// 窓を描く（開いていなければ何もしない）。
+/// ウィンドウを描く（開いていなければ何もしない）。
 pub fn show(ctx: &egui::Context, app: &mut AppState) {
     let Some(mut win) = app.bake.window.take() else {
         return;
     };
     let lang = app.lang;
-    app.bake.ensure_gpu_probe();
+    app.bake.ensure_gpu_probe(app.prefs.settings.bake_ray_query);
     // 表示データ（モデルの入力は別のスレッドで作る。できるまで状態は「確認中」）
     let input = app.bake_input_nowait();
     let checking = input.is_none();
@@ -94,9 +115,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
         .as_ref()
         .and_then(|r| r.as_ref().ok())
         .map(|a| a.as_ref());
-    let sets: Vec<SetRow> = (0..app.sets.len())
+    let sets: Vec<SetRow> = (0..app.session.sets.len())
         .map(|i| {
-            let set = app.sets.get(i).expect("範囲内");
+            let set = app.session.sets.get(i).expect("範囲内");
             let doc = app.set_doc(i);
             let slots = app.set_slots(i);
             SetRow {
@@ -108,11 +129,12 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
             }
         })
         .collect();
-    let current = app.sets.current_index();
+    let current = app.session.sets.current_index();
     let maps: Vec<MapRow> = MeshMapKind::ALL
         .iter()
         .map(|&kind| {
             let baked = app
+                .session
                 .sets
                 .get(current)
                 .and_then(|s| s.mesh_maps.get(kind))
@@ -141,6 +163,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
     let baking = app.bake.is_baking();
     let progress = app.bake.progress();
     let report = app
+        .session
         .sets
         .get(current)
         .and_then(|s| s.mesh_maps.report())
@@ -150,31 +173,79 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
         backend: app.bake.backend,
         probe: probe_line(lang, app.bake.backend, &app.bake.gpu_probe()),
         last: app
+            .session
             .sets
             .get(current)
             .and_then(|s| s.mesh_maps.run())
             .map(|r| run_line(lang, r)),
     };
 
+    let priority = app.session.doc.bake_priority().clone();
+    let overlap = Overlap {
+        set: app.session.sets.current().name.clone(),
+        rule: priority.rule,
+        skip_outside: priority.skip_outside,
+        rows: [
+            (
+                MeshOverlapList::Prefer,
+                app.overlap_island_rows(MeshOverlapList::Prefer),
+            ),
+            (
+                MeshOverlapList::Skip,
+                app.overlap_island_rows(MeshOverlapList::Skip),
+            ),
+        ],
+        picking: super::overlap::picking(app),
+        foreign: app.overlap_islands_foreign(),
+        locked: if app.is_stroking() {
+            Some(crate::lang::refusals::during_stroke(lang).to_owned())
+        } else {
+            app.read_only_reason()
+                .map(|r| crate::lang::refusals::read_only_set(lang, r))
+        },
+    };
+
+    // 「重なった UV」の UV の見取り図（項目を出しているときだけ作る）
+    let map_frame = (win.page == Page::Overlap).then(|| super::uvmap::MapFrame {
+        data: app.overlap_map(),
+        priority: priority.clone(),
+        overlap: crate::uv_wireframe::overlap::texture_for_map(ctx, app),
+        menu: match app.ui.popup.as_ref().map(|p| p.kind) {
+            Some(crate::state::PopupKind::BakeIsland {
+                set,
+                island,
+                map: true,
+                ..
+            }) if set == app.session.sets.current().uid => Some(island),
+            _ => None,
+        },
+    });
+    let mut map_out = super::uvmap::MapOutcome::default();
+
     let mut actions: Vec<BakeAction> = Vec::new();
     let mut close = false;
-    let title = lang.pick("メッシュマップをベイク", "Bake Mesh Maps");
+    let title = lang.t("bake-bake-mesh-maps");
     let spec = Spec {
         title,
         icon: Some("texture"),
         size: SIZE,
         modal: false,
-        close_label: lang.pick("ウィンドウを閉じる", "Close Window"),
+        close_label: lang.t("bake-close-window"),
     };
     let id = Id::new("pigmentra.bake-window");
+    let popup_open = app.ui.popup_was_open;
     let mut offset = win.offset;
     let closed = window::show(ctx, id, &spec, &mut offset, false, |ui, frame| {
-        // Esc: 焼いている間は取消、そうでなければ閉じる（窓の上にポインタがあるとき）
-        let esc = ui.input(|i| i.key_pressed(Key::Escape))
+        // Esc: 焼いている間は取消、そうでなければ閉じる（ウィンドウの上にポインタがあるとき。ポップアップを開いていたら、閉じるのはそちらだけ）
+        let esc = !popup_open
+            && ui.input(|i| i.key_pressed(Key::Escape))
             && ui
                 .input(|i| i.pointer.hover_pos())
                 .is_some_and(|p| frame.rect.contains(p));
-        if esc {
+        // アイランドを手で選んでいる間の Esc は、ポインタの場所によらず選ぶのをやめるだけ
+        if overlap.picking.is_some() && ui.input(|i| i.key_pressed(Key::Escape)) {
+            actions.push(BakeAction::Priority(super::overlap::PriorityOp::Pick(None)));
+        } else if esc {
             if baking {
                 actions.push(BakeAction::Cancel);
             } else {
@@ -194,13 +265,22 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
             app.bake.outcome.clone(),
             report.as_ref(),
             &place,
+            &overlap,
+            map_frame.as_ref(),
+            &mut map_out,
             &mut actions,
             &mut app.bake.settings,
         );
     });
     win.offset = offset;
+    let showing_map = win.page == Page::Overlap;
     if !(closed || close) {
         app.bake.window = Some(win);
+    }
+    // 見取り図・一覧の行で指しているアイランドは、キャンバスと 3D ビューでも強調する。押したアイランドはメニューを開く
+    app.bake.map_hover = map_out.hover.filter(|_| showing_map && !(closed || close));
+    if let Some((island, at)) = map_out.menu.filter(|_| showing_map) {
+        super::overlap::open_menu(app, ctx, island, at, true, false);
     }
     for a in actions {
         app.apply(crate::state::Action::Bake(a));
@@ -224,6 +304,9 @@ fn draw(
     outcome: Option<(String, bool)>,
     report: Option<&MeshBakeReport>,
     place: &Place,
+    overlap: &Overlap,
+    map: Option<&super::uvmap::MapFrame>,
+    map_out: &mut super::uvmap::MapOutcome,
     actions: &mut Vec<BakeAction>,
     settings: &mut pigmentra_core::mesh_maps::MeshBakeSettings,
 ) {
@@ -234,7 +317,7 @@ fn draw(
     w::text(
         &p,
         Rect::from_min_size(pos2(body.left() + 12.0, y), vec2(body.width() - 24.0, 16.0)),
-        lang.pick("焼くテクスチャセット", "Texture Sets to Bake"),
+        lang.t("bake-texture-sets-to-bake"),
         t::HEADER.with_color(t::TEXT_DIM),
         Align::Left,
     );
@@ -265,12 +348,9 @@ fn draw(
             let in_model = s.slots.is_some();
             let last = s.checked && checked_count == 1;
             let tip = if !in_model {
-                Some(lang.pick(
-                    "このマテリアルは読み込んだモデルにありません",
-                    "This material is not in the loaded model",
-                ))
+                Some(lang.t("bake-this-material-is-not-in-tip"))
             } else if last {
-                Some(lang.pick("1 つは残します", "At least one stays checked"))
+                Some(lang.t("bake-at-least-one-stays-checked-tip"))
             } else {
                 None
             };
@@ -292,9 +372,8 @@ fn draw(
                 s.size.0,
                 s.size.1,
                 match &s.slots {
-                    Some(slots) =>
-                        format!("{} {}", lang.pick("スロット", "Slot"), slot_list(slots)),
-                    None => lang.pick("モデルに無い", "Not in model").to_owned(),
+                    Some(slots) => format!("{} {}", lang.t("bake-slot"), slot_list(slots)),
+                    None => lang.t("bake-not-in-model").to_owned(),
                 }
             );
             w::text(
@@ -322,7 +401,9 @@ fn draw(
     w::fill(&p, list, t::MENU_BG);
     w::vline(&p, list.right(), top, footer.top(), t::BORDER);
     draw_list(ui, list, win, lang, maps, showing, actions, settings);
-    draw_page(ui, page, win, lang, maps, report, place, actions, settings);
+    draw_page(
+        ui, page, win, lang, maps, report, place, overlap, map, map_out, actions, settings,
+    );
     draw_footer(ui, footer, lang, refusal, progress, outcome, actions);
 }
 
@@ -337,7 +418,7 @@ fn draw_list(
     actions: &mut Vec<BakeAction>,
     settings: &pigmentra_core::mesh_maps::MeshBakeSettings,
 ) {
-    let rows = maps.len() + 2; // 共通の設定・UV の範囲・マップ
+    let rows = maps.len() + 3; // 共通の設定・UV の範囲・重なった UV・マップ
     let content = rows as f32 * ROW + 8.0;
     let bar = Scroll::begin(ui, list, content, &mut win.list_scroll);
     let mut child = ui.new_child(UiBuilder::new().max_rect(list));
@@ -355,7 +436,7 @@ fn draw_list(
     w::text(
         &p,
         Rect::from_min_max(pos2(common.left() + 28.0, common.top()), common.max),
-        lang.pick("共通の設定", "Common Settings"),
+        lang.t("bake-common-settings"),
         t::LABEL.with_color(t::TEXT),
         Align::Left,
     );
@@ -373,7 +454,7 @@ fn draw_list(
     let cov = cursor.next();
     {
         let any = maps.iter().any(|m| m.baked.is_some());
-        let label = lang.pick("UV の範囲", "UV Coverage");
+        let label = lang.t("bake-uv-coverage");
         w::icon(
             &p,
             Rect::from_min_size(cov.min + vec2(6.0, 0.0), vec2(18.0, cov.height())),
@@ -398,10 +479,7 @@ fn draw_list(
             eye,
             "bake.view.coverage",
             if on { "visibility" } else { "visibility_off" },
-            &lang.pick(
-                format!("{label}をキャンバスに出す"),
-                format!("Show {label} in the canvas"),
-            ),
+            &lang.f("bake-show-in-the-canvas-tip", &[("label", &label)]),
             on,
             any,
             16.0,
@@ -414,6 +492,26 @@ fn draw_list(
                 MeshMapView::Coverage
             }));
         }
+    }
+    // 重なった UV（今のセットの持ち主の決め方）
+    let over = cursor.next();
+    page_row(&mut child, over, win.page == Page::Overlap);
+    w::icon(
+        &p,
+        Rect::from_min_size(over.min + vec2(6.0, 0.0), vec2(18.0, over.height())),
+        "shape_intersect",
+        t::TEXT_DIM,
+        15.0,
+    );
+    w::text(
+        &p,
+        Rect::from_min_max(pos2(over.left() + 28.0, over.top()), over.max),
+        lang.t("bake-overlapping-uvs"),
+        t::LABEL.with_color(t::TEXT),
+        Align::Left,
+    );
+    if click_page(&mut child, over, "bake.page.overlap") {
+        win.page = Page::Overlap;
     }
     w::hline(
         &p,
@@ -477,8 +575,7 @@ fn draw_list(
         let checked = settings.maps.contains(&m.kind);
         let last = checked && settings.maps.len() == 1;
         let help = if last {
-            lang.pick("1 つは残します", "At least one stays checked")
-                .to_owned()
+            lang.t("bake-at-least-one-stays-checked-tip").to_owned()
         } else {
             format!("{full}\n{}", kind_help(lang, m.kind))
         };
@@ -518,10 +615,7 @@ fn draw_list(
             } else {
                 "visibility_off"
             },
-            &lang.pick(
-                format!("{full}をキャンバスに出す"),
-                format!("Show {full} in the canvas"),
-            ),
+            &lang.f("bake-show-in-the-canvas-2-tip", &[("full", &full)]),
             showing_this,
             m.baked.is_some(),
             16.0,
@@ -541,7 +635,7 @@ fn draw_list(
 /// 一覧の右端の状態の名前（照合の最中は「確認中」）。
 fn row_state_label(lang: Lang, row: &MapRow) -> &'static str {
     if row.checking {
-        lang.pick("確認中", "Checking")
+        lang.t("bake-checking")
     } else {
         state_label(lang, row.state)
     }
@@ -661,11 +755,18 @@ fn draw_page(
     maps: &[MapRow],
     report: Option<&MeshBakeReport>,
     place: &Place,
+    overlap: &Overlap,
+    map: Option<&super::uvmap::MapFrame>,
+    map_out: &mut super::uvmap::MapOutcome,
     actions: &mut Vec<BakeAction>,
     settings: &mut pigmentra_core::mesh_maps::MeshBakeSettings,
 ) {
-    // 中身の高さは前のフレームのもの（描き終えたあとに入れる）
-    let bar = Scroll::begin(ui, page, win.page_content, &mut win.page_scroll);
+    // 中身の高さは前のフレームのもの（描き終えたあとに入れる）。見取り図の上のホイールは見取り図の拡大（欄を送らない）
+    let bar = if win.page == Page::Overlap && ui.rect_contains_pointer(win.map.rect) {
+        Scroll::new(page, win.page_content, &mut win.page_scroll)
+    } else {
+        Scroll::begin(ui, page, win.page_content, &mut win.page_scroll)
+    };
     let mut child = ui.new_child(UiBuilder::new().max_rect(page));
     child.set_clip_rect(page.intersect(ui.clip_rect()));
     let p = child.painter().clone();
@@ -704,7 +805,7 @@ fn draw_page(
             w::text(
                 &p,
                 r,
-                lang.pick("共通の設定", "Common Settings"),
+                lang.t("bake-common-settings-tip"),
                 t::HEADER.with_color(t::TEXT_DIM),
                 Align::Left,
             );
@@ -712,15 +813,12 @@ fn draw_page(
                 &mut child,
                 &mut y,
                 "bake.padding",
-                lang.pick("余白", "Padding"),
+                lang.t("bake-padding-tip"),
                 settings.padding as f64,
                 0.0,
                 64.0,
                 NumberFormat::int(" px"),
-                lang.pick(
-                    "UV の外へ塗り広げるテクセルの数",
-                    "Texels dilated beyond the UV islands",
-                ),
+                lang.t("bake-texels-dilated-beyond-the-uv-tip"),
             ) {
                 settings.padding = v.round() as i32;
             }
@@ -728,15 +826,12 @@ fn draw_page(
                 &mut child,
                 &mut y,
                 "bake.aa",
-                lang.pick("アンチエイリアス", "Antialiasing"),
+                lang.t("bake-antialiasing-tip"),
                 settings.antialiasing as f64,
                 1.0,
                 4.0,
                 NumberFormat::int("×"),
-                lang.pick(
-                    "テクセルごとの縦横のサンプル数（2 なら 2 × 2）",
-                    "Samples per texel along each axis (2 means 2 × 2)",
-                ),
+                lang.t("bake-samples-per-texel-along-each-tip"),
             ) {
                 settings.antialiasing = v.round().clamp(1.0, 4.0) as i32;
             }
@@ -745,7 +840,7 @@ fn draw_page(
             w::text(
                 &p,
                 r,
-                lang.pick("焼く場所", "Bake On"),
+                lang.t("bake-bake-on-tip"),
                 t::HEADER.with_color(t::TEXT_DIM),
                 Align::Left,
             );
@@ -754,7 +849,7 @@ fn draw_page(
             w::text(
                 &p,
                 parts[0],
-                lang.pick("場所", "Run on"),
+                lang.t("bake-run-on-tip"),
                 t::LABEL,
                 Align::Left,
             );
@@ -778,51 +873,215 @@ fn draw_page(
                 let r = row(18.0, 2.0, &mut y);
                 place_line(&mut child, &p, r, "bake.backend.probe", line);
             }
-            y += 6.0;
-            let r = row(16.0, 4.0, &mut y);
-            w::text(
-                &p,
-                r,
-                lang.pick("最後のベイク", "Last Bake"),
-                t::HEADER.with_color(t::TEXT_DIM),
-                Align::Left,
-            );
+            // 最後のベイク: 焼いた場所と、記録の注意の行だけ（時間・レイ・テクセル・三角形の数は記録 `MeshBakeReport` に残し、画面には
+            // 出さない）。焼いていなければ見出しごと出さない（空の欄に文も見出しも置かない）
+            let notes = report
+                .map(|rep| report_lines(lang, rep))
+                .unwrap_or_default();
+            if place.last.is_some() || !notes.is_empty() {
+                y += 6.0;
+                let r = row(16.0, 4.0, &mut y);
+                w::text(
+                    &p,
+                    r,
+                    lang.t("bake-last-bake-tip"),
+                    t::HEADER.with_color(t::TEXT_DIM),
+                    Align::Left,
+                );
+            }
             if let Some(line) = &place.last {
                 let r = row(18.0, 2.0, &mut y);
                 place_line(&mut child, &p, r, "bake.backend.last", line);
             }
-            match report {
-                None => {
-                    let r = row(18.0, 2.0, &mut y);
+            for (text, warn) in notes {
+                let r = row(18.0, 2.0, &mut y);
+                let shown = w::fit(&p, &text, r.width(), t::LABEL_DIM);
+                w::text(
+                    &p,
+                    r,
+                    &shown,
+                    t::LABEL_DIM.with_color(if warn { t::WARNING } else { t::TEXT_DIM }),
+                    Align::Left,
+                );
+                let tip = ui.interact(
+                    r,
+                    Id::new(("bake.report", text.clone())),
+                    egui::Sense::hover(),
+                );
+                if shown != text {
+                    tip.on_hover_text(text);
+                }
+            }
+        }
+        Page::Overlap => {
+            use super::overlap::{list_name, rule_help, rule_label, PriorityOp};
+            let enabled = overlap.locked.is_none();
+            let locked = overlap.locked.as_deref();
+            let r = row(18.0, 2.0, &mut y);
+            w::text(
+                &p,
+                r,
+                lang.t("bake-overlapping-uvs-tip"),
+                t::HEADER,
+                Align::Left,
+            );
+            let r = row(18.0, 2.0, &mut y);
+            w::text(&p, r, &overlap.set, t::LABEL_DIM, Align::Left);
+            y += 4.0;
+            let r = row(24.0, 4.0, &mut y);
+            let parts = w::Rows::split(r, MeshOverlapRule::ALL.len() + 1, 4.0);
+            w::text(
+                &p,
+                parts[0],
+                lang.t("bake-priority-tip"),
+                t::LABEL,
+                Align::Left,
+            );
+            for (i, rule) in MeshOverlapRule::ALL.iter().enumerate() {
+                if w::button(
+                    &mut child,
+                    parts[i + 1],
+                    ("bake.overlap.rule", i),
+                    rule_label(lang, *rule),
+                    overlap.rule == *rule,
+                    enabled,
+                    Some(locked.unwrap_or(rule_help(lang, *rule))),
+                    None,
+                )
+                .clicked()
+                {
+                    actions.push(BakeAction::Priority(PriorityOp::Rule(*rule)));
+                }
+            }
+            let r = row(22.0, 4.0, &mut y);
+            let next = w::toggle(
+                &mut child,
+                r,
+                "bake.overlap.outside",
+                lang.t("bake-skip-islands-outside-0-1-tip"),
+                overlap.skip_outside,
+                Some(locked.unwrap_or(lang.t("bake-islands-moved-outside-the-0-tip"))),
+                enabled,
+            );
+            if next != overlap.skip_outside {
+                actions.push(BakeAction::Priority(PriorityOp::SkipOutside(next)));
+            }
+            // 左に一覧、右に UV の見取り図（ウィンドウの大きさに合わせた正方形）
+            y += 6.0;
+            let top = y;
+            let side = (width - MAP_LIST_WIDTH - 12.0)
+                .min(page.bottom() - (top + win.page_scroll) - 8.0)
+                .max(MAP_MIN);
+            let list_width = (width - side - 12.0).max(0.0);
+            let lrow = |h: f32, gap: f32, y: &mut f32| {
+                let r = Rect::from_min_size(pos2(x, *y), vec2(list_width, h));
+                *y += h + gap;
+                r
+            };
+            let mut list_hover = None;
+            for (n, (list, rows)) in overlap.rows.iter().enumerate() {
+                if n > 0 {
+                    y += 6.0;
+                }
+                let r = lrow(22.0, 2.0, &mut y);
+                let name = list_name(lang, *list);
+                w::text(
+                    &p,
+                    Rect::from_min_max(r.min, pos2(r.right() - 28.0, r.bottom())),
+                    name,
+                    t::HEADER.with_color(t::TEXT_DIM),
+                    Align::Left,
+                );
+                let on = overlap.picking == Some(*list);
+                let add_tip = lang.f(
+                    "bake-add-the-island-you-click-tip",
+                    &[("name", &lang.quote(name))],
+                );
+                if w::icon_button(
+                    &mut child,
+                    Rect::from_min_size(pos2(r.right() - 24.0, r.top()), vec2(24.0, r.height())),
+                    ("bake.overlap.add", *list as u8),
+                    "add",
+                    locked.unwrap_or(&add_tip),
+                    on,
+                    enabled,
+                    16.0,
+                )
+                .clicked()
+                {
+                    actions.push(BakeAction::Priority(PriorityOp::Pick(Some(*list))));
+                }
+                for island in rows {
+                    let r = lrow(20.0, 0.0, &mut y);
+                    if child.rect_contains_pointer(r) {
+                        list_hover = Some(island.representative);
+                    }
+                    let shown = w::fit(&p, &island.label, r.width() - 30.0, t::LABEL);
                     w::text(
                         &p,
-                        r,
-                        lang.pick("まだ焼いていません", "Not baked yet"),
-                        t::LABEL_DIM,
+                        Rect::from_min_max(
+                            pos2(r.left() + 6.0, r.top()),
+                            pos2(r.right() - 28.0, r.bottom()),
+                        ),
+                        &shown,
+                        t::LABEL,
                         Align::Left,
                     );
-                }
-                Some(rep) => {
-                    for (text, warn) in report_lines(lang, rep) {
-                        let r = row(18.0, 2.0, &mut y);
-                        let shown = w::fit(&p, &text, r.width(), t::LABEL_DIM);
-                        w::text(
-                            &p,
+                    if shown != island.label {
+                        ui.interact(
                             r,
-                            &shown,
-                            t::LABEL_DIM.with_color(if warn { t::WARNING } else { t::TEXT_DIM }),
-                            Align::Left,
-                        );
-                        let tip = ui.interact(
-                            r,
-                            Id::new(("bake.report", text.clone())),
+                            Id::new(("bake.overlap.row", *list as u8, island.representative)),
                             egui::Sense::hover(),
-                        );
-                        if shown != text {
-                            tip.on_hover_text(text);
-                        }
+                        )
+                        .on_hover_text(&island.label);
+                    }
+                    if w::icon_button(
+                        &mut child,
+                        Rect::from_min_size(
+                            pos2(r.right() - 24.0, r.top()),
+                            vec2(24.0, r.height()),
+                        ),
+                        ("bake.overlap.remove", *list as u8, island.representative),
+                        "close",
+                        locked.unwrap_or(lang.t("bake-remove-from-the-list-tip")),
+                        false,
+                        enabled,
+                        14.0,
+                    )
+                    .clicked()
+                    {
+                        actions.push(BakeAction::Priority(PriorityOp::Remove(
+                            island.representative,
+                        )));
                     }
                 }
+            }
+            if overlap.foreign {
+                y += 4.0;
+                let r = lrow(18.0, 2.0, &mut y);
+                let text = lang.with_reason(
+                    lang.t("bake-the-chosen-islands-cannot-be-tip"),
+                    lang.t("bake-they-belong-to-another-model-tip"),
+                );
+                let shown = w::fit(&p, &text, r.width(), t::LABEL_DIM);
+                w::text(
+                    &p,
+                    r,
+                    &shown,
+                    t::LABEL_DIM.with_color(t::WARNING),
+                    Align::Left,
+                );
+                if shown != text {
+                    ui.interact(r, Id::new("bake.overlap.foreign"), egui::Sense::hover())
+                        .on_hover_text(text);
+                }
+            }
+            if let Some(map) = map {
+                let rect = Rect::from_min_size(pos2(x + width - side, top), Vec2::splat(side));
+                let out = super::uvmap::draw(&mut child, rect, &mut win.map, map, list_hover);
+                map_out.hover = out.hover.or(list_hover);
+                map_out.menu = out.menu;
+                y = y.max(rect.bottom() + 4.0);
             }
         }
         Page::Map(kind) => {
@@ -831,22 +1090,19 @@ fn draw_page(
             w::text(&p, r, kind_label(lang, kind), t::HEADER, Align::Left);
             // 状態
             let state_text = match m.and_then(|m| m.baked.as_ref().map(|b| (m.state, b))) {
-                None => lang.pick("まだ焼いていません", "Not baked yet").to_owned(),
+                None => lang.t("bake-not-baked-yet-tip").to_owned(),
                 Some((state, ((w_, h_), slots))) => format!(
                     "{}: {} ({w_}×{h_}, {} {})",
-                    lang.pick("焼いたマップ", "Baked map"),
+                    lang.t("bake-baked-map-tip"),
                     m.map_or_else(|| state_label(lang, state), |m| row_state_label(lang, m)),
-                    lang.pick("スロット", "slot"),
+                    lang.t("bake-slot-tip"),
                     slot_list(slots)
                 ),
             };
             let r = row(18.0, 2.0, &mut y);
             w::text(&p, r, &state_text, t::LABEL_DIM, Align::Left);
             if let Some(m) = m.filter(|m| !m.reasons.is_empty()) {
-                let text = lang.pick(
-                    format!("古いので使いません: {}", m.reasons),
-                    format!("Stale and not used: {}", m.reasons),
-                );
+                let text = lang.with_reason(lang.t("bake-stale-and-not-used-tip"), &m.reasons);
                 let r = row(18.0, 2.0, &mut y);
                 let shown = w::fit(&p, &text, r.width(), t::LABEL_DIM);
                 w::text(
@@ -866,24 +1122,52 @@ fn draw_page(
                 }
             }
             y += 6.0;
-            let rays_tip = lang.pick(
-                "テクセルごとのレイの数（多いほどなめらかで遅い）",
-                "Rays per texel (more is smoother and slower)",
-            );
-            let distance_tip = lang.pick(
-                "最大の距離（モデルの境界箱の対角線に対する割合）",
-                "Max distance, relative to the bounding-box diagonal",
-            );
-            let spread_tip = lang.pick("180° なら半球全体", "180° is the whole hemisphere");
+            let rays_tip = lang.t("bake-rays-per-texel-more-is-tip");
+            let distance_tip = lang.t("bake-max-distance-relative-to-the-tip");
+            let spread_tip = lang.t("bake-180-is-the-whole-hemisphere-tip");
             match kind {
                 MeshMapKind::AmbientOcclusion | MeshMapKind::BentNormal => {
-                    if let Some(v) = slider(&mut child, &mut y, "bake.ao.rays", lang.pick("レイ", "Rays"), settings.ao_samples as f64, 1.0, 512.0, NumberFormat::int(""), rays_tip) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.ao.rays",
+                        lang.t("bake-rays-tip"),
+                        settings.ao_samples as f64,
+                        1.0,
+                        512.0,
+                        NumberFormat::int(""),
+                        rays_tip,
+                    ) {
                         settings.ao_samples = v.round() as i32;
                     }
-                    if let Some(v) = slider(&mut child, &mut y, "bake.ao.distance", lang.pick("距離", "Distance"), settings.ao_max_distance, 0.001, 1.0, NumberFormat { decimals: 3, trim: true, suffix: "" }, distance_tip) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.ao.distance",
+                        lang.t("bake-distance-tip"),
+                        settings.ao_max_distance,
+                        0.001,
+                        1.0,
+                        NumberFormat {
+                            decimals: 3,
+                            trim: true,
+                            suffix: "",
+                        },
+                        distance_tip,
+                    ) {
                         settings.ao_max_distance = v.clamp(0.001, 1.0);
                     }
-                    if let Some(v) = slider(&mut child, &mut y, "bake.ao.spread", lang.pick("広がり", "Spread"), settings.ao_spread_degrees, 1.0, 180.0, NumberFormat::int("°"), spread_tip) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.ao.spread",
+                        lang.t("bake-spread-tip"),
+                        settings.ao_spread_degrees,
+                        1.0,
+                        180.0,
+                        NumberFormat::int("°"),
+                        spread_tip,
+                    ) {
                         settings.ao_spread_degrees = v.round().clamp(1.0, 180.0);
                     }
                     let r = row(22.0, 4.0, &mut y);
@@ -891,54 +1175,141 @@ fn draw_page(
                         &mut child,
                         r,
                         "bake.ao.backfaces",
-                        lang.pick("裏面を無視", "Ignore back faces"),
+                        lang.t("bake-ignore-back-faces-tip"),
                         settings.ao_ignore_backfaces,
-                        Some(lang.pick("裏から見た面をレイが通り抜ける", "Rays pass through faces seen from behind")),
+                        Some(lang.t("bake-rays-pass-through-faces-seen-tip")),
                         true,
                     );
                     if kind == MeshMapKind::AmbientOcclusion {
                         let r = row(24.0, 4.0, &mut y);
                         let halves = Rect::from_min_size(r.min, vec2(r.width(), r.height()));
                         let parts = w::Rows::split(halves, 3, 4.0);
-                        w::text(&p, parts[0], lang.pick("減衰", "Falloff"), t::LABEL, Align::Left);
+                        w::text(
+                            &p,
+                            parts[0],
+                            lang.t("bake-falloff-tip"),
+                            t::LABEL,
+                            Align::Left,
+                        );
                         for (i, (falloff, name, tip)) in [
-                            (MeshOcclusionFalloff::None, lang.pick("なし", "None"), lang.pick("距離で変えない", "Distance does not matter")),
-                            (MeshOcclusionFalloff::Linear, lang.pick("線形", "Linear"), lang.pick("近い遮蔽物ほど暗い", "Nearer occluders darken more")),
+                            (
+                                MeshOcclusionFalloff::None,
+                                lang.t("bake-none-tip"),
+                                lang.t("bake-distance-does-not-matter-tip"),
+                            ),
+                            (
+                                MeshOcclusionFalloff::Linear,
+                                lang.t("bake-linear-tip"),
+                                lang.t("bake-nearer-occluders-darken-more-tip"),
+                            ),
                         ]
                         .into_iter()
                         .enumerate()
                         {
-                            if w::button(&mut child, parts[i + 1], ("bake.ao.falloff", i), name, settings.ao_falloff == falloff, true, Some(tip), None).clicked() {
+                            if w::button(
+                                &mut child,
+                                parts[i + 1],
+                                ("bake.ao.falloff", i),
+                                name,
+                                settings.ao_falloff == falloff,
+                                true,
+                                Some(tip),
+                                None,
+                            )
+                            .clicked()
+                            {
                                 settings.ao_falloff = falloff;
                             }
                         }
                     }
                 }
                 MeshMapKind::Thickness => {
-                    if let Some(v) = slider(&mut child, &mut y, "bake.thickness.rays", lang.pick("レイ", "Rays"), settings.thickness_samples as f64, 1.0, 512.0, NumberFormat::int(""), rays_tip) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.thickness.rays",
+                        lang.t("bake-rays-tip"),
+                        settings.thickness_samples as f64,
+                        1.0,
+                        512.0,
+                        NumberFormat::int(""),
+                        rays_tip,
+                    ) {
                         settings.thickness_samples = v.round() as i32;
                     }
-                    if let Some(v) = slider(&mut child, &mut y, "bake.thickness.distance", lang.pick("距離", "Distance"), settings.thickness_max_distance, 0.001, 1.0, NumberFormat { decimals: 3, trim: true, suffix: "" }, distance_tip) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.thickness.distance",
+                        lang.t("bake-distance-tip"),
+                        settings.thickness_max_distance,
+                        0.001,
+                        1.0,
+                        NumberFormat {
+                            decimals: 3,
+                            trim: true,
+                            suffix: "",
+                        },
+                        distance_tip,
+                    ) {
                         settings.thickness_max_distance = v.clamp(0.001, 1.0);
                     }
-                    if let Some(v) = slider(&mut child, &mut y, "bake.thickness.spread", lang.pick("広がり", "Spread"), settings.thickness_spread_degrees, 1.0, 180.0, NumberFormat::int("°"), spread_tip) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.thickness.spread",
+                        lang.t("bake-spread-tip"),
+                        settings.thickness_spread_degrees,
+                        1.0,
+                        180.0,
+                        NumberFormat::int("°"),
+                        spread_tip,
+                    ) {
                         settings.thickness_spread_degrees = v.round().clamp(1.0, 180.0);
                     }
                 }
                 MeshMapKind::Curvature => {
-                    if let Some(v) = slider(&mut child, &mut y, "bake.curvature.radius", lang.pick("半径", "Radius"), settings.curvature_radius, 0.001, 0.5, NumberFormat { decimals: 3, trim: true, suffix: "" }, lang.pick(
-                        "この距離の内側の辺を数える（モデルの境界箱の対角線に対する割合）。大きいほど幅が広くやわらかい",
-                        "Edges within this distance count (relative to the bounding-box diagonal). Larger is wider and softer",
-                    )) {
+                    if let Some(v) = slider(
+                        &mut child,
+                        &mut y,
+                        "bake.curvature.radius",
+                        lang.t("bake-radius-tip"),
+                        settings.curvature_radius,
+                        0.001,
+                        0.5,
+                        NumberFormat {
+                            decimals: 3,
+                            trim: true,
+                            suffix: "",
+                        },
+                        lang.t("bake-edges-within-this-distance-count-tip"),
+                    ) {
                         settings.curvature_radius = v.clamp(0.001, 0.5);
                     }
                 }
                 MeshMapKind::Id => {
                     let r = row(24.0, 4.0, &mut y);
                     let parts = w::Rows::split(r, ID_SOURCES.len() + 1, 4.0);
-                    w::text(&p, parts[0], lang.pick("色の分け方", "Colors from"), t::LABEL, Align::Left);
+                    w::text(
+                        &p,
+                        parts[0],
+                        lang.t("bake-colors-from-tip"),
+                        t::LABEL,
+                        Align::Left,
+                    );
                     for (i, source) in ID_SOURCES.iter().enumerate() {
-                        if w::button(&mut child, parts[i + 1], ("bake.id.source", i), id_source_label(lang, *source), settings.id_source == *source, true, Some(id_source_help(lang, *source)), None).clicked() {
+                        if w::button(
+                            &mut child,
+                            parts[i + 1],
+                            ("bake.id.source", i),
+                            id_source_label(lang, *source),
+                            settings.id_source == *source,
+                            true,
+                            Some(id_source_help(lang, *source)),
+                            None,
+                        )
+                        .clicked()
+                        {
                             settings.id_source = *source;
                         }
                     }
@@ -950,10 +1321,7 @@ fn draw_page(
                 w::text(
                     &p,
                     r,
-                    lang.pick(
-                        "高ポリなし: このマップは一様",
-                        "No high poly: this map is uniform",
-                    ),
+                    lang.t("bake-no-high-poly-so-this-tip"),
                     t::LABEL_DIM.with_color(t::WARNING),
                     Align::Left,
                 );
@@ -991,9 +1359,9 @@ fn draw_footer(
     let p = ui.painter().clone();
     w::fill(&p, footer, t::PANEL_HEADER);
     w::hline(&p, footer.left(), footer.right(), footer.top(), t::BORDER);
-    let bake_label = lang.pick("チェックしたマップをベイク", "Bake Checked Maps");
-    let cancel_label = lang.pick("取消", "Cancel");
-    let close_label = lang.pick("閉じる", "Close");
+    let bake_label = lang.t("bake-bake-checked-maps");
+    let cancel_label = lang.t("bake-cancel");
+    let close_label = lang.t("bake-close");
     let button_w = |s: &str| w::text_width(&p, s, t::LABEL) + 28.0;
     let by = footer.top() + 12.0;
     let bh = 28.0;
@@ -1003,12 +1371,7 @@ fn draw_footer(
         vec2(button_w(close_label), bh),
     );
     x = close.left() - 8.0;
-    let close_tip = progress.map(|_| {
-        lang.pick(
-            "ベイクは続きます。進み具合は画面の右下に出ます",
-            "The bake goes on; its progress shows at the bottom right",
-        )
-    });
+    let close_tip = progress.map(|_| lang.t("bake-the-bake-goes-on-its-tip"));
     if w::button(
         ui,
         close,
@@ -1035,10 +1398,7 @@ fn draw_footer(
             cancel_label,
             false,
             !prog.canceling,
-            Some(lang.pick(
-                "ベイクを止めます。前のマップはそのままです",
-                "Stop the bake; the previous maps stay as they are",
-            )),
+            Some(lang.t("bake-stop-the-bake-the-previous-tip")),
             Some("close"),
         )
         .clicked()
@@ -1062,7 +1422,7 @@ fn draw_footer(
         let set = if prog.total > 1 {
             format!(
                 "{} {}/{}: {} · ",
-                lang.pick("セット", "Set"),
+                lang.t("bake-set"),
                 prog.index,
                 prog.total,
                 prog.set
@@ -1071,7 +1431,7 @@ fn draw_footer(
             String::new()
         };
         let phase = if prog.canceling {
-            lang.pick("取り消し中", "Canceling").to_owned()
+            lang.t("bake-canceling").to_owned()
         } else {
             phase_label(lang, &prog.phase)
         };
@@ -1094,10 +1454,7 @@ fn draw_footer(
             bake_label,
             true,
             refusal.is_none(),
-            Some(refusal.unwrap_or(lang.pick(
-                "読み込んだモデルから焼きます。モデル・マテリアル・テクスチャは変わりません",
-                "Bake from the loaded model. The model, its materials and textures are not changed",
-            ))),
+            Some(refusal.unwrap_or(lang.t("bake-bake-from-the-loaded-model-tip"))),
             Some("texture"),
         )
         .clicked()
@@ -1133,13 +1490,8 @@ fn draw_footer(
 /// ID マップのページの状態の行。最後のベイクで部品が 1 つだけだったときに限り、ID が 1 色だと知らせる（部品は ID の分け方で決まり、
 /// 高ポリの有無とは関係ない。焼いていなければ何も言わない）。
 pub fn id_status(lang: Lang, kind: MeshMapKind, report: Option<&MeshBakeReport>) -> Option<String> {
-    (kind == MeshMapKind::Id && report.is_some_and(|r| r.id_parts == 1)).then(|| {
-        lang.pick(
-            "最後のベイク: 部品が 1 つ・ID は 1 色",
-            "Last bake: one part, one ID color",
-        )
-        .to_owned()
-    })
+    (kind == MeshMapKind::Id && report.is_some_and(|r| r.id_parts == 1))
+        .then(|| lang.t("bake-the-last-bake-had-one").to_owned())
 }
 
 /// 焼く場所の一行（長ければ … で切り、全文と詳しい理由はツールチップ）。
@@ -1164,68 +1516,26 @@ fn place_line(ui: &mut Ui, p: &egui::Painter, r: Rect, id: &str, line: &PlaceLin
     }
 }
 
-/// 最後のベイクの記録の行（文と、注意か）。
+/// 最後のベイクの記録の行（文と、注意か）。注意（`MeshBakeNote`）だけ。時間の内訳・レイ・テクセル・三角形の数は開発用の数なので
+/// 画面に出さない（記録 `MeshBakeReport` には残り、試験と計測が読む）。
 pub fn report_lines(lang: Lang, r: &MeshBakeReport) -> Vec<(String, bool)> {
-    let n = |v: u64| v.to_string();
-    let mut lines = vec![
-        (
-            lang.pick(
-                format!(
-                    "時間 {:.2} 秒（準備 {:.2} · 塗り {:.2} · 余白 {:.2}）",
-                    r.total_seconds, r.prepare_seconds, r.raster_seconds, r.padding_seconds
-                ),
-                format!(
-                    "Time {:.2} s (prepare {:.2} · raster {:.2} · padding {:.2})",
-                    r.total_seconds, r.prepare_seconds, r.raster_seconds, r.padding_seconds
-                ),
-            ),
-            false,
-        ),
-        (
-            lang.pick(format!("レイ {}", n(r.rays)), format!("Rays {}", n(r.rays))),
-            false,
-        ),
-        (
-            lang.pick(
-                format!(
-                    "テクセル 焼いた {} · 余白 {} · 空 {}",
-                    n(r.covered_texels + r.overlap_texels),
-                    n(r.padded_texels),
-                    n(r.empty_texels)
-                ),
-                format!(
-                    "Texels baked {} · padding {} · empty {}",
-                    n(r.covered_texels + r.overlap_texels),
-                    n(r.padded_texels),
-                    n(r.empty_texels)
-                ),
-            ),
-            false,
-        ),
-        (
-            lang.pick(
-                format!(
-                    "三角形 焼いた {} · UV 面積 0 が {} · 縮退 {}",
-                    r.receiving_triangles, r.zero_uv_area_triangles, r.degenerate_triangles
-                ),
-                format!(
-                    "Triangles baked {} · {} without UV area · {} degenerate",
-                    r.receiving_triangles, r.zero_uv_area_triangles, r.degenerate_triangles
-                ),
-            ),
-            false,
-        ),
-    ];
-    for note in &r.notes {
-        lines.push((note_text(lang, note), true));
-    }
-    lines
+    r.notes
+        .iter()
+        .map(|note| (note_text(lang, note), true))
+        .collect()
 }
 
 /// 記録の注意の文（日本語は core の文、英語は短い文）。
 pub fn note_text(lang: Lang, note: &MeshBakeNote) -> String {
     if lang == Lang::Ja {
-        return note.to_string();
+        // 法線の由来・ID の分け方の名前（方式の名前）は画面に出さない（記録の `MeshBakeNote` には残る）
+        return match note {
+            MeshBakeNote::ReconstructedNormals(_) => {
+                "頂点法線は形から作り直しました。編集した法線は再現しません".into()
+            }
+            MeshBakeNote::IdParts { parts, .. } => format!("IDの部品 {parts}"),
+            _ => note.to_string(),
+        };
     }
     match note {
         MeshBakeNote::OverlappingTexels(n) => {
@@ -1235,8 +1545,8 @@ pub fn note_text(lang: Lang, note: &MeshBakeNote) -> String {
             format!("{n} triangles have no UV area (not baked, still occlude)")
         }
         MeshBakeNote::FaceNormals => "No vertex normals (face normals are used)".into(),
-        MeshBakeNote::ReconstructedNormals(source) => {
-            format!("Vertex normals rebuilt from the shape ({source}); edited normals are not reproduced")
+        MeshBakeNote::ReconstructedNormals(_) => {
+            "Vertex normals were rebuilt from the shape. Edited normals are not reproduced".into()
         }
         MeshBakeNote::TangentFallback(n) => {
             format!("{n} triangles without tangents (made from the UVs)")
@@ -1257,62 +1567,26 @@ pub fn note_text(lang: Lang, note: &MeshBakeNote) -> String {
 /// マップの意味（ツールチップ）。
 pub fn kind_help(lang: Lang, kind: MeshMapKind) -> &'static str {
     match kind {
-        MeshMapKind::WorldNormal => lang.pick(
-            "モデルの滑らかな（頂点の）法線。モデルの空間のワールドの軸で、n × 0.5 + 0.5 で保存する",
-            "The model's smooth (vertex) normals in model space: world axes, stored as n × 0.5 + 0.5",
-        ),
-        MeshMapKind::Position => lang.pick(
-            "位置をモデルの境界箱で 0〜1 にしたもの（軸ごと）",
-            "Positions normalized to the model's bounding box (0–1 on each axis)",
-        ),
-        MeshMapKind::AmbientOcclusion => lang.pick(
-            "どれだけ開けているか。1 は何にも遮られず、0 はどの向きにも近くで遮られる",
-            "How open each texel is: 1 is unblocked, 0 is blocked close by in every direction",
-        ),
-        MeshMapKind::Curvature => lang.pick(
-            "0.5 は平ら。明るいほど凸（外側の縁）、暗いほど凹（内側の角）",
-            "0.5 is flat; brighter is convex (outer edges), darker is concave (inner corners)",
-        ),
-        MeshMapKind::Thickness => lang.pick(
-            "内側へ向けたレイが反対側へ出るまでの距離を最大の距離で割ったもの。0 は薄く、1 は厚い",
-            "How far rays travel inward before leaving the other side, over the max distance: 0 is thin, 1 is thick",
-        ),
-        MeshMapKind::TangentNormal => lang.pick(
-            "高ポリの法線をこのモデルの接空間で（OpenGL、Y+）。高ポリに当たらなければ平ら",
-            "The high poly's normals in this model's tangent space (OpenGL, Y+). Flat where it is missed",
-        ),
-        MeshMapKind::Height => lang.pick(
-            "投影に沿った、このモデルから高ポリまでの符号付きの距離（外側が明るい）。当たらなければ 0.5",
-            "The signed distance from this model to the high poly along the projection (outside is brighter). 0.5 where it is missed",
-        ),
-        MeshMapKind::Id => lang.pick(
-            "部品（スロット・メッシュ・つながった部品・UV アイランド）ごとの単色",
-            "A flat color for each part (slot, mesh, connected mesh part or UV island)",
-        ),
-        MeshMapKind::BentNormal => lang.pick(
-            "AO のレイの、遮られなかった向きの平均（ワールド空間）",
-            "The average unblocked direction of the AO rays (world space)",
-        ),
-        MeshMapKind::Opacity => lang.pick(
-            "高ポリに当たれば 1、外れれば 0（高ポリが無ければモデルが覆う所は 1）",
-            "1 where the high poly is hit, 0 where it is missed (1 where the model covers when there is none)",
-        ),
+        MeshMapKind::WorldNormal => lang.t("bake-the-model-s-smooth-vertex-tip"),
+        MeshMapKind::Position => lang.t("bake-positions-normalized-to-the-model-tip"),
+        MeshMapKind::AmbientOcclusion => lang.t("bake-how-open-each-texel-is-tip"),
+        MeshMapKind::Curvature => lang.t("bake-0-5-is-flat-brighter-tip"),
+        MeshMapKind::Thickness => lang.t("bake-how-far-rays-travel-inward-tip"),
+        MeshMapKind::TangentNormal => lang.t("bake-the-high-poly-s-normals-tip"),
+        MeshMapKind::Height => lang.t("bake-the-signed-distance-from-this-tip"),
+        MeshMapKind::Id => lang.t("bake-a-flat-color-for-each-tip"),
+        MeshMapKind::BentNormal => lang.t("bake-the-average-unblocked-direction-of-tip"),
+        MeshMapKind::Opacity => lang.t("bake-1-where-the-high-poly-tip"),
     }
 }
 
 fn id_source_help(lang: Lang, source: pigmentra_core::mesh_maps::MeshIdSource) -> &'static str {
     use pigmentra_core::mesh_maps::MeshIdSource as S;
     match source {
-        S::MeshPart => lang.pick(
-            "つながった部品（3D で辺を共有する三角形。UV の継ぎ目をまたぐ）ごとの色",
-            "A color per connected piece of the mesh (triangles sharing edges in 3D, across UV seams)",
-        ),
-        S::UvIsland => lang.pick("UV アイランドごとの色", "A color per UV island"),
-        S::Mesh => lang.pick("メッシュ（レンダラー）ごとの色", "A color per mesh (renderer)"),
-        S::MaterialSlot => lang.pick(
-            "マテリアルのスロット（レンダラーのサブメッシュ）ごとの色",
-            "A color per material slot (a renderer's submesh)",
-        ),
+        S::MeshPart => lang.t("bake-a-color-per-connected-piece-tip"),
+        S::UvIsland => lang.t("bake-a-color-per-uv-island-tip"),
+        S::Mesh => lang.t("bake-a-color-per-mesh-renderer-tip"),
+        S::MaterialSlot => lang.t("bake-a-color-per-material-slot-tip"),
         S::VertexColor | S::MaterialAsset => "",
     }
 }

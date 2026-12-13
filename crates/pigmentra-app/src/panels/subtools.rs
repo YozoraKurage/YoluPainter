@@ -1,79 +1,65 @@
-//! 左のドックの「サブツール」のパネル（クリスタのサブツール・ツールプロパティ・ブラシサイズを 1 か所にしたもの）。中身は今の道具に合わせて替わる:
-//! 上から、サブツールの一覧（ブラシは取り込みも含むブラシの一覧とグループのタブ、消しゴムは消しゴムの一覧、バケツ・グラデーションなどはその道具の
-//! 設定の組のプリセット、選択の道具は選択の道具の一覧、パスは 1 つ）、ツールプロパティ（今の道具の設定の全部。値はオプションバーと同じ状態）、
-//! ブラシサイズ（大きさを持つ道具だけ）。入りきらなければ全体がスクロールする。右の「プロパティ」には道具の設定を出さない。
-//! 一覧の操作は、ブラシ・消しゴムが `Action::Brush`、そのほかのプリセットが `Action::SubTool`、選択の道具が `Action::SelectTool`。
-//! 画面には名前と値だけを出し、説明はツールチップ。道具の欄は道具の表（`tools`）が持つ。
+//! 左のドックの「サブツール」のパネル（クリスタのサブツールに当たる）: 今のツールのサブツールの一覧がパネルの高さいっぱいに出る
+//! （ブラシは取り込みも含むブラシの一覧とグループのタブ、消しゴムは消しゴムの一覧、バケツ・グラデーションなどはそのツールの設定の組のプリセット、
+//! 選択のツールは選択のツールの一覧、パスは 1 つ）。ツールプロパティとブラシサイズは別のパネル（`tool_props`）。右の「プロパティ」にはツールの設定を出さない。
+//! 一覧の操作は、ブラシ・消しゴムが `Action::Brush`、そのほかのプリセットが `Action::SubTool`、選択のツールが `Action::SelectTool`。
+//! 画面には名前と値だけを出し、説明はツールチップ。ツールの欄はツールの表（`tools`）が持つ。
 
 use egui::{pos2, vec2, Color32, Rect, Sense, Ui, WidgetInfo, WidgetType};
 
-use super::brushes::{self, FOOTER_HEIGHT, GROUP_STRIP, MIN_LIST, ROW_HEIGHT, SECTION_HEIGHT};
-use crate::brushes::Group;
+use super::brushes::{self, FOOTER_HEIGHT};
 use crate::m2_menu::Popup;
 use crate::state::{Action, AppState, Tool};
 use crate::subtool::{Key, SubToolAction};
 use crate::tools::SubTools;
+use crate::toolset::SlotId;
 use crate::ui::menu::context_anchor;
 use crate::ui::scroll::Scroll;
 use crate::ui::theme as t;
-use crate::ui::widgets::{self as w, Align, Rows};
+use crate::ui::widgets::{self as w, Align};
 
-/// プリセット・道具の行の高さと、一覧が縮めずに出す行の数の上限。
+/// プリセット・ツールの行の高さ。
 const ROW: f32 = 28.0;
-const MAX_ROWS: f32 = 8.0;
 
-/// 一覧の縦の組み立て（上の帯・行・下の帯）。
+/// 一覧の縦の組み立て（上の帯・下の帯。間が行）。
 struct ListShape {
     strip: f32,
-    /// 行の全部の高さ（スクロールの中身）。
-    body: f32,
     footer: f32,
-    /// 余った高さを全部使う（ブラシの一覧。グループを替えても下の欄が動かない）。
-    fills: bool,
+    /// グループのタブを並べる幅（スクロールの帯の分を先に引く。組み立てと描くのを同じ幅にする）。
+    tabs_width: f32,
 }
 
-fn list_shape(app: &AppState, tool: Tool) -> ListShape {
+/// ブラシ・消しゴムのツールの一覧に出すツールの列の 1 つ（今のツール。列に無いツールをキーで使っているときは、そのツールの最初の 1 つ）。
+fn brush_slot(app: &AppState, tool: Tool) -> Option<SlotId> {
+    let set = &app.toolset.set;
+    set.active_slot()
+        .filter(|s| s.tool == tool)
+        .map(|s| s.id)
+        .or_else(|| set.first_of(tool))
+}
+
+fn list_shape(ui: &Ui, app: &AppState, tool: Tool, width: f32) -> ListShape {
+    let tabs_width = (width - crate::ui::scroll::BAR_WIDTH).max(40.0);
     match tool.def().subtools {
-        SubTools::Brushes => ListShape {
-            strip: GROUP_STRIP,
-            body: app.brushes.lib.in_group(brush_group(app)).len() as f32 * ROW_HEIGHT,
-            footer: FOOTER_HEIGHT,
-            fills: true,
-        },
-        SubTools::Erasers => ListShape {
-            strip: 0.0,
-            body: app.brushes.lib.in_group(Group::Eraser).len() as f32 * ROW_HEIGHT,
-            footer: FOOTER_HEIGHT,
-            fills: true,
-        },
+        SubTools::Brushes | SubTools::Erasers => {
+            let strip = brush_slot(app, tool).map_or(0.0, |s| {
+                brushes::tab_layout(ui.painter(), app, s, tabs_width).1
+            });
+            ListShape {
+                strip,
+                footer: FOOTER_HEIGHT,
+                tabs_width,
+            }
+        }
         SubTools::Presets => ListShape {
             strip: 0.0,
-            body: app.subtool_list(tool).map_or(0, |l| l.entries().len()) as f32 * ROW,
             footer: FOOTER_HEIGHT,
-            fills: false,
+            tabs_width,
         },
-        SubTools::Tools(tools) => ListShape {
+        SubTools::Tools(_) | SubTools::Single => ListShape {
             strip: 0.0,
-            body: tools.len() as f32 * ROW,
             footer: 0.0,
-            fills: false,
+            tabs_width,
         },
-        SubTools::Single => ListShape {
-            strip: 0.0,
-            body: ROW,
-            footer: 0.0,
-            fills: false,
-        },
-    }
-}
-
-/// ブラシの道具で出すグループ（消しゴムのグループは消しゴムの道具のものなので、そのときは先頭のグループ）。
-fn brush_group(app: &AppState) -> Group {
-    let group = app.brushes.ui.group;
-    if group.is_eraser() {
-        Group::Pen
-    } else {
-        group
     }
 }
 
@@ -184,15 +170,14 @@ fn preset_row(ui: &mut Ui, app: &mut AppState, tool: Tool, row: Rect, view: RowV
     response
         .widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, selected, name));
     let tip = if modified {
-        app.lang
-            .pick(format!("{name}（変更あり）"), format!("{name} (modified)"))
+        app.lang.f("panels-modified-tip", &[("name", &name)])
     } else {
         name.to_owned()
     };
     let _ = response.on_hover_text(tip);
 }
 
-/// 道具の一覧の行（アイコン・名前・キー）。押すと道具が替わる。
+/// ツールの一覧の行（アイコン・名前・キー）。押すとツールが替わる。
 fn tool_row(
     ui: &mut Ui,
     app: &mut AppState,
@@ -223,7 +208,8 @@ fn tool_row(
     );
     let name = tool.name_in(lang);
     // キーは、名前が入りきるときだけ右に出す（狭いパネルで名前を詰めない。キーはツールチップにも）
-    let key = Some(tool.key())
+    let key_text = crate::shortcuts::tool_key(tool);
+    let key = Some(key_text.as_str())
         .filter(|k| !k.is_empty())
         .filter(|k| {
             let needed = 36.0
@@ -268,14 +254,14 @@ fn tool_row(
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, clickable, selected, name)
     });
-    let tip = match tool.key() {
+    let tip = match key_text.as_str() {
         "" => name.to_owned(),
         k => format!("{name} ({k})"),
     };
     let _ = response.on_hover_text(tip);
 }
 
-/// 今の行（`current` の番号）が窓（高さ `window`）に入るスクロールの値。すでに入っていれば `scroll` のまま。
+/// 今の行（`current` の番号）がウィンドウ（高さ `window`）に入るスクロールの値。すでに入っていれば `scroll` のまま。
 fn scroll_to_show(scroll: f32, current: usize, window: f32) -> f32 {
     let (top, bottom) = (current as f32 * ROW, (current + 1) as f32 * ROW);
     if top < scroll {
@@ -347,12 +333,9 @@ fn preset_footer(ui: &mut Ui, app: &mut AppState, tool: Tool, bar: Rect) {
         ("subtool.delete", tool.id()),
         "delete",
         if user {
-            lang.pick("サブツールを削除", "Delete Sub Tool")
+            lang.t("panels-delete-sub-tool-tip")
         } else {
-            lang.pick(
-                "組み込みのサブツールは消せません",
-                "Built-in sub tools cannot be deleted",
-            )
+            lang.t("panels-built-in-sub-tools-cannot-tip")
         },
         false,
         free && user,
@@ -368,10 +351,7 @@ fn preset_footer(ui: &mut Ui, app: &mut AppState, tool: Tool, bar: Rect) {
         button(x),
         ("subtool.add", tool.id()),
         "add",
-        lang.pick(
-            "今の設定を新しいサブツールに",
-            "Add the Current Settings as a Sub Tool",
-        ),
+        lang.t("panels-add-the-current-settings-as-2-tip"),
         false,
         free,
         18.0,
@@ -386,7 +366,7 @@ fn preset_footer(ui: &mut Ui, app: &mut AppState, tool: Tool, bar: Rect) {
         button(x),
         ("subtool.duplicate", tool.id()),
         "content_copy",
-        lang.pick("サブツールを複製", "Duplicate Sub Tool"),
+        lang.t("panels-duplicate-sub-tool-tip"),
         false,
         free,
         16.0,
@@ -402,12 +382,9 @@ fn preset_footer(ui: &mut Ui, app: &mut AppState, tool: Tool, bar: Rect) {
         ("subtool.revert", tool.id()),
         "restart_alt",
         if modified {
-            lang.pick(
-                "元の設定に戻す（変更あり）",
-                "Revert to the original settings (modified)",
-            )
+            lang.t("panels-revert-to-the-original-settings-tip")
         } else {
-            lang.pick("元の設定に戻す", "Revert to the original settings")
+            lang.t("panels-revert-to-the-original-settings-2-tip")
         },
         false,
         free && modified,
@@ -419,26 +396,45 @@ fn preset_footer(ui: &mut Ui, app: &mut AppState, tool: Tool, bar: Rect) {
     }
 }
 
+/// 一覧の行の矩形（上の帯と下の帯の間。パネルが低すぎて入らなければ高さ 0）。
+fn list_body_rect(area: Rect, shape: &ListShape) -> Rect {
+    let top = area.top() + shape.strip;
+    Rect::from_min_max(
+        pos2(area.left(), top),
+        pos2(area.right(), (area.bottom() - shape.footer).max(top)),
+    )
+}
+
 /// サブツールの一覧の全体（上の帯・行・下の帯）。`area` は一覧の矩形。
 fn list_section(ui: &mut Ui, app: &mut AppState, tool: Tool, area: Rect, shape: &ListShape) {
     let strip = Rect::from_min_size(area.min, vec2(area.width(), shape.strip));
-    let body = Rect::from_min_max(
-        pos2(area.left(), area.top() + shape.strip),
-        pos2(area.right(), area.bottom() - shape.footer),
-    );
+    let body = list_body_rect(area, shape);
     let footer = Rect::from_min_max(pos2(area.left(), area.bottom() - shape.footer), area.max);
     match tool.def().subtools {
-        SubTools::Brushes => {
-            brushes::group_strip(ui, strip, app);
-            let group = brush_group(app);
-            brushes::list_body(ui, app, body, group);
-            brushes::footer(ui, app, footer, true);
-        }
-        SubTools::Erasers => {
-            brushes::list_body(ui, app, body, Group::Eraser);
-            // 取り込みのファイルを落とす先はブラシの一覧だけ
-            app.brushes.ui.list_rect = None;
-            brushes::footer(ui, app, footer, false);
+        SubTools::Brushes | SubTools::Erasers => {
+            let Some(slot) = brush_slot(app, tool) else {
+                return;
+            };
+            let tabs = Rect::from_min_size(strip.min, vec2(shape.tabs_width, strip.height()));
+            {
+                let p = ui.painter();
+                w::fill(p, strip, t::PANEL_HEADER);
+                w::hline(
+                    p,
+                    strip.left(),
+                    strip.right(),
+                    strip.bottom() - 1.0,
+                    t::BORDER,
+                );
+            }
+            brushes::group_tabs(ui, tabs, app, slot);
+            brushes::list_body(ui, app, body, slot);
+            let erasers = tool.def().subtools == SubTools::Erasers;
+            if erasers {
+                // 取り込みのファイルを落とす先はブラシの一覧だけ
+                app.ui.brushes_list_rect = None;
+            }
+            brushes::footer(ui, app, footer, !erasers);
         }
         SubTools::Presets => {
             let lang = app.lang;
@@ -489,140 +485,21 @@ fn list_section(ui: &mut Ui, app: &mut AppState, tool: Tool, area: Rect, shape: 
 pub fn show(ui: &mut Ui, app: &mut AppState) {
     let r = ui.max_rect();
     ui.advance_cursor_after_rect(r);
-    let ctx = ui.ctx().clone();
-    app.brushes.samples.begin_frame(ctx.cumulative_pass_nr());
-    let lang = app.lang;
+    app.ui.samples.begin_frame(ui.ctx().cumulative_pass_nr());
     let tool = app.tool;
-    let def = tool.def();
     app.subtools.ui.panel_right = r.right();
     app.subtool_follow(tool);
-
-    // 取り込んだブラシが無くなったら、「取り込み」のタブは消えるので、ほかのグループへ戻す
-    if app.brushes.ui.group == Group::Imported
-        && !brushes::tab_groups(app).contains(&Group::Imported)
-    {
-        app.brushes.ui.group = Group::Pen;
-        app.brushes.ui.list_scroll = 0.0;
-    }
-    let props_open = app.section_open("tool-props", true);
-    let sized = def.sized;
-    let size_open = sized && app.section_open("brush-sizes", true);
-    let props_h = if props_open {
-        app.subtools.ui.props_content[tool as usize]
-    } else {
-        0.0
-    };
-    let size_h = if size_open {
-        brushes::sizes_height(r.width() - 8.0)
-    } else {
-        0.0
-    };
-    let fixed = SECTION_HEIGHT + props_h + if sized { SECTION_HEIGHT + size_h } else { 0.0 };
-    let shape = list_shape(app, tool);
-    let avail = (r.height() - fixed).max(0.0);
-    // ブラシの一覧は余った高さを全部使う。ほかの一覧は行の数の高さ（ツールプロパティが長くても縮めない。全体がスクロールする）で、
-    // 多くなったら一覧の中でスクロールする
-    let list_h = if shape.fills {
-        avail.max(shape.strip + MIN_LIST + shape.footer)
-    } else {
-        shape.strip + shape.body.min(MAX_ROWS * ROW) + shape.footer
-    };
-    let content = fixed + list_h;
-    app.brushes.ui.panel_content = content;
-
-    // 全体のスクロール（一覧の中でホイールを使い切れなければ、全体を送る）
-    let (list_content, list_view) = match def.subtools {
-        SubTools::Brushes | SubTools::Erasers => (
-            app.brushes.ui.list_content,
-            list_h - shape.strip - shape.footer,
-        ),
-        _ => (
-            app.subtools.ui.list_content,
-            list_h - shape.strip - shape.footer,
-        ),
-    };
-    let list_scrolls = list_content > list_view;
-    let list_top_guess = r.top() - app.brushes.ui.panel_scroll + shape.strip;
-    let list_rect_guess =
-        Rect::from_min_size(pos2(r.left(), list_top_guess), vec2(r.width(), list_view));
-    if ui.rect_contains_pointer(r) {
+    let shape = list_shape(ui, app, tool, r.width());
+    // ホイールは一覧の中で受ける（行の外へ送る全体のスクロールは無い。範囲は一覧が収める）
+    if ui.rect_contains_pointer(list_body_rect(r, &shape)) {
         let wheel = ui.input(|i| i.smooth_scroll_delta.y);
-        if ui.rect_contains_pointer(list_rect_guess) && list_scrolls {
-            match def.subtools {
-                SubTools::Brushes | SubTools::Erasers => app.brushes.ui.list_scroll -= wheel,
-                _ => app.subtools.ui.list_scroll -= wheel,
-            }
-        } else {
-            app.brushes.ui.panel_scroll -= wheel;
+        match tool.def().subtools {
+            SubTools::Brushes | SubTools::Erasers => app.brushes.ui.list_scroll -= wheel,
+            _ => app.subtools.ui.list_scroll -= wheel,
         }
     }
-    let bar = Scroll::new(r, content, &mut app.brushes.ui.panel_scroll);
-    let scroll = app.brushes.ui.panel_scroll;
-    let area = Rect::from_min_max(
-        pos2(r.left(), r.top() - scroll),
-        pos2(r.right() - bar.reserved(), r.bottom()),
-    );
     let outer = ui.clip_rect();
     ui.set_clip_rect(r.intersect(outer));
-
-    let mut y = area.top();
-    list_section(
-        ui,
-        app,
-        tool,
-        Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), list_h)),
-        &shape,
-    );
-    y += list_h;
-    // ツールプロパティ
-    let open = brushes::section_band(
-        ui,
-        app,
-        y,
-        area,
-        "tool-props",
-        lang.pick("ツールプロパティ", "Tool Properties"),
-        "tune",
-    );
-    y += SECTION_HEIGHT;
-    if open {
-        let mut rows = Rows::compact(
-            Rect::from_min_max(
-                pos2(area.left(), y),
-                pos2(area.right(), area.bottom().max(y + 1.0)),
-            ),
-            0.0,
-        );
-        (def.properties)(ui, app, &mut rows, &ctx);
-        rows.indent = 0.0;
-        rows.space(6.0);
-        // 中身の高さは次のフレームの組み立てに使う（変わったら、すぐ組み立て直す）
-        if (rows.used() - app.subtools.ui.props_content[tool as usize]).abs() > 0.5 {
-            ctx.request_repaint();
-        }
-        app.subtools.ui.props_content[tool as usize] = rows.used();
-        y += rows.used();
-    }
-    // ブラシサイズ（大きさを持つ道具だけ）
-    if sized {
-        let open = brushes::section_band(
-            ui,
-            app,
-            y,
-            area,
-            "brush-sizes",
-            lang.pick("ブラシサイズ", "Brush Size"),
-            "target",
-        );
-        y += SECTION_HEIGHT;
-        if open {
-            brushes::sizes_body(
-                ui,
-                app,
-                Rect::from_min_size(pos2(area.left(), y), vec2(area.width(), size_h)),
-            );
-        }
-    }
+    list_section(ui, app, tool, r, &shape);
     ui.set_clip_rect(outer);
-    bar.end(ui, "subtools.panel.scroll", &mut app.brushes.ui.panel_scroll);
 }

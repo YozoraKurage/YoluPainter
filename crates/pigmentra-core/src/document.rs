@@ -1,13 +1,14 @@
 //! 文書（C# の PaintDocument）。
 //!
-//! - 層は下から上の平らな並び。グループの中身はグループのすぐ下に続けて並ぶ（[`Layer::parent`]）。
+//! - レイヤーは下から上の平らな並び。グループの中身はグループのすぐ下に続けて並ぶ（[`Layer::parent`]）。
 //! - どの編集も 1 回の Undo になり、断った編集は何も変えない。
-//! - 履歴はタイルの前後の状態そのもの（ブラシの再生や画布全体の写しではない）と、属性・構造の前後で、予算（既定 64 MiB）を
+//! - 履歴はタイルの前後の状態そのもの（ブラシの再生やキャンバス全体の写しではない）と、属性・構造の前後で、予算（既定 64 MiB）を
 //!   超えた古い段から落とす。
 //! - 進行中のストロークがある間は、ほかの編集・Undo・Redo を断る（ストロークは文書が持ち、[`Stroke`] はその札）。
 //! - 変化の記録（`change_serial` と `changed_tiles`）は、合成が変わり得るタイルをチャンネルごとに数で覚える。履歴や保存とは別。
 //! - チャンネルは文書の一覧（[`ChannelInfo`]）。0〜5 は標準の 6 つで、ユーザーチャンネルは足せる（[`Document::add_channel`]）。
 
+use crate::Reason;
 mod batch;
 mod history;
 pub use history::HistoryKind;
@@ -17,34 +18,42 @@ mod edits;
 mod effects;
 mod eval;
 mod layer_path;
-mod look;
+mod layer_sets;
+mod saved_mark;
+pub use layer_sets::{LayerSetInfo, MAX_LAYER_SETS};
+mod layer_text;
 pub(crate) mod locks;
+mod look;
+mod mask_ops;
 mod material;
 mod merge;
 mod operations;
 mod outputs;
 mod regions;
 mod resize;
+mod rulers;
 mod transform;
 mod warp;
 pub use warp::{Homography, LiquifyDab, LiquifyMode, Warp, WarpMesh, WarpPoint};
 mod triangle_fill;
-pub use structure::MAX_GROUP_DEPTH;
 pub use clipboard::{ClipboardRefusal, ClipboardSource, PasteResult, PixelClipboard};
 pub use locks::LayerLocks;
+pub use mask_ops::{MaskCopy, MaskPasteResult};
 pub use merge::{LayerMergeReport, MergeMethod, MergeRefusal};
 pub use resize::{CanvasResampling, PreparedResize, ResizeReport};
+pub use structure::MAX_GROUP_DEPTH;
 pub use transform::{Affine2D, Resampling};
 pub use triangle_fill::TriangleFill;
-mod selection;
 mod saved_selections;
+mod selection;
 pub use saved_selections::{
     clean_saved_name, SavedSelection, MAX_SAVED_NAME_CHARS, MAX_SAVED_SELECTIONS,
 };
 mod smart;
-mod snapshot;
 mod smart_resample;
+mod snapshot;
 mod structure;
+mod uv_seams;
 
 use std::collections::hash_map::RandomState;
 use std::collections::HashMap;
@@ -70,17 +79,20 @@ use crate::types::{
     BlendMode, Channel, ChannelInfo, ChannelKind, LayerKind, Rect, Rgba8, RowOrder, TileCoord,
 };
 
-pub use crate::layer::{Layer, LayerId};
+pub use crate::layer::{Layer, LayerId, LayerSetId};
+#[cfg(test)]
+mod cache_tests;
 #[cfg(test)]
 mod memo_tests;
 pub use eval::EffectCounters;
 pub(crate) use eval::EvalSet;
+pub use uv_seams::SeamFallback;
 
 /// 合成したタイル 1 枚（[`Document::composite_tiles`]・[`Document::composite_coarse_tiles`]）。
 #[derive(Clone, Debug)]
 pub struct CompositedTile {
     pub coord: TileCoord,
-    /// 画布の中のタイルの矩形（端のタイルは画布の内側だけ）。
+    /// キャンバスの中のタイルの矩形（端のタイルはキャンバスの内側だけ）。
     pub rect: Rect,
     /// 画素の拾い方: 1 なら全画素、そうでなければ歩幅ごとに 1 画素（粗い合成）。
     pub stride: u32,
@@ -89,6 +101,15 @@ pub struct CompositedTile {
 }
 
 impl CompositedTile {
+    /// 歩幅 1 のタイル（`composite_tiles_then` の仕上げ）。
+    fn whole(_: usize, coord: TileCoord, rect: Rect, pixels: Vec<u8>) -> Self {
+        CompositedTile {
+            coord,
+            rect,
+            stride: 1,
+            pixels,
+        }
+    }
     /// 画像の幅・高さ（画素）。
     pub fn size(&self) -> (u32, u32) {
         (
@@ -132,6 +153,24 @@ impl Stroke {
     pub fn add_sample(&mut self, doc: &mut Document, sample: BrushSample) -> Result<(), CoreError> {
         doc.stroke_add(self.id, sample)
     }
+    /// 直線の終わり: 手ぶれ補正の筆を、ここまでの最後の入力の点まで描き、待たせている曲線の区間も描き切って、そこを角にして続ける（確定のときと
+    /// 同じ詰め方・区間の描き方で、ストロークは続く。次の区間は、その点から曲線を始め直す）。決まった点（Shift の直線の押した点）までまっすぐに
+    /// 届かせたい入力の後に呼ぶ。続きの入力には、また補正と曲線が効く。補正も曲線も無いブラシでは線の形は変わらない。最初の 2 つの入力の直後に
+    /// 呼ぶと、入り抜きを掛けない直線になる（Shift の直線。直線の終点のそばで離せば、終わりの抜きも掛けない）。失敗したら、このストロークは
+    /// 取り消してから返す。
+    pub fn end_line(&mut self, doc: &mut Document) -> Result<(), CoreError> {
+        match &doc.active {
+            Some(a) if a.id == self.id => {}
+            _ => return Err(CoreError::NoActiveStroke),
+        }
+        if doc.triangle_fill.is_some() {
+            return Ok(());
+        }
+        doc.with_stroke(self.id, |state, surface, changed| {
+            state.end_line(surface, changed)
+        })
+        .map(|_| ())
+    }
     /// このストロークが使うブラシ（始めたときに写して固定したもの）。3D の面のダブが、大きさと硬さの筆圧をストロークと同じ応え
     /// （最小値と曲線）で決めるのに使う。終わったストロークは断る。
     pub fn brush(&self, doc: &Document) -> Result<std::sync::Arc<Brush>, CoreError> {
@@ -140,7 +179,7 @@ impl Stroke {
             _ => Err(CoreError::NoActiveStroke),
         }
     }
-    /// 与えた覆い（0〜1）で 1 画素を塗る（メッシュのダブ。重なる三角形の覆いは呼び手が 1 つにまとめてから）。画布の外は何もしない。
+    /// 与えた覆い（0〜1）で 1 画素を塗る（メッシュのダブ。重なる三角形の覆いは呼び手が 1 つにまとめてから）。キャンバスの外は何もしない。
     pub fn apply_pixel(
         &mut self,
         doc: &mut Document,
@@ -152,8 +191,8 @@ impl Stroke {
         doc.stroke_apply_pixel(self.id, x, y, coverage, pressure)
     }
     /// 面のダブを丸ごと塗る（3D の面のブラシ。C# の ApplyDab）: ダブの中で重なりをまとめた画素と被覆率を、渡した順に塗る。
-    /// 効果のブラシ（ぼかし・指先・クローン）は、どの画素を書くより前に読み元を凍結する。center は指先の中心（画布の画素の座標）。
-    /// 画布の外の画素は飛ばす。失敗したら、このストロークは取り消してから返す。
+    /// 効果のブラシ（ぼかし・指先・クローン）は、どの画素を書くより前に読み元を凍結する。center は指先の中心（キャンバスの画素の座標）。
+    /// キャンバスの外の画素は飛ばす。失敗したら、このストロークは取り消してから返す。
     pub fn apply_dab(
         &mut self,
         doc: &mut Document,
@@ -193,15 +232,28 @@ impl Stroke {
             state.apply_pixel(surface, x, y, coverage, pressure, Some(at), changed)
         })
     }
-    /// クローンが読む元（と、色の混ぜが「全レイヤーから」で読む下地）を、描く層ではなく見えている層の重なり（チャンネルごとの合成）に
-    /// する（C# の UseCompositeCloneSource）。最初のダブの前に、層が画素を持ち得るタイルだけを合成して凍結する（書き込みの途中で合成を
+    /// クローンが読む元（と、色の混ぜが「全レイヤーから」で読む下地）を、描くレイヤーではなく見えているレイヤーの重なり（チャンネルごとの合成）に
+    /// する（C# の UseCompositeCloneSource）。最初のダブの前に、レイヤーが画素を持ち得るタイルだけを合成して凍結する（書き込みの途中で合成を
     /// 読み返さない）。複数チャンネルのストロークは、チャンネルごとにそのチャンネルの合成を凍結する。タイルの写しと索引はストロークの
     /// 予算に数える。クローンでも「全レイヤーから」の色の混ぜでもないブラシ・マスクへのストローク・最初のダブより後・予算を超える、の
     /// どれも、このストロークを取り消してから返す。
     pub fn use_composite_clone_source(&mut self, doc: &mut Document) -> Result<(), CoreError> {
         doc.use_composite_clone_source(self.id)
     }
-    /// 写像された面のダブ（3D の面のクローン・指先。C# の ApplyMappedDab）: 画素ごとに、読む場所（画素中心の最大 4 点と重み。UV の島の
+    /// はみ出し防止（[`Brush::reference_lines`]）の参照の重なりを、印のある参照レイヤー `marked`（グループは子孫も。
+    /// [`Document::reference_view`] と同じ合成）のチャンネル `channel` の合成にする。最初のダブの前にだけ呼べ、写しをここで凍結する
+    /// （この後に参照レイヤーや印が変わっても、このストロークは変わらない）。複数チャンネルのストロークは、どのチャンネルも同じ範囲で塗る。
+    /// ブラシがはみ出し防止を使わない・`marked` に文書のレイヤーが 1 つも無いときは何もせず false（はみ出し防止は効かない）。
+    /// 最初のダブより後・知らないチャンネルは、このストロークを取り消してから返す。
+    pub fn use_reference_layers(
+        &mut self,
+        doc: &mut Document,
+        marked: &std::collections::HashSet<LayerId>,
+        channel: Channel,
+    ) -> Result<bool, CoreError> {
+        doc.use_reference_layers(self.id, marked, channel)
+    }
+    /// 写像された面のダブ（3D の面のクローン・指先。C# の ApplyMappedDab）: 画素ごとに、読む場所（画素中心の最大 4 点と重み。UV アイランドの
     /// 継ぎ目の向こうも）を呼び手が決めて渡す。全ての読みをどの画素を書くより前に済ませるので、同じダブの中で先に変えた画素を読まない。
     /// 指先の最初の拾いと面の方向は呼び手が決める。points はステンシルの画素ごとの点（pixels と同じ数）、sampling_bytes は呼び手の
     /// 参照の計画（展開の図）の名目のバイトで、ダブの間だけ予算に数える。同じ画素の重複・範囲外・参照の無い画素・クローンでも指先でも
@@ -227,6 +279,32 @@ impl Stroke {
             )
         })
     }
+    /// 3D の面のダブを 1 つ始める（ストロークの全部のチャンネルで）: ダブごとの色を次の色へ進め、塗るダブなら、そのゆらぎの不透明度と
+    /// 流量の係数を覚える（この後の `apply_pixel`・`apply_dab`・`apply_mapped_dab` が、係数と紙の質感を当てる）。
+    pub(crate) fn begin_surface_dab(
+        &mut self,
+        doc: &mut Document,
+        look: Option<crate::brush::SurfaceDabLook>,
+        color: &[f64; 4],
+    ) -> Result<(), CoreError> {
+        doc.with_stroke(self.id, |state, surface, changed| {
+            state.begin_surface_dab(surface, look, color, changed)
+        })
+        .map(|_| ())
+    }
+    /// 3D の面のストローク: 水彩境界の幅・ぼかし幅（画面の点）をテクセルへ直す係数（画面の点 1 つのテクセルの数）。全部のチャンネルで、
+    /// 最初の 1 回だけ覚える。
+    pub(crate) fn set_water_edge_scale(
+        &mut self,
+        doc: &mut Document,
+        texels_per_point: f64,
+    ) -> Result<(), CoreError> {
+        doc.with_stroke(self.id, |state, _, _| {
+            state.set_water_edge_scale(texels_per_point);
+            Ok(false)
+        })
+        .map(|_| ())
+    }
     /// 指先の前の位置を忘れる（3D の面で UV の継ぎ目をまたぐとき。次のダブは位置を覚えるだけ）。
     pub fn reset_effect_direction(&mut self, doc: &mut Document) -> Result<(), CoreError> {
         match doc.active.as_mut() {
@@ -244,6 +322,17 @@ impl Stroke {
     pub fn id(&self) -> u64 {
         self.id
     }
+    /// 描き直し（後補正）: ストロークが変えた画素を描く前へ戻し、始めたときと同じ形の空のストロークにする（ストロークの ID・選択範囲・凍結した合成の
+    /// 参照元は同じ。確定すると、描く前からの 1 回の Undo）。3D の面のストロークが、整えた入力で描き直す前に呼ぶ。
+    pub(crate) fn restart(&mut self, doc: &mut Document) -> Result<(), CoreError> {
+        match &doc.active {
+            Some(a) if a.id == self.id && doc.triangle_fill.is_none() => {
+                doc.restart_active_strokes();
+                Ok(())
+            }
+            _ => Err(CoreError::NoActiveStroke),
+        }
+    }
 }
 
 /// ストロークの確定の結果。
@@ -255,6 +344,9 @@ pub struct StrokeResult {
     pub stamps: u64,
     /// 受け取った入力の点の数。
     pub samples: u64,
+    /// 3D の対称（[`crate::Brush::model_symmetry`]）の写しを作れなかった最後の理由（確定のときに描いた待ちのダブも含む。
+    /// 全部写せたか、3D の対称が無ければ None）。
+    pub copy_note: Option<crate::geometry::MirrorOutcome>,
 }
 
 /// 進行中のストロークの数（確定の前に見る）。
@@ -270,9 +362,12 @@ pub struct StrokeStats {
     pub parallel_dabs: u64,
     /// 同じ入力を受けるチャンネル（面）の数（複数チャンネルのストロークは 2 以上）。
     pub targets: usize,
+    /// 3D の対称（[`crate::Brush::model_symmetry`]）の写しを作れなかった最後の理由（面が無い・別のテクスチャセット。全部写せたか、
+    /// 3D の対称が無ければ None）。
+    pub copy_note: Option<crate::geometry::MirrorOutcome>,
 }
 
-/// ストロークが描く面: 層のチャンネルか、層のマスク。
+/// ストロークが描く面: レイヤーのチャンネルか、レイヤーのマスク。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Target {
     Channel(Channel),
@@ -286,7 +381,7 @@ pub(crate) struct TileChange {
     after: Option<Tile>,
 }
 
-/// 層の属性（Undo の前後の値）。
+/// レイヤーの属性（Undo の前後の値）。
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Property {
     Locks(LayerLocks),
@@ -302,23 +397,31 @@ pub(crate) enum Property {
     ChannelBlend(Channel, ChannelBlend),
 }
 
-/// 層の並びと入れ子（下から上の ID と親）。
+/// レイヤーの並びと入れ子（下から上の ID と親）。
 type Order = Vec<(LayerId, Option<LayerId>)>;
 
-/// 履歴の 1 段。Insert・Remove・Structure の層は、文書に無い側の状態のときに段が持つ。
+/// 履歴の 1 段。Insert・Remove・Structure のレイヤーは、文書に無い側の状態のときに段が持つ。
 pub(crate) enum Command {
     Material(material::MaterialCommand),
     IdColors {
         old: crate::mesh_maps::IdColorAssignments,
         new: crate::mesh_maps::IdColorAssignments,
     },
+    /// 重なった UV のテクセルの持ち主の決め方（ベイクの優先）。
+    BakePriority {
+        old: crate::mesh_maps::MeshOverlapPriority,
+        new: crate::mesh_maps::MeshOverlapPriority,
+    },
     Swap(Box<operations::State>),
     Stroke {
         layer: LayerId,
         target: Target,
         changes: Vec<TileChange>,
+        /// この段で初めてチャンネルの面を作った（`Target::Channel` のときだけ）。取り消しで空に戻った面を外してチャンネルを無効に戻し、
+        /// やり直しで作り直す（空の面でもレイヤーは合成に入るので、残すと見た目が戻らない）。
+        created: bool,
     },
-    /// まとまり（層、またはグループと中身。len 枚）を index へ入れる。
+    /// まとまり（レイヤー、またはグループと中身。len 枚）を index へ入れる。
     Insert {
         index: usize,
         len: usize,
@@ -330,7 +433,7 @@ pub(crate) enum Command {
         len: usize,
         block: Option<Vec<Layer>>,
     },
-    /// 並び・入れ子の切り替え（移動・グループ化・解除）。spare は文書に無い側の層（グループの層）。
+    /// 並び・入れ子の切り替え（移動・グループ化・解除）。spare は文書に無い側のレイヤー（グループのレイヤー）。
     Structure {
         before: Order,
         after: Order,
@@ -343,7 +446,7 @@ pub(crate) enum Command {
         new: Property,
     },
     /// チャンネルの有効・無効。有効にして初めて面ができたときは、取り消しで（空の）面を外し、やり直しで作り直す
-    /// （ストロークの段は面を層とチャンネルで引くので、作り直した面へ戻せる）。
+    /// （ストロークの段は面をレイヤーとチャンネルで引くので、作り直した面へ戻せる）。
     ChannelEnabled {
         id: LayerId,
         channel: Channel,
@@ -378,7 +481,7 @@ pub(crate) enum Command {
         old: NormalSettings,
         new: NormalSettings,
     },
-    /// チャンネルの一覧の 1 つを変える（足す・消す・変える）。消すときは層のそのチャンネルの中身を段が持つ。
+    /// チャンネルの一覧の 1 つを変える（足す・消す・変える）。消すときはレイヤーのそのチャンネルの中身を段が持つ。
     ChannelInfo {
         channel: Channel,
         old: Option<ChannelInfo>,
@@ -390,7 +493,7 @@ pub(crate) enum Command {
         old: Option<SelectionMask>,
         new: Option<SelectionMask>,
     },
-    /// 層（内容）またはマスクのフィルターのスタックの入れ替え。
+    /// レイヤー（内容）またはマスクのフィルターのスタックの入れ替え。
     Stack {
         id: LayerId,
         target: FilterTarget,
@@ -417,7 +520,7 @@ pub(crate) enum Command {
         old: Projection,
         new: Projection,
     },
-    /// 層のパスを付ける・差し替える・外す（画素の入れ替えを伴うことがある）。
+    /// レイヤーのパスを付ける・差し替える・外す（画素の入れ替えを伴うことがある）。
     Path(layer_path::PathCommand),
     /// 複数の段を 1 段にまとめたもの（`Document::batch`・貼り付け）。当てるのは先頭から、戻すのは末尾から。
     Compound(Vec<Entry>),
@@ -431,6 +534,19 @@ pub(crate) enum Command {
         old: saved_selections::SavedList,
         new: saved_selections::SavedList,
     },
+    /// レイヤーのフィルターが UV の継ぎ目をまたぐかの文書の設定（`uv_seams`）。
+    FilterSeams {
+        old: bool,
+        new: bool,
+    },
+    /// テキストレイヤーの値を変える・外す（画素の入れ替えを伴うことがある）。
+    Text(layer_text::TextCommand),
+    /// レイヤーの定規の一覧の入れ替え（作る・動かす・消す・設定。別のレイヤーへ移すときは 2 つのレイヤー。画素も合成も変えない）。
+    Rulers {
+        changes: Vec<rulers::RulerChange>,
+    },
+    /// レイヤーセットの一覧・出力の割り当て・レイヤーの所属の入れ替え。
+    LayerSets(layer_sets::SetCommand),
 }
 
 pub(crate) struct Entry {
@@ -452,8 +568,16 @@ pub(crate) enum CoalesceKey {
     FilterSettings(FilterId),
     Projection(LayerId),
     FillGradient(LayerId, Channel),
+    /// 塗りつぶしの点のグラデーション（点のドラッグ・欄のスライダー）。
+    FillPoints(LayerId, Channel),
     /// 見た目の設定（スライダーのドラッグ）。
     Look,
+    /// 手動の ID の色（色のウィンドウのドラッグ）。
+    IdColors,
+    /// テキストレイヤーの値（打ちながら描く間）。
+    Text(LayerId),
+    /// レイヤーの定規（ドラッグ・スライダー）。
+    Rulers(LayerId),
 }
 
 /// 変化の記録: チャンネルごとに、タイルが最後に変わった通し番号。
@@ -461,12 +585,12 @@ pub(crate) enum CoalesceKey {
 struct Journal {
     serial: u64,
     tiles: Vec<HashMap<TileCoord, u64>>,
-    /// 描いているストロークの層の画素以外の変化（層の属性・並び・ほかの層の画素・チャンネルなど、`mark` を通ったもの）の回数。
+    /// 描いているストロークのレイヤーの画素以外の変化（レイヤーの属性・並び・ほかのレイヤーの画素・チャンネルなど、`mark` を通ったもの）の回数。
     /// 描いている間の下の覚え（[`composite::Memo`]）が、覚えがまだ正しいかを見る印。
     foreign: u64,
     /// ストロークが自分の面へ書いた変化を記録している間 true（`foreign` を進めない）。
     own: bool,
-    /// 描いている間の、描く層より下の合成の覚え。
+    /// 描いている間の、描くレイヤーより下の合成の覚え。
     memo: composite::Memo,
 }
 
@@ -484,7 +608,7 @@ impl Journal {
     }
 }
 
-/// 層の画素の予算の既定（256 MiB。新しい文書と、予算を指定しない読み込みの値）。
+/// レイヤーの画素の予算の既定（256 MiB。新しい文書と、予算を指定しない読み込みの値）。
 pub const DEFAULT_SOURCE_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 単独の書き手の CPU の文書。
@@ -494,6 +618,11 @@ pub struct Document {
     height: u32,
     tile_size: u32,
     layers: Vec<Layer>,
+    /// レイヤーセット（1 つ以上。並びは画面の並び）。レイヤーは `Layer::set` でどれか 1 つに入る。
+    layer_sets: Vec<LayerSetInfo>,
+    /// チャンネルの番号ごとの出力の割り当て（最終の結果をどのレイヤーセットから取るか。None はそのチャンネルの既定値）。
+    /// 文書に無いチャンネルの欄も、在るレイヤーセットか None を持つ。
+    route: layer_sets::Route,
     /// チャンネルの一覧（番号ごと。None は空き）。0〜5 は標準で必ずある。
     channels: Vec<Option<ChannelInfo>>,
     pub(crate) normal_settings: NormalSettings,
@@ -512,6 +641,8 @@ pub struct Document {
     material: material::MaterialState,
     triangle_fill: Option<triangle_fill::TriangleState>,
     id_colors: crate::mesh_maps::IdColorAssignments,
+    /// 重なった UV のテクセルの持ち主の決め方（ベイクの優先。画素ではなく文書の状態。`Document::bake_priority`）。
+    bake_priority: crate::mesh_maps::MeshOverlapPriority,
     /// 見た目の設定（3D ビューの描き方と lilToon の値。画素ではなく、正本には入らない。`look`）。
     look: crate::look::SharedLook,
     /// 外から受けた見た目（Live Link。Undo にも版にも入らない。`look`）。
@@ -528,11 +659,15 @@ pub struct Document {
     coalesce: Option<CoalesceKey>,
     trim_count: u64,
     trimmed_bytes: u64,
+    /// 保存した所の目印（[`Document::mark_saved`]・[`Document::is_clean`]）。
+    saved: saved_mark::SavedMark,
     id_counter: u64,
     /// 効果（フィルター・Generator・Anchor・画像・グラデーション）の評価と、外から渡す入力。保存も Undo もしない。
     effects: eval::EffectState,
     /// `Document::batch` の編集を実行している間 true（ストローク・Undo・Redo・履歴を消す書き込みを断る）。
     batching: bool,
+    /// レイヤーのフィルターの近傍の段が UV の継ぎ目をまたいで読むか（文書の設定。既定は入。`uv_seams`）。
+    filter_seams: bool,
 }
 
 /// 128 bit の新しい ID（std の RandomState の鍵と通し番号から）。
@@ -563,20 +698,26 @@ impl Document {
     /// タイルの大きさ（1〜1024）を選ぶ。画素の結果はタイルの大きさによらない。
     pub fn with_tile_size(width: u32, height: u32, tile_size: u32) -> Result<Document, CoreError> {
         if width == 0 || width > 32768 {
-            return Err(CoreError::InvalidArgument("width"));
+            return Err(CoreError::InvalidArgument(Reason::Width));
         }
         if height == 0 || height > 32768 {
-            return Err(CoreError::InvalidArgument("height"));
+            return Err(CoreError::InvalidArgument(Reason::Height));
         }
         if tile_size == 0 || tile_size > 1024 {
-            return Err(CoreError::InvalidArgument("tile_size"));
+            return Err(CoreError::InvalidArgument(Reason::TileSize));
         }
+        let first = LayerSetId(random_id(u64::MAX) | 1);
         Ok(Document {
             id: random_id(0) | 1,
             width,
             height,
             tile_size,
             layers: Vec::new(),
+            layer_sets: vec![LayerSetInfo {
+                id: first,
+                name: String::new(),
+            }],
+            route: [Some(first); Channel::MAX],
             channels: Channel::ALL
                 .iter()
                 .map(|c| ChannelInfo::standard(*c))
@@ -595,6 +736,7 @@ impl Document {
             material: material::MaterialState::default(),
             triangle_fill: None,
             id_colors: crate::mesh_maps::IdColorAssignments::default(),
+            bake_priority: crate::mesh_maps::MeshOverlapPriority::default(),
             look: Default::default(),
             received_look: None,
             drawn_look: None,
@@ -606,13 +748,15 @@ impl Document {
             coalesce: None,
             trim_count: 0,
             trimmed_bytes: 0,
+            saved: saved_mark::SavedMark::default(),
             id_counter: 0,
             effects: eval::EffectState::default(),
             batching: false,
+            filter_seams: true,
         })
     }
 
-    /// 読み込み直後の文書と層に保存済みのIDを復元する（層は下からの順）。
+    /// 読み込み直後の文書とレイヤーに保存済みのIDを復元する（レイヤーは下からの順）。
     /// 呼び出し前のIDを持つ履歴は消す。進行中のストローク・空ID・重複IDは拒否する。
     /// 文書を消費するので、読み込みが完了するまで外部へ公開しないこと。
     pub fn with_persistent_ids(
@@ -626,10 +770,10 @@ impl Document {
             || layer_ids.len() != self.layers.len()
             || layer_ids.iter().any(|id| id.0 == 0 || !seen.insert(*id))
         {
-            return Err(CoreError::InvalidArgument("persistent_ids"));
+            return Err(CoreError::InvalidArgument(Reason::PersistentIds));
         }
         self.id = document_id;
-        // グループの中の層の親も新しい ID へ（並びは同じなので、古い ID → 新しい ID の表で引く）
+        // グループの中のレイヤーの親も新しい ID へ（並びは同じなので、古い ID → 新しい ID の表で引く）
         let map: HashMap<LayerId, LayerId> = self
             .layers
             .iter()
@@ -659,11 +803,11 @@ impl Document {
     pub fn tile_size(&self) -> u32 {
         self.tile_size
     }
-    /// 画布全体の矩形。
+    /// キャンバス全体の矩形。
     pub fn bounds(&self) -> Rect {
         Rect::new(0, 0, self.width, self.height)
     }
-    /// タイルの矩形（画布の端で切る）。`changed_tiles` のタイルだけを合成し直すときに。画布の外のタイルは None。
+    /// タイルの矩形（キャンバスの端で切る）。`changed_tiles` のタイルだけを合成し直すときに。キャンバスの外のタイルは None。
     pub fn tile_rect(&self, coord: TileCoord) -> Option<Rect> {
         let ts = self.tile_size as u64;
         let (x, y) = (coord.x as u64 * ts, coord.y as u64 * ts);
@@ -677,7 +821,7 @@ impl Document {
             (self.height as u64 - y).min(ts) as u32,
         ))
     }
-    /// 画布のタイルの座標全部（Y、次に X）。
+    /// キャンバスのタイルの座標全部（Y、次に X）。
     pub fn canvas_tiles(&self) -> impl Iterator<Item = TileCoord> {
         let (cols, rows) = (
             self.width.div_ceil(self.tile_size),
@@ -689,7 +833,7 @@ impl Document {
     pub fn revision(&self) -> u64 {
         self.revision
     }
-    /// 層の画素（チャンネルの面とマスク）の合計のバイト数。
+    /// レイヤーの画素（チャンネルの面とマスク）の合計のバイト数。
     pub fn allocated_bytes(&self) -> u64 {
         self.layers.iter().map(|l| l.allocated_bytes()).sum()
     }
@@ -733,6 +877,7 @@ impl Document {
                     .map(|s| s.parallel_dabs)
                     .sum::<u64>(),
             targets: 1 + self.material.extra.len(),
+            copy_note: a.copy_note(),
         })
     }
 
@@ -758,9 +903,9 @@ impl Document {
         Ok(self.require_channel(channel)?.kind)
     }
 
-    // ───────── 層 ─────────
+    // ───────── レイヤー ─────────
 
-    /// 層（下から上。グループの中身はグループのすぐ下）。
+    /// レイヤー（下から上。グループの中身はグループのすぐ下）。
     pub fn layers(&self) -> &[Layer] {
         &self.layers
     }
@@ -812,16 +957,16 @@ impl Document {
         self.set_property(id, Property::Visible(visible), None)
     }
 
-    /// 不透明度 0〜1。coalesce なら、間に何も無い同じ層の不透明度の変更へまとめる（スライダーのドラッグ。終わりに `end_coalescing`）。
+    /// 不透明度 0〜1。coalesce なら、間に何も無い同じレイヤーの不透明度の変更へまとめる（スライダーのドラッグ。終わりに `end_coalescing`）。
     pub fn set_layer_opacity(
         &mut self,
         id: LayerId,
         opacity: f64,
         coalesce: bool,
     ) -> Result<(), CoreError> {
-        require_finite(opacity, "opacity")?;
+        require_finite(opacity, Reason::Opacity)?;
         if !(0.0..=1.0).contains(&opacity) {
-            return Err(CoreError::InvalidArgument("opacity"));
+            return Err(CoreError::InvalidArgument(Reason::Opacity));
         }
         self.set_property(
             id,
@@ -834,7 +979,7 @@ impl Document {
     pub fn set_layer_blend_mode(&mut self, id: LayerId, mode: BlendMode) -> Result<(), CoreError> {
         if mode == BlendMode::PassThrough && !self.layer(id).is_some_and(|l| l.is_group()) {
             self.index_of(id)?;
-            return Err(CoreError::InvalidArgument("PassThrough はグループだけ"));
+            return Err(CoreError::InvalidArgument(Reason::PassThroughNeedsGroup));
         }
         self.set_property(id, Property::Mode(mode), None)
     }
@@ -853,8 +998,8 @@ impl Document {
         if index == 0 || index >= self.layers.len() || !self.layers[index].clipping {
             return false;
         }
-        let parent = self.layers[index].parent;
-        self.layers[..index].iter().any(|l| l.parent == parent)
+        let me = &self.layers[index];
+        self.layers[..index].iter().any(|l| l.is_sibling_of(me))
     }
 
     /// 属性の変更を 1 段として記録する（同じ値なら何もしない）。
@@ -893,7 +1038,9 @@ impl Document {
                 layer
                     .adjustment
                     .as_ref()
-                    .ok_or(CoreError::Unsupported("調整の層だけが調整の設定を持つ"))?
+                    .ok_or(CoreError::Unsupported(
+                        Reason::AdjustmentSettingsNeedAdjustmentLayer,
+                    ))?
                     .clone(),
             ),
             Property::ChannelBlend(c, _) => Property::ChannelBlend(*c, layer.channel_blend(*c)),
@@ -914,7 +1061,7 @@ impl Document {
         layer
             .mask
             .as_ref()
-            .ok_or(CoreError::Unsupported("層にマスクが無い"))
+            .ok_or(CoreError::Unsupported(Reason::LayerHasNoMask))
     }
 
     /// 段を当てて積む。鍵があり、直前の段が同じ鍵のまとめなら、その段の「後」の値だけを新しくする（戻すと最初の変更の前へ）。
@@ -955,9 +1102,17 @@ impl Document {
                         *n = new
                     }
                     (Command::Look { new: n, .. }, Command::Look { new, .. }) => *n = new,
+                    (Command::IdColors { new: n, .. }, Command::IdColors { new, .. }) => *n = new,
+                    (Command::Rulers { changes: top }, Command::Rulers { changes }) => {
+                        for (id, _, after) in changes {
+                            if let Some(slot) = top.iter_mut().find(|c| c.0 == id) {
+                                slot.2 = after;
+                            }
+                        }
+                    }
                     _ => unreachable!("まとめる段は同じ種類"),
                 }
-                self.revision += 1;
+                self.merge_bump();
                 return Ok(());
             }
         }
@@ -1017,8 +1172,8 @@ impl Document {
 
     // ───────── 直接の書き込み（読み込み・管理。履歴を消す） ─────────
 
-    /// 1 タイルを丸ごと読み込む（TileSize² × 4、行優先・下の行から、画布の外の余白は 0）。読み込みなので履歴を消す。
-    /// ラスターの層だけ。面の無いチャンネルは作って有効にする。変わったら true。
+    /// 1 タイルを丸ごと読み込む（TileSize² × 4、行優先・下の行から、キャンバスの外の余白は 0）。読み込みなので履歴を消す。
+    /// ラスターレイヤーだけ。面の無いチャンネルは作って有効にする。変わったら true。
     pub fn import_tile(
         &mut self,
         id: LayerId,
@@ -1045,7 +1200,71 @@ impl Document {
         };
         if changed {
             self.mark_target_tile(index, Target::Channel(channel), coord);
-            self.external_mutation();
+            self.pixel_mutation();
+        }
+        Ok(changed)
+    }
+
+    /// タイルをまとめて丸ごと読み込む。座標の並びの順に、`fill(座標, タイルの領域)` が書いた中身で `import_tile` を 1 枚ずつ呼ぶのと
+    /// 同じ結果・同じ誤り（誤りのタイルより前のタイルは読み込んだまま）。`fill` は TileSize² × 4 の領域（中身は前のタイルのまま）の
+    /// 全部を書く。中身を書くこと・確かめと詰め（一様・無しの見分け。一様でなければ写す）はワーカーへ分け、ワーカーごとの領域を
+    /// 使い回す（一様・無しのタイルは場所を取らない）。予算の確かめと置くのは並びの順。変わったタイルの数を返す。`fill` は誤りを返さない
+    /// （キャンバスの外の余白を 0 にしないなどの誤りは、`import_tile` と同じ確かめが断る）。
+    pub fn import_tiles_with(
+        &mut self,
+        id: LayerId,
+        channel: Channel,
+        coords: &[TileCoord],
+        fill: impl Fn(TileCoord, &mut [u8]) + Sync,
+    ) -> Result<usize, CoreError> {
+        use rayon::prelude::*;
+        if coords.is_empty() {
+            return Ok(0);
+        }
+        self.ensure_loadable()?;
+        self.require_channel(channel)?;
+        let index = self.index_of(id)?;
+        self.ensure_raster(index)?;
+        // 予算の「ほかの面」の分は、この面に置いても変わらない（1 枚ずつ呼ぶときと同じ値）
+        let growth = self.growth_for(index, Target::Channel(channel));
+        let created = self.ensure_surface(index, channel);
+        let tile_bytes = self.tile_size as usize * self.tile_size as usize * 4;
+        // 束（詰めたタイルの場所が 16 MiB まで）ごとに作って置く。予算を超えるときに、置けないタイルを作りすぎない
+        let batch = ((16 << 20) / tile_bytes).max(1);
+        let mut changed = 0;
+        for (b, chunk) in coords.chunks(batch).enumerate() {
+            let surface = self.layers[index].surface(channel).expect("作った");
+            let prepared: Vec<_> = chunk
+                .par_iter()
+                .map_init(
+                    || vec![0u8; tile_bytes],
+                    |bytes, &coord| {
+                        fill(coord, bytes);
+                        surface.prepare_import(coord, bytes)
+                    },
+                )
+                .collect();
+            for (k, (&coord, next)) in chunk.iter().zip(prepared).enumerate() {
+                let placed = next.and_then(|next| {
+                    self.layers[index]
+                        .surface_mut(channel)
+                        .expect("作った")
+                        .commit_import(coord, next, growth)
+                });
+                match placed {
+                    Ok(false) => {}
+                    Ok(true) => {
+                        changed += 1;
+                        self.mark_target_tile(index, Target::Channel(channel), coord);
+                        self.pixel_mutation();
+                    }
+                    Err(e) => {
+                        // 1 枚ずつ呼ぶなら、面を作るのは最初の 1 枚。それが断られたときだけ面を消す
+                        self.drop_created_surface(index, channel, created && b == 0 && k == 0);
+                        return Err(e);
+                    }
+                }
+            }
         }
         Ok(changed)
     }
@@ -1060,13 +1279,13 @@ impl Document {
         self.ensure_loadable()?;
         let index = self.index_of(id)?;
         if self.layers[index].mask.is_none() {
-            return Err(CoreError::Unsupported("層にマスクが無い"));
+            return Err(CoreError::Unsupported(Reason::LayerHasNoMask));
         }
         if bytes
             .chunks_exact(4)
             .any(|p| p[0] != 0 || p[1] != 0 || p[2] != 0)
         {
-            return Err(CoreError::InvalidArgument("マスクの画素の RGB は 0"));
+            return Err(CoreError::InvalidArgument(Reason::MaskRgbNotZero));
         }
         let growth = self.growth_for(index, Target::Mask);
         let changed = self.layers[index]
@@ -1077,7 +1296,7 @@ impl Document {
             .import_tile(coord, bytes, growth)?;
         if changed {
             self.mark_target_tile(index, Target::Mask, coord);
-            self.external_mutation();
+            self.pixel_mutation();
         }
         Ok(changed)
     }
@@ -1093,7 +1312,7 @@ impl Document {
         self.set_channel_pixel(id, Channel::Color, x, y, color)
     }
 
-    /// 1 画素を直接書く（ラスターの層のチャンネルへ。面が無ければ作って有効にする。履歴を消す）。
+    /// 1 画素を直接書く（ラスターレイヤーのチャンネルへ。面が無ければ作って有効にする。履歴を消す）。
     pub fn set_channel_pixel(
         &mut self,
         id: LayerId,
@@ -1123,7 +1342,7 @@ impl Document {
                 Target::Channel(channel),
                 TileCoord::new(x / ts, y / ts),
             );
-            self.external_mutation();
+            self.pixel_mutation();
         }
         Ok(changed)
     }
@@ -1139,7 +1358,7 @@ impl Document {
         self.ensure_loadable()?;
         let index = self.index_of(id)?;
         if self.layers[index].mask.is_none() {
-            return Err(CoreError::Unsupported("層にマスクが無い"));
+            return Err(CoreError::Unsupported(Reason::LayerHasNoMask));
         }
         let growth = self.growth_for(index, Target::Mask);
         let ts = self.tile_size;
@@ -1147,7 +1366,7 @@ impl Document {
         let changed = surface.set_pixel(x, y, Rgba8::new(0, 0, 0, hide), growth)?;
         if changed {
             self.mark_target_tile(index, Target::Mask, TileCoord::new(x / ts, y / ts));
-            self.external_mutation();
+            self.pixel_mutation();
         }
         Ok(changed)
     }
@@ -1155,13 +1374,15 @@ impl Document {
     fn ensure_raster(&self, index: usize) -> Result<(), CoreError> {
         match self.layers[index].kind {
             LayerKind::Raster => Ok(()),
-            LayerKind::Fill => Err(CoreError::Unsupported("塗りつぶしの層には描けない")),
-            LayerKind::Adjustment => Err(CoreError::Unsupported("調整の層には描けない")),
-            LayerKind::Group => Err(CoreError::Unsupported("グループには描けない")),
+            LayerKind::Fill => Err(CoreError::Unsupported(Reason::CannotPaintFillLayer)),
+            LayerKind::Adjustment => {
+                Err(CoreError::Unsupported(Reason::CannotPaintAdjustmentLayer))
+            }
+            LayerKind::Group => Err(CoreError::Unsupported(Reason::CannotPaintGroup)),
         }
     }
 
-    /// ラスターの層の面が無ければ作って有効にする（C# の GetChannel。履歴には入らない）。作ったら true。
+    /// ラスターレイヤーの面が無ければ作って有効にする（履歴には入らない。取り消すときは drop_created_surface で外す）。作ったら true。
     fn ensure_surface(&mut self, index: usize, channel: Channel) -> bool {
         let (w, h, ts) = (self.width, self.height, self.tile_size);
         let layer = &mut self.layers[index];
@@ -1170,7 +1391,7 @@ impl Document {
         }
         layer.put_surface(channel, Some(Surface::new(w, h, ts)));
         layer.set_enabled(channel, true);
-        // 空の面でもそのチャンネルで層が合成に入る（クリッピングの組が増えれば、下地のグループが分離になる）
+        // 空の面でもそのチャンネルでレイヤーが合成に入る（クリッピングの組が増えれば、下地のグループが分離になる）
         if layer.clipping {
             self.mark_clip_bases();
         }
@@ -1192,19 +1413,44 @@ impl Document {
     fn external_mutation(&mut self) {
         self.clear_history_unchecked();
         self.revision += 1;
-        // 直接の書き込み（読み込み・管理）は、層の元画素の変化の記録を通らないことがある: 評価済みのものは全部作り直す
+        // 直接の書き込み（読み込み・管理）は、レイヤーの元画素の変化の記録を通らないことがある: 評価済みのものは全部作り直す
         self.effects.generation += 1;
         self.release_effect_cache();
         self.refresh_anchor_readers();
     }
 
+    /// 画素・タイルの直接の書き込みの後始末。`mark_target_tile` が元画素の変化の記録（評価のキャッシュの鍵）と、フィルターの届く範囲の
+    /// 変化を済ませているので、`external_mutation` と違い評価のキャッシュは捨てない: 変わったタイルとその届く範囲を含むブロックだけ、鍵が
+    /// 合わなくなって次に読むときに評価し直される（ストロークと同じ道）。履歴は消す。
+    fn pixel_mutation(&mut self) {
+        self.clear_history_unchecked();
+        self.revision += 1;
+        self.refresh_anchor_readers();
+    }
+
+    /// レイヤーの画素・マスクに、ディスクのキャッシュから読めなかったタイルがあるか（読もうとして失敗したものだけ。履歴の写しは見ない）。
+    pub fn has_unreadable_tiles(&self) -> bool {
+        self.layers.iter().any(|l| {
+            l.surfaces
+                .iter()
+                .flatten()
+                .any(Surface::has_unreadable_tiles)
+                || l.mask
+                    .as_ref()
+                    .is_some_and(|m| m.surface.has_unreadable_tiles())
+        })
+    }
+
     /// 履歴（Undo・Redo）を消す。
     pub fn clear_history(&mut self) -> Result<(), CoreError> {
         self.ensure_loadable()?;
+        let at_saved = self.saved.is_at(self.undo.len());
         self.clear_history_unchecked();
+        self.saved.history_cleared(at_saved);
         Ok(())
     }
     fn clear_history_unchecked(&mut self) {
+        self.saved.forget_position();
         self.undo.clear();
         self.redo.clear();
         self.history_bytes = 0;
@@ -1213,14 +1459,16 @@ impl Document {
 
     // ───────── 予算 ─────────
 
-    /// 層の画素の予算（既定は `DEFAULT_SOURCE_BUDGET_BYTES`）。今の画素より小さくはできない。
+    /// レイヤーの画素の予算（既定は `DEFAULT_SOURCE_BUDGET_BYTES`）。今の画素より小さくはできない。
     pub fn source_budget_bytes(&self) -> u64 {
         self.source_budget
     }
     pub fn set_source_budget_bytes(&mut self, bytes: u64) -> Result<(), CoreError> {
         self.ensure_no_stroke()?;
         if bytes < self.allocated_bytes() {
-            return Err(CoreError::InvalidArgument("予算が今の画素より小さい"));
+            return Err(CoreError::InvalidArgument(
+                Reason::BudgetBelowExistingPixels,
+            ));
         }
         self.source_budget = bytes;
         Ok(())
@@ -1310,7 +1558,7 @@ impl Document {
             return Err(e);
         }
         self.redo.push(entry);
-        self.revision += 1;
+        self.history_bump();
         Ok(true)
     }
 
@@ -1326,15 +1574,25 @@ impl Document {
             return Err(e);
         }
         self.undo.push(entry);
-        self.revision += 1;
+        self.history_bump();
         Ok(true)
     }
 
     /// 段を当てて履歴へ積む（C# の Execute）。
-    fn execute(&mut self, mut command: Command, cost: u64) -> Result<(), CoreError> {
+    fn execute(&mut self, command: Command, cost: u64) -> Result<(), CoreError> {
         let kind = command.history_kind();
+        self.execute_as(kind, command, cost)
+    }
+
+    /// `execute` の、履歴の種類を呼び手が決める形（まとまった段の名前を、中身の種類に合わせるとき）。
+    fn execute_as(
+        &mut self,
+        kind: HistoryKind,
+        mut command: Command,
+        cost: u64,
+    ) -> Result<(), CoreError> {
         self.apply(&mut command)?;
-        self.revision += 1;
+        self.history_bump();
         self.push(Entry {
             command,
             cost,
@@ -1345,6 +1603,7 @@ impl Document {
 
     fn push(&mut self, entry: Entry) {
         self.coalesce = None; // 新しい段はまとめを終える
+        self.saved.drop_redo_side(self.undo.len());
         for old in self.redo.drain(..) {
             self.history_bytes -= old.cost;
         }
@@ -1381,14 +1640,18 @@ impl Document {
         }
         self.trim_count += 1;
         self.trimmed_bytes += discarded;
+        let mut dropped_undo = 0;
         while self.history_bytes > self.undo_budget && self.undo.len() > self.minimum_undo_steps {
             let e = self.undo.remove(0);
             self.history_bytes -= e.cost;
+            dropped_undo += 1;
         }
         while self.history_bytes > self.undo_budget && !self.redo.is_empty() {
             let e = self.redo.remove(0);
             self.history_bytes -= e.cost;
         }
+        self.saved
+            .history_trimmed(dropped_undo, self.undo.len() + self.redo.len());
     }
 
     /// 段を当てる（やり直し・最初の実行）。
@@ -1402,7 +1665,7 @@ impl Document {
     }
 
     /// 段を当てる（backwards なら戻す）。断ったら何も変えない（予算はまとめて先に確かめる）。当てた後で、Anchor を読む段の解決が
-    /// 変わっていれば読む層を全部変わったことにする。
+    /// 変わっていれば読むレイヤーを全部変わったことにする。
     fn switch(&mut self, command: &mut Command, backwards: bool) -> Result<(), CoreError> {
         let result = self.switch_command(command, backwards);
         if result.is_ok()
@@ -1413,6 +1676,8 @@ impl Document {
                     | Command::Selection { .. }
                     | Command::Look { .. }
                     | Command::SavedSelections { .. }
+                    | Command::FilterSeams { .. }
+                    | Command::Rulers { .. }
             )
         {
             self.refresh_anchor_readers();
@@ -1428,6 +1693,8 @@ impl Document {
                 | Command::Selection { .. }
                 | Command::Look { .. }
                 | Command::SavedSelections { .. }
+                | Command::FilterSeams { .. }
+                | Command::Rulers { .. }
         ) {
             // クリッピングの組が変わると、下地のグループが通過と分離を行き来する: 変わる前の下地にも印を
             self.mark_clip_bases();
@@ -1436,6 +1703,10 @@ impl Document {
             Command::Material(m) => self.restore_material(m, backwards),
             Command::IdColors { old, new } => {
                 self.id_colors = if backwards { old.clone() } else { new.clone() };
+                Ok(())
+            }
+            Command::BakePriority { old, new } => {
+                self.bake_priority = if backwards { old.clone() } else { new.clone() };
                 Ok(())
             }
             Command::Look { old, new } => {
@@ -1453,7 +1724,8 @@ impl Document {
                 layer,
                 target,
                 changes,
-            } => self.restore_tiles(*layer, *target, changes, backwards),
+                created,
+            } => self.restore_tiles(*layer, *target, changes, *created, backwards),
             Command::Insert { index, len, block } => {
                 if backwards {
                     self.take_block(*index, *len, block)
@@ -1475,7 +1747,7 @@ impl Document {
                 spare,
             } => {
                 let to = if backwards { before } else { after };
-                // 段が持っていた層（グループの層とマスク）が文書へ戻るなら、増える分を先に確かめる
+                // 段が持っていたレイヤー（グループのレイヤーとマスク）が文書へ戻るなら、増える分を先に確かめる
                 let incoming: u64 = spare
                     .iter()
                     .filter(|l| to.iter().any(|e| e.0 == l.id))
@@ -1563,6 +1835,10 @@ impl Document {
                 self.normal_settings = if backwards { *old } else { *new };
                 Ok(())
             }
+            Command::FilterSeams { old, new } => {
+                self.switch_filter_seams(if backwards { *old } else { *new });
+                Ok(())
+            }
             Command::ChannelInfo {
                 channel,
                 old,
@@ -1605,6 +1881,9 @@ impl Document {
             }
             Command::Path(m) => self.switch_path(m, backwards),
             Command::Compound(steps) => self.switch_compound(steps, backwards),
+            Command::Text(m) => self.switch_text(m, backwards),
+            Command::Rulers { changes } => self.switch_rulers(changes, backwards),
+            Command::LayerSets(m) => self.switch_layer_sets(m, backwards),
         }
     }
 
@@ -1625,7 +1904,10 @@ impl Document {
             self.layers[index].mask = Some(*m);
         } else {
             *held = Some(Box::new(
-                self.layers[index].mask.take().expect("層がマスクを持つ"),
+                self.layers[index]
+                    .mask
+                    .take()
+                    .expect("レイヤーがマスクを持つ"),
             ));
         }
         self.mark_layer(index, None);
@@ -1663,7 +1945,7 @@ impl Document {
 
     // ───────── 変化の記録の印 ─────────
 
-    /// 層が変わったことにする（C# の MarkLayerChanged）: ラスターは面のあるタイル、塗りつぶし・調整は画布全体、グループは中身と
+    /// レイヤーが変わったことにする（C# の MarkLayerChanged）: ラスターは面のあるタイル、塗りつぶし・調整はキャンバス全体、グループは中身と
     /// グループのマスクのタイル。channel が None なら全チャンネル。グループは自分と子孫の全部を `mark_layer_alone` で 1 回ずつ
     /// （入れ子のグループごとに子孫を数え直すと、入れ子の段数の指数の時間になる）。
     fn mark_layer(&mut self, index: usize, channel: Option<Channel>) {
@@ -1678,10 +1960,10 @@ impl Document {
         }
     }
 
-    /// 層 1 枚だけの印（グループは自分のマスクのタイルだけ。中身の層は `mark_layer` が子孫として別に呼ぶ）。層ごとにすることは、
-    /// 入れ子の中の層にも漏れなく働くよう、ここに置く。
+    /// レイヤー 1 枚だけの印（グループは自分のマスクのタイルだけ。中身のレイヤーは `mark_layer` が子孫として別に呼ぶ）。レイヤーごとにすることは、
+    /// 入れ子の中のレイヤーにも漏れなく働くよう、ここに置く。
     fn mark_layer_alone(&mut self, index: usize, channel: Option<Channel>) {
-        // マスクの Anchor を読む段のために、この層のマスクの出力が変わったことを数える（入れ子の中の層も 1 回ずつ）
+        // マスクの Anchor を読む段のために、このレイヤーのマスクの出力が変わったことを数える（入れ子の中のレイヤーも 1 回ずつ）
         self.note_mask_output(index);
         if self.layers[index].is_group() {
             self.mark_mask(index, channel);
@@ -1690,7 +1972,7 @@ impl Document {
         }
     }
 
-    /// 層のマスクのタイルを変わったことにする（マスクが無ければ何もしない）。
+    /// レイヤーのマスクのタイルを変わったことにする（マスクが無ければ何もしない）。
     fn mark_mask(&mut self, index: usize, channel: Option<Channel>) {
         if let Some(m) = &self.layers[index].mask {
             let coords = m.surface.tile_coords();
@@ -1702,20 +1984,20 @@ impl Document {
         }
     }
 
-    /// グループでない層の印（層は文書の index か、文書の外の object）。
+    /// グループでないレイヤーの印（レイヤーは文書の index か、文書の外の object）。
     fn mark_layer_object(
         &mut self,
         index: usize,
         object: Option<&Layer>,
         channel: Option<Channel>,
     ) {
-        // 文書の外の層を渡すとき、文書の層が 1 枚も無くても番号は引かない（全部の層を外す交換のとき）
+        // 文書の外のレイヤーを渡すとき、文書のレイヤーが 1 枚も無くても番号は引かない（全部のレイヤーを外す交換のとき）
         let layer = match object {
             Some(layer) => layer,
             None => &self.layers[index],
         };
         if layer.kind != LayerKind::Raster {
-            // 塗りつぶし・調整は画布全体に効く。値が今消えたかもしれないので、今の中身ではなく全タイルを
+            // 塗りつぶし・調整はキャンバス全体に効く。値が今消えたかもしれないので、今の中身ではなく全タイルを
             let tiles: Vec<TileCoord> = self.canvas_tiles().collect();
             for c in self.mark_targets(channel) {
                 for coord in &tiles {
@@ -1731,7 +2013,7 @@ impl Document {
         let mut marks = Vec::new();
         for c in layer.surface_channels() {
             if channel.is_none() || channel == Some(c) {
-                // フィルターのある層は、ぼかしが透明へ広げる分のタイルにも出力がある
+                // フィルターのあるレイヤーは、ぼかしが透明へ広げる分のタイルにも出力がある
                 let expansion: u32 = layer
                     .active_chain(c)
                     .iter()
@@ -1739,7 +2021,16 @@ impl Document {
                     .map(|e| e.settings.halo())
                     .sum();
                 let m = expansion.div_ceil(self.tile_size);
-                for coord in layer.surface(c).expect("面").tile_coords() {
+                let coords = layer.surface(c).expect("面").tile_coords();
+                // 継ぎ目をまたぐぼかしは、相手のアイランドの側へも広げる
+                if expansion > 0 {
+                    let chain = layer.active_chain(c);
+                    let seam = self.seam_shape(chain.iter().map(|e| e.settings.halo()));
+                    for t in self.seam_write_tiles(seam, expansion, coords.iter().copied()) {
+                        marks.push((c, t));
+                    }
+                }
+                for coord in coords {
                     if m == 0 {
                         marks.push((c, coord));
                         continue;
@@ -1757,7 +2048,7 @@ impl Document {
         }
     }
 
-    /// 層（文書の中か、段の持つ層）を変わったことにする。
+    /// レイヤー（文書の中か、段の持つレイヤー）を変わったことにする。
     fn mark_layer_anywhere(&mut self, id: LayerId, spare: &[Layer], channel: Option<Channel>) {
         if let Some(i) = self.layer_index(id) {
             self.mark_layer(i, channel);
@@ -1785,7 +2076,7 @@ impl Document {
         }
     }
 
-    /// クリッピングの印のある層（兄弟の一番下も）を全部変わったことにする: 並べ替え・表示などで下地が変わると、見える所が変わる。
+    /// クリッピングの印のあるレイヤー（兄弟の一番下も）を全部変わったことにする: 並べ替え・表示などで下地が変わると、見える所が変わる。
     /// 下地がグループなら、その中身も（クリッピングの組の有無で通過と分離が入れ替わる）。
     fn mark_clipped_layers(&mut self) {
         for i in 0..self.layers.len() {
@@ -1796,19 +2087,18 @@ impl Document {
         self.mark_clip_bases();
     }
 
-    /// クリッピングの印のある層の下地（同じグループのすぐ下の、印の無い兄弟）のうち、グループのものの中身に印を付ける。
-    /// グループはクリッピングの組を持つと通過でも分離で合成するので、組の層が出入りする（印・表示・チャンネル・面・並び）と
-    /// 中身の合成が変わり得る（C# はここを記録しない）。
+    /// クリッピングの印のあるレイヤーの下地（同じグループのすぐ下の、印の無い兄弟）のうち、グループのものの中身に印を付ける。
+    /// グループはクリッピングの組を持つと通過でも分離で合成するので、組のレイヤーが出入りする（印・表示・チャンネル・面・並び）と
+    /// 中身の合成が変わり得る。
     fn mark_clip_bases(&mut self) {
         let mut bases = Vec::new();
         for i in 0..self.layers.len() {
             if !self.layers[i].clipping {
                 continue;
             }
-            let parent = self.layers[i].parent;
             let base = (0..i)
                 .rev()
-                .filter(|&j| self.layers[j].parent == parent)
+                .filter(|&j| self.layers[j].is_sibling_of(&self.layers[i]))
                 .find(|&j| !self.layers[j].clipping);
             if let Some(b) = base {
                 if self.layers[b].is_group() && !bases.contains(&b) {
@@ -1821,7 +2111,7 @@ impl Document {
         }
     }
 
-    /// マスクのタイルは、層が覆うどのチャンネルの合成も変え得る（C# の MarkMaskTileChanged と CoveredChannels）。
+    /// マスクのタイルは、レイヤーが覆うどのチャンネルの合成も変え得る（C# の MarkMaskTileChanged と CoveredChannels）。
     fn mark_mask_tile(&mut self, index: usize, coord: TileCoord) {
         let channels = self.covered_channels(index);
         for &c in &channels {
@@ -1833,12 +2123,16 @@ impl Document {
             if !chain.is_empty() {
                 let global = chain.iter().any(|e| e.settings.is_global());
                 let halo: u32 = chain.iter().map(|e| e.settings.halo()).sum();
+                let seam = self.seam_shape(chain.iter().map(|e| e.settings.halo()));
                 self.mark_reach(&channels, coord, halo, global);
+                if !global {
+                    self.mark_seam_reach(&channels, coord, seam, halo);
+                }
             }
         }
     }
 
-    /// 層が合成を変え得るチャンネル: 塗りつぶしは値のあるもの、調整は有効なもの、グループは全部、ラスターは面のあるもの。
+    /// レイヤーが合成を変え得るチャンネル: 塗りつぶしは値のあるもの、調整は有効なもの、グループは全部、ラスターは面のあるもの。
     fn covered_channels(&self, index: usize) -> Vec<Channel> {
         let l = &self.layers[index];
         match l.kind {
@@ -1863,13 +2157,24 @@ impl Document {
         layer: LayerId,
         target: Target,
         changes: &[TileChange],
+        created: bool,
         backwards: bool,
     ) -> Result<(), CoreError> {
         let index = self.index_of(layer)?;
+        let created = match target {
+            Target::Channel(c) if created => Some(c),
+            _ => None,
+        };
+        // やり直しで作り直した面（断ったら外して、作る前と同じに戻す）
+        let remade = match (created, backwards) {
+            (Some(c), false) => self.ensure_surface(index, c).then_some(c),
+            _ => None,
+        };
         let growth = self.growth_for(index, target);
-        let surface = self
-            .target_surface_mut(index, target)
-            .ok_or(CoreError::Unsupported("面が無い"))?;
+        let Some(surface) = self.target_surface_mut(index, target) else {
+            self.undo_remade_surface(index, remade);
+            return Err(CoreError::Unsupported(Reason::SurfaceNotFound));
+        };
         let delta: i64 = changes
             .iter()
             .map(|c| {
@@ -1883,7 +2188,10 @@ impl Document {
                 )
             })
             .sum();
-        growth.ensure(surface.allocated_bytes(), delta)?;
+        if let Err(e) = growth.ensure(surface.allocated_bytes(), delta) {
+            self.undo_remade_surface(index, remade);
+            return Err(e);
+        }
         for c in changes {
             surface.restore(
                 c.coord,
@@ -1894,13 +2202,39 @@ impl Document {
                 },
             );
         }
+        if let Some(c) = remade {
+            self.mark_layer(index, Some(c));
+        }
         for c in changes {
             self.mark_target_tile(index, target, c.coord);
+        }
+        if let (Some(c), true) = (created, backwards) {
+            self.drop_empty_created_surface(index, c);
         }
         Ok(())
     }
 
-    /// 層の元画素（チャンネルの面かマスク）のタイルが変わった。元画素の変化の記録（評価のキャッシュの鍵）と、合成が変わり得るタイル
+    /// restore_tiles がやり直しで作り直した面を、断ったときに外す（面を作ってから予算を確かめるので、断ると面と有効が残る）。
+    fn undo_remade_surface(&mut self, index: usize, remade: Option<Channel>) {
+        if let Some(c) = remade {
+            self.drop_created_surface(index, c, true);
+        }
+    }
+
+    /// ストロークが作った面が空なら外し、チャンネルを無効に戻す（作る前と同じ合成に）。外したら true。
+    fn drop_empty_created_surface(&mut self, index: usize, channel: Channel) -> bool {
+        if !self.layers[index]
+            .surface(channel)
+            .is_some_and(|s| s.tile_count() == 0)
+        {
+            return false;
+        }
+        self.drop_created_surface(index, channel, true);
+        self.mark_layer(index, Some(channel));
+        true
+    }
+
+    /// レイヤーの元画素（チャンネルの面かマスク）のタイルが変わった。元画素の変化の記録（評価のキャッシュの鍵）と、合成が変わり得るタイル
     /// （フィルターがあれば、その広がりの分も）を記録する。
     fn mark_target_tile(&mut self, index: usize, target: Target, coord: TileCoord) {
         self.note_source(index, target, coord);
@@ -1911,14 +2245,18 @@ impl Document {
                 if !chain.is_empty() {
                     let global = chain.iter().any(|e| e.settings.is_global());
                     let halo: u32 = chain.iter().map(|e| e.settings.halo()).sum();
+                    let seam = self.seam_shape(chain.iter().map(|e| e.settings.halo()));
                     self.mark_reach(&[c], coord, halo, global);
+                    if !global {
+                        self.mark_seam_reach(&[c], coord, seam, halo);
+                    }
                 }
             }
             Target::Mask => self.mark_mask_tile(index, coord),
         }
     }
 
-    /// タイルの変化が出力へ届く範囲（半径 halo の分のタイル。全域の段があれば画布全体）を、チャンネルに記録する。
+    /// タイルの変化が出力へ届く範囲（半径 halo の分のタイル。全域の段があればキャンバス全体）を、チャンネルに記録する。
     fn mark_reach(&mut self, channels: &[Channel], coord: TileCoord, halo: u32, global: bool) {
         let (cols, rows) = (
             self.width.div_ceil(self.tile_size),
@@ -1958,7 +2296,7 @@ impl Document {
         self.begin_stroke_in(layer, Channel::Color, brush)
     }
 
-    /// チャンネルを選んでストロークを始める（ラスターの層だけ。面が無ければ作って有効にする。無効のチャンネルは断る）。
+    /// チャンネルを選んでストロークを始める（ラスターレイヤーだけ。面が無ければ作って有効にする。無効のチャンネルは断る）。
     pub fn begin_stroke_in(
         &mut self,
         layer: LayerId,
@@ -1990,17 +2328,17 @@ impl Document {
         brush.validate()?;
         self.require_channel(channel)?;
         let index = self.index_of(layer)?;
-        // 型とロックの順は C# の BeginStroke と同じ: 塗りつぶしの層だけ型が先で、調整・グループの層はロックが先
-        // （面を取る GetChannel が型で断るのは、ロックの検査のあと）。そのほかの入口は、ラスターの層かどうかが先
+        // 型とロックの順は C# の BeginStroke と同じ: 塗りつぶしレイヤーだけ型が先で、調整・グループのレイヤーはロックが先
+        // （面を取る GetChannel が型で断るのは、ロックの検査のあと）。そのほかの入口は、ラスターレイヤーかどうかが先
         if self.layers[index].kind == LayerKind::Fill {
             self.ensure_raster(index)?;
         }
         let keep_alpha = self.pixel_write_guard(layer, brush.base.erase)?;
         self.ensure_raster(index)?;
         self.refuse_path_layer(index)?;
-        self.ensure_surface(index, channel);
+        let created = self.ensure_surface(index, channel);
         if !self.layers[index].is_channel_enabled(channel) {
-            return Err(CoreError::Unsupported("無効のチャンネルには描けない"));
+            return Err(CoreError::Unsupported(Reason::CannotPaintDisabledChannel));
         }
         let target = Target::Channel(channel);
         let budgets = Budgets {
@@ -2020,14 +2358,15 @@ impl Document {
             StrokeState::new(
                 id, layer, index, channel, kind, brush, budgets, size, keep_alpha,
             )
-            .with_selection(self.selection.clone()),
+            .with_selection(self.selection.clone())
+            .with_created_surface(created),
         );
         self.active_target = target;
         Ok(Stroke { id })
     }
 
-    /// 層のマスクへのストロークを始める: 塗ると隠し、消しゴムで見せる。ブラシの色は使わない（マスクは隠す量だけを持つ）。
-    /// 不透明度・流量・硬さ・筆圧はふつうどおり。色の変化とステンシルの色は効かない（C# の ForChannel(null)）。どの種類の層
+    /// レイヤーのマスクへのストロークを始める: 塗ると隠し、消しゴムで見せる。ブラシの色は使わない（マスクは隠す量だけを持つ）。
+    /// 不透明度・流量・硬さ・筆圧はふつうどおり。色の変化とステンシルの色は効かない（C# の ForChannel(null)）。どの種類のレイヤー
     /// （グループも）のマスクにも描ける。
     pub fn begin_mask_stroke(
         &mut self,
@@ -2046,9 +2385,9 @@ impl Document {
         self.ensure_loadable()?;
         brush.validate()?;
         let index = self.index_of(layer)?;
-        // マスクの有無がロックより先（C# の RequireMask のあとに RefuseLockedAttributes）。マスクの無い層は、ロックの有無に関わらず同じ理由で断る
+        // マスクの有無がロックより先（C# の RequireMask のあとに RefuseLockedAttributes）。マスクの無いレイヤーは、ロックの有無に関わらず同じ理由で断る
         if self.layers[index].mask.is_none() {
-            return Err(CoreError::Unsupported("層にマスクが無い"));
+            return Err(CoreError::Unsupported(Reason::LayerHasNoMask));
         }
         self.refuse_lock(layer, LayerLocks::ALL)?;
         let mut brush = brush.without_color_dynamics();
@@ -2130,6 +2469,7 @@ impl Document {
         match result {
             Ok(any) => {
                 if any {
+                    self.saved.stroke_dab(self.revision);
                     self.revision += 1;
                 }
                 // 画素が変わらなくても、巻き戻し用の写しは育ち得る
@@ -2153,6 +2493,7 @@ impl Document {
         if self.triangle_fill.is_some() {
             return Ok(self.finish_triangles(false));
         }
+        self.redraw_post_corrected(stroke.id)?;
         self.with_stroke(stroke.id, |state, surface, changed| {
             state.finish_input(surface, changed)
         })?;
@@ -2180,10 +2521,19 @@ impl Document {
                 });
             }
         }
+        let created = match target {
+            Target::Channel(c) if state.created_surface => Some(c),
+            _ => None,
+        };
+        // 画素を変えなかったストロークは、始めに作った空の面も残さない（段を積まないので、見た目も保存の中身も始める前のまま）
+        if let (Some(c), true) = (created, changes.is_empty()) {
+            self.drop_empty_created_surface(state.layer_index, c);
+        }
         let result = StrokeResult {
             changed: !changes.is_empty(),
             stamps: state.stamp_count,
             samples: state.sample_count,
+            copy_note: state.copy_note(),
         };
         if !changes.is_empty() {
             let cost = 64
@@ -2200,11 +2550,77 @@ impl Document {
                     layer: state.layer,
                     target,
                     changes,
+                    created: created.is_some(),
                 },
                 cost,
             });
         }
+        self.settle_stroke_mark();
         Ok(result)
+    }
+
+    /// 後補正のブラシのストロークを、整えた入力で描き直す（整える点が無ければ何もしない）。描いている間の画素は戻してから、同じ形の空の
+    /// ストロークへ整えた入力を順に与える（確定は呼び手が続けて行い、描く前からの 1 回の Undo になる）。描き直しが予算などで断られたら、
+    /// ストロークは取り消してから返す。
+    fn redraw_post_corrected(&mut self, id: u64) -> Result<(), CoreError> {
+        let plan = match self.active.as_mut() {
+            Some(a) if a.id == id => a.take_post_plan(),
+            _ => None,
+        };
+        let Some(plan) = plan else {
+            return Ok(());
+        };
+        self.restart_active_strokes();
+        self.with_stroke(id, |state, surface, changed| {
+            let mut any = false;
+            for (points, corner) in &plan {
+                for sample in points {
+                    any |= state.add(surface, *sample, changed)?;
+                }
+                if *corner {
+                    any |= state.end_line(surface, changed)?;
+                }
+            }
+            Ok(any)
+        })
+        .map(|_| ())
+    }
+
+    /// 進行中のストローク（複数のチャンネルなら全部）の画素を描く前へ戻し、始めたときと同じ形の空のストロークにする（描き直しの前）。
+    pub(crate) fn restart_active_strokes(&mut self) {
+        let mut states = std::mem::take(&mut self.material.extra);
+        let Some(first) = self.active.take() else {
+            self.material.extra = states;
+            return;
+        };
+        let first_target = self.active_target;
+        states.insert(0, first);
+        let mut fresh = Vec::with_capacity(states.len());
+        for (i, mut state) in states.into_iter().enumerate() {
+            let target = if i == 0 {
+                first_target
+            } else {
+                Target::Channel(state.channel)
+            };
+            let index = state.layer_index;
+            let mut coords: Vec<TileCoord> = state.tiles.keys().copied().collect();
+            coords.sort();
+            if let Some(surface) = self.target_surface_mut(index, target) {
+                for coord in &coords {
+                    surface.restore(*coord, state.tiles[coord].before.as_ref());
+                }
+            }
+            // ストロークが自分の面を戻した変化（描くレイヤーより下の覚えは、これでは捨てない）
+            self.journal.own = true;
+            for coord in coords {
+                self.mark_target_tile(index, target, coord);
+            }
+            self.journal.own = false;
+            fresh.push(state.restarted());
+        }
+        self.active = Some(fresh.remove(0));
+        self.material.extra = fresh;
+        self.revision += 1;
     }
 
     /// ストロークを取り消す（描く前の画素へ戻す）。札がもう終わっていれば何もしない。
@@ -2241,27 +2657,32 @@ impl Document {
         for coord in coords {
             self.mark_target_tile(state.layer_index, target, coord);
         }
+        if let (Target::Channel(c), true) = (target, state.created_surface) {
+            restored |= self.drop_empty_created_surface(state.layer_index, c);
+        }
         if restored {
             self.revision += 1;
         }
+        self.settle_stroke_mark();
         true
     }
 
     // ───────── 合成 ─────────
 
-    /// Color の合成（straight RGBA8、行は下から上）。
+    /// Color の最終の結果（straight RGBA8、行は下から上）。
     pub fn composite(&self, rect: Rect) -> Result<Vec<u8>, CoreError> {
         self.composite_channel(Channel::Color, rect)
     }
 
-    /// チャンネルの合成（straight RGBA8、行は下から上）。
+    /// チャンネルの最終の結果（出力の割り当てのレイヤーセットの、そのチャンネルの合成。割り当てが無ければ、そのチャンネルの既定値で塗った画素。
+    /// straight RGBA8、行は下から上）。
     pub fn composite_channel(&self, channel: Channel, rect: Rect) -> Result<Vec<u8>, CoreError> {
         let mut out = vec![0u8; rect.width as usize * rect.height as usize * 4];
         self.composite_into(channel, rect, &mut out, RowOrder::BottomUp)?;
         Ok(out)
     }
 
-    /// 合成を呼び手の領域（width × height × 4）へ。order で行の並びを選ぶ。描いている途中でも読める。
+    /// 最終の結果を呼び手の領域（width × height × 4）へ。order で行の並びを選ぶ。描いている途中でも読める。
     pub fn composite_into(
         &self,
         channel: Channel,
@@ -2282,40 +2703,127 @@ impl Document {
         order: RowOrder,
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<(), CoreError> {
+        match self.output_set(channel)? {
+            Some(set) => {
+                self.composite_set_into_cancellable(set, channel, rect, out, order, cancel)
+            }
+            None => {
+                self.check_rect(rect)?;
+                self.channel_kind(channel)?;
+                if out.len() != rect.width as usize * rect.height as usize * 4 {
+                    return Err(CoreError::InvalidArgument(
+                        Reason::OutputSizeDoesNotMatchRectangle,
+                    ));
+                }
+                self.fill_default(channel, out);
+                Ok(())
+            }
+        }
+    }
+
+    /// レイヤーセット `set` の、チャンネルの合成（出力の割り当てによらない。straight RGBA8、行は下から上）。描く・2D の表示が読む形。
+    pub fn composite_set_channel(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+        rect: Rect,
+    ) -> Result<Vec<u8>, CoreError> {
+        let mut out = vec![0u8; rect.width as usize * rect.height as usize * 4];
+        self.composite_set_into_cancellable(
+            set,
+            channel,
+            rect,
+            &mut out,
+            RowOrder::BottomUp,
+            None,
+        )?;
+        Ok(out)
+    }
+
+    /// `composite_set_channel` を呼び手の領域へ（取り消せる形。`composite_into_cancellable` と同じ決まり）。
+    pub fn composite_set_into_cancellable(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+        rect: Rect,
+        out: &mut [u8],
+        order: RowOrder,
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<(), CoreError> {
+        self.require_layer_set(set)?;
         self.check_rect(rect)?;
         let kind = self.channel_kind(channel)?;
         if out.len() != rect.width as usize * rect.height as usize * 4 {
-            return Err(CoreError::InvalidArgument("出力の大きさが矩形と違う"));
+            return Err(CoreError::InvalidArgument(
+                Reason::OutputSizeDoesNotMatchRectangle,
+            ));
         }
         let eval = if rect.is_empty() {
             eval::EvalSet::default()
         } else {
-            self.evaluate_for_composite(channel, kind, rect, cancel)?
+            self.evaluate_for_composite(set, channel, kind, rect, cancel)?
         };
-        let stack = Stack::new(&self.layers, channel, kind, Some(&eval));
-        match self.memo_request(channel) {
+        let stack = self.set_stack(set, None, channel, kind, Some(&eval));
+        match self.memo_request(set, channel) {
             Some(memo) => {
                 composite::composite_into_memo(&stack, self.tile_size, rect, out, order, &memo)
             }
             None => composite::composite_into(&stack, self.tile_size, rect, out, order),
         }
-        Ok(())
     }
 
-    /// 描いている間の下の覚えを使う依頼（ストロークが無い・覚えを切っている・Anchor を読む効果がある・三角形の塗り・別の層へ書く
-    /// 多チャンネルのストロークのときは None）。
-    fn memo_request(&self, channel: Channel) -> Option<composite::MemoRequest<'_>> {
+    /// レイヤーセットの合成の、ただ 1 つの組み立て口: `set` のレイヤーだけを計画に入れる（並びは写さず、計画が他のレイヤーセットのレイヤーを
+    /// 飛ばす。計画の番号は文書の並びの番号のまま）。`below` があれば、並びのその番号より前のレイヤーだけ。
+    pub(crate) fn set_stack<'a>(
+        &'a self,
+        set: LayerSetId,
+        below: Option<usize>,
+        channel: Channel,
+        kind: ChannelKind,
+        eval: Option<&'a eval::EvalSet>,
+    ) -> Stack<'a> {
+        let layers = match below {
+            Some(index) => &self.layers[..index],
+            None => &self.layers[..],
+        };
+        Stack::in_set(layers, set, channel, kind, eval)
+    }
+
+    /// そのチャンネルの既定値で塗る（出力の割り当てが無いチャンネルの最終の結果）。
+    fn fill_default(&self, channel: Channel, out: &mut [u8]) {
+        let v = self
+            .channel_info(channel)
+            .map_or(Rgba8::TRANSPARENT, |i| i.default)
+            .to_array();
+        for px in out.chunks_exact_mut(4) {
+            px.copy_from_slice(&v);
+        }
+    }
+
+    /// 描いている間の下の覚えを使う依頼（ストロークが無い・覚えを切っている・Anchor を読む効果がある・三角形の塗り・別のレイヤーへ書く
+    /// 多チャンネルのストローク・ストロークのレイヤーが別のレイヤーセットのときは None）。
+    fn memo_request(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+    ) -> Option<composite::MemoRequest<'_>> {
         let a = self.active.as_ref()?;
         if !self.journal.memo.enabled()
             || self.triangle_fill.is_some()
-            || self.material.extra.iter().any(|s| s.layer_index != a.layer_index)
+            || self
+                .material
+                .extra
+                .iter()
+                .any(|s| s.layer_index != a.layer_index)
             || self.has_anchor_readers()
+            || self.layers.get(a.layer_index).is_none_or(|l| l.set != set)
         {
             return None;
         }
         Some(composite::MemoRequest {
             memo: &self.journal.memo,
             stroke: a.id,
+            set: set.0,
             layer: a.layer_index,
             channel,
             foreign: self.journal.foreign,
@@ -2357,7 +2865,7 @@ impl Document {
         self.journal.memo.set_enabled(on);
     }
 
-    /// 散らばったタイルの合成（straight RGBA8、行は下から上。画布の外のタイルは飛ばす）。1 枚ずつ `composite_into` を呼ぶより、計画を
+    /// 散らばったタイルの最終の結果（straight RGBA8、行は下から上。キャンバスの外のタイルは飛ばす）。1 枚ずつ `composite_into` を呼ぶより、計画を
     /// 1 回で組み、タイルをワーカーへ分けるので、表示のように何枚も作り直すときの 1 枚あたりの時間が短い（比は文書と負荷による。計測の台
     /// `comp2d_bench --only call` の「1 枚ずつ ÷ 束」）。
     /// 効果の出力は、組のタイルを含むブロックだけを評価する。画素は `composite_into` と同じバイト。
@@ -2376,38 +2884,96 @@ impl Document {
         coords: &[TileCoord],
         cancel: Option<&std::sync::atomic::AtomicBool>,
     ) -> Result<Vec<CompositedTile>, CoreError> {
-        let kind = self.channel_kind(channel)?;
-        let tiles: Vec<(TileCoord, Rect)> = coords
+        self.composite_tiles_then(channel, coords, cancel, CompositedTile::whole)
+    }
+
+    /// レイヤーセット `set` の、散らばったタイルの合成（出力の割り当てによらない。`composite_tiles_cancellable` と同じ決まり）。
+    pub fn composite_set_tiles_cancellable(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+        coords: &[TileCoord],
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+    ) -> Result<Vec<CompositedTile>, CoreError> {
+        self.composite_set_tiles_then(set, channel, coords, cancel, CompositedTile::whole)
+    }
+
+    /// キャンバスの中のタイルと、その矩形（coords の並びのまま。キャンバスの外は飛ばす）。
+    fn canvas_tile_rects(&self, coords: &[TileCoord]) -> Vec<(TileCoord, Rect)> {
+        coords
             .iter()
-            .filter_map(|c| self.tile_rect(*c).filter(|r| !r.is_empty()).map(|r| (*c, r)))
-            .collect();
+            .filter_map(|c| {
+                self.tile_rect(*c)
+                    .filter(|r| !r.is_empty())
+                    .map(|r| (*c, r))
+            })
+            .collect()
+    }
+
+    /// `composite_tiles_cancellable` の、タイルごとの仕上げ `finish(番号, 座標, 矩形, 合成した画素)` を、そのタイルを合成したワーカーが
+    /// 続けて行う形。結果と番号は、coords のうちキャンバスの中のタイルの並び（同じ大きさの文書なら、同じ coords で同じ並び）。合成のあとに
+    /// 別の並列の段を挟まずに、画素を比べる・詰めるときに使う。
+    pub(crate) fn composite_tiles_then<R: Send>(
+        &self,
+        channel: Channel,
+        coords: &[TileCoord],
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        finish: impl Fn(usize, TileCoord, Rect, Vec<u8>) -> R + Sync,
+    ) -> Result<Vec<R>, CoreError> {
+        match self.output_set(channel)? {
+            Some(set) => self.composite_set_tiles_then(set, channel, coords, cancel, finish),
+            None => {
+                self.channel_kind(channel)?;
+                Ok(self
+                    .canvas_tile_rects(coords)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, (coord, rect))| {
+                        let mut pixels = vec![0u8; rect.width as usize * rect.height as usize * 4];
+                        self.fill_default(channel, &mut pixels);
+                        finish(i, coord, rect, pixels)
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    /// `composite_tiles_then` の、レイヤーセットを指す形。
+    pub(crate) fn composite_set_tiles_then<R: Send>(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+        coords: &[TileCoord],
+        cancel: Option<&std::sync::atomic::AtomicBool>,
+        finish: impl Fn(usize, TileCoord, Rect, Vec<u8>) -> R + Sync,
+    ) -> Result<Vec<R>, CoreError> {
+        self.require_layer_set(set)?;
+        let kind = self.channel_kind(channel)?;
+        let tiles = self.canvas_tile_rects(coords);
         if tiles.is_empty() {
             return Ok(Vec::new());
         }
         let wanted: Vec<TileCoord> = tiles.iter().map(|(c, _)| *c).collect();
         let eval = self.evaluate_for_composite_in(
+            set,
             channel,
             kind,
             &eval::Region::Tiles(&wanted),
             cancel,
         )?;
-        let stack = Stack::new(&self.layers, channel, kind, Some(&eval));
+        let stack = self.set_stack(set, None, channel, kind, Some(&eval));
         let rects: Vec<Rect> = tiles.iter().map(|(_, r)| *r).collect();
-        let memo = self.memo_request(channel);
-        let images = composite::composite_tiles_into(&stack, self.tile_size, &rects, memo.as_ref());
-        Ok(tiles
-            .into_iter()
-            .zip(images)
-            .map(|((coord, rect), pixels)| CompositedTile {
-                coord,
-                rect,
-                stride: 1,
-                pixels,
-            })
-            .collect())
+        let memo = self.memo_request(set, channel);
+        composite::composite_tiles_with(
+            &stack,
+            self.tile_size,
+            &rects,
+            memo.as_ref(),
+            |i, pixels| finish(i, tiles[i].0, tiles[i].1, pixels),
+        )
     }
 
-    /// 散らばったタイルの、歩幅 stride で拾った粗い合成（操作中・開いた直後の仮の絵）。画素 (i, j) は、タイルの左下から (i·stride, j·stride)
+    /// 散らばったタイルの、歩幅 stride で拾った粗い最終の結果（操作中・開いた直後の仮の絵）。画素 (i, j) は、タイルの左下から (i·stride, j·stride)
     /// の画素の合成と同じバイト。効果の出力は、評価していないブロックがあれば、粗く評価した出力（縮めた読み元で、半径を歩幅で割る。
     /// 近似で、キャッシュには入れない）で、全部が評価済みなら、その正確な出力を拾う。stride は 1 以上でタイルの一辺の約数。
     pub fn composite_coarse_tiles(
@@ -2416,26 +2982,63 @@ impl Document {
         coords: &[TileCoord],
         stride: u32,
     ) -> Result<Vec<CompositedTile>, CoreError> {
+        match self.output_set(channel)? {
+            Some(set) => self.composite_set_coarse_tiles(set, channel, coords, stride),
+            None => {
+                if stride == 0 || !self.tile_size.is_multiple_of(stride) {
+                    return Err(CoreError::InvalidArgument(
+                        Reason::StepDoesNotDivideTileEdge,
+                    ));
+                }
+                self.channel_kind(channel)?;
+                Ok(self
+                    .canvas_tile_rects(coords)
+                    .into_iter()
+                    .map(|(coord, rect)| {
+                        let (w, h) = (rect.width.div_ceil(stride), rect.height.div_ceil(stride));
+                        let mut pixels = vec![0u8; w as usize * h as usize * 4];
+                        self.fill_default(channel, &mut pixels);
+                        CompositedTile {
+                            coord,
+                            rect,
+                            stride,
+                            pixels,
+                        }
+                    })
+                    .collect())
+            }
+        }
+    }
+
+    /// レイヤーセット `set` の、粗い合成（出力の割り当てによらない。`composite_coarse_tiles` と同じ決まり）。
+    pub fn composite_set_coarse_tiles(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+        coords: &[TileCoord],
+        stride: u32,
+    ) -> Result<Vec<CompositedTile>, CoreError> {
+        self.require_layer_set(set)?;
         if stride == 0 || !self.tile_size.is_multiple_of(stride) {
-            return Err(CoreError::InvalidArgument("歩幅がタイルの一辺の約数でない"));
+            return Err(CoreError::InvalidArgument(
+                Reason::StepDoesNotDivideTileEdge,
+            ));
         }
         let kind = self.channel_kind(channel)?;
-        let tiles: Vec<(TileCoord, Rect)> = coords
-            .iter()
-            .filter_map(|c| self.tile_rect(*c).filter(|r| !r.is_empty()).map(|r| (*c, r)))
-            .collect();
+        let tiles = self.canvas_tile_rects(coords);
         if tiles.is_empty() {
             return Ok(Vec::new());
         }
         let wanted: Vec<TileCoord> = tiles.iter().map(|(c, _)| *c).collect();
-        let eval = if self.effects_pending(channel, &wanted) {
-            self.evaluate_for_composite_coarse(channel, kind, &wanted, stride, None)?
+        let eval = if self.set_effects_pending(set, channel, &wanted) {
+            self.evaluate_for_composite_coarse(set, channel, kind, &wanted, stride, None)?
         } else {
-            self.evaluate_for_composite_in(channel, kind, &eval::Region::Tiles(&wanted), None)?
+            self.evaluate_for_composite_in(set, channel, kind, &eval::Region::Tiles(&wanted), None)?
         };
-        let stack = Stack::new(&self.layers, channel, kind, Some(&eval));
+        let stack = self.set_stack(set, None, channel, kind, Some(&eval));
         let rects: Vec<Rect> = tiles.iter().map(|(_, r)| *r).collect();
-        let images = composite::composite_coarse_tiles_into(&stack, self.tile_size, &rects, stride);
+        let images =
+            composite::composite_coarse_tiles_into(&stack, self.tile_size, &rects, stride)?;
         Ok(tiles
             .into_iter()
             .zip(images)
@@ -2448,8 +3051,9 @@ impl Document {
             .collect())
     }
 
-    /// 層 `id` より下の合成（その層と上の層は入れない。調整の層の入力の見積りに使う）。straight RGBA8、行は下から上。
-    /// 層の並びの前の部分だけで合成するので、入れ子の層は、親のグループがその層より前にある並びの範囲で合成する。
+    /// レイヤー `id` より下の合成（そのレイヤーと上のレイヤーは入れない。調整レイヤーの入力の見積りに使う）。straight RGBA8、行は下から上。
+    /// レイヤーの並びの前の部分だけで合成するので、入れ子のレイヤーは、親のグループがそのレイヤーより前にある並びの範囲で合成する。
+    /// 読むのは、そのレイヤーのレイヤーセットのレイヤーだけ。
     pub fn composite_below(
         &self,
         id: LayerId,
@@ -2458,39 +3062,64 @@ impl Document {
     ) -> Result<Vec<u8>, CoreError> {
         self.check_rect(rect)?;
         let index = self.index_of(id)?;
+        let set = self.layers[index].set;
         let kind = self.channel_kind(channel)?;
         let mut out = vec![0u8; rect.width as usize * rect.height as usize * 4];
         if rect.is_empty() {
             return Ok(out);
         }
-        let eval = self.evaluate_for_composite(channel, kind, rect, None)?;
-        let stack = Stack::new(&self.layers[..index], channel, kind, Some(&eval));
-        composite::composite_into(&stack, self.tile_size, rect, &mut out, RowOrder::BottomUp);
+        let eval = self.evaluate_for_composite(set, channel, kind, rect, None)?;
+        let stack = self.set_stack(set, Some(index), channel, kind, Some(&eval));
+        composite::composite_into(&stack, self.tile_size, rect, &mut out, RowOrder::BottomUp)?;
         Ok(out)
     }
 
-    /// 1 画素の合成（参照の式。画素ごとに層を引くので遅い。試験・スポイト向け）。
+    /// 1 画素の最終の結果（参照の式。画素ごとにレイヤーを引くので遅い。試験・スポイト向け）。
     pub fn composite_pixel(&self, channel: Channel, x: u32, y: u32) -> Result<Rgba8, CoreError> {
+        match self.output_set(channel)? {
+            Some(set) => self.composite_set_pixel(set, channel, x, y),
+            None => {
+                if x >= self.width || y >= self.height {
+                    return Err(CoreError::InvalidArgument(Reason::PixelOutsideCanvas));
+                }
+                self.channel_kind(channel)?;
+                Ok(self
+                    .channel_info(channel)
+                    .map_or(Rgba8::TRANSPARENT, |i| i.default))
+            }
+        }
+    }
+
+    /// レイヤーセット `set` の、1 画素の合成（出力の割り当てによらない）。
+    pub fn composite_set_pixel(
+        &self,
+        set: LayerSetId,
+        channel: Channel,
+        x: u32,
+        y: u32,
+    ) -> Result<Rgba8, CoreError> {
+        self.require_layer_set(set)?;
         if x >= self.width || y >= self.height {
-            return Err(CoreError::InvalidArgument("画素がキャンバスの外"));
+            return Err(CoreError::InvalidArgument(Reason::PixelOutsideCanvas));
         }
         let kind = self.channel_kind(channel)?;
         let ts = self.tile_size;
         let eval = self.evaluate_for_composite(
+            set,
             channel,
             kind,
             Rect::new(x / ts * ts, y / ts * ts, 1, 1),
             None,
         )?;
-        let stack = Stack::new(&self.layers, channel, kind, Some(&eval));
-        Ok(composite::composite_pixel(&stack, x, y))
+        let stack = self.set_stack(set, None, channel, kind, Some(&eval));
+        composite::composite_pixel(&stack, x, y)
     }
 
     fn check_rect(&self, rect: Rect) -> Result<(), CoreError> {
         if rect.x as u64 + rect.width as u64 > self.width as u64
             || rect.y as u64 + rect.height as u64 > self.height as u64
         {
-            Err(CoreError::InvalidArgument("矩形がキャンバスの外"))
+            Err(CoreError::InvalidArgument(Reason::RectangleOutsideCanvas))
         } else {
             Ok(())
         }
@@ -2504,8 +3133,8 @@ impl Document {
     }
 
     /// since（`change_serial` の値）の後に合成が変わり得るタイル（Y、次に X の順）。画素の変化（ストローク・取消・Undo・Redo・
-    /// 読み込み・マスク）と、層の並び・入れ子・表示・不透明度・モード・クリッピング・チャンネル・追加・削除のときはその層の持つ
-    /// タイル全部（塗りつぶし・調整は画布全体、グループは中身）。元に戻った所を含むことがある。since がこの文書の番号でなければ
+    /// 読み込み・マスク）と、レイヤーの並び・入れ子・表示・不透明度・モード・クリッピング・チャンネル・追加・削除のときはそのレイヤーの持つ
+    /// タイル全部（塗りつぶし・調整はキャンバス全体、グループは中身）。元に戻った所を含むことがある。since がこの文書の番号でなければ
     /// None（全部を描き直す）。
     pub fn changed_tiles(&self, channel: Channel, since: u64) -> Option<Vec<TileCoord>> {
         if since > self.journal.serial {

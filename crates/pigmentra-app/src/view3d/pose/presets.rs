@@ -17,14 +17,15 @@ pub mod store;
 use pigmentra_core::glam::{Quat, Vec3};
 use pigmentra_core::skin::{BonePathError, BoneTransform, Pose, Rig};
 
-use self::store::{PoseEntry, StoreError};
+use self::store::PoseEntry;
 use crate::lang::Lang;
+use crate::notice::Source;
 use crate::state::AppState;
 use crate::view3d::model::ViewError;
 
 /// 名前を付けないで保存したときの名前。
 pub fn default_name(lang: Lang) -> &'static str {
-    lang.pick("ポーズ", "Pose")
+    lang.t("view3d-pose")
 }
 
 /// 項目を骨に対応させられなかった理由。
@@ -46,6 +47,8 @@ pub enum SkipReason {
     ShapeNotFound,
     /// ファイルのポーズの BlendShape に、メッシュの名前と名前の組が合うものが複数ある。
     ShapeAmbiguous,
+    /// ファイルのポーズの欄のテイクが、モデルに無い。
+    TakeNotFound,
 }
 
 /// 飛ばした項目。
@@ -59,33 +62,15 @@ pub struct Skipped {
 impl Skipped {
     pub fn describe(&self, lang: Lang) -> String {
         let reason = match self.reason {
-            SkipReason::NotFound => lang.pick("ボーンがありません", "Bone not found"),
-            SkipReason::Ambiguous => lang.pick(
-                "同じ名前のボーンが複数あります",
-                "Several bones share the name",
-            ),
-            SkipReason::MirrorNotFound => {
-                lang.pick("対になるボーンがありません", "No mirrored bone")
-            }
-            SkipReason::MirrorAmbiguous => lang.pick(
-                "対になる名前のボーンが複数あります",
-                "Several bones share the mirrored name",
-            ),
-            SkipReason::MirrorAsymmetric => lang.pick(
-                "左右の休みの形が鏡像ではありません",
-                "Rest poses are not mirror images",
-            ),
-            SkipReason::Overlap => lang.pick(
-                "同じボーンへの項目が重なっています",
-                "Two entries target the same bone",
-            ),
-            SkipReason::ShapeNotFound => {
-                lang.pick("BlendShape がありません", "BlendShape not found")
-            }
-            SkipReason::ShapeAmbiguous => lang.pick(
-                "同じ名前の BlendShape が複数あります",
-                "Several BlendShapes share the name",
-            ),
+            SkipReason::NotFound => lang.t("view3d-bone-not-found"),
+            SkipReason::Ambiguous => lang.t("view3d-several-bones-share-the-name"),
+            SkipReason::MirrorNotFound => lang.t("view3d-no-mirrored-bone"),
+            SkipReason::MirrorAmbiguous => lang.t("view3d-several-bones-share-the-mirrored"),
+            SkipReason::MirrorAsymmetric => lang.t("view3d-rest-poses-are-not-mirror"),
+            SkipReason::Overlap => lang.t("view3d-two-entries-target-the-same"),
+            SkipReason::ShapeNotFound => lang.t("view3d-blendshape-not-found"),
+            SkipReason::ShapeAmbiguous => lang.t("view3d-several-blendshapes-share-the-name"),
+            SkipReason::TakeNotFound => lang.t("view3d-take-not-found"),
         };
         format!("{}: {} ({reason})", self.preset, self.path)
     }
@@ -273,14 +258,6 @@ pub fn build_pose(
     }
 }
 
-fn save_error(lang: Lang, e: &StoreError) -> String {
-    format!(
-        "{}: {}",
-        lang.pick("ポーズを保存できません", "Cannot save the pose"),
-        e.describe(lang)
-    )
-}
-
 /// ポーズを変えている最中（ギズモのドラッグ・欄のドラッグ）か。
 fn is_editing(app: &AppState) -> bool {
     app.view3d.pose.drag.is_some()
@@ -309,16 +286,16 @@ pub fn save_preset(app: &mut AppState, name: &str) -> Option<u32> {
     match app.view3d.pose.pose_presets.add(name, entries) {
         Ok(id) => {
             if !unsaved.is_empty() {
-                let names = unsaved.join(lang.pick("・", ", "));
-                app.message = lang.pick(
-                    format!("同じ名前のボーンがあり、保存できないボーン: {names}"),
-                    format!("Not saved (same-named bones): {names}"),
+                let names = unsaved.join(lang.t("view3d-text"));
+                app.warn(
+                    Source::Pose,
+                    lang.with_reason(lang.t("view3d-some-bones-are-not-saved"), names),
                 );
             }
             Some(id)
         }
         Err(e) => {
-            app.message = save_error(lang, &e);
+            app.fail(Source::Pose, crate::lang::pose_preset_save_error(lang, &e));
             None
         }
     }
@@ -343,21 +320,20 @@ pub fn overwrite_preset(app: &mut AppState, id: u32) -> bool {
                 .get(id)
                 .map(|p| p.name.clone())
                 .unwrap_or_default();
-            app.message = lang.pick(
-                format!("ポーズ {name} を今のポーズで上書きしました"),
-                format!("Overwrote pose {name} with the current pose"),
-            );
-            if !unsaved.is_empty() {
-                let names = unsaved.join(lang.pick("・", ", "));
-                app.message += &lang.pick(
-                    format!("（保存できないボーン: {names}）"),
-                    format!(" (not saved: {names})"),
-                );
+            let mut text = lang.f("view3d-overwrote-pose-with-the-current", &[("name", &name)]);
+            if unsaved.is_empty() {
+                app.info(Source::Pose, text);
+            } else {
+                // 上書きしたが、保存できないボーンがある: 気をつけること
+                let names = unsaved.join(lang.t("view3d-text"));
+                text += lang.t("view3d-text-2");
+                text += &lang.with_reason(lang.t("view3d-some-bones-are-not-saved"), names);
+                app.warn(Source::Pose, text);
             }
             true
         }
         Err(e) => {
-            app.message = save_error(lang, &e);
+            app.fail(Source::Pose, crate::lang::pose_preset_save_error(lang, &e));
             false
         }
     }
@@ -369,10 +345,9 @@ pub fn rename_preset(app: &mut AppState, id: u32, name: &str) -> bool {
     match app.view3d.pose.pose_presets.rename(id, name) {
         Ok(_) => true,
         Err(e) => {
-            app.message = format!(
-                "{}: {}",
-                lang.pick("名前を変えられません", "Cannot rename the pose"),
-                e.describe(lang)
+            app.fail(
+                Source::Pose,
+                lang.with_reason(lang.t("view3d-cannot-rename-the-pose"), e.describe(lang)),
             );
             false
         }
@@ -390,10 +365,9 @@ pub fn delete_preset(app: &mut AppState, id: u32) -> bool {
             true
         }
         Err(e) => {
-            app.message = format!(
-                "{}: {}",
-                lang.pick("ポーズを消せません", "Cannot delete the pose"),
-                e.describe(lang)
+            app.fail(
+                Source::Pose,
+                lang.with_reason(lang.t("view3d-cannot-delete-the-pose"), e.describe(lang)),
             );
             false
         }
@@ -405,7 +379,7 @@ pub fn delete_preset(app: &mut AppState, id: u32) -> bool {
 pub fn apply_preset(app: &mut AppState, id: u32, mirror: bool) -> bool {
     let lang = app.lang;
     if app.is_stroking() {
-        app.message = lang.view_error(&ViewError::Stroking);
+        app.refuse(Source::Pose, lang.view_error(&ViewError::Stroking));
         return false;
     }
     if is_editing(app) {
@@ -424,13 +398,10 @@ pub fn apply_preset(app: &mut AppState, id: u32, mirror: bool) -> bool {
     let tail = {
         let mut t = String::new();
         if mirror {
-            t += lang.pick("（左右反転）", " (mirrored)");
+            t += lang.t("view3d-mirrored");
         }
         if skipped > 0 {
-            t += &lang.pick(
-                format!("（飛ばしたボーン {skipped} 件）"),
-                format!(" (skipped bones: {skipped})"),
-            );
+            t += &lang.f("view3d-skipped-bones", &[("skipped", &skipped)]);
         }
         t
     };
@@ -443,21 +414,27 @@ pub fn apply_preset(app: &mut AppState, id: u32, mirror: bool) -> bool {
     }
     match result {
         Ok(()) if nothing_fits => {
-            app.message = lang.pick(
-                format!("ポーズ {name} に合うボーンがありません{tail}"),
-                format!("No bone fits pose {name}{tail}"),
+            app.refuse(
+                Source::Pose,
+                lang.f(
+                    "view3d-no-bone-fits-pose",
+                    &[("name", &name), ("tail", &tail)],
+                ),
             );
             false
         }
         Ok(()) => {
-            app.message = lang.pick(
-                format!("ポーズ {name} を当てました{tail}"),
-                format!("Applied pose {name}{tail}"),
-            );
+            // 飛ばしたボーンがあれば気をつけること
+            let text = lang.f("view3d-applied-pose", &[("name", &name), ("tail", &tail)]);
+            if skipped > 0 {
+                app.warn(Source::Pose, text);
+            } else {
+                app.info(Source::Pose, text);
+            }
             true
         }
         Err(e) => {
-            app.message = lang.view_error(&e);
+            app.notify(e.notice_kind(), Source::Pose, lang.view_error(&e));
             false
         }
     }
@@ -493,7 +470,8 @@ mod tests {
     fn pose_bones(app: &mut AppState) {
         let mut p = session(app).pose().clone();
         let arm = bone(app, "右上腕");
-        p.locals[arm].rotation = Quat::from_euler(pigmentra_core::glam::EulerRot::XYZ, 0.3, -0.5, 1.1);
+        p.locals[arm].rotation =
+            Quat::from_euler(pigmentra_core::glam::EulerRot::XYZ, 0.3, -0.5, 1.1);
         p.locals[arm].translation += Vec3::new(0.01, -0.02, 0.03);
         p.locals[arm].scale = Vec3::new(1.0, 1.25, 0.8);
         let head = bone(app, "頭");
@@ -508,7 +486,10 @@ mod tests {
     }
 
     fn temp_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("pigmentra-pose-presets-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "pigmentra-pose-presets-{tag}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -525,13 +506,29 @@ mod tests {
         let (entries, unsaved) = entries_from_pose(&s.rig, s.pose());
         assert!(unsaved.is_empty());
         assert_eq!(entries.len(), 2, "動かした 2 本だけ");
-        let arm = entries.iter().find(|e| e.path.last().unwrap() == "右上腕").unwrap();
+        let arm = entries
+            .iter()
+            .find(|e| e.path.last().unwrap() == "右上腕")
+            .unwrap();
         assert_eq!(arm.path, ["腰", "背骨", "胸", "右肩", "右上腕"]);
-        assert!((arm.translation - Vec3::new(0.01, -0.02, 0.03)).length() < 1.0e-6, "平行移動は差");
-        assert_eq!(arm.scale, Vec3::new(1.0, 1.25, 0.8), "大きさは比（休みは 1）");
+        assert!(
+            (arm.translation - Vec3::new(0.01, -0.02, 0.03)).length() < 1.0e-6,
+            "平行移動は差"
+        );
+        assert_eq!(
+            arm.scale,
+            Vec3::new(1.0, 1.25, 0.8),
+            "大きさは比（休みは 1）"
+        );
         assert!(arm.rotation.w >= 0.0);
         // BlendShape だけの変更は、骨の項目にならない
-        assert!(!has_bone_changes(&s.rig, &Pose { locals: s.rig.rest_pose().locals, ..s.pose().clone() }));
+        assert!(!has_bone_changes(
+            &s.rig,
+            &Pose {
+                locals: s.rig.rest_pose().locals,
+                ..s.pose().clone()
+            }
+        ));
     }
 
     #[test]
@@ -546,10 +543,20 @@ mod tests {
         let undo_before = session(&app).undo_len();
         assert!(apply_preset(&mut app, id, false), "{}", app.message);
         assert_eq!(session(&app).undo_len(), undo_before + 1, "取り消しの 1 段");
-        for (i, (a, b)) in session(&app).pose().locals.iter().zip(&saved.locals).enumerate() {
+        for (i, (a, b)) in session(&app)
+            .pose()
+            .locals
+            .iter()
+            .zip(&saved.locals)
+            .enumerate()
+        {
             assert!(close(a, b), "骨 {i}: {a:?} {b:?}");
         }
-        assert!(app.message.contains("構え") && !app.message.contains("飛ばした"), "{}", app.message);
+        assert!(
+            app.message.contains("構え") && !app.message.contains("飛ばした"),
+            "{}",
+            app.message
+        );
         assert!(session(&app).preset_notes.is_empty());
         // 取り消すと当てる前（休みの形）
         assert!(pose::undo(&mut app.view3d).unwrap());
@@ -560,8 +567,14 @@ mod tests {
         other.locals[leg].rotation = Quat::from_rotation_x(0.5);
         pose::set_pose(&mut app.view3d, other).unwrap();
         assert!(apply_preset(&mut app, id, false));
-        assert_eq!(session(&app).pose().locals[leg], session(&app).rig.bones()[leg].rest);
-        assert!(close(&session(&app).pose().locals[bone(&app, "頭")], &saved.locals[bone(&app, "頭")]));
+        assert_eq!(
+            session(&app).pose().locals[leg],
+            session(&app).rig.bones()[leg].rest
+        );
+        assert!(close(
+            &session(&app).pose().locals[bone(&app, "頭")],
+            &saved.locals[bone(&app, "頭")]
+        ));
     }
 
     #[test]
@@ -605,12 +618,20 @@ mod tests {
         pose_bones(&mut app);
         let a = save_preset(&mut app, "構え").unwrap();
         let b = save_preset(&mut app, "").unwrap();
-        assert_eq!(app.view3d.pose.pose_presets.get(b).unwrap().name, "ポーズ", "名前が空なら既定の名前");
+        assert_eq!(
+            app.view3d.pose.pose_presets.get(b).unwrap().name,
+            "ポーズ",
+            "名前が空なら既定の名前"
+        );
         // 名前を変える
         assert!(rename_preset(&mut app, a, "走り"));
         assert_eq!(app.view3d.pose.pose_presets.get(a).unwrap().name, "走り");
         assert!(!rename_preset(&mut app, a, "  "));
-        assert!(app.message.contains("名前を変えられません"), "{}", app.message);
+        assert!(
+            app.message.contains("名前を変えられません"),
+            "{}",
+            app.message
+        );
         // 今のポーズ（休みの形）で上書き: 項目が 0 になり、名前はそのまま（データとしては許す。ポーズの欄は休みの形では
         // 上書きのボタンを押せなくする）
         pose::reset(&mut app.view3d).unwrap();
@@ -618,7 +639,11 @@ mod tests {
         assert!(app.message.contains("走り"), "{}", app.message);
         let p = app.view3d.pose.pose_presets.get(a).unwrap();
         assert_eq!((p.name.as_str(), p.entries.len()), ("走り", 0));
-        assert_eq!(app.view3d.pose.pose_presets.get(b).unwrap().entries.len(), 2, "ほかは変わらない");
+        assert_eq!(
+            app.view3d.pose.pose_presets.get(b).unwrap().entries.len(),
+            2,
+            "ほかは変わらない"
+        );
         // 休みの形のプリセットを当てると、ポーズが休みの形へ
         pose_bones(&mut app);
         assert!(apply_preset(&mut app, a, false));
@@ -664,7 +689,11 @@ mod tests {
             .unwrap();
         assert!(apply_preset(&mut app, id, false));
         assert!(session(&app).is_posed(), "合う骨は当たる");
-        let notes: Vec<_> = session(&app).preset_notes.iter().map(|k| (k.path.clone(), k.reason)).collect();
+        let notes: Vec<_> = session(&app)
+            .preset_notes
+            .iter()
+            .map(|k| (k.path.clone(), k.reason))
+            .collect();
         assert_eq!(
             notes,
             [
@@ -672,10 +701,22 @@ mod tests {
                 ("腰/しっぽ".to_string(), SkipReason::NotFound),
             ]
         );
-        assert!(app.message.contains("飛ばしたボーン 2 件"), "{}", app.message);
+        assert!(
+            app.message.contains("飛ばしたボーン 2 件"),
+            "{}",
+            app.message
+        );
         for k in &session(&app).preset_notes {
-            assert!(k.describe(Lang::Ja).ends_with("(ボーンがありません)"), "{}", k.describe(Lang::Ja));
-            assert!(k.describe(Lang::En).ends_with("(Bone not found)"), "{}", k.describe(Lang::En));
+            assert!(
+                k.describe(Lang::Ja).ends_with("(ボーンがありません)"),
+                "{}",
+                k.describe(Lang::Ja)
+            );
+            assert!(
+                k.describe(Lang::En).ends_with("(Bone not found)"),
+                "{}",
+                k.describe(Lang::En)
+            );
         }
         // 1 つも合わないプリセットは、ポーズを変えない（休みの形へ戻さない）
         let before = session(&app).pose().clone();
@@ -697,7 +738,11 @@ mod tests {
         assert!(!apply_preset(&mut app, none, false));
         assert_eq!(session(&app).pose(), &before);
         assert_eq!(session(&app).undo_len(), undo);
-        assert!(app.message.contains("合うボーンがありません"), "{}", app.message);
+        assert!(
+            app.message.contains("合うボーンがありません"),
+            "{}",
+            app.message
+        );
         assert_eq!(session(&app).preset_notes.len(), 1, "理由は残す");
     }
 
@@ -712,7 +757,12 @@ mod tests {
         // 同じ親の下に同じ名前の骨が 2 つ
         let rig = Rig::new(
             "重なり",
-            vec![bone("根", None), bone("同じ", Some(0)), bone("同じ", Some(0)), bone("別", Some(0))],
+            vec![
+                bone("根", None),
+                bone("同じ", Some(0)),
+                bone("同じ", Some(0)),
+                bone("別", Some(0)),
+            ],
             Vec::new(),
             Vec::new(),
             Vec::new(),
@@ -747,22 +797,25 @@ mod tests {
         pose::begin_edit(&mut app.view3d).unwrap();
         assert!(!apply_preset(&mut app, id, false));
         assert!(!session(&app).is_posed());
-        assert!(save_preset(&mut app, "途中").is_none(), "途中のポーズは保存しない");
+        assert!(
+            save_preset(&mut app, "途中").is_none(),
+            "途中のポーズは保存しない"
+        );
         pose::end_edit(&mut app.view3d, false);
         // 描いている最中
-        let layer = app.selected_layer.unwrap();
+        let layer = app.session.selected_layer.unwrap();
         let settings = app.stroke_settings(false);
-        let stroke = app.doc.begin_stroke(layer, &settings).unwrap();
-        app.stroke = Some(stroke);
-        app.view3d.input.stroke = Some(crate::state::StrokeSource::Mouse);
+        let stroke = app.session.doc.begin_stroke(layer, &settings).unwrap();
+        app.session.stroke = Some(stroke);
+        app.view3d.view.input.stroke = Some(crate::state::StrokeSource::Mouse);
         let undo = session(&app).undo_len();
         assert!(!apply_preset(&mut app, id, false));
         assert_eq!(app.message, ViewError::Stroking.to_string());
         assert!(!session(&app).is_posed());
         assert_eq!(session(&app).undo_len(), undo);
         assert!(!apply_preset(&mut app, id, true));
-        let stroke = app.stroke.take().unwrap();
-        app.doc.cancel_stroke(stroke);
+        let stroke = app.session.stroke.take().unwrap();
+        app.session.doc.cancel_stroke(stroke);
         app.view3d.stroke_ended();
         assert!(apply_preset(&mut app, id, false));
     }
@@ -776,7 +829,8 @@ mod tests {
         let l_arm = bone(&app, "左上腕");
         let head = bone(&app, "頭");
         let rest_arm = session(&app).rig.bones()[r_arm].rest;
-        p.locals[r_arm].rotation = Quat::from_euler(pigmentra_core::glam::EulerRot::XYZ, 0.2, 0.4, -0.9);
+        p.locals[r_arm].rotation =
+            Quat::from_euler(pigmentra_core::glam::EulerRot::XYZ, 0.2, 0.4, -0.9);
         p.locals[r_arm].translation = rest_arm.translation + Vec3::new(0.02, 0.01, -0.03);
         p.locals[head].rotation = Quat::from_rotation_z(0.3);
         pose::set_pose(&mut app.view3d, p.clone()).unwrap();
@@ -790,8 +844,14 @@ mod tests {
         let got = s.pose().locals[l_arm];
         let d = rest_l.rotation.inverse() * got.rotation;
         let src = rest_arm.rotation.inverse() * p.locals[r_arm].rotation;
-        assert!(d.dot(Quat::from_xyzw(src.x, -src.y, -src.z, src.w)).abs() > 0.999_999, "{d:?} {src:?}");
-        assert!(((got.translation - rest_l.translation) - Vec3::new(-0.02, 0.01, -0.03)).length() < 1.0e-6);
+        assert!(
+            d.dot(Quat::from_xyzw(src.x, -src.y, -src.z, src.w)).abs() > 0.999_999,
+            "{d:?} {src:?}"
+        );
+        assert!(
+            ((got.translation - rest_l.translation) - Vec3::new(-0.02, 0.01, -0.03)).length()
+                < 1.0e-6
+        );
         // 右腕は休みの形のまま
         assert_eq!(s.pose().locals[r_arm], s.rig.bones()[r_arm].rest);
         // 対にならない骨（頭）は、そのまま
@@ -843,19 +903,54 @@ mod tests {
         };
         // 鏡像の休みの形: 当たる
         let rig = build(0.0);
-        let built = build_pose(&rig, &rig.rest_pose(), "p", &[entry(&["Root", "Arm_R"])], true);
-        assert_eq!((built.applied, built.skipped.len()), (1, 0), "{:?}", built.skipped);
-        assert!(built.pose.locals[1].rotation.dot(Quat::from_rotation_z(-0.5)).abs() > 0.999_999);
+        let built = build_pose(
+            &rig,
+            &rig.rest_pose(),
+            "p",
+            &[entry(&["Root", "Arm_R"])],
+            true,
+        );
+        assert_eq!(
+            (built.applied, built.skipped.len()),
+            (1, 0),
+            "{:?}",
+            built.skipped
+        );
+        assert!(
+            built.pose.locals[1]
+                .rotation
+                .dot(Quat::from_rotation_z(-0.5))
+                .abs()
+                > 0.999_999
+        );
         // 左だけ休みの回転が違う（鏡像でない）: 飛ばして理由
         let rig = build(0.6);
-        let built = build_pose(&rig, &rig.rest_pose(), "p", &[entry(&["Root", "Arm_R"])], true);
+        let built = build_pose(
+            &rig,
+            &rig.rest_pose(),
+            "p",
+            &[entry(&["Root", "Arm_R"])],
+            true,
+        );
         assert_eq!((built.applied, built.skipped.len()), (0, 1));
         assert_eq!(built.skipped[0].reason, SkipReason::MirrorAsymmetric);
         // 反転しないなら休みの形は見ない
-        let built = build_pose(&rig, &rig.rest_pose(), "p", &[entry(&["Root", "Arm_R"])], false);
+        let built = build_pose(
+            &rig,
+            &rig.rest_pose(),
+            "p",
+            &[entry(&["Root", "Arm_R"])],
+            false,
+        );
         assert_eq!(built.applied, 1);
         // 相手の骨が無い: 理由
-        let built = build_pose(&rig, &rig.rest_pose(), "p", &[entry(&["Root", "Solo_L"])], true);
+        let built = build_pose(
+            &rig,
+            &rig.rest_pose(),
+            "p",
+            &[entry(&["Root", "Solo_L"])],
+            true,
+        );
         assert_eq!(built.skipped[0].reason, SkipReason::MirrorNotFound);
         // 左右の両方を持つプリセット: 入れ替わる（重ならない）
         let rig = build(0.0);
@@ -867,8 +962,17 @@ mod tests {
             true,
         );
         assert_eq!((built.applied, built.skipped.len()), (2, 0));
-        for r in [SkipReason::MirrorNotFound, SkipReason::MirrorAmbiguous, SkipReason::MirrorAsymmetric, SkipReason::Overlap] {
-            let k = Skipped { preset: "p".into(), path: "a/b".into(), reason: r };
+        for r in [
+            SkipReason::MirrorNotFound,
+            SkipReason::MirrorAmbiguous,
+            SkipReason::MirrorAsymmetric,
+            SkipReason::Overlap,
+        ] {
+            let k = Skipped {
+                preset: "p".into(),
+                path: "a/b".into(),
+                reason: r,
+            };
             assert!(!k.describe(Lang::Ja).is_empty() && k.describe(Lang::En).is_ascii());
         }
     }

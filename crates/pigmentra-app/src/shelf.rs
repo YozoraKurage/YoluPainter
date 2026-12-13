@@ -1,16 +1,17 @@
-//! アセットの棚（Substance のシェルフ）の状態と操作。棚は .pgt の resources（pigmentra-io の `Shelf`）で、画像・ブラシ・マテリアル・
+//! プロジェクトのアセット（コード上の名前は棚 `shelf`。画面の言葉は「アセット」）の状態と操作。棚は .pgt の resources（pigmentra-io の `Shelf`）で、画像・ブラシ・マテリアル・
 //! スマートマテリアル・スマートマスクを並べる。画面（`panels::assets`）は絞り込み・探す・選ぶだけを直に持ち、棚の中身と文書を変える
 //! 操作は `Action::Shelf(ShelfOp)` を通す。
 //!
 //! - 組み込み: 同梱のスマートマテリアル（`pigmentra_core::smart_library`）は、棚の項目の後ろに「組み込み」として並ぶ。プロジェクトの棚には入らず
 //!   （保存・書き出し・消すの対象外）、置くと文書へ写る。ID は `builtin:` で始まり、素材は項目を見るとき・置くときにコードから組む。
-//! - 層からの保存: 選んだ層（グループなら中身ごと）・層のマスクを core で捕まえ、.pgsmart（`SmartFile::from_core`）にして棚へ入れる。
-//!   文書は変えない。棚の変更は文書の Undo の履歴に入らず、未保存にはなる（Unity 版と同じ）。
-//! - 置く: 棚の .pgsmart を core の素材へ戻し、`place_smart_material`（層の組。1 回の Undo）・`apply_smart_mask`（マスクの入れ替え。
+//! - レイヤーからの保存: 選んだレイヤー（グループなら中身ごと）・レイヤーのマスクを core で捕まえ、.pgsmart（`SmartFile::from_core`）にして棚へ入れる。
+//!   文書は変えない。棚の変更は文書の Undo の履歴に入らず、未保存にはなる（Unity 版と同じ）。塗りつぶしレイヤーは、マテリアル
+//!   （`Document::capture_material`。中身は .pgsmart と同じ形）として個人のライブラリへも書ける（`library::ops`）。
+//! - 置く: 棚の .pgsmart（マテリアルも同じ形）を core の素材へ戻し、`place_smart_material`（レイヤーの組。1 回の Undo）・`apply_smart_mask`（マスクの入れ替え。
 //!   1 回の Undo）で今の文書へ。置けないときは何も変えず、理由を短く出す（画像入り・Generator の再固定・core が持てない中身・
 //!   チャンネルの不一致・予算）。
 //! - 画面のスレッドを止める時間: 棚へ足す・消す・読み込むは、pigmentra-io が棚全体を検証し直すので棚の大きさに比例する。大きな素材
-//!   （画素 8 MiB 以上）か大きな棚（素材と棚の使用量の合計が 8 MiB 以上）への「層を保存」は、変換・圧縮・サムネイルに加えて
+//!   （画素 8 MiB 以上）か大きな棚（素材と棚の使用量の合計が 8 MiB 以上）への「レイヤーを保存」は、変換・圧縮・サムネイルに加えて
 //!   棚の写しへの追加も別のスレッドで済ませ、画面のスレッドは足した後の棚に差し替えるだけにする（その間は消す・読み込むを断る）。
 //!   消す・読み込むは画面のスレッドで行い、棚が 240〜420 MiB だと、消すは 1.4〜2.8 秒、読み込みは 2〜4 秒止まる。サムネイルのための
 //!   展開は別のスレッドで行うので画面を止めない（1 項目 0.1 秒前後。画素 64 MiB の素材で 0.5 秒）。測定は tests/gui_shell/shelf.rs の `measure_`
@@ -31,21 +32,18 @@ use std::sync::Arc;
 use egui::{ColorImage, TextureHandle, TextureOptions};
 use pigmentra_core::smart::{SmartKind, SmartMaterial, SmartPlacement};
 use pigmentra_core::smart_library;
-use pigmentra_io::shelf::{
-    ResourceKind, Shelf, MAX_RESOURCES, REFUSAL_ARCHIVE_BUDGET, REFUSAL_MEMORY_BUDGET,
-    REFUSAL_RESOURCE_COUNT,
-};
-use pigmentra_io::smart::{
-    SmartFile, REFUSAL_GENERATORS, REFUSAL_IMAGES, REFUSAL_RUST_ADJUSTMENTS,
-    REFUSAL_RUST_GENERATORS, REFUSAL_USER_CHANNELS,
-};
+use pigmentra_io::shelf::{ResourceKind, Shelf, MAX_RESOURCES};
+use pigmentra_io::smart::{SmartFile, REFUSAL_GENERATORS, REFUSAL_IMAGES};
 use pigmentra_io::{NativeValue, Project, Resource};
 
 use crate::engine::{Channel, CoreError, Document, LayerId};
-use crate::lang::Lang;
+use crate::jobs::CloseJob;
+use crate::jobs::JobSpec;
+use crate::lang::{Count, Lang};
 use crate::library::cache::{Cache, Cached};
 use crate::library::service::{Cancel, Service, Work};
-use crate::state::{AppState, DialogRequest};
+use crate::notice::{Kind as NoticeKind, Source};
+use crate::state::{ui_store, AppState, DialogRequest, UiSlot, Waker};
 
 /// 棚の素材のメモリの予算（Unity 版の既定は RAM の 1/16 を 256〜4096 MiB に収めた値。ここでは固定）。
 pub const SHELF_BUDGET: u64 = 512 * 1024 * 1024;
@@ -118,27 +116,32 @@ impl ItemKind {
 
     pub fn name(self, lang: Lang) -> &'static str {
         match self {
-            ItemKind::Image => lang.pick("画像", "Images"),
-            ItemKind::Brush => lang.pick("ブラシ", "Brushes"),
-            ItemKind::Material => lang.pick("マテリアル", "Materials"),
-            ItemKind::SmartMaterial => lang.pick("スマートマテリアル", "Smart Materials"),
-            ItemKind::SmartMask => lang.pick("スマートマスク", "Smart Masks"),
+            ItemKind::Image => lang.t("shelf-images"),
+            ItemKind::Brush => lang.t("shelf-brushes"),
+            ItemKind::Material => lang.t("shelf-materials"),
+            ItemKind::SmartMaterial => lang.t("shelf-smart-materials"),
+            ItemKind::SmartMask => lang.t("shelf-smart-masks"),
         }
     }
 
     /// 1 つの名前（フッター・ツールチップ）。
     pub fn singular(self, lang: Lang) -> &'static str {
         match self {
-            ItemKind::Image => lang.pick("画像", "Image"),
-            ItemKind::Brush => lang.pick("ブラシ", "Brush"),
-            ItemKind::Material => lang.pick("マテリアル", "Material"),
-            ItemKind::SmartMaterial => lang.pick("スマートマテリアル", "Smart Material"),
-            ItemKind::SmartMask => lang.pick("スマートマスク", "Smart Mask"),
+            ItemKind::Image => lang.t("shelf-image"),
+            ItemKind::Brush => lang.t("shelf-brush"),
+            ItemKind::Material => lang.t("shelf-material"),
+            ItemKind::SmartMaterial => lang.t("shelf-smart-material"),
+            ItemKind::SmartMask => lang.t("shelf-smart-mask"),
         }
     }
 
     pub fn is_smart(self) -> bool {
         matches!(self, ItemKind::SmartMaterial | ItemKind::SmartMask)
+    }
+
+    /// 中身が .pgsmart の形の種類か（スマートマテリアル・スマートマスクと、塗りつぶしレイヤーを持つマテリアル）。見る・置くは同じ道を通る。
+    pub fn is_smart_file(self) -> bool {
+        self.is_smart() || self == ItemKind::Material
     }
 
     fn resource_kind(self) -> Option<ResourceKind> {
@@ -153,7 +156,7 @@ impl ItemKind {
 /// 置けない理由（項目を見たときにわかる分。チャンネルの不一致や予算は置くときに core が断る）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Block {
-    /// ブラシ・マテリアルは、ここではまだ置けない（画像は 1 枚のペイント層として置ける）。
+    /// ブラシは、ここではまだ置けない（画像は 1 枚のペイントレイヤー、マテリアルは塗りつぶしレイヤーとして置ける）。
     Kind(ItemKind),
     /// 画像を同梱した素材（編集用に開けない）。
     Images,
@@ -173,18 +176,16 @@ impl Block {
             Block::Kind(k) => format!(
                 "{}{}",
                 k.singular(lang),
-                lang.pick("はまだ置けません", " cannot be placed yet")
+                lang.t("shelf-cannot-be-placed-yet")
             ),
-            Block::Images => lang.pick("画像入りは置けません", "Contains images").into(),
-            Block::Generators => lang
-                .pick("ジェネレーター付きは置けません", "Has pinned generators")
-                .into(),
+            Block::Images => lang.t("shelf-contains-images").into(),
+            Block::Generators => lang.t("shelf-has-pinned-generators").into(),
             Block::Unsupported(e) => e.reason(lang).to_owned(),
-            Block::Unreadable(e) => format!(
-                "{}: {}",
-                lang.pick("読めません", "Unreadable"),
-                e.reason(lang)
-            ),
+            // 項目の状態の行にも出すので、句点は付けない（「読めません（理由）」）
+            Block::Unreadable(e) => lang
+                .with_reason(lang.t("shelf-unreadable"), e.reason(lang))
+                .trim_end_matches(['。', '.'])
+                .to_owned(),
         }
     }
 }
@@ -192,7 +193,8 @@ impl Block {
 enum Thumb {
     None,
     Pending(Picture),
-    Ready(TextureHandle),
+    /// GPU へ上げた（画素は手放した。テクスチャは画面の側の `ui_store` にある）。
+    Ready(UiSlot),
 }
 
 /// サムネイルの画素（straight RGBA8。画像の上の行から）。別のスレッドで作り、画面のスレッドで GPU へ上げる。ディスクのキャッシュへも
@@ -240,11 +242,19 @@ impl Inspected {
                     rgba: Vec::new(),
                 },
             );
-            let handle = ctx.load_texture(name, picture.into_image(), TextureOptions::LINEAR);
-            self.thumb = Thumb::Ready(handle);
+            let slot = UiSlot::new();
+            let handle = ui_store::load_texture(
+                ctx,
+                &slot,
+                name,
+                picture.into_image(),
+                TextureOptions::LINEAR,
+            );
+            self.thumb = Thumb::Ready(slot);
+            return Some(handle);
         }
         match &self.thumb {
-            Thumb::Ready(h) => Some(h.clone()),
+            Thumb::Ready(slot) => ui_store::texture(ctx, slot),
             _ => None,
         }
     }
@@ -339,14 +349,14 @@ impl Input {
                 })
                 .0
             }
-            ItemKind::SmartMaterial | ItemKind::SmartMask => {
+            ItemKind::SmartMaterial | ItemKind::SmartMask | ItemKind::Material => {
                 let key = Cache::key("smart", &self.content);
                 remembered(cache, &key, stopped, || {
                     inspect_smart_kind(bytes, self.preview_budget)
                 })
                 .0
             }
-            ItemKind::Brush | ItemKind::Material => Inspected::bare(Some(Block::Kind(self.kind))),
+            ItemKind::Brush => Inspected::bare(Some(Block::Kind(self.kind))),
         }
     }
 }
@@ -432,7 +442,7 @@ pub(crate) fn from_cached(cached: Cached) -> (Inspected, Option<SmartKind>) {
     (out, kind)
 }
 
-/// 棚を読めなかった理由。日本語は pigmentra-io の診断のまま、英語は種類ごとの短い文（診断の本文は日本語なので、英語の窓には出さない）。
+/// 棚を読めなかった理由。日本語は pigmentra-io の診断のまま、英語は種類ごとの短い文（診断の本文は日本語なので、英語のウィンドウには出さない）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unreadable {
     ja: String,
@@ -452,7 +462,15 @@ impl Unreadable {
         }
     }
 
-    /// 言語ごとの文。
+    /// 言語ごとの文（`|l| l.t("キー")` で、.ftl の文を両方の言語で引く）。
+    pub fn keyed(text: impl Fn(Lang) -> &'static str) -> Unreadable {
+        Unreadable {
+            ja: text(Lang::Ja).to_owned(),
+            en: text(Lang::En).to_owned(),
+        }
+    }
+
+    /// 言語ごとの文（呼ぶ側が言語ごとに作った文）。
     pub fn pair(ja: &str, en: &str) -> Unreadable {
         Unreadable {
             ja: ja.to_owned(),
@@ -482,9 +500,9 @@ pub struct ShelfState {
     /// 選んでいる素材の ID。
     pub selected: Option<String>,
     pub scroll: f32,
-    /// 消す確認の待ち（ファイルの窓と同じく `PigmentraApp` が確かめる）。
+    /// 消す確認の待ち（ファイルのウィンドウと同じく `PigmentraApp` が確かめる）。
     pub pending_remove: Option<String>,
-    /// 書き出す素材（ファイルを選ぶ窓の待ち）。
+    /// 書き出す素材（ファイルを選ぶウィンドウの待ち）。
     pub export_id: Option<String>,
     /// 別のスレッドで書き出している保存（1 つだけ。取り消すか、終わると外れる）。
     saving: Option<PendingSave>,
@@ -500,7 +518,7 @@ pub struct ShelfState {
     /// 読み込む .pgsmart の大きさの上限（バイト。試験で小さくする）。
     pub import_limit: u64,
     /// 書き出しが終わったことを画面に知らせる口（毎フレーム `PigmentraApp` が渡す）。
-    pub context: Option<egui::Context>,
+    pub waker: Option<Waker>,
     /// 試験用: true の間、別のスレッドの書き出しは結果を渡さずに待つ。
     hold: Arc<AtomicBool>,
     inspected: HashMap<String, Inspected>,
@@ -520,7 +538,7 @@ struct PendingSave {
     rx: std::sync::mpsc::Receiver<Result<Staged, pigmentra_io::Error>>,
     /// やめた・捨てたことをスレッドへ伝える旗（サムネイルを作らず切り上げる。変換と圧縮の途中では止められない）。
     cancel: Arc<AtomicBool>,
-    /// 個人のライブラリのファイルを取り込んでいる（層の保存ではない）。
+    /// 個人のライブラリのファイルを取り込んでいる（レイヤーの保存ではない）。
     from_library: bool,
 }
 
@@ -684,7 +702,7 @@ impl ShelfState {
             preview_budget: PREVIEW_BUDGET,
             image_thumb_pixels: IMAGE_THUMB_PIXELS,
             import_limit: IMPORT_LIMIT,
-            context: None,
+            waker: None,
             hold: Default::default(),
             inspected: HashMap::new(),
             builtin: Vec::new(),
@@ -729,7 +747,7 @@ impl ShelfState {
         self.hold.store(hold, Ordering::SeqCst);
     }
 
-    /// 別のスレッドで素材を書き出している（`Some(true)` は個人のライブラリのファイルの取り込み、`Some(false)` は層の保存。無ければ None）。
+    /// 別のスレッドで素材を書き出している（`Some(true)` は個人のライブラリのファイルの取り込み、`Some(false)` はレイヤーの保存。無ければ None）。
     pub fn pending_save(&self) -> Option<bool> {
         self.saving.as_ref().map(|p| p.from_library)
     }
@@ -759,12 +777,12 @@ impl ShelfState {
         self.saving.as_ref().map(|p| p.name.as_str())
     }
 
-    /// 別のスレッドの仕事の呼び名（層の保存か、ライブラリのファイルの取り込みか）。
+    /// 別のスレッドの仕事の呼び名（レイヤーの保存か、ライブラリのファイルの取り込みか）。
     pub fn saving_label(&self, lang: Lang) -> &'static str {
         if self.saving.as_ref().is_some_and(|p| p.from_library) {
-            lang.pick("取り込み中", "Importing")
+            lang.t("shelf-importing")
         } else {
-            lang.pick("保存中", "Saving")
+            lang.t("shelf-saving")
         }
     }
 
@@ -777,7 +795,7 @@ impl ShelfState {
         job: impl FnOnce(&AtomicBool, Shelf) -> Result<Staged, pigmentra_io::Error> + Send + 'static,
     ) {
         let (tx, rx) = std::sync::mpsc::channel();
-        let repaint = self.context.clone();
+        let repaint = self.waker.clone();
         let hold = self.hold.clone();
         let cancel = Arc::new(AtomicBool::new(false));
         let running = Running::start(&self.running);
@@ -796,8 +814,8 @@ impl ShelfState {
             }
             drop(running);
             let _ = tx.send(done);
-            if let Some(ctx) = repaint {
-                ctx.request_repaint();
+            if let Some(waker) = repaint {
+                waker.wake();
             }
         });
         self.saving = Some(PendingSave {
@@ -812,11 +830,11 @@ impl ShelfState {
     /// 次の保存を始められない理由（書き出しが走っている間。やめた保存のスレッドが終わるまでも）。
     pub fn busy_reason(&self, lang: Lang) -> Option<&'static str> {
         if self.saving.as_ref().is_some_and(|p| p.from_library) {
-            Some(lang.pick("取り込み中です", "Already importing"))
+            Some(lang.t("shelf-already-importing"))
         } else if self.saving.is_some() {
-            Some(lang.pick("保存中です", "Already saving"))
+            Some(lang.t("shelf-already-saving"))
         } else if self.saves_running() > 0 {
-            Some(lang.pick("やめた保存を終えています", "Finishing the cancelled save"))
+            Some(lang.t("shelf-finishing-the-cancelled-save"))
         } else {
             None
         }
@@ -867,7 +885,7 @@ impl ShelfState {
         let id = self
             .shelf
             .add_image_without_origin(&new_resource_id(), name, rgba, width, height, "srgb")
-            .map_err(|e| io_reason(lang, &e))?;
+            .map_err(|e| crate::lang::shelf_io_error(lang, &e))?;
         if self.shelf.resources().len() > before {
             self.changed = true;
         }
@@ -888,7 +906,7 @@ impl ShelfState {
         let changed = self
             .shelf
             .set_image_color_space(id, space)
-            .map_err(|e| io_reason(lang, &e))?;
+            .map_err(|e| crate::lang::shelf_io_error(lang, &e))?;
         if changed {
             self.changed = true;
         }
@@ -953,7 +971,7 @@ impl ShelfState {
             id: id.to_owned(),
             kind,
             content: r.content.clone(),
-            bytes: if is_builtin(id) || matches!(kind, ItemKind::Brush | ItemKind::Material) {
+            bytes: if is_builtin(id) || kind == ItemKind::Brush {
                 None
             } else {
                 self.shelf.content_arc(id)
@@ -980,18 +998,18 @@ impl ShelfState {
     }
 
     /// 新しいフレームの始まり（見えている項目を `request_inspections` で頼む前に 1 度）。
-    pub fn begin_inspection_frame(&self, ctx: &egui::Context) {
-        self.inspector.set_context(ctx.clone());
+    pub fn begin_inspection_frame(&self, waker: Waker) {
+        self.inspector.set_waker(waker);
         self.inspector.begin_frame();
     }
 
     /// できたときに画面を描き直させる口（棚のタブを開いていなくても、塗りつぶしの画像の箱などが `request_inspections` で頼める）。
-    pub fn attach_repaint(&self, ctx: &egui::Context) {
-        self.inspector.set_context(ctx.clone());
+    pub fn attach_repaint(&self, waker: Waker) {
+        self.inspector.set_waker(waker);
     }
 
     /// 見えている項目のうち、まだ見ていないものの情報とサムネイルを、別のスレッドへ頼む（頼み済みは見に来た印だけ）。
-    /// 置けるか・読めるかの判定が要らない種類（ブラシ・マテリアル）はその場で決める。`cache` はディスクのキャッシュ。
+    /// 置けるか・読めるかの判定が要らない種類（ブラシ）はその場で決める。`cache` はディスクのキャッシュ。
     pub fn request_inspections(&mut self, ids: &[String], cache: Option<&Arc<Cache>>) {
         for id in ids {
             if self.inspected.contains_key(id) {
@@ -1000,7 +1018,7 @@ impl ShelfState {
             let Some(input) = self.input_of(id) else {
                 continue;
             };
-            if matches!(input.kind, ItemKind::Brush | ItemKind::Material) {
+            if input.kind == ItemKind::Brush {
                 let info = input.run(None, None);
                 self.inspected.insert(id.clone(), info);
                 continue;
@@ -1077,7 +1095,7 @@ impl ShelfState {
         info.texture(ctx, &format!("shelf:{id}"))
     }
 
-    /// 一覧に出す説明（層の数・大きさ・チャンネル）。
+    /// 一覧に出す説明（レイヤーの数・大きさ・チャンネル）。
     pub fn detail(&self, lang: Lang, r: &Resource) -> String {
         let Some(kind) = ItemKind::of(&r.kind) else {
             return String::new();
@@ -1094,14 +1112,14 @@ impl ShelfState {
         self.info(id)?.block.as_ref()
     }
 
-    /// 一覧に置けないしるし（警告の印）を出す素材か。素材の中身で置けないものだけで、種類で置けないもの（ブラシ・マテリアル）は
+    /// 一覧に置けないしるし（警告の印）を出す素材か。素材の中身で置けないものだけで、種類で置けないもの（ブラシ）は
     /// 印を付けず、名前の帯に理由を出す。
     pub fn warns(&self, id: &str) -> bool {
         self.block_of(id)
             .is_some_and(|b| !matches!(b, Block::Kind(_)))
     }
 
-    /// 項目が文書の層から使われているか（読むだけのセットの塗りつぶし画像など）。使われている画像は消さない。
+    /// 項目が文書のレイヤーから使われているか（読むだけのセットの塗りつぶし画像など）。使われている画像は消さない。
     fn used_by(&self, project: Option<&Project>, id: &str) -> bool {
         let Some(project) = project else { return false };
         project.sets().iter().any(|s| {
@@ -1122,16 +1140,15 @@ impl ShelfState {
         project
             .with_shelf(&self.shelf, crate::project::writer())
             .map_err(|e| {
-                format!(
-                    "{}: {}",
-                    lang.pick("棚を書けません", "Cannot write the shelf"),
-                    lang.io_error(&e)
+                lang.with_reason(
+                    lang.t("shelf-cannot-write-the-project-s"),
+                    lang.io_error(&e),
                 )
             })
     }
 }
 
-/// 項目の説明（画像は大きさ、スマートマテリアルは層の数・大きさ・チャンネル、スマートマスクは大きさ。まだ見ていない項目は空）。
+/// 項目の説明（画像は大きさ、スマートマテリアルはレイヤーの数・大きさ・チャンネル、スマートマスクは大きさ。まだ見ていない項目は空）。
 /// 同梱の素材は大きさに依らない（値と Generator だけ）ので、大きさを出さない。
 pub(crate) fn describe(
     lang: Lang,
@@ -1144,11 +1161,7 @@ pub(crate) fn describe(
     match (kind, info) {
         (ItemKind::Image, _) => size(image_size.0, image_size.1),
         (ItemKind::SmartMaterial, Some(i)) if i.width > 0 => {
-            let mut text = format!(
-                "{} {}",
-                i.layers,
-                lang.pick("層", if i.layers == 1 { "layer" } else { "layers" }),
-            );
+            let mut text = lang.f("shelf-layer-count", &[("n", &Count(i.layers))]);
             if !builtin {
                 text += &format!(" · {}", size(i.width, i.height));
             }
@@ -1213,12 +1226,12 @@ fn channel_name(c: Channel) -> &'static str {
 
 fn channel_label(lang: Lang, c: Channel) -> &'static str {
     match c {
-        Channel::Color => lang.pick("カラー", "Color"),
-        Channel::Roughness => lang.pick("ラフネス", "Roughness"),
-        Channel::Metallic => lang.pick("メタリック", "Metallic"),
-        Channel::Height => lang.pick("ハイト", "Height"),
-        Channel::Normal => lang.pick("ノーマル", "Normal"),
-        Channel::Emission => lang.pick("エミッション", "Emission"),
+        Channel::Color => lang.t("shelf-color"),
+        Channel::Roughness => lang.t("shelf-roughness"),
+        Channel::Metallic => lang.t("shelf-metallic"),
+        Channel::Height => lang.t("shelf-height"),
+        Channel::Normal => lang.t("shelf-normal"),
+        Channel::Emission => lang.t("shelf-emission"),
         _ => "",
     }
 }
@@ -1304,7 +1317,10 @@ pub(crate) fn inspect_smart_kind(
                 .unwrap_or(Thumb::None)
         }
         // 展開の予算を超えただけの素材は、アイコンで見せて置ける（置くときの展開に上限は無い）。io が予算の種類で返す
-        Err(pigmentra_io::Error::Budget(_) | pigmentra_io::Error::Core(CoreError::SourceBudgetExceeded)) => out.budget_skipped = true,
+        Err(
+            pigmentra_io::Error::Budget(_)
+            | pigmentra_io::Error::Core(CoreError::SourceBudgetExceeded),
+        ) => out.budget_skipped = true,
         Err(e) => out.block = Some(smart_block(&file, &e)),
     }
     (out, Some(file.kind()))
@@ -1460,9 +1476,9 @@ fn smart_picture(material: &SmartMaterial) -> Option<Picture> {
 /// 置く先。
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlaceTarget {
-    /// 選んでいる層の上（スマートマスクは選んでいる層のマスク）。
+    /// 選んでいるレイヤーの上（スマートマスクは選んでいるレイヤーのマスク）。
     Selected,
-    /// 層の一覧の落とした所（親のグループと、その子の中の位置。0 が一番下。None の位置は一番上）。
+    /// レイヤーの一覧の落とした所（親のグループと、その子の中の位置。0 が一番下。None の位置は一番上）。
     At {
         parent: Option<LayerId>,
         position: Option<usize>,
@@ -1474,15 +1490,15 @@ pub enum PlaceTarget {
 /// 棚の操作（棚の中身を変えるもの・文書へ置くもの）。文書を変えるのは `Place` だけで、1 回の Undo。
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShelfOp {
-    /// 層（グループなら中身ごと）をスマートマテリアルとして棚へ。
+    /// レイヤー（グループなら中身ごと）をスマートマテリアルとして棚へ。
     SaveMaterial(LayerId),
-    /// 層のマスクをスマートマスクとして棚へ。
+    /// レイヤーのマスクをスマートマスクとして棚へ。
     SaveMask(LayerId),
     Place {
         id: String,
         target: PlaceTarget,
     },
-    /// 棚から消す（消す前に確かめる窓は `AskRemove`）。
+    /// 棚から消す（消す前に確かめるウィンドウは `AskRemove`）。
     Remove(String),
     AskRemove(String),
     /// 別のスレッドで書き出している保存をやめる（できた素材は棚へ入れない）。
@@ -1502,16 +1518,18 @@ pub enum ShelfOp {
     ToLibrary(String),
     /// ライブラリのファイル（相対パス）をこのプロジェクトで使う＝写しを .pgt の棚へ入れる（別のスレッドで読んで検証する）。
     UseFromLibrary(String),
-    /// ライブラリのファイルを消してよいか確かめる／消す（ファイルだけ。プロジェクトの写しと置いた層は変わらない）。
+    /// ライブラリのファイルを消してよいか確かめる／消す（ファイルだけ。プロジェクトの写しと置いたレイヤーは変わらない）。
     LibraryAskRemove(String),
     LibraryRemove(String),
-    /// ライブラリへファイル（PNG・.pgsmart）を足す（別のスレッドで検証して書く）／足すファイルを選ぶ窓を開く。
+    /// ライブラリへファイル（PNG・.pgsmart）を足す（別のスレッドで検証して書く）／足すファイルを選ぶウィンドウを開く。
     LibraryAddFiles(Vec<PathBuf>),
     LibraryAddDialog,
-    /// ライブラリのフォルダを OS のファイルの窓で開く。
+    /// ライブラリのフォルダを OS のファイルのウィンドウで開く。
     LibraryReveal,
     /// ライブラリの一覧を読み直す。
     LibraryRefresh,
+    /// 塗りつぶしレイヤーをマテリアルとして個人のライブラリへ書く（`.pgmaterial`。別のスレッドで書く。文書と棚は変えない）。
+    SaveAsMaterial(LayerId),
 }
 
 /// 棚へ入れた結果（新しく入ったか、同じ中身が既にあったか）。
@@ -1520,7 +1538,7 @@ enum Kept {
     Existing,
 }
 
-/// 層の一覧へ落としている棚の素材（egui のドラッグの荷物）。
+/// レイヤーの一覧へ落としている棚の素材（egui のドラッグの荷物）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShelfDrag {
     pub id: String,
@@ -1528,7 +1546,7 @@ pub struct ShelfDrag {
     pub name: String,
 }
 
-/// 棚の画像を、1 枚のペイントの層の素材にする（置くときに文書の大きさへ引き伸ばす。置くのは 1 回の Undo の層の挿入と同じ道）。
+/// 棚の画像を、1 枚のペイントのレイヤーの素材にする（置くときに文書の大きさへ引き伸ばす。置くのは 1 回の Undo のレイヤーの挿入と同じ道）。
 /// 画素は straight RGBA8 のまま（透明の画素の RGB も保つ）。読めない・大きさが索引と違うときの理由は棚の画像の言葉で言う。
 pub(crate) fn image_as_material(
     lang: Lang,
@@ -1537,20 +1555,12 @@ pub(crate) fn image_as_material(
     height: u32,
     name: &str,
 ) -> Result<SmartMaterial, String> {
-    let unreadable = || {
-        lang.pick("画像を読めません", "Cannot read the image")
-            .to_owned()
-    };
+    let unreadable = || lang.t("shelf-cannot-read-the-image").to_owned();
     let reader =
         image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
     let (found_w, found_h) = reader.into_dimensions().map_err(|_| unreadable())?;
     if (found_w, found_h) != (width, height) {
-        return Err(lang
-            .pick(
-                "画像の大きさが索引と違います",
-                "Image size differs from the index",
-            )
-            .to_owned());
+        return Err(lang.t("shelf-image-size-differs-from-the").to_owned());
     }
     let (mut doc, note) = crate::project::preview_document(Some(png), width, height, lang);
     if note.is_some() {
@@ -1560,19 +1570,19 @@ pub(crate) fn image_as_material(
         .layers()
         .first()
         .map(|l| l.id())
-        .ok_or_else(|| lang.pick("レイヤーがありません", "No layer").to_owned())?;
+        .ok_or_else(|| lang.t("shelf-layer-not-found").to_owned())?;
     doc.set_layer_name(id, name)
-        .map_err(|e| core_reason(lang, &e))?;
+        .map_err(|e| lang.core_error(&e))?;
     doc.capture_smart_material(&[id], name)
-        .map_err(|e| core_reason(lang, &e))
+        .map_err(|e| lang.core_error(&e))
 }
 
 /// .pgsmart のバイト列を、置ける core の素材にする。読めた素材を置けないときは、項目に出す理由と同じ言い方で断る。
 pub(crate) fn smart_material_from(lang: Lang, bytes: &[u8]) -> Result<SmartMaterial, String> {
     match SmartFile::read(bytes) {
-        Err(e) => Err(io_reason(lang, &e)),
+        Err(e) => Err(crate::lang::shelf_io_error(lang, &e)),
         Ok(file) => file.to_core().map_err(|e| match smart_block(&file, &e) {
-            Block::Unreadable(_) => io_reason(lang, &e),
+            Block::Unreadable(_) => crate::lang::shelf_io_error(lang, &e),
             block => block.reason(lang),
         }),
     }
@@ -1584,114 +1594,59 @@ fn new_resource_id() -> String {
     crate::sets::guid_string(doc.id())
 }
 
-/// core の断りの短い理由。
-pub fn core_reason(lang: Lang, e: &CoreError) -> String {
-    match e {
-        CoreError::Unsupported("ユーザーチャンネルの対応が一致しません") => lang
-            .pick("チャンネルが合いません", "Channels do not match")
-            .into(),
-        CoreError::SourceBudgetExceeded => lang
-            .pick("画素の予算を超えます", "Over the pixel budget")
-            .into(),
-        CoreError::InvalidArgument("層は2048個までです") => {
-            lang.pick("層が多すぎます", "Too many layers").into()
-        }
-        CoreError::InvalidArgument("保存するマスクがありません") => {
-            lang.pick("マスクがありません", "No mask").into()
-        }
-        CoreError::InvalidArgument("保存する層がありません") | CoreError::LayerNotFound => {
-            lang.pick("レイヤーがありません", "No layer").into()
-        }
-        CoreError::InvalidArgument("スマート素材の名前") => {
-            lang.pick("名前が使えません", "Name not allowed").into()
-        }
-        CoreError::InvalidArgument("配置先がグループではありません") => lang
-            .pick("置き先がグループではありません", "Target is not a group")
-            .into(),
-        other => lang.core_error(other),
-    }
-}
-
-/// 棚の個数が上限（`MAX_RESOURCES`）に達しているときの短い理由。
-fn shelf_full_reason(lang: Lang) -> &'static str {
-    lang.pick("棚がいっぱいです", "Shelf is full")
-}
-
-/// pigmentra-io の断りの短い理由（読み込み・棚の予算・保存）。
-pub fn io_reason(lang: Lang, e: &pigmentra_io::Error) -> String {
-    if let Some(text) = crate::library::known_reason(lang, e) {
-        return text;
-    }
-    let m = e.to_string();
-    if m.contains(REFUSAL_RESOURCE_COUNT) {
-        shelf_full_reason(lang).into()
-    } else if m.contains(REFUSAL_IMAGES) {
-        Block::Images.reason(lang)
-    } else if m.contains(REFUSAL_GENERATORS) {
-        Block::Generators.reason(lang)
-    } else if m.contains(REFUSAL_MEMORY_BUDGET) {
-        lang.pick("棚の予算を超えます", "Over the shelf budget")
-            .into()
-    } else if m.contains(REFUSAL_ARCHIVE_BUDGET) {
-        lang.pick(
-            "ファイルの大きさの上限を超えます",
-            "Over the file size limit",
-        )
-        .into()
-    } else if m.contains(REFUSAL_USER_CHANNELS) {
-        lang.pick(
-            "ユーザーチャンネルは保存できません",
-            "User channels cannot be saved",
-        )
-        .into()
-    } else if m.contains(REFUSAL_RUST_GENERATORS) {
-        lang.pick(
-            "ノイズ・グランジは保存できません",
-            "Noise and Grunge cannot be saved",
-        )
-        .into()
-    } else if m.contains(REFUSAL_RUST_ADJUSTMENTS) {
-        lang.pick(
-            "色調補正は保存できません",
-            "Colour adjustments cannot be saved",
-        )
-        .into()
-    } else {
-        lang.io_error(e)
-    }
-}
+/// 素材の保存・ライブラリからの取り込み（閉じる前の確かめ・止める。やめた保存のスレッドも、終わるまで待つ）。
+pub(crate) const JOB: JobSpec = JobSpec {
+    close: Some(|app| match app.shelf.pending_save() {
+        Some(true) => Some(CloseJob::ShelfImport),
+        Some(false) => Some(CloseJob::ShelfSave),
+        None => None,
+    }),
+    cancel: Some(AppState::cancel_shelf_save),
+    ..JobSpec::new("shelf", |app| app.shelf.saves_running() > 0)
+};
 
 impl AppState {
+    /// ライブラリのフォルダへの書き込みをやめる（スレッドは次の区切りまで走る）。
+    pub(crate) fn cancel_library_write(&mut self) {
+        if let Some(w) = self.library.write.take() {
+            self.info(
+                Source::Assets,
+                format!("{}: {}", self.lang.t("shelf-cancelled-writing"), w.name),
+            );
+        }
+    }
+
+    /// 素材の保存・ライブラリからの取り込みをやめる（スレッドは次の区切りまで走る）。
+    pub(crate) fn cancel_shelf_save(&mut self) {
+        if let Some(p) = self.shelf.saving.take() {
+            self.info(
+                Source::Assets,
+                format!(
+                    "{}: {}",
+                    if p.from_library {
+                        self.lang.t("shelf-cancelled-importing")
+                    } else {
+                        self.lang.t("shelf-cancelled-saving")
+                    },
+                    p.name
+                ),
+            );
+        }
+    }
+
     /// 棚の操作を当てる。断られたら何も変えず、理由をステータスバーへ。
     pub fn shelf_apply(&mut self, op: ShelfOp) {
         // 書き出しをやめるのは、描いている間でもできる（棚にも文書にも触らない）
         if op == ShelfOp::CancelSave {
-            if let Some(w) = self.library.write.take() {
-                self.message = format!(
-                    "{}: {}",
-                    self.lang.pick("書き込みをやめました", "Cancelled writing"),
-                    w.name
-                );
-            }
-            if let Some(p) = self.shelf.saving.take() {
-                self.message = format!(
-                    "{}: {}",
-                    if p.from_library {
-                        self.lang
-                            .pick("取り込みをやめました", "Cancelled importing")
-                    } else {
-                        self.lang.pick("保存をやめました", "Cancelled saving")
-                    },
-                    p.name
-                );
-            }
+            self.cancel_library_write();
+            self.cancel_shelf_save();
             return;
         }
         if self.is_stroking() {
-            self.message = self
-                .lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(
+                Source::Assets,
+                crate::lang::refusals::during_stroke(self.lang),
+            );
             return;
         }
         self.shelf.use_language(self.lang);
@@ -1703,14 +1658,12 @@ impl AppState {
         {
             if is_builtin(id) {
                 let reason = match op {
-                    ShelfOp::Remove(_) | ShelfOp::AskRemove(_) => self
-                        .lang
-                        .pick("組み込みは消せません", "Built-in items cannot be removed"),
-                    _ => self
-                        .lang
-                        .pick("組み込みは書き出せません", "Built-in items cannot be exported"),
+                    ShelfOp::Remove(_) | ShelfOp::AskRemove(_) => {
+                        self.lang.t("shelf-built-in-items-cannot-be")
+                    }
+                    _ => self.lang.t("shelf-built-in-items-cannot-be-2"),
                 };
-                return self.shelf_refusal(reason.into());
+                return self.refuse(Source::Assets, self.lang.with_reason(reason, ""));
             }
         }
         match op {
@@ -1725,12 +1678,12 @@ impl AppState {
             }
             ShelfOp::AskRemove(id) => {
                 if self.shelf.get(&id).is_some() && !self.shelf_refuse_while_saving() {
-                    // 使われている画像は、確かめの窓を出す前に断る（確かめても消せない）
+                    // 使われている画像は、確認のウィンドウを出す前に断る（確かめても消せない）
                     if let Some(why) = self.shelf_image_in_use(&id) {
-                        self.shelf_refusal(why);
+                        self.refuse(Source::Assets, why);
                     } else {
                         self.shelf.pending_remove = Some(id);
-                        self.dialog_request = Some(DialogRequest::ShelfRemove);
+                        self.outbox.dialog_request = Some(DialogRequest::ShelfRemove);
                     }
                 }
             }
@@ -1746,14 +1699,14 @@ impl AppState {
             }
             ShelfOp::ImportDialog => {
                 if !self.shelf_refuse_while_saving() {
-                    self.dialog_request = Some(DialogRequest::ShelfImport)
+                    self.outbox.dialog_request = Some(DialogRequest::ShelfImport)
                 }
             }
             ShelfOp::ExportFile { id, path } => self.shelf_export(&id, &path),
             ShelfOp::ExportDialog(id) => {
                 if self.shelf.get(&id).is_some() {
                     self.shelf.export_id = Some(id);
-                    self.dialog_request = Some(DialogRequest::ShelfExport);
+                    self.outbox.dialog_request = Some(DialogRequest::ShelfExport);
                 }
             }
             ShelfOp::ToLibrary(id) => self.library_put(&id),
@@ -1763,16 +1716,28 @@ impl AppState {
             ShelfOp::LibraryAddFiles(paths) => self.library_add_files(&paths),
             ShelfOp::LibraryAddDialog => {
                 if self.library_idle() {
-                    self.dialog_request = Some(DialogRequest::LibraryAdd);
+                    self.outbox.dialog_request = Some(DialogRequest::LibraryAdd);
                 }
             }
-            ShelfOp::LibraryReveal => self.dialog_request = Some(DialogRequest::LibraryReveal),
+            ShelfOp::LibraryReveal => {
+                self.outbox.dialog_request = Some(DialogRequest::LibraryReveal)
+            }
             ShelfOp::LibraryRefresh => self.library.refresh(),
+            ShelfOp::SaveAsMaterial(id) => self.library_save_material(id),
         }
     }
 
-    pub(crate) fn shelf_refusal(&mut self, reason: String) {
-        self.message = format!("{}: {reason}", self.lang.pick("できません", "Cannot"));
+    /// 棚とライブラリの断りと失敗を、何が（`attempt` と名前）できないかと、その理由の 1 つの文で知らせる（`kind` は断りか失敗か）。
+    pub(crate) fn cannot(
+        &mut self,
+        kind: NoticeKind,
+        source: Source,
+        attempt: Attempt,
+        name: Option<&str>,
+        reason: &str,
+    ) {
+        let text = self.lang.with_reason(attempt.what(self.lang, name), reason);
+        self.notify(kind, source, text);
     }
 
     /// 別のスレッドの保存が棚の写しへ足している間は、棚を変える操作（消す・読み込む）を断る（保存の結果は足した後の棚に
@@ -1781,8 +1746,14 @@ impl AppState {
         if self.shelf.saving.is_none() {
             return false;
         }
-        let reason = self.lang.pick("保存中です", "Already saving");
-        self.shelf_refusal(reason.into());
+        let reason = self.lang.t("shelf-already-saving");
+        self.cannot(
+            NoticeKind::Refusal,
+            Source::Assets,
+            Attempt::ShelfChange,
+            None,
+            reason,
+        );
         true
     }
 
@@ -1790,11 +1761,11 @@ impl AppState {
     pub(crate) fn shelf_writable(&mut self) -> bool {
         match self.shelf.unavailable.clone() {
             Some(e) => {
-                self.shelf_refusal(format!(
-                    "{}: {}",
-                    self.lang.pick("棚を読めません", "Shelf unreadable"),
-                    e.reason(self.lang)
-                ));
+                let lang = self.lang;
+                self.fail(
+                    Source::Assets,
+                    lang.with_reason(lang.t("shelf-cannot-change-the-project-s"), e.reason(lang)),
+                );
                 false
             }
             None => true,
@@ -1804,11 +1775,8 @@ impl AppState {
     fn shelf_save(&mut self, id: LayerId, mask: bool) {
         let lang = self.lang;
         if let Some(reason) = self.read_only_reason() {
-            let text = format!(
-                "{}: {reason}",
-                lang.pick("読むだけのテクスチャセットです", "Read-only texture set")
-            );
-            self.message = text;
+            let text = crate::lang::refusals::read_only_set(lang, reason);
+            self.refuse(Source::Assets, text);
             return;
         }
         if !self.shelf_writable() {
@@ -1816,28 +1784,54 @@ impl AppState {
         }
         // 書き出しが走っている間は、捕まえる写し（大きな素材では数百 MiB）を作る前に断る
         if let Some(reason) = self.shelf.busy_reason(lang) {
-            return self.shelf_refusal(reason.into());
+            return self.cannot(
+                NoticeKind::Refusal,
+                Source::Assets,
+                Attempt::ShelfSave,
+                None,
+                reason,
+            );
         }
         // 捕まえるたびに別の素材になる（同じ中身が既にあって足りることは無い）ので、いっぱいの棚には写しを作る前に断る
         if self.shelf.shelf.resources().len() >= MAX_RESOURCES {
-            return self.shelf_refusal(shelf_full_reason(lang).into());
+            return self.cannot(
+                NoticeKind::Refusal,
+                Source::Assets,
+                Attempt::ShelfSave,
+                None,
+                crate::lang::refusals::shelf_full(lang),
+            );
         }
-        let Some(layer_name) = self.doc.layer(id).map(|l| l.name().to_owned()) else {
-            return self.shelf_refusal(lang.pick("レイヤーがありません", "No layer").into());
+        let Some(layer_name) = self.session.doc.layer(id).map(|l| l.name().to_owned()) else {
+            return self.cannot(
+                NoticeKind::Refusal,
+                Source::Assets,
+                Attempt::ShelfSave,
+                None,
+                lang.t("shelf-layer-not-found"),
+            );
         };
         let name = if mask {
-            format!("{layer_name}{}", lang.pick(" のマスク", " mask"))
+            format!("{layer_name}{}", lang.t("shelf-mask"))
         } else {
             layer_name
         };
         let captured = if mask {
-            self.doc.capture_smart_mask(id, &name)
+            self.session.doc.capture_smart_mask(id, &name)
         } else {
-            self.doc.capture_smart_material(&[id], &name)
+            self.session.doc.capture_smart_material(&[id], &name)
         };
         let material = match captured {
             Ok(m) => m,
-            Err(e) => return self.shelf_refusal(core_reason(lang, &e)),
+            Err(e) => {
+                return self.cannot(
+                    NoticeKind::of_core(&e),
+                    Source::Assets,
+                    Attempt::ShelfSave,
+                    Some(&name),
+                    &lang.core_error(&e),
+                )
+            }
         };
         let kind = if mask {
             ItemKind::SmartMask
@@ -1852,7 +1846,7 @@ impl AppState {
             >= self.shelf.async_bytes
         {
             let (tx, rx) = std::sync::mpsc::channel();
-            let repaint = self.shelf.context.clone();
+            let repaint = self.shelf.waker.clone();
             let hold = self.shelf.hold.clone();
             let cancel = Arc::new(AtomicBool::new(false));
             let running = Running::start(&self.shelf.running);
@@ -1872,11 +1866,14 @@ impl AppState {
                 // 結果を渡す前に数えから外す（結果を受けた直後の保存が、終わりかけのスレッドのせいで断られない）
                 drop(running);
                 let _ = tx.send(done);
-                if let Some(ctx) = repaint {
-                    ctx.request_repaint();
+                if let Some(waker) = repaint {
+                    waker.wake();
                 }
             });
-            self.message = format!("{}: {name}", lang.pick("保存中", "Saving"));
+            self.info(
+                Source::Assets,
+                format!("{}: {name}", lang.t("shelf-saving")),
+            );
             self.shelf.saving = Some(PendingSave {
                 name,
                 kind,
@@ -1888,7 +1885,13 @@ impl AppState {
         }
         match encode_material(&material, None) {
             Ok(done) => self.shelf_keep(&name, kind, done),
-            Err(e) => self.shelf_refusal(io_reason(lang, &e)),
+            Err(e) => self.cannot(
+                NoticeKind::Error,
+                Source::Assets,
+                Attempt::ShelfSave,
+                Some(&name),
+                &crate::lang::shelf_io_error(lang, &e),
+            ),
         }
     }
 
@@ -1896,25 +1899,28 @@ impl AppState {
     fn shelf_keep(&mut self, name: &str, kind: ItemKind, done: Encoded) {
         match self.shelf_keep_quiet(name, kind, done) {
             Ok(kept) => self.shelf_keep_message(name, kept),
-            Err(reason) => self.shelf_refusal(reason),
+            Err(reason) => self.cannot(
+                NoticeKind::Error,
+                Source::Assets,
+                Attempt::ShelfSave,
+                Some(name),
+                &reason,
+            ),
         }
     }
 
     fn shelf_keep_message(&mut self, name: &str, kept: Kept) {
         let lang = self.lang;
-        self.message = match kept {
-            Kept::Added => format!(
-                "{}: {name}",
-                lang.pick("棚に入れました", "Added to the shelf")
-            ),
-            Kept::Existing => format!(
-                "{}: {name}",
-                lang.pick("すでに棚にあります", "Already on the shelf")
-            ),
-        };
+        self.info(
+            Source::Assets,
+            match kept {
+                Kept::Added => format!("{}: {name}", lang.t("shelf-added-to-the-project-s")),
+                Kept::Existing => format!("{}: {name}", lang.t("shelf-already-in-the-project-s")),
+            },
+        );
     }
 
-    /// `shelf_keep` の知らせを出さない形（まとめて読み込むときに、知らせを 1 つにまとめるため）。断りは「名前: 理由」。
+    /// `shelf_keep` の知らせを出さない形（まとめて読み込むときに、知らせを 1 つにまとめるため）。断りは理由だけ（名前は呼ぶ側が添える）。
     /// 棚の検証はこのスレッドで行う（読み込みは同期。大きな棚では長い）。
     fn shelf_keep_quiet(
         &mut self,
@@ -1924,7 +1930,7 @@ impl AppState {
     ) -> Result<Kept, String> {
         let lang = self.lang;
         let staged = stage(self.shelf.shelf.clone(), name, kind, done)
-            .map_err(|e| format!("{name}: {}", io_reason(lang, &e)))?;
+            .map_err(|e| crate::lang::shelf_io_error(lang, &e))?;
         Ok(self.shelf_adopt(name, kind, staged))
     }
 
@@ -1936,7 +1942,7 @@ impl AppState {
                 self.shelf.inspected.insert(staged.id.clone(), info);
             }
             self.shelf.changed = true;
-            self.modified = true;
+            self.session.mark_modified();
         }
         self.shelf_reveal(&staged.id, kind, name);
         if staged.added {
@@ -1955,7 +1961,7 @@ impl AppState {
                 self.shelf.inspected.insert(staged.id.clone(), info);
             }
             self.shelf.changed = true;
-            self.modified = true;
+            self.session.mark_modified();
         }
         self.shelf.selected = Some(staged.id);
         if staged.added {
@@ -1973,11 +1979,11 @@ impl AppState {
         };
         // スレッドが結果を渡さずに終わった（パニック）ときも、断りとして出す
         let result = match pending.rx.try_recv() {
-            Ok(r) => Some(r.map_err(|e| io_reason(lang, &e))),
+            Ok(r) => Some(r.map_err(|e| crate::lang::shelf_io_error(lang, &e))),
             Err(std::sync::mpsc::TryRecvError::Empty) => None,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err(lang
-                .pick("書き出しが途中で止まりました", "The write stopped midway")
-                .to_owned())),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Some(Err(lang.t("shelf-the-write-stopped-midway").to_owned()))
+            }
         };
         if let Some(result) = result {
             let pending = self.shelf.saving.take().expect("上で確かめた");
@@ -1986,27 +1992,39 @@ impl AppState {
                     let rounded = staged.rounded;
                     let kept = self.shelf_adopt_quiet(staged);
                     let name = &pending.name;
-                    self.message = match kept {
-                        Kept::Added => format!(
-                            "{}: {name}{}",
-                            lang.pick("プロジェクトに取り込みました", "Added to the project"),
-                            if rounded {
-                                format!(" · {}", crate::library::rounded_note(lang))
-                            } else {
-                                String::new()
+                    self.info(
+                        Source::Assets,
+                        match kept {
+                            Kept::Added => format!(
+                                "{}: {name}{}",
+                                lang.t("shelf-added-to-the-project"),
+                                if rounded {
+                                    format!(" · {}", crate::library::rounded_note(lang))
+                                } else {
+                                    String::new()
+                                }
+                            ),
+                            Kept::Existing => {
+                                format!("{}: {name}", lang.t("shelf-already-in-the-project"))
                             }
-                        ),
-                        Kept::Existing => format!(
-                            "{}: {name}",
-                            lang.pick("すでにプロジェクトにあります", "Already in the project")
-                        ),
-                    };
+                        },
+                    );
                 }
                 Ok(staged) => {
                     let kept = self.shelf_adopt(&pending.name, pending.kind, staged);
                     self.shelf_keep_message(&pending.name, kept);
                 }
-                Err(reason) => self.shelf_refusal(format!("{}: {reason}", pending.name)),
+                Err(reason) => self.cannot(
+                    NoticeKind::Error,
+                    Source::Assets,
+                    if pending.from_library {
+                        Attempt::LibraryUse
+                    } else {
+                        Attempt::ShelfSave
+                    },
+                    Some(&pending.name),
+                    &reason,
+                ),
             }
         }
     }
@@ -2046,9 +2064,9 @@ impl AppState {
             res.metadata["width"].as_u64().unwrap_or(0) as u32,
             res.metadata["height"].as_u64().unwrap_or(0) as u32,
         );
-        if !kind.is_some_and(|k| k.is_smart() || k == ItemKind::Image) {
+        if !kind.is_some_and(|k| k.is_smart_file() || k == ItemKind::Image) {
             let block = Block::Kind(kind.unwrap_or(ItemKind::Brush));
-            return self.shelf_refusal(block.reason(lang));
+            return self.refuse(Source::Assets, lang.with_reason(block.reason(lang), ""));
         }
         let builtin = is_builtin(id);
         let bytes = if builtin {
@@ -2061,10 +2079,9 @@ impl AppState {
         };
         let made = if builtin {
             // 同梱の素材はコードから組む（ファイルも棚の中身も無い）
-            self.shelf.build_builtin(id, lang).ok_or_else(|| {
-                lang.pick("組み込みの素材を組めません", "Cannot build the built-in item")
-                    .to_owned()
-            })
+            self.shelf
+                .build_builtin(id, lang)
+                .ok_or_else(|| lang.t("shelf-cannot-build-the-built-in").to_owned())
         } else if kind == Some(ItemKind::Image) {
             image_as_material(lang, bytes, width, height, &name)
         } else {
@@ -2072,12 +2089,20 @@ impl AppState {
         };
         let material = match made {
             Ok(m) => m,
-            Err(reason) => return self.shelf_refusal(reason),
+            Err(reason) => {
+                return self.cannot(
+                    NoticeKind::Error,
+                    Source::Assets,
+                    Attempt::Place,
+                    Some(&name),
+                    &reason,
+                )
+            }
         };
         self.place_material(&name, material, target, builtin);
     }
 
-    /// 組み上がった素材を文書へ置く（スマートマスクは層のマスクへ、スマートマテリアルは層の組として。1 回の Undo）。棚の項目も、
+    /// 組み上がった素材を文書へ置く（スマートマスクはレイヤーのマスクへ、スマートマテリアルはレイヤーの組として。1 回の Undo）。棚の項目も、
     /// ライブラリのファイルも、この道を通る。置けないときは何も変えず、理由を短く出す。
     pub(crate) fn place_material(
         &mut self,
@@ -2090,32 +2115,45 @@ impl AppState {
         if material.kind() == SmartKind::Mask {
             let layer = match target {
                 PlaceTarget::Mask(layer) => Some(layer),
-                _ => self.selected_layer,
+                _ => self.session.selected_layer,
             };
-            let Some(layer) = layer.filter(|l| self.doc.layer(*l).is_some()) else {
-                return self.shelf_refusal(
-                    lang.pick("選んだレイヤーがありません", "No layer selected")
-                        .into(),
+            let Some(layer) = layer.filter(|l| self.session.doc.layer(*l).is_some()) else {
+                return self.cannot(
+                    NoticeKind::Refusal,
+                    Source::Assets,
+                    Attempt::Place,
+                    Some(name),
+                    lang.t("shelf-no-layer-selected"),
                 );
             };
-            let had_mask = self.doc.layer(layer).is_some_and(|l| l.mask().is_some());
-            match self.doc.apply_smart_mask(&material, layer, None) {
+            let had_mask = self
+                .session
+                .doc
+                .layer(layer)
+                .is_some_and(|l| l.mask().is_some());
+            match self.session.doc.apply_smart_mask(&material, layer, None) {
                 Ok(result) => {
-                    self.selected_layer = Some(layer);
+                    self.session.selected_layer = Some(layer);
                     self.set_edit_mask(true);
-                    self.modified = true;
+                    self.session.mark_modified();
                     let mut text = format!(
                         "{}: {name}",
                         if had_mask {
-                            lang.pick("マスクを入れ替えました", "Replaced the mask")
+                            lang.t("shelf-replaced-the-mask")
                         } else {
-                            lang.pick("マスクにしました", "Applied as the mask")
+                            lang.t("shelf-applied-as-the-mask")
                         }
                     );
                     text += &resized_note(lang, &material, result.resampled);
-                    self.message = text;
+                    self.info(Source::Assets, text);
                 }
-                Err(e) => self.shelf_refusal(core_reason(lang, &e)),
+                Err(e) => self.cannot(
+                    NoticeKind::of_core(&e),
+                    Source::Assets,
+                    Attempt::Place,
+                    Some(name),
+                    &lang.core_error(&e),
+                ),
             }
             self.ensure_selection();
             return;
@@ -2124,75 +2162,83 @@ impl AppState {
             PlaceTarget::At { parent, position } => (parent, position),
             _ => self.above_selected_slot(),
         };
+        // 一番上の段に置くときは、今のレイヤーセットへ（一覧に出ているのは今のレイヤーセットのレイヤーだけで、位置もその中で数えている）
         let placement = SmartPlacement {
             parent,
+            set: parent.is_none().then(|| self.layer_set()),
             position,
             ..SmartPlacement::default()
         };
-        match self.doc.place_smart_material(&material, &placement) {
+        match self.session.doc.place_smart_material(&material, &placement) {
             Ok(result) => {
-                self.selected_layer = Some(result.layer_id);
+                self.session.selected_layer = Some(result.layer_id);
                 self.set_edit_mask(false);
                 if let Some(p) = parent {
                     self.m2.collapsed.remove(&p);
                 }
-                self.modified = true;
+                self.session.mark_modified();
                 let n = result.layers.len();
                 let mut text = format!(
-                    "{}: {name}（{n} {}",
-                    lang.pick("置きました", "Placed"),
-                    lang.pick("層", if n == 1 { "layer" } else { "layers" })
+                    "{}: {name}（{}",
+                    lang.t("shelf-placed"),
+                    lang.f("shelf-layer-count", &[("n", &Count(n))])
                 );
                 // 同梱の素材は大きさに依らない（画素が無い）ので、変えたとは言わない
                 text += &resized_note(lang, &material, result.resampled && !builtin);
                 text += "）";
-                self.message = text;
+                self.info(Source::Assets, text);
             }
-            Err(e) => self.shelf_refusal(core_reason(lang, &e)),
+            Err(e) => self.cannot(
+                NoticeKind::of_core(&e),
+                Source::Assets,
+                Attempt::Place,
+                Some(name),
+                &lang.core_error(&e),
+            ),
         }
         self.ensure_selection();
     }
 
-    /// 選んでいる層のすぐ上の置き場所（親と、その子の中の位置。選んだ層が無ければ一番上）。
+    /// 選んでいるレイヤーのすぐ上の置き場所（親と、その子の中の位置。選んだレイヤーが無ければ一番上）。
     fn above_selected_slot(&self) -> (Option<LayerId>, Option<usize>) {
-        let Some((id, parent)) = self
-            .selected_layer
-            .and_then(|id| self.doc.layer(id).map(|l| (id, l.parent())))
-        else {
+        let Some((id, parent, set)) = self.session.selected_layer.and_then(|id| {
+            self.session
+                .doc
+                .layer(id)
+                .map(|l| (id, l.parent(), l.layer_set()))
+        }) else {
             return (None, None);
         };
-        let siblings = self.doc.children_of(parent).unwrap_or_default();
+        // 位置は、選んだレイヤーのレイヤーセットの中で数える
+        let siblings = self
+            .session
+            .doc
+            .children_in_set(set, parent)
+            .unwrap_or_default();
         (
             parent,
             siblings.iter().position(|c| *c == id).map(|i| i + 1),
         )
     }
 
-    /// 棚の画像を層が読んでいれば、消せない理由の文（読んでいなければ None。画像でない素材も None）。読み込んだプロジェクトの
-    /// 原本の層と、いまのセッションの全部のテクスチャセットの層を見る。消すと、層は棚に無い画像を指し、保存して開き直すとそのセットは
-    /// 読むだけになる。取り消しの履歴の中にだけある層（消した層を Undo で戻す）は見ない。
+    /// 棚の画像をレイヤーが読んでいれば、消せない理由の文（読んでいなければ None。画像でない素材も None）。読み込んだプロジェクトの
+    /// 原本のレイヤーと、いまのセッションの全部のテクスチャセットのレイヤーを見る。消すと、レイヤーは棚に無い画像を指し、保存して開き直すとそのセットは
+    /// 読むだけになる。取り消しの履歴の中にだけあるレイヤー（消したレイヤーを Undo で戻す）は見ない。
     fn shelf_image_in_use(&self, id: &str) -> Option<String> {
         let res = self.shelf.get(id).filter(|r| r.kind == "image")?;
         let lang = self.lang;
-        let project = self.project.as_ref().map(|p| p.project());
+        let project = self.session.project.as_ref().map(|p| p.project());
         let users = crate::fillfx::image_users(self, id);
         if users.is_empty() && !self.shelf.used_by(project, id) {
             return None;
         }
-        let mut text = format!(
-            "{}: {}",
-            res.name,
-            lang.pick("レイヤーから使われています", "Used by a layer")
+        let what = lang.f(
+            "shelf-cannot-remove-because-a-layer",
+            &[("name", &lang.quote(&res.name))],
         );
-        if !users.is_empty() {
-            let list = users.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
-            let more = if users.len() > 3 { " …" } else { "" };
-            text += &match lang {
-                Lang::Ja => format!("（{list}{more}）"),
-                Lang::En => format!(" ({list}{more})"),
-            };
-        }
-        Some(text)
+        let list = users.iter().take(3).cloned().collect::<Vec<_>>().join(", ");
+        let more = if users.len() > 3 { " …" } else { "" };
+        Some(lang.with_reason(&what, format!("{list}{more}")))
     }
 
     fn shelf_remove(&mut self, id: &str) {
@@ -2205,7 +2251,7 @@ impl AppState {
         };
         let name = res.name.clone();
         if let Some(why) = self.shelf_image_in_use(id) {
-            return self.shelf_refusal(why);
+            return self.refuse(Source::Assets, why);
         }
         match self.shelf.shelf.remove(id) {
             Ok(true) => {
@@ -2214,14 +2260,20 @@ impl AppState {
                     self.shelf.selected = None;
                 }
                 self.shelf.changed = true;
-                self.modified = true;
-                self.message = format!(
-                    "{}: {name}",
-                    lang.pick("棚から消しました", "Removed from the shelf")
+                self.session.mark_modified();
+                self.info(
+                    Source::Assets,
+                    format!("{}: {name}", lang.t("shelf-removed-from-the-project-s")),
                 );
             }
             Ok(false) => {}
-            Err(e) => self.shelf_refusal(io_reason(lang, &e)),
+            Err(e) => self.cannot(
+                NoticeKind::Error,
+                Source::Assets,
+                Attempt::ShelfRemove,
+                Some(&name),
+                &crate::lang::shelf_io_error(lang, &e),
+            ),
         }
         if self.shelf.pending_remove.as_deref() == Some(id) {
             self.shelf.pending_remove = None;
@@ -2240,40 +2292,34 @@ impl AppState {
             match self.shelf_import_one(path) {
                 Ok((name, Kept::Added)) => added.push(name),
                 Ok((name, Kept::Existing)) => existing.push(name),
-                Err(reason) => refused.push(reason),
+                Err(refusal) => refused.push(refusal),
             }
         }
         let (new, old) = (added.len(), existing.len());
         if refused.is_empty() {
             let text = match (added.as_slice(), existing.as_slice()) {
-                ([name], []) => format!(
-                    "{}: {name}",
-                    lang.pick("棚に入れました", "Added to the shelf")
-                ),
-                ([], [name]) => format!(
-                    "{}: {name}",
-                    lang.pick("すでに棚にあります", "Already on the shelf")
-                ),
+                ([name], []) => format!("{}: {name}", lang.t("shelf-added-to-the-project-s")),
+                ([], [name]) => format!("{}: {name}", lang.t("shelf-already-in-the-project-s")),
                 _ => kept_note(lang, new, old),
             };
             if new + old > 0 {
-                self.message = text;
+                self.info(Source::Assets, text);
             }
             return;
         }
         // 断りがあっても、入れた分とすでにあった分は別に数える（すでにあったものを「入れました」と言わない）
-        let mut text = format!(
-            "{}: {}",
-            lang.pick("できません", "Cannot"),
-            refused.join(" / ")
-        );
+        let mut text = refused.join(lang.t("shelf-text"));
         if new + old > 0 {
-            text += &format!(" · {}", kept_note(lang, new, old));
+            // 一部は入った（入れた分・すでにあった分）: 気をつけること。全部断ったなら失敗
+            text += lang.t("shelf-text");
+            text += &kept_note(lang, new, old);
+            self.warn(Source::Assets, text);
+        } else {
+            self.fail(Source::Assets, text);
         }
-        self.message = text;
     }
 
-    /// 1 つの .pgsmart を棚へ。入れた名前と、新しく入ったか。断りは「ファイル名: 理由」。
+    /// 1 つの .pgsmart を棚へ。入れた名前と、新しく入ったか。断りは、ファイル名と理由を言う 1 つの文。
     fn shelf_import_one(&mut self, path: &std::path::Path) -> Result<(String, Kept), String> {
         let lang = self.lang;
         let shown = path
@@ -2282,29 +2328,34 @@ impl AppState {
             .unwrap_or_default();
         match std::fs::metadata(path) {
             Ok(m) if m.len() > self.shelf.import_limit => {
-                return Err(format!(
-                    "{shown}: {}",
-                    lang.pick("大きすぎます", "Too large")
-                ));
+                return Err(refused(lang, &shown, lang.t("shelf-too-large")));
             }
             Ok(_) => {}
-            Err(e) => return Err(format!("{shown}: {}", lang.file_error(&e))),
+            Err(e) => return Err(refused(lang, &shown, &lang.file_error(&e))),
         }
-        let bytes = std::fs::read(path).map_err(|e| format!("{shown}: {}", lang.file_error(&e)))?;
-        let file = SmartFile::read(&bytes).map_err(|e| {
-            format!(
-                "{shown}: {} ({})",
-                lang.pick("スマート素材として読めません", "Not a readable smart asset"),
-                lang.io_error(&e)
-            )
-        })?;
+        let bytes = match std::fs::read(path) {
+            Ok(bytes) => bytes,
+            Err(e) => return Err(refused(lang, &shown, &lang.file_error(&e))),
+        };
+        let file = match SmartFile::read(&bytes) {
+            Ok(file) => file,
+            Err(e) => {
+                let file = lang.quote(&shown);
+                return Err(lang.with_reason(
+                    lang.f("shelf-is-not-a-readable-smart", &[("file", &file)]),
+                    lang.io_error(&e),
+                ));
+            }
+        };
         let kind = if file.kind() == SmartKind::Mask {
             ItemKind::SmartMask
         } else {
             ItemKind::SmartMaterial
         };
         let name = file.info()["name"].as_str().unwrap_or(&shown).to_owned();
-        let kept = self.shelf_keep_quiet(&name, kind, Encoded { bytes, info: None })?;
+        let kept = self
+            .shelf_keep_quiet(&name, kind, Encoded { bytes, info: None })
+            .map_err(|why| refused(lang, &shown, &why))?;
         Ok((name, kept))
     }
 
@@ -2315,31 +2366,33 @@ impl AppState {
         };
         let name = res.name.clone();
         if !ItemKind::of(&res.kind).is_some_and(ItemKind::is_smart) {
-            return self.shelf_refusal(format!(
-                "{name}: {}",
-                lang.pick(
-                    "書き出せるのはスマート素材だけです",
-                    "Only smart assets can be exported"
-                )
-            ));
+            return self.refuse(
+                Source::Assets,
+                lang.f(
+                    "shelf-is-not-a-smart-asset",
+                    &[("name", &lang.quote(&name))],
+                ),
+            );
         }
         let Some(bytes) = self.shelf.shelf.content_bytes(id) else {
             return;
         };
-        // 置き換えは 1 回（一時ファイルへ書いて名前を付け替える。途中で失敗しても元のファイルは変わらない）
-        let tmp = path.with_extension("pgsmart.tmp~");
-        let result = std::fs::write(&tmp, bytes).and_then(|()| std::fs::rename(&tmp, path));
+        // 置き換えは 1 回（一時ファイルへ書いて同期し、名前を付け替える。途中で失敗しても元のファイルは変わらない）
+        let result = pigmentra_io::atomic::replace_bytes(path, bytes);
         match result {
-            Ok(()) => {
-                self.message = format!(
-                    "{}: {}",
-                    lang.pick("書き出しました", "Exported"),
-                    path.display()
-                )
-            }
+            Ok(()) => self.info(
+                Source::Assets,
+                format!("{}: {}", lang.t("shelf-exported"), path.display()),
+            ),
             Err(e) => {
-                let _ = std::fs::remove_file(&tmp);
-                self.shelf_refusal(format!("{}: {}", path.display(), lang.file_error(&e)));
+                let target = lang.quote(&path.display().to_string());
+                self.fail(
+                    Source::Assets,
+                    lang.with_reason(
+                        lang.f("shelf-cannot-export-to", &[("target", &target)]),
+                        lang.file_error(&e),
+                    ),
+                );
             }
         }
     }
@@ -2347,26 +2400,101 @@ impl AppState {
 
 /// 読み込みの結果の件数（入れた分とすでにあった分。0 の分は出さない）。
 fn kept_note(lang: Lang, added: usize, existing: usize) -> String {
-    let count = |n: usize| match lang {
-        Lang::Ja => format!("{n} 件"),
-        Lang::En => n.to_string(),
-    };
     let mut parts = Vec::new();
     if added > 0 {
-        parts.push(format!(
-            "{}: {}",
-            lang.pick("棚に入れました", "Added to the shelf"),
-            count(added)
-        ));
+        parts.push(lang.f("shelf-added-to-the-project-s-2", &[("added", &added)]));
     }
     if existing > 0 {
-        parts.push(format!(
-            "{}: {}",
-            lang.pick("すでに棚にあった", "Already there"),
-            count(existing)
+        parts.push(lang.f(
+            "shelf-were-already-in-the-project",
+            &[("existing", &Count(existing))],
         ));
     }
-    parts.join(" · ")
+    parts.join(lang.t("shelf-text"))
+}
+
+/// アセットへ読み込めなかったファイルの 1 文（「「名前」をアセットに読み込めません（理由）。」）。
+fn refused(lang: Lang, file: &str, why: &str) -> String {
+    lang.with_reason(Attempt::ShelfImport.what(lang, Some(file)), why)
+}
+
+/// 棚とライブラリの断り・失敗の文の「何が」（何をしようとしてできなかったか）。名前があれば「「名前」を〜できません」の形。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Attempt {
+    /// レイヤーを棚へ保存する（スマートマテリアル・スマートマスク）。
+    ShelfSave,
+    /// 外の .pgsmart を棚へ読み込む。
+    ShelfImport,
+    /// 棚を変える（保存の途中・棚を読めなかったとき）。
+    ShelfChange,
+    /// 棚から消す。
+    ShelfRemove,
+    /// 棚・ライブラリの素材を文書へ置く。
+    Place,
+    /// ライブラリのファイルをプロジェクトの棚へ取り込む。
+    LibraryUse,
+    /// ライブラリへ入れる（棚の素材・外のファイル）。
+    LibraryAdd,
+    /// ライブラリから消す。
+    LibraryRemove,
+    /// 塗りつぶしレイヤーをマテリアルとしてライブラリへ保存する。
+    MaterialSave,
+}
+
+impl Attempt {
+    /// 「〜できません」の文（句点なし）。
+    pub(crate) fn what(self, lang: Lang, name: Option<&str>) -> String {
+        let Some(name) = name else {
+            return match self {
+                Attempt::ShelfSave => lang.t("shelf-cannot-save-to-the-project"),
+                Attempt::ShelfImport => lang.t("shelf-cannot-import-into-the-project"),
+                Attempt::ShelfChange => lang.t("shelf-cannot-change-the-project-s-2"),
+                Attempt::ShelfRemove => lang.t("shelf-cannot-remove-from-the-project"),
+                Attempt::Place => lang.t("shelf-cannot-place-the-asset"),
+                Attempt::LibraryUse => lang.t("shelf-cannot-import-from-the-library"),
+                Attempt::LibraryAdd => lang.t("shelf-cannot-add-to-the-library"),
+                Attempt::LibraryRemove => lang.t("shelf-cannot-remove-from-the-library"),
+                Attempt::MaterialSave => lang.t("shelf-cannot-save-as-a-material"),
+            }
+            .to_owned();
+        };
+        let q = lang.quote(name);
+        match lang {
+            Lang::Ja => match self {
+                Attempt::ShelfSave => format!("{q}をアセットに保存できません"),
+                Attempt::ShelfImport => format!("{q}をアセットに読み込めません"),
+                Attempt::ShelfChange => "アセットを変えられません".to_owned(),
+                Attempt::ShelfRemove => format!("{q}をアセットから消せません"),
+                Attempt::Place => format!("{q}を置けません"),
+                Attempt::LibraryUse => format!("{q}をライブラリから取り込めません"),
+                Attempt::LibraryAdd => format!("{q}をライブラリに入れられません"),
+                Attempt::LibraryRemove => format!("{q}をライブラリから消せません"),
+                Attempt::MaterialSave => format!("{q}をマテリアルとして保存できません"),
+            },
+            Lang::En => match self {
+                Attempt::ShelfSave => format!("Cannot save {q} to the project's assets"),
+                Attempt::ShelfImport => format!("Cannot import {q} into the project's assets"),
+                Attempt::ShelfChange => "Cannot change the project's assets".to_owned(),
+                Attempt::ShelfRemove => format!("Cannot remove {q} from the project's assets"),
+                Attempt::Place => format!("Cannot place {q}"),
+                Attempt::LibraryUse => format!("Cannot import {q} from the library"),
+                Attempt::LibraryAdd => format!("Cannot add {q} to the library"),
+                Attempt::LibraryRemove => format!("Cannot remove {q} from the library"),
+                Attempt::MaterialSave => format!("Cannot save {q} as a material"),
+            },
+            Lang::ZhTw => match self {
+                Attempt::ShelfSave => format!("無法將{q}儲存至專案資源"),
+                Attempt::ShelfImport => format!("無法將{q}匯入至專案資源"),
+                Attempt::ShelfChange => "無法變更專案資源".to_owned(),
+                Attempt::ShelfRemove => format!("無法從專案資源移除{q}"),
+                Attempt::Place => format!("無法放置{q}"),
+                Attempt::LibraryUse => format!("無法從資源庫匯入{q}"),
+                Attempt::LibraryAdd => format!("無法將{q}加入資源庫"),
+                Attempt::LibraryRemove => format!("無法從資源庫移除{q}"),
+                Attempt::MaterialSave => format!("無法將{q}儲存為材質"),
+            },
+        }
+    }
 }
 
 /// 大きさが違って拡大縮小したときの知らせ（括弧の中に足す）。
@@ -2377,12 +2505,32 @@ fn resized_note(lang: Lang, material: &SmartMaterial, resampled: bool) -> String
     match lang {
         Lang::Ja => format!("、{}×{} から変更", material.width(), material.height()),
         Lang::En => format!(", resized from {}×{}", material.width(), material.height()),
+        Lang::ZhTw => format!("，由 {}×{} 調整大小", material.width(), material.height()),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_smart_materials_description_says_the_layer_count_once() {
+        let info = |layers| Inspected {
+            width: 8,
+            height: 4,
+            layers,
+            ..Inspected::bare(None)
+        };
+        for (lang, one, three) in [
+            (Lang::Ja, "1 レイヤー · 8 × 4", "3 レイヤー"),
+            (Lang::En, "1 layer · 8 × 4", "3 layers"),
+        ] {
+            let one_layer = describe(lang, ItemKind::SmartMaterial, Some(&info(1)), (0, 0), false);
+            assert_eq!(one_layer, one);
+            let builtin = describe(lang, ItemKind::SmartMaterial, Some(&info(3)), (0, 0), true);
+            assert_eq!(builtin, three);
+        }
+    }
 
     #[test]
     fn thumbnails_fit_the_long_side() {
@@ -2445,8 +2593,10 @@ mod tests {
     }
 
     fn cache_in(name: &str) -> (Cache, std::path::PathBuf) {
-        let dir =
-            std::env::temp_dir().join(format!("pigmentra-shelf-cache-{name}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!(
+            "pigmentra-shelf-cache-{name}-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         (Cache::new(dir.clone()), dir)
     }

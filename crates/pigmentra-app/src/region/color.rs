@@ -1,9 +1,10 @@
 //! 色から範囲を求める。元の文書は変えず、取消・予算拒否ではマスクも公開しない。
-use std::collections::HashSet;
-use std::sync::atomic::{AtomicBool, Ordering};
+use pigmentra_core::Reason;
 use pigmentra_core::{
     Channel, CoreError, Document, LayerId, Rect, Rgba8, RowOrder, SelectionMask, TileCoord,
 };
+use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reference {
@@ -12,12 +13,8 @@ pub enum Reference {
     Visible,
     Marked,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Distance {
-    #[default]
-    Rgb,
-    Perceptual,
-}
+/// 色の差の測り方（core の近い色の比べと同じ。ブラシのはみ出し防止も同じ式を使う）。
+pub use pigmentra_core::near_color::ColorDistance as Distance;
 #[derive(Clone, Debug)]
 pub struct Options {
     pub reference: Reference,
@@ -51,26 +48,11 @@ pub fn check(cancel: &AtomicBool) -> Result<(), CoreError> {
 #[cfg(test)]
 thread_local! { static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-/// 赤の平均に応じて重みを変える整数の知覚近似。アルファ差は独立した上限。
+/// 近い色か（式は core の [`pigmentra_core::near_color::similar`]。赤の平均に応じて重みを変える整数の知覚近似、アルファ差は独立した上限）。
 fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: Distance) -> bool {
     #[cfg(test)]
     COMPARISONS.with(|n| n.set(n.get() + 1));
-    if a.a.abs_diff(b.a) > tolerance {
-        return false;
-    }
-    let d = [
-        a.r.abs_diff(b.r) as u64,
-        a.g.abs_diff(b.g) as u64,
-        a.b.abs_diff(b.b) as u64,
-    ];
-    match distance {
-        Distance::Rgb => d.into_iter().max().unwrap() <= tolerance as u64,
-        Distance::Perceptual => {
-            let red = (a.r as u64 + b.r as u64) / 2;
-            (512 + red) * d[0] * d[0] + 1024 * d[1] * d[1] + (767 - red) * d[2] * d[2]
-                <= 2303 * (tolerance as u64).pow(2)
-        }
-    }
+    pigmentra_core::near_color::similar(a, b, tolerance, distance)
 }
 
 pub struct Request {
@@ -80,64 +62,18 @@ pub struct Request {
     pub contiguous: bool,
     pub options: Options,
     pub marked: HashSet<LayerId>,
+    /// 塗り残しなら通った点の列、でなければ種の点（対称定規の写しで 2 つ以上。和を 1 つの範囲にする）。
     pub points: Vec<(f64, f64)>,
     pub radius: f64,
     pub budget: u64,
     pub edit_mask: bool,
+    /// 「見えているレイヤー」から読むときの、合成するレイヤーセット（今のレイヤーセット。None は最終の結果）。
+    pub set: Option<pigmentra_core::LayerSetId>,
 }
 
-/// 参照印のあるグループは子孫を含み、親グループの可視性・マスク・不透明度は保つ。
+/// 参照印のあるグループは子孫を含み、親グループの可視性・マスク・不透明度は保つ（core の [`Document::reference_view`]。ブラシのはみ出し防止と同じ合成）。
 fn reference_document(doc: &Document, marked: &HashSet<LayerId>) -> Result<Document, CoreError> {
-    let mut copy = doc.capture_snapshot()?;
-    let mut included = HashSet::new();
-    let mut seen = HashSet::new();
-    // 印とクリッピング下地は子孫も評価する。祖先は器だけを残す。
-    let mut pending: Vec<_> = marked.iter().map(|&id| (id, true)).collect();
-    while let Some((id, descendants)) = pending.pop() {
-        if !seen.insert((id, descendants)) {
-            continue;
-        }
-        let Some(layer) = doc.layer(id) else {
-            continue;
-        };
-        included.insert(id);
-        if descendants && layer.is_group() {
-            pending.extend(
-                doc.layers()
-                    .iter()
-                    .filter(|l| l.parent() == Some(id))
-                    .map(|l| (l.id(), true)),
-            );
-        }
-        if let Some(parent) = layer.parent() {
-            pending.push((parent, false));
-        }
-        if layer.clipping() {
-            // 合成器と同じく、同じ親の下へ辿って最初の非クリッピング層
-            // （全てクリッピングなら先頭の兄弟）を下地にする。
-            let at = doc.layer_index(id).ok_or(CoreError::LayerNotFound)?;
-            let mut base = None;
-            for below in doc.layers()[..at]
-                .iter()
-                .rev()
-                .filter(|l| l.parent() == layer.parent())
-            {
-                base = Some(below.id());
-                if !below.clipping() {
-                    break;
-                }
-            }
-            if let Some(base) = base {
-                pending.push((base, true));
-            }
-        }
-    }
-    for l in doc.layers() {
-        if !included.contains(&l.id()) && l.visible() {
-            copy.set_layer_visible(l.id(), false)?;
-        }
-    }
-    Ok(copy)
+    doc.reference_view(marked)
 }
 
 fn read(doc: &Document, r: &Request, cancel: &AtomicBool) -> Result<Vec<Rgba8>, CoreError> {
@@ -165,13 +101,24 @@ fn read(doc: &Document, r: &Request, cancel: &AtomicBool) -> Result<Vec<Rgba8>, 
             check(cancel)?;
             let rows = band_height.min(h - y);
             let bytes = &mut band[..(w * rows * 4) as usize];
-            source.composite_into_cancellable(
-                r.channel,
-                Rect::new(0, y, w, rows),
-                bytes,
-                RowOrder::BottomUp,
-                Some(cancel),
-            )?;
+            let rect = Rect::new(0, y, w, rows);
+            match r.set {
+                Some(set) => source.composite_set_into_cancellable(
+                    set,
+                    r.channel,
+                    rect,
+                    bytes,
+                    RowOrder::BottomUp,
+                    Some(cancel),
+                )?,
+                None => source.composite_into_cancellable(
+                    r.channel,
+                    rect,
+                    bytes,
+                    RowOrder::BottomUp,
+                    Some(cancel),
+                )?,
+            }
             for i in 0..(w * rows) as usize {
                 pixels[y as usize * w as usize + i] = Rgba8::from_slice(&bytes[i * 4..]);
             }
@@ -290,7 +237,14 @@ fn mask(doc: &Document, data: &[u8]) -> Result<SelectionMask, CoreError> {
 fn touched(x: usize, y: usize, r: &Request) -> bool {
     let p = (x as f64 + 0.5, y as f64 + 0.5);
     r.points.iter().enumerate().any(|(i, &b)| {
-        let a = if i == 0 { b } else { r.points[i - 1] };
+        // `NaN` の点は線の区切り（3D の、面の外・継ぎ目をまたぐ所）。区切りの前後は線でつながない
+        if !b.0.is_finite() {
+            return false;
+        }
+        let a = match i.checked_sub(1).map(|j| r.points[j]) {
+            Some(before) if before.0.is_finite() => before,
+            _ => b,
+        };
         let d = (b.0 - a.0, b.1 - a.1);
         let len = d.0 * d.0 + d.1 * d.1;
         let t = if len == 0.0 {
@@ -323,7 +277,7 @@ pub fn compute(
     let &(sx, sy) = r
         .points
         .first()
-        .ok_or(CoreError::InvalidArgument("塗る点がない"))?;
+        .ok_or(CoreError::InvalidArgument(Reason::NoPointToFill))?;
     if !sx.is_finite()
         || !sy.is_finite()
         || sx < 0.0
@@ -331,7 +285,7 @@ pub fn compute(
         || sx >= w as f64
         || sy >= h as f64
     {
-        return Err(CoreError::InvalidArgument("種がキャンバスの外"));
+        return Err(CoreError::InvalidArgument(Reason::SeedOutsideCanvas));
     }
     let mut output = vec![0; n];
     let mut visited = vec![false; n];
@@ -340,16 +294,34 @@ pub fn compute(
     let mut examined = vec![0u32; n];
     let mut generation = 0u32;
     let mut queue = Vec::with_capacity(n);
+    // 塗り残しでなければ、点の列が種（対称定規の写し）。最初の点がキャンバスの外なら上で断る。ほかの点は、外のもの（呼び出し側が捨てるので
+    // 通常は無い）を読み飛ばし、同じ画素は 1 回にする。種ごとに自分の色で範囲を求める
     let seeds: Box<dyn Iterator<Item = usize>> = if r.options.leftovers {
         Box::new(0..n)
     } else {
-        Box::new(std::iter::once(sy as usize * w + sx as usize))
+        let mut list: Vec<usize> = Vec::new();
+        for &(x, y) in &r.points {
+            if x.is_finite()
+                && y.is_finite()
+                && x >= 0.0
+                && y >= 0.0
+                && x < w as f64
+                && y < h as f64
+            {
+                let seed = y as usize * w + x as usize;
+                if !list.contains(&seed) {
+                    list.push(seed);
+                }
+            }
+        }
+        Box::new(list.into_iter())
     };
     for seed in seeds {
         if seed % w == 0 {
             check(cancel)?;
         }
-        if visited[seed] {
+        // 塗り残しは、先の領域に入った画素を種にしない。そうでなければ、種ごとに自分の色で範囲を求める（先の種の領域の中の種も飛ばさない）
+        if r.options.leftovers && visited[seed] {
             continue;
         }
         if r.options.leftovers
@@ -385,10 +357,10 @@ pub fn compute(
             close_gaps(&mut open, w, h, lookup.gap, cancel)?;
             if open[seed] != 0 {
                 for i in 0..n {
-                    output[i] = open[i] * 255;
+                    output[i] |= open[i] * 255;
                 }
             }
-            break;
+            continue;
         }
         if !lookup.open(seed) {
             visited[seed] = true;
@@ -499,6 +471,7 @@ mod review_tests {
             radius: 100.0,
             budget: 1 << 30,
             edit_mask: false,
+            set: None,
         };
         COMPARISONS.with(|n| n.set(0));
         let result = compute(&doc, &r, &AtomicBool::new(false)).unwrap();

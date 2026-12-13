@@ -1,8 +1,8 @@
-//! 道具の登録の表。道具ごとの名前・アイコン・キー・ツールの帯の区切り・種類（範囲・押して終わる・描く・消す・大きさを持つ）・サブツールの一覧・
+//! ツールの登録の表。ツールごとの名前・アイコン・キー・ツールの帯の区切り・種類（範囲・押して終わる・描く・消す・大きさを持つ）・サブツールの一覧・
 //! ツールプロパティの欄・オプションバーの項目・キャンバスの入力の受け口（`input::CanvasKind`）・3D ビューで面を押したときの行き先（`input::Surface`）・
 //! ポインタの形（`input::Cursor`）を、1 つの表 `TOOLS` で持つ。`Tool` の `id`・`name_in`・`key`・`is_*` は、この表を引く薄い関数。
-//! 道具を足すときは `Tool` の列挙に 1 行と、この表に 1 行（と、その道具の欄・入力の関数）を足す。表の並びは `Tool::ALL`（ツールの帯の並び）と同じで、
-//! 試験が `Tool` の番号と表の添字が合っていることを確かめる。キャンバスと 3D ビューの入力・オプションバー・プロパティの欄は、道具の名前で
+//! ツールを足すときは `Tool` の列挙に 1 行と、この表に 1 行（と、そのツールの欄・入力の関数）を足す。表の並びは `Tool::ALL`（ツールの帯の並び）と同じで、
+//! 試験が `Tool` の番号と表の添字が合っていることを確かめる。キャンバスと 3D ビューの入力・オプションバー・プロパティの欄は、ツールの名前で
 //! 振り分けず、この表を引く。
 pub mod input;
 
@@ -13,7 +13,7 @@ use crate::lang::Lang;
 use crate::panels::{brushes, path_props, region_props};
 use crate::state::{AppState, Tool};
 use crate::ui::widgets::Rows;
-use crate::{drafting, eyedrop, gradient, selection, transform};
+use crate::{drafting, eyedrop, gradient, rulers, selection, textlayer, transform};
 
 /// サブツールの一覧の種類（左のドックのサブツールの上の部分に何を出すか）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,15 +22,15 @@ pub enum SubTools {
     Brushes,
     /// 消しゴムの一覧（ブラシの一覧の消しゴムのグループだけ）。
     Erasers,
-    /// この道具の設定の組のプリセット（`subtool`）。
+    /// このツールの設定の組のプリセット（`subtool`）。
     Presets,
-    /// 同じ並びの道具（押すと道具が替わる。選択の道具）。
+    /// 同じ並びのツール（押すとツールが替わる。選択のツール）。
     Tools(&'static [Tool]),
     /// 1 つだけ。
     Single,
 }
 
-/// 選択の道具の並び（ツールの帯の選択の組と同じ）。
+/// 選択のツールの並び（ツールの帯の選択の組と同じ）。
 pub const SELECTION_TOOLS: [Tool; 7] = [
     Tool::SelectRect,
     Tool::SelectEllipse,
@@ -50,34 +50,37 @@ pub struct ToolDef {
     pub tool: Tool,
     /// アイコン（`tools/<id>`）と、保存するファイルの名前。
     pub id: &'static str,
-    pub ja: &'static str,
-    pub en: &'static str,
+    /// 言語ごとの名前（`.ftl` の文）。
+    pub name: fn(Lang) -> &'static str,
     pub key: &'static str,
-    /// ツールの帯で、この道具の前に区切りを入れる。
+    /// ツールの帯で、このツールの前に区切りを入れる。
     pub starts_group: bool,
-    /// 範囲を塗る・選ぶ道具（バケツ・ポリゴン塗りつぶし・ID の色で選択。入力は `region`）。
+    /// 範囲を塗る・選ぶツール（バケツ・ポリゴン塗りつぶし・ID の色で選択。入力は `region`）。
     pub region: bool,
-    /// 押した瞬間に終わる道具（ストロークもドラッグも持たない）。
+    /// 押した瞬間に終わるツール（ストロークもドラッグも持たない）。
     pub one_shot: bool,
-    /// 画素にブラシで描く道具（3D ビューの入力が描き始めてよい）。
+    /// 画素にブラシで描くツール（3D ビューの入力が描き始めてよい）。
     pub paints: bool,
-    /// 消す道具（描く道具のうち、ペンの消しゴムの端と同じく消す側で描く）。
+    /// 消すツール（描くツールのうち、ペンの消しゴムの端と同じく消す側で描く）。
     pub erases: bool,
-    /// 選択の道具（選択範囲を作る・変える。ID の色で選択は範囲の道具なので含めない）。
+    /// 選択のツール（選択範囲を作る・変える。ID の色で選択は範囲のツールなので含めない）。
     pub select: bool,
     pub path: bool,
-    /// 大きさ（直径）を持つ道具。「ブラシサイズ」の節を出す。
+    /// 大きさ（直径）を持つツール。「ブラシサイズ」のパネルに丸を出す。
     pub sized: bool,
+    /// 「塗るチャンネル」（複数のチャンネルを一度に塗る設定。`AppState::mat`）が効くツール。ツールプロパティの終わりに、その区分を出す（表示だけの印）。選択のツールは、
+    /// 選択範囲の塗りつぶし・消去が入れてある組を使うので、これを持つ（ツールの動きは変わらない）。
+    pub paint_channels: bool,
     pub subtools: SubTools,
-    /// キャンバスの入力の受け口（ドラッグの札を持つ道具）。ブラシ・消しゴム・範囲の道具・スポイトはストロークで描くので持たない。
+    /// キャンバスの入力の受け口（ドラッグの札を持つツール）。ブラシ・消しゴム・範囲のツール・スポイトはストロークで描くので持たない。
     pub canvas: Option<CanvasKind>,
     /// 3D ビューで面を押したときの行き先。
     pub surface: Surface,
     /// キャンバスの上のポインタの形。
     pub cursor: Cursor,
-    /// ツールプロパティ（左のドックのサブツールのパネルの欄）。
+    /// ツールプロパティ（左のドックのツールプロパティのパネルの欄）。
     pub properties: PropsFn,
-    /// オプションバー（その道具でよく使う 2〜3 個。ツールプロパティと同じ値を見せる）。
+    /// オプションバー（そのツールでよく使う 2〜3 個。ツールプロパティと同じ値を見せる）。
     pub options: OptionsFn,
 }
 
@@ -87,15 +90,13 @@ fn no_options(_: &mut Ui, _: &mut AppState, _: Rect, _: f32) {}
 const fn def(
     tool: Tool,
     id: &'static str,
-    ja: &'static str,
-    en: &'static str,
+    name: fn(Lang) -> &'static str,
     key: &'static str,
 ) -> ToolDef {
     ToolDef {
         tool,
         id,
-        ja,
-        en,
+        name,
         key,
         starts_group: false,
         region: false,
@@ -105,6 +106,7 @@ const fn def(
         select: false,
         path: false,
         sized: false,
+        paint_channels: false,
         subtools: SubTools::Single,
         canvas: None,
         surface: Surface::Unsupported,
@@ -161,6 +163,10 @@ impl ToolDef {
         self.sized = true;
         self
     }
+    const fn paint_channels(mut self) -> Self {
+        self.paint_channels = true;
+        self
+    }
     const fn sub(mut self, subtools: SubTools) -> Self {
         self.subtools = subtools;
         self
@@ -172,118 +178,131 @@ impl ToolDef {
     }
 
     pub fn name(&self, lang: Lang) -> &'static str {
-        lang.pick(self.ja, self.en)
+        (self.name)(lang)
     }
 }
 
-/// 全部の道具（`Tool::ALL` の並び）。
-pub static TOOLS: [ToolDef; 18] = [
-    def(Tool::Brush, "brush", "ブラシ", "Brush", "B")
+/// 全部のツール（`Tool::ALL` の並び）。
+pub static TOOLS: [ToolDef; 19] = [
+    def(Tool::Brush, "brush", |l| l.t("tools-brush"), "B")
         .paints()
         .sized()
+        .paint_channels()
         .sub(SubTools::Brushes)
         .ui(brushes::props, brushes::options),
-    def(Tool::Eraser, "eraser", "消しゴム", "Eraser", "E")
+    def(Tool::Eraser, "eraser", |l| l.t("tools-eraser"), "E")
         .paints()
         .erases()
         .sized()
+        .paint_channels()
         .sub(SubTools::Erasers)
         .ui(brushes::props, brushes::options),
-    def(Tool::Fill, "fill", "バケツ", "Fill", "G")
+    def(Tool::Fill, "fill", |l| l.t("tools-fill"), "G")
         .region()
         .one_shot()
+        .paint_channels()
         .surface(Surface::Region)
         .sub(SubTools::Presets)
         .ui(region_props::fill_props, region_props::options),
     def(
         Tool::Gradient,
         "gradient",
-        "グラデーション",
-        "Gradient",
+        |l| l.t("tools-gradient"),
         "Shift+G",
     )
+    .paint_channels()
     .canvas(CanvasKind::Gradient)
+    .surface(Surface::Screen)
     .sub(SubTools::Presets)
     .ui(gradient::props::body, gradient::props::options),
-    def(Tool::Shape, "shape", "図形", "Shape", "U")
+    def(Tool::Shape, "shape", |l| l.t("tools-shape"), "U")
+        .paint_channels()
         .canvas(CanvasKind::Drafting)
+        .surface(Surface::Screen)
         .sub(SubTools::Presets)
         .ui(drafting::props::shape_props, drafting::props::options),
-    def(Tool::Ruler, "ruler", "定規", "Ruler", "Shift+U")
+    def(Tool::Ruler, "ruler", |l| l.t("tools-ruler"), "Shift+U")
         .canvas(CanvasKind::Drafting)
+        .surface(Surface::Screen)
         .sub(SubTools::Presets)
-        .ui(drafting::props::ruler_props, drafting::props::options),
+        .ui(rulers::tool::props, rulers::tool::options),
     def(
         Tool::PolygonFill,
         "polygon-fill",
-        "ポリゴン塗りつぶし",
-        "Polygon Fill",
+        |l| l.t("tools-polygon-fill"),
         "4",
     )
     .region()
+    .paint_channels()
     .surface(Surface::Region)
     .sub(SubTools::Presets)
     .ui(region_props::polygon_props, region_props::options),
     def(
         Tool::Eyedropper,
         "eyedropper",
-        "スポイト",
-        "Eyedropper",
+        |l| l.t("tools-eyedropper"),
         "I",
     )
     .one_shot()
+    .paint_channels()
     .surface(Surface::Pick)
     .sub(SubTools::Presets)
     .ui(eyedrop::props, eyedrop::options),
     def(
         Tool::SelectRect,
         "select-rectangle",
-        "長方形選択",
-        "Rectangle Select",
+        |l| l.t("tools-rectangle-select"),
         "M",
     )
     .group()
     .select()
+    .paint_channels()
     .canvas(CanvasKind::Selection)
+    .surface(Surface::Screen)
     .sub(SubTools::Tools(&SELECTION_TOOLS))
     .ui(selection::props::body, selection::props::select_options),
     def(
         Tool::SelectEllipse,
         "select-ellipse",
-        "楕円形選択",
-        "Ellipse Select",
+        |l| l.t("tools-ellipse-select"),
         "Shift+M",
     )
     .select()
+    .paint_channels()
     .canvas(CanvasKind::Selection)
+    .surface(Surface::Screen)
     .sub(SubTools::Tools(&SELECTION_TOOLS))
     .ui(selection::props::body, selection::props::select_options),
-    def(Tool::Lasso, "lasso", "なげなわ", "Lasso", "L")
+    def(Tool::Lasso, "lasso", |l| l.t("tools-lasso"), "L")
         .select()
+        .paint_channels()
         .canvas(CanvasKind::Selection)
+        .surface(Surface::Screen)
         .sub(SubTools::Tools(&SELECTION_TOOLS))
         .ui(selection::props::body, selection::props::select_options),
     def(
         Tool::Polygon,
         "select-polygon",
-        "多角形選択",
-        "Polygon Select",
+        |l| l.t("tools-polygon-select"),
         "Shift+L",
     )
     .select()
+    .paint_channels()
     .canvas(CanvasKind::Selection)
+    .surface(Surface::Screen)
     .sub(SubTools::Tools(&SELECTION_TOOLS))
     .ui(selection::props::body, selection::props::select_options),
-    def(Tool::Wand, "magic-wand", "自動選択", "Magic Wand", "W")
+    def(Tool::Wand, "magic-wand", |l| l.t("tools-magic-wand"), "W")
         .select()
+        .paint_channels()
         .canvas(CanvasKind::Selection)
+        .surface(Surface::Screen)
         .sub(SubTools::Tools(&SELECTION_TOOLS))
         .ui(selection::props::body, selection::props::select_options),
     def(
         Tool::IdSelect,
         "id-select",
-        "ID の色で選択",
-        "ID Color Select",
+        |l| l.t("tools-id-color-select"),
         "Shift+W",
     )
     .region()
@@ -294,22 +313,23 @@ pub static TOOLS: [ToolDef; 18] = [
     def(
         Tool::SelectPen,
         "select-pen",
-        "選択ペン",
-        "Selection Pen",
+        |l| l.t("tools-selection-pen"),
         "S",
     )
     .select()
+    .paint_channels()
     .sized()
     .canvas(CanvasKind::Selection)
+    .surface(Surface::Cover)
     .sub(SubTools::Tools(&SELECTION_TOOLS))
     .ui(selection::props::body, selection::props::select_options),
-    def(Tool::Move, "move", "移動・変形", "Move / Transform", "V")
+    def(Tool::Move, "move", |l| l.t("tools-move-transform"), "V")
         .group()
         .canvas(CanvasKind::Transform)
         .cursor(Cursor::Transform)
         .sub(SubTools::Presets)
         .ui(transform::props::body, transform::props::options),
-    def(Tool::Liquify, "liquify", "ゆがみ", "Liquify", "")
+    def(Tool::Liquify, "liquify", |l| l.t("tools-liquify"), "")
         .canvas(CanvasKind::Transform)
         .cursor(Cursor::Transform)
         .sub(SubTools::Presets)
@@ -317,42 +337,48 @@ pub static TOOLS: [ToolDef; 18] = [
             transform::props::liquify_body,
             transform::props::liquify_options,
         ),
-    def(Tool::Path, "path", "パス", "Path", "P")
+    def(Tool::Path, "path", |l| l.t("tools-path"), "P")
         .path()
+        .paint_channels()
         .canvas(CanvasKind::Path)
         .surface(Surface::Path)
         .cursor(Cursor::Path)
         .sub(SubTools::Single)
         .ui(path_props::body, path_props::options),
+    def(Tool::Text, "text", |l| l.t("tools-text"), "T")
+        .canvas(CanvasKind::Text)
+        .cursor(Cursor::Text)
+        .sub(SubTools::Single)
+        .ui(textlayer::props::props, textlayer::props::options),
 ];
 
 impl Tool {
-    /// この道具の表の行。
+    /// このツールの表の行。
     pub fn def(self) -> &'static ToolDef {
         &TOOLS[self as usize]
     }
 
-    /// 選択の道具か（ID の色で選択は含めない）。
+    /// 選択のツールか（ID の色で選択は含めない）。
     pub fn is_select(self) -> bool {
         self.def().select
     }
 
-    /// 画素にブラシで描く道具か（3D ビューの入力が描き始めてよいか）。
+    /// 画素にブラシで描くツールか（3D ビューの入力が描き始めてよいか）。
     pub fn paints(self) -> bool {
         self.def().paints
     }
 
-    /// パスの道具か。
+    /// パスのツールか。
     pub fn is_path(self) -> bool {
         self.def().path
     }
 
-    /// 大きさ（直径）を持つ道具か（ブラシサイズの節を出す）。
+    /// 大きさ（直径）を持つツールか（ブラシサイズの節を出す）。
     pub fn is_sized(self) -> bool {
         self.def().sized
     }
 
-    /// 消す道具か（消しゴム）。
+    /// 消すツールか（消しゴム）。
     pub fn erases(self) -> bool {
         self.def().erases
     }
@@ -378,9 +404,13 @@ mod tests {
         ids.dedup();
         assert_eq!(ids.len(), TOOLS.len());
         for def in &TOOLS {
-            assert!(!def.ja.is_empty() && !def.en.is_empty(), "{}", def.id);
             assert!(
-                !def.en
+                !(def.name)(Lang::Ja).is_empty() && !(def.name)(Lang::En).is_empty(),
+                "{}",
+                def.id
+            );
+            assert!(
+                !(def.name)(Lang::En)
                     .chars()
                     .any(|c| ('\u{3000}'..='\u{9fff}').contains(&c)),
                 "{}",

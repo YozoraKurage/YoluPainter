@@ -19,22 +19,25 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use eframe::egui_wgpu::{self, wgpu};
-use wgpu::util::DeviceExt;
-use pigmentra_core::geometry::OrbitCamera;
+use pigmentra_core::geometry::{MaterialSet, OrbitCamera, Projection};
 use pigmentra_core::glam::{Mat4, Vec3, Vec4};
-use pigmentra_core::mesh_maps::BakedMeshMap;
+use pigmentra_core::mesh_maps::{BakedMeshMap, MeshMapKind};
 use pigmentra_core::Document;
+use wgpu::util::DeviceExt;
 
 use super::brdf::{self, Curve};
-use super::display::{clamp_samples, Display, EnvKind, Shading, DEFAULT_SAMPLES, KEY_BITS, SAMPLE_CHOICES};
+use super::display::{
+    clamp_samples, Display, EnvKind, Shading, DEFAULT_SAMPLES, KEY_BITS, SAMPLE_CHOICES,
+};
 use super::environment::{self, Baked, Source, FACE_SIZE, MIP_COUNT};
 use super::look_gpu::{self, LookBudget, LookGpu, SetDraw};
-use super::received_layers::BUDGET_BYTES as RECEIVED_BUDGET_BYTES;
-use super::user_layers::USER_BUDGET_BYTES;
 use super::model::ViewModel;
 use super::other_sets::OtherSet;
-use super::paint::{ImageTexture, Paint, PaintStats, Slot};
+use super::paint::{ImageTexture, Paint, PaintStats, Slot, UvSource};
+use super::received_layers::BUDGET_BYTES as RECEIVED_BUDGET_BYTES;
+use super::selection_overlay::{OverlayGpu, OverlayInput};
 use super::tangents::Tangent;
+use super::user_layers::USER_BUDGET_BYTES;
 
 /// 背景（Unity 版の 3D ビューのカメラの背景 (0.12, 0.13, 0.15)）。
 pub const BACKGROUND: [f64; 3] = [0.12, 0.13, 0.15];
@@ -42,9 +45,12 @@ const LDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 /// 同じ描き先の sRGB の見え方（lilToon の半透明をリニアで重ねる）。
 const LDR_SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const HDR: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
-const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+pub(super) const DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth32Float;
+/// 面の描き先の形式（選択範囲の重ねも同じ形式で描く）。
+pub(super) const LDR_FORMAT: wgpu::TextureFormat = LDR;
+pub(super) const HDR_FORMAT: wgpu::TextureFormat = HDR;
 /// 頂点 1 つ: 位置 3・法線 3・UV 2・接線 4（f32）。絵を貼るか・どの絵かは、マテリアルごとの描きで束ね（group 1）が決める。
-const VERTEX_FLOATS: usize = 12;
+pub(super) const VERTEX_FLOATS: usize = 12;
 /// 今のセットでないセットの絵の一辺の上限（縮めて持つ。今のセットは文書の大きさのまま）。
 pub const OTHER_SET_MAX_SIZE: u32 = 1024;
 /// 1 フレームの同期（今のセットとほかのセットの合成・上げ）にかけてよい時間。ほかのセットの絵を新しく作り始める（文書を合成して縮める。
@@ -101,6 +107,11 @@ pub struct View3dStats {
     /// 最後の `prepare` の CPU の時間（マイクロ秒）: 全体と、そのうち塗った絵の同期（合成・縮め・上げ・ミップの積み）。GPU の実行は含まない。
     pub last_prepare_us: u64,
     pub last_sync_us: u64,
+    /// 粗く合成した絵を見せているタイルの数（ドラッグの間。終われば正確に上げ直して 0）。
+    pub paint_coarse_tiles: usize,
+    /// 塗った絵のミップマップを UV の上の画素だけで作った回数（チャンネルごとに 1 回。これまでの合計）と、粗い絵を見せている間に全部のテクセルの箱の平均で作った回数。
+    pub paint_weighted_mip_builds: u64,
+    pub paint_coarse_mip_builds: u64,
     /// 今のセットでないセットの絵を持っている数（GPU に作ってあるもの）。
     pub other_sets: usize,
     /// 持ちたいが、メモリの予算が足りずに持っていないセットの数（その面は絵の無い描き方）。
@@ -110,7 +121,7 @@ pub struct View3dStats {
     /// 今のセットの lilToon のスロットが読むユーザーチャンネルの配列のバイト数（ミップ込み）と、文書から縮めた段（持っていなければ 0）。
     pub user_bytes: u64,
     pub user_level: u32,
-    /// 今のセットの、Live Link で Unity から受けた絵の配列のバイト数（ミップ込み）と層の大きさ（持っていなければ 0）。
+    /// 今のセットの、Live Link で Unity から受けた絵の配列のバイト数（ミップ込み）とレイヤーの大きさ（持っていなければ 0）。
     pub received_bytes: u64,
     pub received_size: [u32; 2],
     /// これまでに lilToon の値（一様バッファの中身）を作った回数（今のセットとほかのセット。値が変わらないフレームでは作らない）。
@@ -137,6 +148,13 @@ pub struct View3dStats {
     pub target_bytes: u64,
     /// これまでにブルームを足して描いた回数。
     pub bloom_renders: usize,
+    /// 選択範囲の重ねが今持っている GPU のバイト数（ミップ込み。出していなければ 0）と、これまでに上げたタイルの数、持ちたいが 3D の絵の予算に入らずに
+    /// 出していないか。
+    pub overlay_bytes: u64,
+    pub overlay_tiles: u64,
+    pub overlay_skipped: bool,
+    /// 出していない理由が、文書の大きさが GPU のテクスチャの辺の上限を超えること（`overlay_skipped` のときだけ。そうでなければ予算）。
+    pub overlay_too_large: bool,
 }
 
 impl From<PaintStats> for View3dStats {
@@ -150,6 +168,9 @@ impl From<PaintStats> for View3dStats {
             paint_level: p.level,
             paint_by_budget: p.by_budget,
             paint_bytes: p.gpu_bytes,
+            paint_coarse_tiles: p.coarse_tiles,
+            paint_weighted_mip_builds: p.weighted_mip_builds,
+            paint_coarse_mip_builds: p.coarse_mip_builds,
             ..View3dStats::default()
         }
     }
@@ -239,7 +260,7 @@ struct SetBind {
 /// 今のセットでないセットの絵（文書の ID でセットを見分ける。マテリアルは今の割り当て）。
 struct HeldSet {
     doc_id: u128,
-    material: i32,
+    material: MaterialSet,
     paint: Paint,
     /// 見た目の設定の持ち物（lilToon の値・ユーザーチャンネル・マットキャップの絵）。
     look: LookGpu,
@@ -256,11 +277,13 @@ enum Pick {
 
 #[derive(Clone, Copy, PartialEq)]
 struct SceneKey {
-    camera: [u32; 6],
+    /// 注視点・yaw・pitch・距離と、投影（0 透視・1 正投影）・正投影の見える高さ。
+    camera: [u32; 8],
     size: [u32; 2],
     /// モデルの世代（`GpuMesh::model` と同じ）。
     model: u32,
-    material: i32,
+    /// 今のセットのマテリアルの組の鍵（`set_key`）。
+    material: u64,
     /// 今のセットとほかのセットの絵の鍵（`paint_key`）。
     paint: u64,
     tangents: usize,
@@ -271,6 +294,10 @@ struct SceneKey {
     samples: u32,
     /// 全部のセットの見た目の鍵。
     looks: u64,
+    /// 選択範囲の重ねの鍵（`OverlayGpu::key`）。
+    overlay: u64,
+    /// 「チャンネルだけ」で見るユーザーチャンネルの番号（`view_user`）。
+    user: Option<usize>,
 }
 
 struct Pipelines {
@@ -344,10 +371,34 @@ struct Inflight {
     worker: JoinHandle<()>,
 }
 
-/// 3D で見せる焼いたメッシュマップ（`key` が同じなら作り直さない）。
+/// 3D で見せる焼いたメッシュマップ（`key` が同じなら作り直さない）。`material` はそのセットの面のマテリアルの組。
 pub struct MeshMapSource<'a> {
     pub key: u64,
+    pub material: MaterialSet,
     pub map: &'a BakedMeshMap,
+}
+
+/// GPU に持っている焼いたメッシュマップ 1 枚と、その束ね（group 2）。
+struct HeldMap {
+    key: u64,
+    kind: MeshMapKind,
+    /// ほかのセットのマップとして（`other_cap` まで縮める形で）作ったか。今のセットは元の大きさで作る
+    capped: bool,
+    texture: ImageTexture,
+    bind: wgpu::BindGroup,
+}
+
+/// 1 回の描き（範囲の始め・終わり・束ね・描き方・読むメッシュマップのマテリアル）。
+type MaterialDraw = (u32, u32, Pick, SetDraw, i32);
+
+/// 1 つのビューの描き先（今描いているビューのものは `View3dRenderer` の欄にある）。
+#[derive(Default)]
+struct ViewTargets {
+    target: Option<Target>,
+    hdr_target: Option<HdrTarget>,
+    scene: Option<SceneBuffers>,
+    bloom_chain: Option<BloomChain>,
+    last_key: Option<SceneKey>,
 }
 
 /// 3D ビューの描画（wgpu の装置は eframe と同じもの）。
@@ -382,6 +433,11 @@ pub struct View3dRenderer {
     show_others: bool,
     scene_layout: wgpu::BindGroupLayout,
     set_layout: wgpu::BindGroupLayout,
+    /// 選択範囲の重ね（今のセットの面の上に、縁・赤い重ね・選択ペンの被覆を描く）と、3D の絵の予算に入るか（`sync_sets` が決める）。
+    overlay: OverlayGpu,
+    overlay_allowed: bool,
+    /// 重ねを出せない理由が、辺の上限か（`sync_sets` が決める）。
+    overlay_too_large: bool,
     ldr: Pipelines,
     hdr: Pipelines,
     /// 面と背景のパイプラインをサンプル数ごとに作り直すための持ち物。
@@ -393,7 +449,7 @@ pub struct View3dRenderer {
     /// 描き先のメモリの上限の指定（None は 3D の絵の予算と同じ量。試験・計測が小さくして、サンプル数を下げる道を通す）。
     /// 設定の「GPU のメモリ」が配る 3 つの予算（`gpu_memory::Budgets`）には入らない別の勘定。
     target_budget: Option<u64>,
-    /// 面のシェーダー（scene.wgsl と liltoon.wgsl）と、そのパイプラインの形（lilToon のパイプラインを使うときに作る）。
+    /// 面のシェーダー（scene.wgsl と lilToon の部品）と、そのパイプラインの形（lilToon のパイプラインを使うときに作る）。
     scene_module: wgpu::ShaderModule,
     scene_pipeline_layout: wgpu::PipelineLayout,
     lil_pipelines: std::collections::HashMap<LilPipe, wgpu::RenderPipeline>,
@@ -417,16 +473,32 @@ pub struct View3dRenderer {
     bounds: Option<(u32, Vec3, f32)>,
     uniforms: wgpu::Buffer,
     paint_sampler: wgpu::Sampler,
+    /// 塗った絵のサンプラーの異方性の上限（GPU が異方性フィルタリングを持たなければ 1）。
+    paint_anisotropy: u16,
     env_sampler: wgpu::Sampler,
     dummy_cube: wgpu::TextureView,
     _dummy_texture: wgpu::Texture,
     env: EnvState,
-    /// 見せているメッシュマップの絵（`MeshMapSource::key` と一緒）。
-    map: Option<(u64, ImageTexture)>,
+    /// 見せている焼いたメッシュマップの絵（セットと種類ごと。`MeshMapSource::key` で見分ける。束ねは group 2）。どのビューも見ていない
+    /// 種類のものは、フレームの初め（`begin_frame`）に捨てる。
+    maps: Vec<HeldMap>,
     /// 作れなかったメッシュマップの `key`（同じ絵を毎フレーム作り直さない）。
-    map_failed: Option<u64>,
-    /// 絵を入れ替えるたびに増える（束ねと描き直しの鍵）。
-    map_version: u64,
+    map_failed: Vec<u64>,
+    /// メッシュマップの束ね（group 2）の形と、マップの無い面の束ね（1 × 1 の透明 = 市松）。
+    map_layout: wgpu::BindGroupLayout,
+    blank_map_bind: wgpu::BindGroup,
+    /// 今の描きで、マテリアルごとに読むメッシュマップ（`maps` の添え字。無いマテリアルは市松）。
+    map_picks: Vec<(MaterialSet, usize)>,
+    /// このフレームに、どれかのビューが見ている焼いたメッシュマップの種類と、「チャンネルだけ」で見ているユーザーチャンネルの名前
+    /// （`begin_frame`。ユーザーチャンネルの配列は、全部のビューの分を同じ持ち物に持つ）。
+    shown_maps: Vec<MeshMapKind>,
+    shown_users: Vec<String>,
+    /// 今の描きのビューが「チャンネルだけ」で見るユーザーチャンネルの、`shown_users` の番号（無ければ None）。
+    view_user: Option<usize>,
+    /// 今描いているビュー（`select_view`）と、ほかのビューの描き先（ビューごとに大きさ・サンプル数が違うので別に持つ。モデル・絵・
+    /// 環境・影は全部のビューで共通）。
+    view: u32,
+    parked_targets: Vec<(u32, ViewTargets)>,
     target: Option<Target>,
     hdr_target: Option<HdrTarget>,
     scene: Option<SceneBuffers>,
@@ -437,12 +509,18 @@ pub struct View3dRenderer {
     _dummy_bloom_texture: wgpu::Texture,
     bloom_sampler: wgpu::Sampler,
     mesh: Option<GpuMesh>,
+    /// ほかの見せる形の頂点（ビューごとに見せる形が違うとき。今描いている形のものは `mesh`。フレームの初めに、どのビューも見せていない
+    /// 形のものを捨てる: `keep_meshes`）。
+    spare_meshes: Vec<GpuMesh>,
+    /// テクスチャの塗り広げの UV と、ほかのセットを持つマテリアルを読む形（全部のビューで同じ形。ビューごとに違う形を読むと、ビューを描くたびに
+    /// 塗り広げとほかのセットを作り直すので。None なら描く形）。
+    shape_source: Option<Arc<ViewModel>>,
     bind: Option<(wgpu::BindGroup, (u64, u64, u64))>,
     last_key: Option<SceneKey>,
     /// 接線を作っているモデルのスレッドと、最後に出来た接線（ポーズで同じ形のモデルが続くとき、出来るまでこれを使う）。
     inflight: Option<Inflight>,
     last_tangents: Option<Arc<Vec<Tangent>>>,
-    /// 今の表示が接線を読むか（読まないあいだは、作っていても窓の描き直しを求めない）。
+    /// 今の表示が接線を読むか（読まないあいだは、作っていてもウィンドウの描き直しを求めない）。
     tangents_wanted: bool,
     /// 接線を作るスレッドが接線を残さずに終わったモデルの世代（同じモデルで作り直さない。法線マップは読まない）。
     tangents_failed: Option<u32>,
@@ -467,13 +545,18 @@ fn make_set_bind(
     look: &LookGpu,
     white: &wgpu::TextureView,
 ) -> wgpu::BindGroup {
-    let flags = [
+    let mut values = vec![
         f32::from(painted),
         f32::from(painted && paint.has(Slot::Normal)),
         f32::from(painted && current),
         0.0,
     ];
-    let bytes: Vec<u8> = flags.iter().flat_map(|v| v.to_le_bytes()).collect();
+    // 「チャンネルだけ」で見るユーザーチャンネルの、このセットの配列のレイヤーと既定の値（`look_gpu::ShownTable`）
+    values.extend(look.shown.layers.map(|l| l as f32));
+    for d in look.shown.defaults {
+        values.extend_from_slice(&d);
+    }
+    let bytes: Vec<u8> = values.iter().flat_map(|v| v.to_le_bytes()).collect();
     let params = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("pigmentra-3d-set-params"),
         contents: &bytes,
@@ -512,6 +595,22 @@ fn make_set_bind(
         label: Some("pigmentra-3d-set"),
         layout,
         entries: &entries,
+    })
+}
+
+/// メッシュマップ 1 枚の束ね（group 2）。
+fn make_map_bind(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    view: &wgpu::TextureView,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("pigmentra-3d-map"),
+        layout,
+        entries: &[wgpu::BindGroupEntry {
+            binding: 0,
+            resource: wgpu::BindingResource::TextureView(view),
+        }],
     })
 }
 
@@ -558,7 +657,9 @@ pub fn bloom_levels(size: [u32; 2]) -> Vec<[u32; 2]> {
     let base = [(size[0] / 2).max(1), (size[1] / 2).max(1)];
     // 小さい絵では段を減らす（最後の段が 4 画素ほどになるまで）
     let count = (size[0].min(size[1]).max(4).ilog2() - 2).clamp(1, BLOOM_MAX_LEVELS);
-    (0..count).map(|k| [(base[0] >> k).max(1), (base[1] >> k).max(1)]).collect()
+    (0..count)
+        .map(|k| [(base[0] >> k).max(1), (base[1] >> k).max(1)])
+        .collect()
 }
 
 /// 面の描き先の GPU のバイト数の見積もり（テクスチャの大きさの式。ドライバの詰め物は含めない）。内訳は、解決後の 8 bit（egui が読む）・
@@ -574,14 +675,21 @@ pub fn target_bytes(size: [u32; 2], samples: u32, hdr: bool, bloom: bool) -> u64
         bytes += pixels * 8;
     }
     if bloom {
-        bytes += bloom_levels(size).iter().map(|l| l[0] as u64 * l[1] as u64 * 8).sum::<u64>();
+        bytes += bloom_levels(size)
+            .iter()
+            .map(|l| l[0] as u64 * l[1] as u64 * 8)
+            .sum::<u64>();
     }
     bytes
 }
 
 /// 面の描き先（8 bit・HDR・深度。8 bit は sRGB の見え方も）で機材が使えるサンプル数（昇順。1 を含む）。多サンプルを解決（resolve）できる形式だけ。
 /// 装置が `TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES` を持たないあいだは、WebGPU が保証する 1 と 4 だけ（`wgpu_configuration` が、機材が持つときは装置に要求する）。
-pub fn supported_samples(adapter: &wgpu::Adapter, device: &wgpu::Device, srgb_views: bool) -> Vec<u32> {
+pub fn supported_samples(
+    adapter: &wgpu::Adapter,
+    device: &wgpu::Device,
+    srgb_views: bool,
+) -> Vec<u32> {
     let specific = device
         .features()
         .contains(wgpu::Features::TEXTURE_ADAPTER_SPECIFIC_FORMAT_FEATURES);
@@ -605,8 +713,10 @@ pub fn supported_samples(adapter: &wgpu::Adapter, device: &wgpu::Device, srgb_vi
                 || (depth.flags.sample_count_supported(n)
                     && colors.iter().all(|f| {
                         f.flags.sample_count_supported(n)
-                            && f.flags.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
-                            && f.allowed_usages.contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
+                            && f.flags
+                                .contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE)
+                            && f.allowed_usages
+                                .contains(wgpu::TextureUsages::RENDER_ATTACHMENT)
                     }))
         })
         .collect()
@@ -614,7 +724,14 @@ pub fn supported_samples(adapter: &wgpu::Adapter, device: &wgpu::Device, srgb_vi
 
 /// 描き先のサンプル数を決める: 機材が対応する数（`supported`）のうち `want` 以下の最大から始め、描き先の見積もり（`target_bytes`）が
 /// 上限 `budget` を超えるあいだ、次に小さい対応する数へ下げる（1 まで。1 は多サンプルなしで、上限を超えても使う: 描けなくはしない）。
-pub fn plan_samples(supported: &[u32], want: u32, size: [u32; 2], hdr: bool, bloom: bool, budget: u64) -> u32 {
+pub fn plan_samples(
+    supported: &[u32],
+    want: u32,
+    size: [u32; 2],
+    hdr: bool,
+    bloom: bool,
+    budget: u64,
+) -> u32 {
     let mut samples = clamp_samples(want, supported);
     while samples > 1 && target_bytes(size, samples, hdr, bloom) > budget {
         samples = clamp_samples(samples - 1, supported);
@@ -622,11 +739,39 @@ pub fn plan_samples(supported: &[u32], want: u32, size: [u32; 2], hdr: bool, blo
     samples
 }
 
-/// 製品の窓の wgpu の設定: eframe の既定に、アダプター固有の形式の機能（2× と 8× の多サンプルが使えるかを調べるのに要る）を、
+/// ウィンドウの面の設定: 先に溜めるフレームは 1 枚（`SurfaceConfig::LOW_LATENCY`。eframe の既定の `HIGH_THROUGHPUT` は 2 枚）で、
+/// 同期は `vsync` なら垂直同期を待つ（`AutoVsync` = 使えるなら FifoRelaxed → Fifo の順）、そうでなければ待たない（`AutoNoVsync` = 使えるなら Immediate → Mailbox → Fifo の順）。
+/// 待たないと、フレームの出る間隔が垂直同期の枠に揃わない代わりに、ペンの入力から線が画面に出るまでの遅れが縮む
+/// （描き直しが速すぎて回りすぎないよう、アプリが自分でフレームの間隔に下限をかける。`pacing`）。
+/// wgpu が面の出し方に Fifo しか出さない道（wgpu-hal 30.0.1 の OpenGL は、Windows 以外では Fifo だけ）では、どちらの設定でも出し方は Fifo で、
+/// 下限だけがかかる。Vulkan（lavapipe）では `AutoVsync` が FifoRelaxed、`AutoNoVsync` が Immediate になる（wgpu-core の振り替えのログで確かめた）。
+pub fn surface_config(vsync: bool) -> egui_wgpu::SurfaceConfig {
+    egui_wgpu::SurfaceConfig {
+        present_mode: if vsync {
+            wgpu::PresentMode::AutoVsync
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        },
+        ..egui_wgpu::SurfaceConfig::LOW_LATENCY
+    }
+}
+
+/// 製品のウィンドウの wgpu の設定: eframe の既定に、アダプター固有の形式の機能（2× と 8× の多サンプルが使えるかを調べるのに要る）を、
 /// 機材が持つときだけ装置へ足す。機能を足しても、使える形式・上限は増えるだけで減らない。
-pub fn wgpu_configuration() -> egui_wgpu::WgpuConfiguration {
-    let mut config = egui_wgpu::WgpuConfiguration::default();
+///
+/// 面の設定は `surface_config(vsync)`（設定「垂直同期」。既定は待たない）。2D に描く操作は、入力から画面までの遅れをなめらかさより先にする。
+/// eframe の 1 つの描画器が、別ウィンドウに出したビューポートを含む全ての面へこの設定を使い、起動のあとに切り替える口は無い
+/// （変えた設定は次の起動から効く）。
+pub fn wgpu_configuration(vsync: bool) -> egui_wgpu::WgpuConfiguration {
+    let mut config =
+        egui_wgpu::WgpuConfiguration::default().with_surface_config(surface_config(vsync));
     if let egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        // D3D12 のシェーダーのコンパイラー（Windows の msvc では組み込みの DXC。使えなければ FXC。環境変数の指定が先）
+        setup
+            .instance_descriptor
+            .backend_options
+            .dx12
+            .shader_compiler = pigmentra_gpu::dx12_compiler();
         let base = setup.device_descriptor.clone();
         setup.device_descriptor = Arc::new(move |adapter| {
             let mut descriptor = base(adapter);
@@ -734,19 +879,163 @@ fn multisample(count: u32) -> wgpu::MultisampleState {
     }
 }
 
+/// 塗った絵のサンプラーの異方性の上限。斜めに見た面は、画面で縦と横の縮み方が違うので、等方のミップだと強く縮む側に合わせて全体が
+/// ぼやける。異方性フィルタリングは、縮みの小さい側の細かさを残す。wgpu の上限（16）まで。
+const PAINT_ANISOTROPY: u16 = 16;
+
+/// GPU が異方性フィルタリングを持つとき `wanted`（1〜16 に収める）、持たないとき 1。
+/// wgpu も持たない GPU では 1 に直すが、使っている値を確かめられるよう、ここで決める。
+fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
+    if flags.contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING) {
+        wanted.clamp(1, 16)
+    } else {
+        1
+    }
+}
+
+/// サンプラーの既定の異方性。CPU で描くアダプター（`software`。lavapipe・WARP など）では 1 のままにする。lavapipe で測ると、異方性 16 は球の 1 フレームが
+/// 約 28 ms から約 36 ms に増え、拡大して見る絵（粗さの段・法線）の境が実 GPU（d3d12 の OpenGL）より大きくぼける（絵の比べの正解や Unity との
+/// 差の上限が、等方の絵で決まっているのも同じ）。ソフトで描く場面は斜めの鮮明さを求める用途でもない。試験が `set_paint_anisotropy` で上げて確かめる。
+///
+/// 判定は wgpu のアダプターの種類（`device_type == Cpu`。lavapipe・WARP はこれで報告される）。Mesa の d3d12 の OpenGL が WARP の上で動くときのように、
+/// 種類が CPU と報告されないものは見分けられず、16 になりうる。
+fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
+    if software {
+        1
+    } else {
+        supported_anisotropy(flags, PAINT_ANISOTROPY)
+    }
+}
+
+/// 塗った絵（標準のチャンネル・ユーザーチャンネル・lilToon が読む画像）を読むサンプラー。異方性が 1 を超えるときは、wgpu の決まりで
+/// 拡大・縮小・ミップの 3 つの補間がすべて Linear でなければならない。
+///
+/// 絵を読むサンプラーはこれだけ。環境のキューブ（`env_sampler`）は段を明示して読む（粗さからの `textureSampleLevel`）ので、異方性は効かない。
+/// ブルーム・影のサンプラーは絵ではなく、画面の効果と深さの比較。
+fn paint_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static> {
+    wgpu::SamplerDescriptor {
+        label: Some("pigmentra-3d-paint"),
+        address_mode_u: wgpu::AddressMode::Repeat,
+        address_mode_v: wgpu::AddressMode::Repeat,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        anisotropy_clamp: anisotropy,
+        ..Default::default()
+    }
+}
+
+/// group 1（面ごとの画像）と group 2（そのセットの焼いたメッシュマップ）の束ねの形。
+fn set_layouts(device: &wgpu::Device) -> (wgpu::BindGroupLayout, wgpu::BindGroupLayout) {
+    let d2 = wgpu::TextureViewDimension::D2;
+    // group 1: 面ごとの画像（6 チャンネルのテクスチャ）と、その持ち主のパラメータ（x: 画像を貼る、y: 法線マップを読む）
+    let mut set_entries: Vec<wgpu::BindGroupLayoutEntry> =
+        (0..6).map(|b| texture_entry(b, d2)).collect();
+    set_entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 6,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    });
+    // 7: lilToon の値、8: ユーザーチャンネルの配列、9・10: マットキャップの画像（look_gpu）
+    set_entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 7,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    });
+    set_entries.push(texture_entry(8, wgpu::TextureViewDimension::D2Array));
+    set_entries.push(texture_entry(9, d2));
+    set_entries.push(texture_entry(10, d2));
+    // 11: Unity から受けた、描いていないスロットの画像の配列（look_gpu・received_layers）
+    set_entries.push(texture_entry(11, wgpu::TextureViewDimension::D2Array));
+    // 輪郭線の頂点が太さのマスク（どのチャンネルのことも）と値を読む
+    for e in &mut set_entries {
+        e.visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    }
+    let set_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("pigmentra-3d-set"),
+        entries: &set_entries,
+    });
+    // group 2: そのセットの焼いたメッシュマップ（メッシュマップだけの表示で読む。ビューごとに見る種類が違うので、セットの画像の束ねと分ける）
+    let map_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("pigmentra-3d-map"),
+        entries: &[texture_entry(0, d2)],
+    });
+    (set_layout, map_layout)
+}
+
+/// 面のシェーダーの group 0 の束ねの形（一様バッファ・サンプラー・キューブ・影の深度）。
+fn scene_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let mut entries = vec![wgpu::BindGroupLayoutEntry {
+        binding: 0,
+        visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
+        ty: wgpu::BindingType::Buffer {
+            ty: wgpu::BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        },
+        count: None,
+    }];
+    // 塗ったテクスチャのサンプラーは、lilToon の輪郭線の頂点（太さのマスク）も読む
+    let mut paint_sampler_entry = sampler_entry(7);
+    paint_sampler_entry.visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
+    entries.push(paint_sampler_entry);
+    entries.push(texture_entry(8, wgpu::TextureViewDimension::Cube));
+    entries.push(sampler_entry(9));
+    entries.push(depth_entry(11));
+    entries.push(wgpu::BindGroupLayoutEntry {
+        binding: 12,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+        count: None,
+    });
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("pigmentra-3d-scene"),
+        entries: &entries,
+    })
+}
+
+/// カメラの値のビット（描き直しの鍵）。
+fn camera_bits(camera: &OrbitCamera) -> [u32; 8] {
+    [
+        camera.target.x.to_bits(),
+        camera.target.y.to_bits(),
+        camera.target.z.to_bits(),
+        camera.yaw.to_bits(),
+        camera.pitch.to_bits(),
+        camera.distance.to_bits(),
+        u32::from(camera.is_orthographic()),
+        match camera.projection {
+            Projection::Orthographic { height } => height.to_bits(),
+            Projection::Perspective => 0,
+        },
+    ]
+}
+
 impl View3dRenderer {
     pub fn new(rs: &egui_wgpu::RenderState) -> View3dRenderer {
         let device = &rs.device;
-        let srgb_views = rs
-            .adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(wgpu::DownlevelFlags::VIEW_FORMATS);
-        // 面のシェーダー: 標準（scene.wgsl）と lilToon の再現（liltoon.wgsl。scene.wgsl の一様バッファ・束ね・関数を使う）を 1 つのモジュールに
+        let downlevel = rs.adapter.get_downlevel_capabilities().flags;
+        let srgb_views = downlevel.contains(wgpu::DownlevelFlags::VIEW_FORMATS);
+        let paint_anisotropy = default_anisotropy(
+            downlevel,
+            rs.adapter.get_info().device_type == wgpu::DeviceType::Cpu,
+        );
+        // 面のシェーダー: 標準（scene.wgsl）と lilToon の再現（`shaders/liltoon/` の部品をつないだもの。scene.wgsl の一様バッファ・束ね・
+        // 関数を使う）を 1 つのモジュールに
         let scene_source = format!(
             "{}\n{}",
             include_str!("shaders/scene.wgsl"),
-            include_str!("shaders/liltoon.wgsl")
+            super::liltoon_wgsl::SOURCE
         );
         let scene_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pigmentra-3d-scene"),
@@ -757,75 +1046,12 @@ impl View3dRenderer {
             source: wgpu::ShaderSource::Wgsl(include_str!("shaders/tonemap.wgsl").into()),
         });
         let d2 = wgpu::TextureViewDimension::D2;
-        let mut entries = vec![wgpu::BindGroupLayoutEntry {
-            binding: 0,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        }];
-        // 塗った絵の標本器は、lilToon の輪郭線の頂点（太さのマスク）も読む
-        let mut paint_sampler_entry = sampler_entry(7);
-        paint_sampler_entry.visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
-        entries.push(paint_sampler_entry);
-        entries.push(texture_entry(8, wgpu::TextureViewDimension::Cube));
-        entries.push(sampler_entry(9));
-        entries.push(texture_entry(10, d2));
-        entries.push(depth_entry(11));
-        entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 12,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-            count: None,
-        });
-        let scene_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("pigmentra-3d-scene"),
-            entries: &entries,
-        });
-        // group 1: 面ごとの絵（6 チャンネルのテクスチャ）と、その持ち主のパラメータ（x: 絵を貼る、y: 法線マップを読む）
-        let mut set_entries: Vec<wgpu::BindGroupLayoutEntry> =
-            (0..6).map(|b| texture_entry(b, d2)).collect();
-        set_entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 6,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        });
-        // 7: lilToon の値、8: ユーザーチャンネルの配列、9・10: マットキャップの絵（look_gpu）
-        set_entries.push(wgpu::BindGroupLayoutEntry {
-            binding: 7,
-            visibility: wgpu::ShaderStages::FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        });
-        set_entries.push(texture_entry(8, wgpu::TextureViewDimension::D2Array));
-        set_entries.push(texture_entry(9, d2));
-        set_entries.push(texture_entry(10, d2));
-        // 11: Unity から受けた、描いていないスロットの絵の配列（look_gpu・received_layers）
-        set_entries.push(texture_entry(11, wgpu::TextureViewDimension::D2Array));
-        // 輪郭線の頂点が太さのマスク（どのチャンネルのことも）と値を読む
-        for e in &mut set_entries {
-            e.visibility = wgpu::ShaderStages::VERTEX_FRAGMENT;
-        }
-        let set_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("pigmentra-3d-set"),
-            entries: &set_entries,
-        });
+        let scene_layout = scene_layout(device);
+        let (set_layout, map_layout) = set_layouts(device);
         let scene_pipeline_layout =
             device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("pigmentra-3d-scene"),
-                bind_group_layouts: &[Some(&scene_layout), Some(&set_layout)],
+                bind_group_layouts: &[Some(&scene_layout), Some(&set_layout), Some(&map_layout)],
                 immediate_size: 0,
             });
         // 背景は面ごとの絵を読まない（group 1 を束ねなくてよい）
@@ -838,8 +1064,22 @@ impl View3dRenderer {
         // 機材が使えるサンプル数。初めは既定の数（描くときに選びと描き先のメモリで決めて、数が変わればパイプラインを作り直す）
         let supported = supported_samples(&rs.adapter, device, srgb_views);
         let samples = clamp_samples(DEFAULT_SAMPLES, &supported);
-        let ldr = build_pipelines(device, &scene_module, &scene_pipeline_layout, &background_pipeline_layout, LDR, samples);
-        let hdr = build_pipelines(device, &scene_module, &scene_pipeline_layout, &background_pipeline_layout, HDR, samples);
+        let ldr = build_pipelines(
+            device,
+            &scene_module,
+            &scene_pipeline_layout,
+            &background_pipeline_layout,
+            LDR,
+            samples,
+        );
+        let hdr = build_pipelines(
+            device,
+            &scene_module,
+            &scene_pipeline_layout,
+            &background_pipeline_layout,
+            HDR,
+            samples,
+        );
         let tone_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pigmentra-3d-tonemap"),
             entries: &[
@@ -1014,15 +1254,7 @@ impl View3dRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let paint_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("pigmentra-3d-paint"),
-            address_mode_u: wgpu::AddressMode::Repeat,
-            address_mode_v: wgpu::AddressMode::Repeat,
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
+        let paint_sampler = device.create_sampler(&paint_sampler_descriptor(paint_anisotropy));
         let env_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("pigmentra-3d-env"),
             mag_filter: wgpu::FilterMode::Linear,
@@ -1086,6 +1318,8 @@ impl View3dRenderer {
             &blank_look,
             &white_view,
         );
+        let overlay = OverlayGpu::new(device, &rs.queue, &scene_layout);
+        let blank_map_bind = make_map_bind(device, &map_layout, paint.blank_view());
         View3dRenderer {
             rs: rs.clone(),
             paint,
@@ -1104,6 +1338,9 @@ impl View3dRenderer {
             show_others: true,
             scene_layout,
             set_layout,
+            overlay,
+            overlay_allowed: true,
+            overlay_too_large: false,
             ldr,
             hdr,
             background_pipeline_layout,
@@ -1133,6 +1370,7 @@ impl View3dRenderer {
             bounds: None,
             uniforms,
             paint_sampler,
+            paint_anisotropy,
             env_sampler,
             dummy_cube,
             _dummy_texture: dummy,
@@ -1142,9 +1380,16 @@ impl View3dRenderer {
                 cube: None,
                 version: 0,
             },
-            map: None,
-            map_failed: None,
-            map_version: 0,
+            maps: Vec::new(),
+            map_failed: Vec::new(),
+            map_layout,
+            blank_map_bind,
+            map_picks: Vec::new(),
+            shown_maps: Vec::new(),
+            shown_users: Vec::new(),
+            view_user: None,
+            view: 0,
+            parked_targets: Vec::new(),
             target: None,
             hdr_target: None,
             scene: None,
@@ -1154,6 +1399,8 @@ impl View3dRenderer {
             _dummy_bloom_texture: dummy_bloom_texture,
             bloom_sampler,
             mesh: None,
+            spare_meshes: Vec::new(),
+            shape_source: None,
             bind: None,
             last_key: None,
             inflight: None,
@@ -1165,6 +1412,16 @@ impl View3dRenderer {
             software: rs.adapter.get_info().device_type == wgpu::DeviceType::Cpu,
             stats: View3dStats::default(),
         }
+    }
+
+    /// GPU のテクスチャの辺の上限（GPU が決める。文書の幅か高さがこれを超えると、選択範囲の重ねは出せない）。
+    pub fn max_texture_dimension(&self) -> u32 {
+        self.overlay.limit()
+    }
+
+    /// 次に描くときの、選択範囲の重ね（None なら何も重ねない）。
+    pub fn set_overlay(&mut self, input: Option<OverlayInput>) {
+        self.overlay.set_input(input);
     }
 
     /// 塗った絵のバイトの予算を決める（設定の GPU のメモリ・試験が小さくして、縮めの道を通す）。今のセットの絵を引いた残りに、
@@ -1192,6 +1449,28 @@ impl View3dRenderer {
         self.target_budget = bytes;
     }
 
+    /// 塗った絵のサンプラーが今使っている異方性の上限（GPU が持たなければ 1）。
+    pub fn paint_anisotropy(&self) -> u16 {
+        self.paint_anisotropy
+    }
+
+    /// 塗った絵のサンプラーの異方性の上限を変える（試験・計測用。1 で等方。GPU が持たなければ 1 のまま）。
+    pub fn set_paint_anisotropy(&mut self, wanted: u16) {
+        let flags = self.rs.adapter.get_downlevel_capabilities().flags;
+        let clamp = supported_anisotropy(flags, wanted);
+        if clamp == self.paint_anisotropy {
+            return;
+        }
+        self.paint_anisotropy = clamp;
+        self.paint_sampler = self
+            .rs
+            .device
+            .create_sampler(&paint_sampler_descriptor(clamp));
+        // サンプラーは group 0 の束ねに入っている。絵は同じでも描き直す
+        self.bind = None;
+        self.last_key = None;
+    }
+
     /// 機材が面の描き先に使えるサンプル数（昇順。1 を含む）。アンチエイリアスの選びに出す。
     pub fn supported_samples(&self) -> &[u32] {
         &self.supported
@@ -1199,7 +1478,14 @@ impl View3dRenderer {
 
     /// 選んだサンプル数 `want` から、今の描き先で使うサンプル数を決める（`plan_samples`）。
     pub fn plan_samples(&self, want: u32, size: [u32; 2], hdr: bool, bloom: bool) -> u32 {
-        plan_samples(&self.supported, want, size, hdr, bloom, self.target_budget())
+        plan_samples(
+            &self.supported,
+            want,
+            size,
+            hdr,
+            bloom,
+            self.target_budget(),
+        )
     }
 
     /// ほかのセットの絵を新しく作り始めてよい 1 フレームの時間を決める（試験が 0 にして、1 フレームに 1 つずつの道を通す）。
@@ -1210,6 +1496,15 @@ impl View3dRenderer {
     /// 計測用: false にすると、ほかのセットの絵を見せない（今のセットの絵だけを同期する。`prepare` と同じ仕事）。
     pub fn set_show_other_sets(&mut self, show: bool) {
         self.show_others = show;
+    }
+
+    /// 試験・計測用: 表示の写しを UV の外へ塗り広げる幅（表示のテクセル。0 は塗り広げない前の仕事）。塗り広げるかどうかが変われば
+    /// 次の同期が全部を作り直す。幅だけを変えたときは、作ってある絵は前の幅のまま（`invalidate_paint` で作り直す）。
+    pub fn set_display_padding(&mut self, texels: u32) {
+        self.paint.set_padding_texels(texels);
+        for h in &mut self.held {
+            h.paint.set_padding_texels(texels);
+        }
     }
 
     /// ほかのセットの絵の辺の上限を決める（試験が小さくして、縮めの道を通す）。
@@ -1234,7 +1529,7 @@ impl View3dRenderer {
         self.held
             .iter()
             .filter(|h| h.paint.is_built())
-            .map(|h| h.material)
+            .flat_map(|h| h.material.as_slice().iter().copied())
             .collect()
     }
 
@@ -1248,7 +1543,7 @@ impl View3dRenderer {
         let held = self
             .held
             .iter()
-            .find(|h| h.material == material && h.paint.is_built())?;
+            .find(|h| h.material.contains(material) && h.paint.is_built())?;
         let (texels, size) = held.paint.read_level(slot, level)?;
         Some((texels, size, held.paint.level()))
     }
@@ -1256,6 +1551,24 @@ impl View3dRenderer {
     /// 試験用: 塗った絵のチャンネルの 1 段の中身（`Paint::read_level`）。
     pub fn read_paint_level(&self, slot: Slot, level: u32) -> Option<(Vec<u8>, [u32; 2])> {
         self.paint.read_level(slot, level)
+    }
+
+    /// 試験用: 塗った絵の重みの絵の 1 段の中身（`Paint::read_weight_level`。1 テクセル 1 バイト）。
+    pub fn read_paint_weight_level(&self, level: u32) -> Option<(Vec<u8>, [u32; 2])> {
+        self.paint.read_weight_level(level)
+    }
+
+    /// 試験用: ほかのセットの絵の重みの絵の 1 段の中身。そのマテリアルのセットの絵が無ければ None。
+    pub fn read_other_weight_level(
+        &self,
+        material: i32,
+        level: u32,
+    ) -> Option<(Vec<u8>, [u32; 2])> {
+        self.held
+            .iter()
+            .find(|h| h.material.contains(material) && h.paint.is_built())?
+            .paint
+            .read_weight_level(level)
     }
 
     /// 試験用: 接線を作るスレッドが仕事の前に呼ぶ口（`TangentHook`）。
@@ -1274,8 +1587,8 @@ impl View3dRenderer {
         format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
     }
 
-    /// 接線を作っている最中で、今の表示がそれを読むか（出来たら描き直したいので、窓は次のフレームも要る）。光なしの表示へ替えた・法線マップを
-    /// 使う層が無くなったときは、作っていても求めない（絵は変わらないのに窓を回し続けない）。ほかのセットの絵を、1 フレームに作る数の上限で
+    /// 接線を作っている最中で、今の表示がそれを読むか（出来たら描き直したいので、ウィンドウは次のフレームも要る）。光なしの表示へ替えた・法線マップを
+    /// 使うレイヤーが無くなったときは、作っていても求めない（絵は変わらないのにウィンドウを回し続けない）。ほかのセットの絵を、1 フレームに作る数の上限で
     /// 待たせているあいだも求める。
     pub fn wants_repaint(&self) -> bool {
         (self.tangents_wanted && self.inflight.is_some()) || self.pending_builds > 0
@@ -1288,13 +1601,128 @@ impl View3dRenderer {
         &mut self,
         doc: &Document,
         model: &Arc<ViewModel>,
-        material: i32,
+        material: &MaterialSet,
         camera: &OrbitCamera,
         size: [u32; 2],
         display: &Display,
         map: Option<&MeshMapSource>,
     ) -> egui::TextureId {
-        self.prepare_sets(doc, model, material, camera, size, display, map, &[])
+        self.prepare_sets(
+            doc,
+            model,
+            material,
+            camera,
+            size,
+            display,
+            map.map(std::slice::from_ref).unwrap_or_default(),
+            &[],
+        )
+    }
+
+    /// このフレームに、どれかのビューが見ている焼いたメッシュマップの種類と、「チャンネルだけ」で見ているユーザーチャンネルの名前
+    /// （`look_gpu::SHOWN_USERS` まで）を入れる。どのビューも見ていない種類のメッシュマップは、ここで捨てる（GPU のメモリを返す）。
+    /// ユーザーチャンネルの配列は、全部のビューが見る分を 1 つの持ち物に持つ（ビューを描くたびに作り直さない）。
+    pub fn begin_frame(&mut self, maps: &[MeshMapKind], users: &[String]) {
+        self.shown_maps = maps.to_vec();
+        self.maps.retain(|m| maps.contains(&m.kind));
+        let users: Vec<String> = users.iter().take(look_gpu::SHOWN_USERS).cloned().collect();
+        if self.shown_users != users {
+            self.shown_users = users;
+        }
+    }
+
+    /// このフレームにどれかのビューが見せる形の世代（それ以外の形の頂点は捨てる。GPU のメモリを返す）。
+    pub fn keep_meshes(&mut self, revisions: &[u32]) {
+        self.spare_meshes.retain(|m| revisions.contains(&m.model));
+    }
+
+    /// テクスチャの塗り広げとほかのセットの持ち方が読む形（`View3dState::frame_models` の 2 つ目。None なら描く形）。
+    pub fn set_shape_source(&mut self, model: Option<Arc<ViewModel>>) {
+        self.shape_source = model;
+    }
+
+    /// 仕上げ・ブルームを通さないあいだは、その描き先（HDR の 1 サンプル・ブルームの段）を持たない（メモリ）。
+    fn ensure_post_targets(&mut self, size: [u32; 2], hdr: bool, bloom: bool) {
+        if hdr {
+            self.ensure_hdr_target(size);
+        } else {
+            self.hdr_target = None;
+        }
+        if bloom {
+            self.ensure_bloom(size);
+        } else {
+            self.bloom_chain = None;
+        }
+    }
+
+    /// 塗り広げとほかのセットの持ち方が読む形（`set_shape_source` の形。無ければ描く形）。
+    fn shape_of(&self, model: &Arc<ViewModel>) -> Arc<ViewModel> {
+        self.shape_source.clone().unwrap_or_else(|| model.clone())
+    }
+
+    /// これから描くビュー（描き先をビューごとに持つ。モデル・絵・環境・影は全部のビューで共通）。今のビューの描き先は置いておく。
+    pub fn select_view(&mut self, view: u32) {
+        if self.view == view {
+            return;
+        }
+        let current = ViewTargets {
+            target: self.target.take(),
+            hdr_target: self.hdr_target.take(),
+            scene: self.scene.take(),
+            bloom_chain: self.bloom_chain.take(),
+            last_key: self.last_key.take(),
+        };
+        if current.target.is_some() || current.scene.is_some() {
+            self.parked_targets.push((self.view, current));
+        }
+        let next = self
+            .parked_targets
+            .iter()
+            .position(|(v, _)| *v == view)
+            .map(|i| self.parked_targets.swap_remove(i).1)
+            .unwrap_or_default();
+        self.target = next.target;
+        self.hdr_target = next.hdr_target;
+        self.scene = next.scene;
+        self.bloom_chain = next.bloom_chain;
+        self.last_key = next.last_key;
+        self.view = view;
+    }
+
+    /// 閉じたビューの描き先を捨てる（egui に貼ったテクスチャも返す）。
+    pub fn drop_view(&mut self, view: u32) {
+        if self.view == view {
+            // 今描いているビューの描き先: 捨てて、次に選ぶビューの描き先を待つ
+            if let Some(t) = self.target.take() {
+                self.rs.renderer.write().free_texture(&t.id);
+            }
+            self.hdr_target = None;
+            self.scene = None;
+            self.bloom_chain = None;
+            self.last_key = None;
+            return;
+        }
+        if let Some(i) = self.parked_targets.iter().position(|(v, _)| *v == view) {
+            let (_, targets) = self.parked_targets.swap_remove(i);
+            if let Some(t) = targets.target {
+                self.rs.renderer.write().free_texture(&t.id);
+            }
+        }
+    }
+
+    /// 描き先を持っているビュー（今描いているビューを含む。テスト用）。
+    pub fn target_views(&self) -> Vec<u32> {
+        let mut views: Vec<u32> = self
+            .parked_targets
+            .iter()
+            .filter(|(_, t)| t.target.is_some())
+            .map(|(v, _)| *v)
+            .collect();
+        if self.target.is_some() {
+            views.push(self.view);
+        }
+        views.sort_unstable();
+        views
     }
 
     /// `prepare` に、今のセットでないセット（`others`）の絵を足して見せる。今のセットは文書の大きさのまま、ほかのセットは縮めた段で
@@ -1305,11 +1733,11 @@ impl View3dRenderer {
         &mut self,
         doc: &Document,
         model: &Arc<ViewModel>,
-        material: i32,
+        material: &MaterialSet,
         camera: &OrbitCamera,
         size: [u32; 2],
         display: &Display,
-        map: Option<&MeshMapSource>,
+        maps: &[MeshMapSource],
         others: &[OtherSet<'_>],
     ) -> egui::TextureId {
         let started = std::time::Instant::now();
@@ -1321,11 +1749,13 @@ impl View3dRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("pigmentra-3d"),
             });
-        self.sync_sets(doc, model, material, others, started, &mut encoder);
+        let shape = self.shape_of(model);
+        self.sync_sets(doc, &shape, material, others, started, &mut encoder);
         self.sync_looks(doc, others, &mut encoder);
         let sync_us = started.elapsed().as_micros() as u64;
         self.sync_environment(display);
-        self.sync_map(display, map, &mut encoder);
+        self.sync_maps(display, maps, material, &mut encoder);
+        self.view_user = self.shown_user_of(doc, display);
         let use_normal_map =
             (self.any_normal_map() || self.looks_want_tangents()) && !display.is_unlit();
         self.ensure_mesh(model, use_normal_map);
@@ -1336,39 +1766,31 @@ impl View3dRenderer {
         self.set_samples(samples);
         let mut resized = self.ensure_target(size);
         resized |= self.ensure_scene(size, samples, hdr);
-        // 仕上げ・ブルームを通さないあいだは、その描き先（HDR の 1 サンプル・ブルームの段）を持たない（メモリ）
-        if hdr {
-            self.ensure_hdr_target(size);
-        } else {
-            self.hdr_target = None;
-        }
-        if bloom {
-            self.ensure_bloom(size);
-        } else {
-            self.bloom_chain = None;
-        }
+        self.ensure_post_targets(size, hdr, bloom);
         self.ensure_shadow(display);
         self.ensure_bind();
         self.ensure_set_binds();
+        self.overlay.sync(
+            &mut encoder,
+            self.overlay_allowed,
+            hdr,
+            samples,
+            VERTEX_FLOATS,
+        );
         let key = SceneKey {
-            camera: [
-                camera.target.x.to_bits(),
-                camera.target.y.to_bits(),
-                camera.target.z.to_bits(),
-                camera.yaw.to_bits(),
-                camera.pitch.to_bits(),
-                camera.distance.to_bits(),
-            ],
+            camera: camera_bits(camera),
             size,
             model: model.revision(),
-            material,
+            material: set_key(material),
             paint: self.paint_key(material),
             tangents: self.mesh.as_ref().map_or(0, |m| m.tangent_stamp),
             env: self.env.version,
-            map: self.map_version,
+            map: self.maps_key(),
             display: display.key_bits(),
             samples,
             looks: self.looks_key(),
+            overlay: self.overlay.key(),
+            user: self.view_user,
         };
         // 絵が変わればミップも鍵の版も変わるので、描かないフレームは何も積んでいない（出さずに捨てる）
         if resized || self.last_key != Some(key) {
@@ -1405,7 +1827,7 @@ impl View3dRenderer {
             env_bakes: self.stats.env_bakes,
             shadow_renders: self.stats.shadow_renders,
             shadow_active: self.shadow_in_use(display),
-            map_level: self.map.as_ref().map_or(0, |(_, t)| t.level()),
+            map_level: self.map_level(material),
             tangents_exact: self.stats.tangents_exact,
             last_prepare_us: started.elapsed().as_micros() as u64,
             last_sync_us: sync_us,
@@ -1428,6 +1850,10 @@ impl View3dRenderer {
             linear_transparent: self.srgb_views,
             lil_pipelines: self.lil_pipelines.len(),
             lil_pipeline_builds: self.lil_pipeline_builds,
+            overlay_bytes: self.overlay.bytes(),
+            overlay_tiles: self.overlay.uploaded_tiles,
+            overlay_skipped: self.overlay.skipped(),
+            overlay_too_large: self.overlay.skipped() && self.overlay_too_large,
             other_scratch_bytes: self
                 .held
                 .iter()
@@ -1456,7 +1882,7 @@ impl View3dRenderer {
         &mut self,
         doc: &Document,
         model: &ViewModel,
-        material: i32,
+        material: &MaterialSet,
         others: &[OtherSet<'_>],
         started: std::time::Instant,
         encoder: &mut wgpu::CommandEncoder,
@@ -1483,7 +1909,7 @@ impl View3dRenderer {
                 self.held.retain(|h| h.doc_id != old_id);
                 self.held.push(HeldSet {
                     doc_id: old_id,
-                    material: -1,
+                    material: MaterialSet::default(),
                     paint: old,
                     look: self.current_look.sibling(&self.rs.device),
                     bind: None,
@@ -1493,11 +1919,17 @@ impl View3dRenderer {
         }
         // 今のセットになった文書は、ほかのセットとしては持たない
         self.held.retain(|h| h.doc_id != id);
+        // 表示の写しの塗り広げの元（UV の形が変われば、続く計画と同期が全部を作り直す）
+        let uv = |material: &MaterialSet| UvSource {
+            geometry: model.geometry.clone(),
+            material: material.clone(),
+        };
+        self.paint.set_padding(Some(uv(material)));
 
         let shown = model_materials(model);
         let mut want: Vec<&OtherSet<'_>> = others
             .iter()
-            .filter(|o| o.doc.id() != id && o.material != material && shown.contains(&o.material))
+            .filter(|o| holds_other(o, id, material, &shown))
             .collect();
         want.sort_by_key(|o| o.rank);
         let mut remaining = self
@@ -1506,15 +1938,23 @@ impl View3dRenderer {
         // 今のセットの lilToon のユーザーチャンネルの配列は、標準のチャンネルの絵の残りから（セットごとの上限まで）。ほかのセットより先
         let limit = self.user_limit();
         self.user_budget = remaining;
-        remaining = remaining.saturating_sub(look_gpu::planned_user_bytes(
-            doc,
-            self.paint.planned_level(doc),
-            limit,
-            self.user_budget,
-        ));
+        let shift = self.paint.planned_level(doc);
+        remaining =
+            remaining.saturating_sub(self.planned_users(doc, shift, limit, self.user_budget));
         // Unity から受けた絵の配列も、その残りから（セットごとの上限まで）
         self.received_budget = remaining;
-        remaining = remaining.saturating_sub(look_gpu::planned_received_bytes(doc, limit, self.received_budget));
+        remaining = remaining.saturating_sub(look_gpu::planned_received_bytes(
+            doc,
+            limit,
+            self.received_budget,
+        ));
+        // 選択範囲の重ね（文書と同じ大きさの R8。ミップ込み）も、ほかのセットより先に入れる。入らなければ重ねを出さない
+        let overlay = self.overlay.wanted_bytes();
+        self.overlay_too_large = self.overlay.too_large();
+        self.overlay_allowed = !self.overlay_too_large && overlay <= remaining;
+        if self.overlay_allowed {
+            remaining -= overlay;
+        }
         let mut keep: Vec<&OtherSet<'_>> = Vec::with_capacity(want.len());
         self.unpainted.clear();
         for o in want {
@@ -1522,13 +1962,13 @@ impl View3dRenderer {
             let (shift, bytes) = self.paint.estimate(o.doc, self.other_cap);
             let other_limit = limit.min(self.other_cap);
             let need = bytes
-                + look_gpu::planned_user_bytes(o.doc, shift, other_limit, USER_BUDGET_BYTES)
+                + self.planned_users(o.doc, shift, other_limit, USER_BUDGET_BYTES)
                 + look_gpu::planned_received_bytes(o.doc, other_limit, RECEIVED_BUDGET_BYTES);
             if need <= remaining {
                 remaining -= need;
                 keep.push(o);
             } else {
-                self.unpainted.push(o.material);
+                self.unpainted.extend_from_slice(o.material.as_slice());
             }
         }
         // 持たなくなったものは、新しい今のセットの絵を作る前に捨てる（GPU のメモリを返す）
@@ -1544,9 +1984,10 @@ impl View3dRenderer {
                     .iter()
                     .find(|o| o.doc.id() == old_id)
                     .expect("持つものだけが残っている");
-                held.material = o.material;
+                held.material = o.material.clone();
                 held.paint.set_budget(u64::MAX);
                 held.paint.set_cap(Some(self.other_cap));
+                held.paint.set_padding(Some(uv(&o.material)));
                 if held.paint.demote(o.doc) {
                     self.demotions += 1;
                 } else if held.paint.needs_rebuild(o.doc) {
@@ -1569,7 +2010,7 @@ impl View3dRenderer {
                     paint.set_budget(u64::MAX);
                     self.held.push(HeldSet {
                         doc_id: o.doc.id(),
-                        material: o.material,
+                        material: o.material.clone(),
                         paint,
                         look: self.current_look.sibling(&self.rs.device),
                         bind: None,
@@ -1578,10 +2019,11 @@ impl View3dRenderer {
                 }
             };
             let held = &mut self.held[at];
-            held.material = o.material;
+            held.material = o.material.clone();
             // ほかのセットは上限だけで縮める（予算は上の計画で見た。今のセットだった絵の予算の値を持ち越さない）
             held.paint.set_budget(u64::MAX);
             held.paint.set_cap(Some(self.other_cap));
+            held.paint.set_padding(Some(uv(&o.material)));
             if held.paint.demote(o.doc) {
                 self.demotions += 1;
             }
@@ -1606,6 +2048,7 @@ impl View3dRenderer {
     /// 今 GPU に持っている絵（今のセットとほかのセット。lilToon のユーザーチャンネルの配列と受けた絵の配列を含む）のバイト数。
     fn picture_bytes(&self) -> u64 {
         self.paint.bytes()
+            + self.overlay.bytes()
             + self.current_look.bytes()
             + self
                 .held
@@ -1634,14 +2077,14 @@ impl View3dRenderer {
     }
 
     /// 全部のセットの絵の鍵（絵の中身・作りの世代・持ち主・マテリアルのどれかが変わると変わる。描き直しの鍵）。
-    fn paint_key(&self, material: i32) -> u64 {
+    fn paint_key(&self, material: &MaterialSet) -> u64 {
         let mix = |a: u64, b: u64| (a ^ b).wrapping_mul(0x0000_0100_0000_01b3);
-        let one = |k: u64, p: &Paint, material: i32| {
+        let one = |k: u64, p: &Paint, material: &MaterialSet| {
             [
                 p.uid(),
                 p.version(),
                 p.layout_version(),
-                material as u32 as u64,
+                set_key(material),
                 u64::from(p.is_built()),
             ]
             .into_iter()
@@ -1649,7 +2092,7 @@ impl View3dRenderer {
         };
         let mut key = one(0xcbf2_9ce4_8422_2325, &self.paint, material);
         for h in &self.held {
-            key = one(key, &h.paint, h.material);
+            key = one(key, &h.paint, &h.material);
         }
         key
     }
@@ -1668,7 +2111,15 @@ impl View3dRenderer {
         };
         if stale(&self.current_bind, &self.paint, &self.current_look) {
             self.current_bind = Some(SetBind {
-                bind: make_set_bind(&device, layout, &self.paint, true, true, &self.current_look, white),
+                bind: make_set_bind(
+                    &device,
+                    layout,
+                    &self.paint,
+                    true,
+                    true,
+                    &self.current_look,
+                    white,
+                ),
                 uid: self.paint.uid(),
                 layout_version: self.paint.layout_version(),
                 look: self.current_look.bind_key(),
@@ -1702,7 +2153,7 @@ impl View3dRenderer {
             received: self.received_budget,
         };
         self.current_look
-            .sync(doc, &self.paint, budget, &queue, encoder);
+            .sync(doc, &self.paint, budget, &self.shown_users, &queue, encoder);
         self.note_peak();
         // ほかのセットの配列の大きさは、持つかどうかの計画（`sync_sets`）と同じ上限・予算で決まる
         let other_limit = limit.min(self.other_cap);
@@ -1717,7 +2168,8 @@ impl View3dRenderer {
                     users: USER_BUDGET_BYTES,
                     received: RECEIVED_BUDGET_BYTES,
                 };
-                h.look.sync(o.doc, &h.paint, budget, &queue, encoder);
+                h.look
+                    .sync(o.doc, &h.paint, budget, &self.shown_users, &queue, encoder);
                 self.note_peak();
             }
         }
@@ -1727,7 +2179,7 @@ impl View3dRenderer {
     fn looks_key(&self) -> u64 {
         let mut key = self.current_look.key();
         for h in &self.held {
-            key = (key ^ h.look.key() ^ h.material as u32 as u64).wrapping_mul(0x0000_0100_0000_01b3);
+            key = (key ^ h.look.key() ^ set_key(&h.material)).wrapping_mul(0x0000_0100_0000_01b3);
         }
         key
     }
@@ -1751,14 +2203,14 @@ impl View3dRenderer {
     }
 
     /// このマテリアルの面を描くときの束ね（今のセットの絵・ほかのセットの絵・絵の無い描き方）。
-    fn pick(&self, material: i32, current: i32) -> Pick {
-        if current >= 0 && material == current {
+    fn pick(&self, material: i32, current: &MaterialSet) -> Pick {
+        if current.contains(material) {
             return Pick::Current;
         }
         match self
             .held
             .iter()
-            .position(|h| h.material == material && h.paint.is_built() && h.bind.is_some())
+            .position(|h| h.material.contains(material) && h.paint.is_built() && h.bind.is_some())
         {
             Some(i) => Pick::Held(i),
             None => Pick::Blank,
@@ -2125,41 +2577,172 @@ impl View3dRenderer {
         self.stats.env_bakes += 1;
     }
 
-    /// メッシュマップだけを見せるとき、その絵を作る（同じマップなら作り直さない）。
-    fn sync_map(
+    /// メッシュマップだけを見せるとき、セットごとの絵を作る（同じマップなら作り直さない）。今のセットのマップは元の大きさから、
+    /// ほかのセットのマップは、ほかのセットの絵と同じ辺の上限（`other_cap`）まで縮めて持つ。マテリアルごとの読む絵を `map_picks` に。
+    fn sync_maps(
         &mut self,
         display: &Display,
-        source: Option<&MeshMapSource>,
+        sources: &[MeshMapSource],
+        current: &MaterialSet,
         encoder: &mut wgpu::CommandEncoder,
     ) {
-        let (Shading::MeshMap(_), Some(source)) = (display.shading, source) else {
+        self.map_picks.clear();
+        let Shading::MeshMap(kind) = display.shading else {
             return;
         };
-        if self.map.as_ref().is_some_and(|(k, _)| *k == source.key)
-            || self.map_failed == Some(source.key)
-        {
-            return;
+        // `begin_frame` を通さずに描くとき（テスト）も、見ている種類は捨てない
+        if !self.shown_maps.contains(&kind) {
+            self.shown_maps.push(kind);
         }
-        let rgba = source.map.to_rgba8(false);
-        let size = [source.map.width() as u32, source.map.height() as u32];
-        // メッシュマップはガンマの値のまま見せる（光なしの表示）ので、リニアにしない形式で
-        match self.paint.create_image(&rgba, size, false, encoder) {
-            Some(texture) => {
-                self.map = Some((source.key, texture));
-                self.map_failed = None;
+        // この種類の、もう無いマップ（焼き直した・セットを除いた）を捨てる。同じ種類を見るビューは、同じフレームに同じセットの並びを渡す
+        self.maps
+            .retain(|m| m.kind != kind || sources.iter().any(|s| s.key == m.key));
+        for source in sources {
+            if self.map_failed.contains(&source.key) {
+                continue;
             }
-            None => {
-                // 作れない絵（大きさ 0 など）は覚えて、同じ絵では毎フレーム作り直さない
-                self.map = None;
-                self.map_failed = Some(source.key);
-            }
+            // 今の描きのマテリアル（今のセット）は元の大きさまで、ほかのセットは縮めて。セットを替えて持ち方が変わり、
+            // 大きさが上限を超えるときだけ同じ場所へ作り直す（ここまでに選んだ番号がずれないように）
+            let capped = source.material != *current;
+            let long_side = source.map.width().max(source.map.height()) as u32;
+            let held = self.maps.iter().position(|m| m.key == source.key);
+            let at = match held {
+                Some(at) if self.maps[at].capped == capped || long_side <= self.other_cap => at,
+                _ => {
+                    let rgba = source.map.to_rgba8(false);
+                    let size = [source.map.width() as u32, source.map.height() as u32];
+                    let cap = if capped { self.other_cap } else { u32::MAX };
+                    // メッシュマップはガンマの値のまま見せる（光なしの表示）ので、リニアにしない形式で
+                    match self
+                        .paint
+                        .create_image_capped(&rgba, size, false, cap, encoder)
+                    {
+                        Some(texture) => {
+                            let bind =
+                                make_map_bind(&self.rs.device, &self.map_layout, texture.view());
+                            let map = HeldMap {
+                                key: source.key,
+                                kind,
+                                capped,
+                                texture,
+                                bind,
+                            };
+                            match held {
+                                Some(at) => {
+                                    self.maps[at] = map;
+                                    at
+                                }
+                                None => {
+                                    self.maps.push(map);
+                                    self.maps.len() - 1
+                                }
+                            }
+                        }
+                        None => {
+                            // 作れない絵（大きさ 0 など）は覚えて、同じ絵では毎フレーム作り直さない
+                            self.map_failed.push(source.key);
+                            continue;
+                        }
+                    }
+                }
+            };
+            self.map_picks.push((source.material.clone(), at));
         }
-        self.map_version += 1;
     }
 
-    /// 束ね（group 0: 環境のキューブ・メッシュマップ・影。面ごとの絵は `ensure_set_binds`）を、変わったときだけ作り直す。
+    /// 「チャンネルだけ」でユーザーチャンネルを見るなら、その名前の番号（全部のビューの名前の並びの中。シェーダーがセットごとの引き方で読む）。
+    fn shown_user_of(&self, doc: &Document, display: &Display) -> Option<usize> {
+        match display.shading {
+            Shading::Channel(c) if !c.is_standard() => doc
+                .channel_info(c)
+                .and_then(|i| self.shown_users.iter().position(|n| *n == i.name)),
+            _ => None,
+        }
+    }
+
+    /// この文書のユーザーチャンネルの配列のバイト数の計画（見せているユーザーチャンネルの名前を添えて）。
+    fn planned_users(&self, doc: &Document, shift: u32, limit: u32, budget: u64) -> u64 {
+        look_gpu::planned_user_bytes(doc, &self.shown_users, shift, limit, budget)
+    }
+
+    /// このマテリアルの面が読むメッシュマップ（`maps` の番号）。
+    fn map_pick(&self, material: i32) -> Option<usize> {
+        self.map_picks
+            .iter()
+            .find(|(m, _)| m.contains(material))
+            .map(|(_, i)| *i)
+    }
+
+    /// このマテリアルの組（今のセット）の面が読むメッシュマップの縮めた段（読まなければ 0）。
+    fn map_level(&self, material: &MaterialSet) -> u32 {
+        material
+            .first()
+            .and_then(|m| self.map_pick(m))
+            .map_or(0, |i| self.maps[i].texture.level())
+    }
+
+    /// マテリアルごとの描き（範囲・束ね・描き方・読むメッシュマップのマテリアル）。隣り合うマテリアルが同じ束ね（画像の無いもの）で、読む
+    /// メッシュマップも同じなら 1 回にまとめる。
+    fn material_draws(
+        &self,
+        display: &Display,
+        current_material: &MaterialSet,
+    ) -> Vec<MaterialDraw> {
+        let lil_on = display.shading == Shading::Material;
+        let mut draws: Vec<MaterialDraw> = Vec::new();
+        if let Some(mesh) = &self.mesh {
+            let mut i = 0;
+            while i < mesh.ranges.len() {
+                let material = mesh.ranges[i].material;
+                let pick = self.pick(material, current_material);
+                let start = mesh.ranges[i].start;
+                let mut end = start + mesh.ranges[i].count;
+                i += 1;
+                while i < mesh.ranges.len()
+                    && pick == Pick::Blank
+                    && self.pick(mesh.ranges[i].material, current_material) == pick
+                    && self.map_pick(mesh.ranges[i].material) == self.map_pick(material)
+                {
+                    end += mesh.ranges[i].count;
+                    i += 1;
+                }
+                let mut draw = if lil_on {
+                    self.draw_of(pick)
+                } else {
+                    SetDraw::STANDARD
+                };
+                // 実機は全部入りの 1 本（入切のたびにパイプラインを作り直さない）。ソフトの描画だけ使う機能で作る
+                if !self.software {
+                    draw.spec = look_gpu::LilSpec::ALL;
+                }
+                if draw.lil && draw.invisible {
+                    continue;
+                }
+                draws.push((start, end, pick, draw, material));
+            }
+        }
+        draws
+    }
+
+    /// 今の描きで読むメッシュマップの鍵（描き直しの鍵。マテリアルと絵の組）。
+    fn maps_key(&self) -> u64 {
+        self.map_picks
+            .iter()
+            .fold(0xcbf2_9ce4_8422_2325, |k, (m, i)| {
+                (k ^ set_key(m) ^ self.maps[*i].key.rotate_left(17))
+                    .wrapping_mul(0x0000_0100_0000_01b3)
+            })
+    }
+
+    /// このマテリアルの面が読むメッシュマップの束ね（無ければ市松になる透明）。
+    fn map_bind(&self, material: i32) -> &wgpu::BindGroup {
+        self.map_pick(material)
+            .map_or(&self.blank_map_bind, |i| &self.maps[i].bind)
+    }
+
+    /// 束ね（group 0: 環境のキューブ・影。面ごとの絵は `ensure_set_binds`、メッシュマップは `sync_maps`）を、変わったときだけ作り直す。
     fn ensure_bind(&mut self) {
-        let key = (self.env.version, self.map_version, self.shadow_version);
+        let key = (self.env.version, 0, self.shadow_version);
         if self.bind.as_ref().is_some_and(|(_, k)| *k == key) {
             return;
         }
@@ -2179,14 +2762,6 @@ impl View3dRenderer {
         entries.push(wgpu::BindGroupEntry {
             binding: 9,
             resource: wgpu::BindingResource::Sampler(&self.env_sampler),
-        });
-        entries.push(wgpu::BindGroupEntry {
-            binding: 10,
-            resource: wgpu::BindingResource::TextureView(
-                self.map
-                    .as_ref()
-                    .map_or(self.paint.blank_view(), |(_, t)| t.view()),
-            ),
         });
         entries.push(wgpu::BindGroupEntry {
             binding: 11,
@@ -2267,6 +2842,22 @@ impl View3dRenderer {
             self.stats.tangents_exact = exact;
             return;
         }
+        // ほかのビューの形として持っていれば入れ替える（ビューごとに見せる形が違うとき、描くたびに上げ直さない）
+        if let Some(i) = self
+            .spare_meshes
+            .iter()
+            .position(|m| m.model == key && m.tangent_stamp == stamp)
+        {
+            let found = self.spare_meshes.swap_remove(i);
+            if let Some(old) = self.mesh.replace(found) {
+                self.spare_meshes.push(old);
+            }
+            self.stats.mesh_revision = key;
+            self.stats.tangents_exact = exact;
+            return;
+        }
+        // 同じ形の古い接線のものは捨てる（作り直す）
+        self.spare_meshes.retain(|m| m.model != key);
         // サブメッシュをマテリアル順に（安定。角の番号 = 接線の番号は、モデルの並びで数える）
         let normals: Vec<Vec<pigmentra_core::glam::Vec3>> =
             model.meshes.iter().map(|m| m.vertex_normals()).collect();
@@ -2320,13 +2911,20 @@ impl View3dRenderer {
                 contents: &data,
                 usage: wgpu::BufferUsages::VERTEX,
             });
-        self.mesh = Some(GpuMesh {
+        let fresh = GpuMesh {
             buffer,
             vertices: (data.len() / (VERTEX_FLOATS * 4)) as u32,
             model: key,
             tangent_stamp: stamp,
             ranges,
-        });
+        };
+        if let Some(old) = self.mesh.replace(fresh).filter(|m| m.model != key) {
+            self.spare_meshes.push(old);
+        }
+        // 持つ形の数はビューの数まで（上限を超えたら古いものから捨てる）
+        while self.spare_meshes.len() >= super::views::MAX_VIEWS {
+            self.spare_meshes.remove(0);
+        }
         self.stats.mesh_revision = key;
         self.stats.mesh_uploads += 1;
         self.stats.tangents_exact = exact;
@@ -2482,15 +3080,14 @@ impl View3dRenderer {
         let mut f: Vec<f32> = Vec::with_capacity(UNIFORM_BYTES as usize / 4);
         f.extend_from_slice(&view_proj.to_cols_array());
         f.extend_from_slice(&view_proj.inverse().to_cols_array());
+        // w: 正投影なら 1（lilToon の `lilIsPerspective()` が偽になる所と背景の向き）
         let p = view.position;
-        f.extend_from_slice(&[p.x, p.y, p.z, 0.0]);
+        f.extend_from_slice(&[p.x, p.y, p.z, f32::from(view.is_orthographic())]);
         let l = display.light_direction();
         f.extend_from_slice(&[l.x, l.y, l.z, 0.0]);
-        // マテリアル表示の光（Unity 版: 色 × 0.769 × 強さ をリニアへ。Unity の `_LightColor0` と同じ GammaToLinearSpace で、
-        // 1 を超える光は pow 2.2）と、環境が無いときの一様な環境光（色 × 0.4 をリニアへ）
-        let direct = display
-            .light_color
-            .map(|c| brdf::unity_gamma_to_linear(c * 0.769 * display.light_intensity));
+        // マテリアル表示の光（Unity のディレクショナルライトの `_LightColor0` と同じ値。`Display::direct_light`）と、環境が無いときの
+        // 一様な環境光（色 × 0.4 をリニアへ）
+        let direct = display.direct_light();
         f.extend_from_slice(&[direct[0], direct[1], direct[2], 0.0]);
         let flat = display.ambient.map(|c| brdf::srgb_to_linear(c * 0.4));
         f.extend_from_slice(&[flat[0], flat[1], flat[2], 0.0]);
@@ -2520,6 +3117,11 @@ impl View3dRenderer {
         let (mode, channel) = match display.shading {
             Shading::Material => (0.0, 0.0),
             Shading::Neutral => (1.0, 0.0),
+            // ユーザーチャンネルは 6 + 名前の番号（セットごとの配列のレイヤーは束ねのパラメータで引く。見せる名前に無ければ市松）
+            Shading::Channel(c) if !c.is_standard() => (
+                2.0,
+                self.view_user.map_or(6 + look_gpu::SHOWN_USERS, |k| 6 + k) as f32,
+            ),
             Shading::Channel(c) => (2.0, Slot::of(c).map_or(0, |s| s.index()) as f32),
             Shading::MeshMap(_) => (3.0, 0.0),
         };
@@ -2602,7 +3204,11 @@ impl View3dRenderer {
             key.spec.constants().to_vec()
         };
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(if key.outline { "pigmentra-3d-liltoon-outline" } else { "pigmentra-3d-liltoon" }),
+            label: Some(if key.outline {
+                "pigmentra-3d-liltoon-outline"
+            } else {
+                "pigmentra-3d-liltoon"
+            }),
             layout: Some(&self.scene_pipeline_layout),
             vertex: wgpu::VertexState {
                 module: &self.scene_module,
@@ -2673,41 +3279,14 @@ impl View3dRenderer {
         size: [u32; 2],
         display: &Display,
         use_normal_map: bool,
-        current_material: i32,
+        current_material: &MaterialSet,
     ) {
         let bytes = self.uniform_bytes(camera, size, display, use_normal_map);
         self.rs.queue.write_buffer(&self.uniforms, 0, &bytes);
         // 仕上げ（ブルーム・露出・トーンマッピング）を通すときは、HDR の描き先へ描く
         let hdr_path = display.uses_hdr_path();
         let samples = self.samples;
-        // マテリアルごとの描き（範囲・束ね・描き方）。隣り合うマテリアルが同じ束ね（絵の無いもの）なら 1 回にまとめる
-        let lil_on = display.shading == Shading::Material;
-        let mut draws: Vec<(u32, u32, Pick, SetDraw)> = Vec::new();
-        if let Some(mesh) = &self.mesh {
-            let mut i = 0;
-            while i < mesh.ranges.len() {
-                let pick = self.pick(mesh.ranges[i].material, current_material);
-                let start = mesh.ranges[i].start;
-                let mut end = start + mesh.ranges[i].count;
-                i += 1;
-                while i < mesh.ranges.len()
-                    && pick == Pick::Blank
-                    && self.pick(mesh.ranges[i].material, current_material) == pick
-                {
-                    end += mesh.ranges[i].count;
-                    i += 1;
-                }
-                let mut draw = if lil_on { self.draw_of(pick) } else { SetDraw::STANDARD };
-                // 実機は全部入りの 1 本（入切のたびにパイプラインを作り直さない）。ソフトの描画だけ使う機能で作る
-                if !self.software {
-                    draw.spec = look_gpu::LilSpec::ALL;
-                }
-                if draw.lil && draw.invisible {
-                    continue;
-                }
-                draws.push((start, end, pick, draw));
-            }
-        }
+        let draws = self.material_draws(display, current_material);
         // 半透明はリニアで重ねる（Unity と同じ）。8 bit の描き先なら、2 つ目のパスで sRGB の見え方へ描く。HDR の描き先（トーンマッピング）と、
         // sRGB の見え方を作れない機材（GL）は、ガンマの値のまま同じパスで重ねる
         let is_transparent =
@@ -2715,15 +3294,31 @@ impl View3dRenderer {
         let linear_blend = !hdr_path && self.srgb_views;
         // 要る lilToon のパイプラインを先に作る（描きのパスの中では作れない）
         let mut needed: Vec<LilPipe> = Vec::new();
-        for (_, _, _, d) in &draws {
+        for (_, _, _, d, _) in &draws {
             if !d.lil {
                 continue;
             }
             let transparent = is_transparent(d);
             let srgb = transparent && linear_blend;
-            needed.push(LilPipe { hdr: hdr_path, srgb, cull: d.cull, transparent, outline: false, spec: d.spec, samples });
+            needed.push(LilPipe {
+                hdr: hdr_path,
+                srgb,
+                cull: d.cull,
+                transparent,
+                outline: false,
+                spec: d.spec,
+                samples,
+            });
             if d.outline {
-                needed.push(LilPipe { hdr: hdr_path, srgb, cull: 1, transparent, outline: true, spec: d.spec, samples });
+                needed.push(LilPipe {
+                    hdr: hdr_path,
+                    srgb,
+                    cull: 1,
+                    transparent,
+                    outline: true,
+                    spec: d.spec,
+                    samples,
+                });
             }
         }
         // ソフトの描画は機能とスロットの読み方ごとに作るので、溜まりすぎたら今のフレームで使わないものを捨てる
@@ -2733,7 +3328,7 @@ impl View3dRenderer {
         for key in needed {
             self.ensure_lil_pipeline(key);
         }
-        let any_transparent = draws.iter().any(|(_, _, _, d)| is_transparent(d));
+        let any_transparent = draws.iter().any(|(_, _, _, d, _)| is_transparent(d));
         let target = self.target.as_ref().expect("作った");
         let scene = self.scene.as_ref().expect("作った");
         // 解決後の 1 サンプルの絵（仕上げを通すなら HDR、そうでなければ egui が読む 8 bit）と、面を描く先（多サンプルならその色）
@@ -2804,13 +3399,32 @@ impl View3dRenderer {
                 pass.set_bind_group(0, bind, &[]);
                 pass.set_vertex_buffer(0, mesh.buffer.slice(..));
                 // 1. 不透明・カットアウト（Unity の描く順: 不透明 → アルファテスト → 半透明）。輪郭線はその面の後
-                for (start, end, pick, d) in draws.iter().filter(|(_, _, _, d)| !is_transparent(d)) {
+                for (start, end, pick, d, material) in
+                    draws.iter().filter(|(_, _, _, d, _)| !is_transparent(d))
+                {
                     pass.set_bind_group(1, set_bind(*pick), &[]);
+                    pass.set_bind_group(2, self.map_bind(*material), &[]);
                     if d.lil {
-                        pass.set_pipeline(lil(LilPipe { hdr: hdr_path, srgb: false, cull: d.cull, transparent: false, outline: false, spec: d.spec, samples }));
+                        pass.set_pipeline(lil(LilPipe {
+                            hdr: hdr_path,
+                            srgb: false,
+                            cull: d.cull,
+                            transparent: false,
+                            outline: false,
+                            spec: d.spec,
+                            samples,
+                        }));
                         pass.draw(*start..*end, 0..1);
                         if d.outline {
-                            pass.set_pipeline(lil(LilPipe { hdr: hdr_path, srgb: false, cull: 1, transparent: false, outline: true, spec: d.spec, samples }));
+                            pass.set_pipeline(lil(LilPipe {
+                                hdr: hdr_path,
+                                srgb: false,
+                                cull: 1,
+                                transparent: false,
+                                outline: true,
+                                spec: d.spec,
+                                samples,
+                            }));
                             pass.draw(*start..*end, 0..1);
                         }
                     } else {
@@ -2820,16 +3434,43 @@ impl View3dRenderer {
                 }
                 // 2. 半透明（HDR の描き先なら同じパスで。モデルの並びの順。面ごとの並べ替えはしない）
                 if !second_pass {
-                    for (start, end, pick, d) in draws.iter().filter(|(_, _, _, d)| is_transparent(d)) {
+                    for (start, end, pick, d, material) in
+                        draws.iter().filter(|(_, _, _, d, _)| is_transparent(d))
+                    {
                         pass.set_bind_group(1, set_bind(*pick), &[]);
-                        pass.set_pipeline(lil(LilPipe { hdr: hdr_path, srgb: false, cull: d.cull, transparent: true, outline: false, spec: d.spec, samples }));
+                        pass.set_bind_group(2, self.map_bind(*material), &[]);
+                        pass.set_pipeline(lil(LilPipe {
+                            hdr: hdr_path,
+                            srgb: false,
+                            cull: d.cull,
+                            transparent: true,
+                            outline: false,
+                            spec: d.spec,
+                            samples,
+                        }));
                         pass.draw(*start..*end, 0..1);
                         if d.outline {
-                            pass.set_pipeline(lil(LilPipe { hdr: hdr_path, srgb: false, cull: 1, transparent: true, outline: true, spec: d.spec, samples }));
+                            pass.set_pipeline(lil(LilPipe {
+                                hdr: hdr_path,
+                                srgb: false,
+                                cull: 1,
+                                transparent: true,
+                                outline: true,
+                                spec: d.spec,
+                                samples,
+                            }));
                             pass.draw(*start..*end, 0..1);
                         }
                     }
                 }
+                // 3. 選択範囲の重ね（今のセットの面だけ。面と同じ深さで読む。半透明を別のパスで重ねるときは、その半透明の下になる）
+                let current: Vec<(u32, u32)> = draws
+                    .iter()
+                    .filter(|(_, _, pick, _, _)| *pick == Pick::Current)
+                    .map(|(start, end, _, _, _)| (*start, *end))
+                    .collect();
+                self.overlay
+                    .draw(&mut pass, bind, &mesh.buffer, &current, hdr_path, samples);
             }
         }
         if second_pass {
@@ -2841,7 +3482,9 @@ impl View3dRenderer {
                         Some(msaa) => wgpu::RenderPassColorAttachment {
                             view: msaa.srgb_view.as_ref().expect("見え方を作れる機材だけ"),
                             depth_slice: None,
-                            resolve_target: Some(target.srgb_view.as_ref().expect("見え方を作れる機材だけ")),
+                            resolve_target: Some(
+                                target.srgb_view.as_ref().expect("見え方を作れる機材だけ"),
+                            ),
                             ops: wgpu::Operations {
                                 load: wgpu::LoadOp::Load,
                                 store: wgpu::StoreOp::Discard,
@@ -2871,12 +3514,31 @@ impl View3dRenderer {
                 });
                 pass.set_bind_group(0, bind, &[]);
                 pass.set_vertex_buffer(0, mesh.buffer.slice(..));
-                for (start, end, pick, d) in draws.iter().filter(|(_, _, _, d)| is_transparent(d)) {
+                for (start, end, pick, d, material) in
+                    draws.iter().filter(|(_, _, _, d, _)| is_transparent(d))
+                {
                     pass.set_bind_group(1, set_bind(*pick), &[]);
-                    pass.set_pipeline(lil(LilPipe { hdr: false, srgb: true, cull: d.cull, transparent: true, outline: false, spec: d.spec, samples }));
+                    pass.set_bind_group(2, self.map_bind(*material), &[]);
+                    pass.set_pipeline(lil(LilPipe {
+                        hdr: false,
+                        srgb: true,
+                        cull: d.cull,
+                        transparent: true,
+                        outline: false,
+                        spec: d.spec,
+                        samples,
+                    }));
                     pass.draw(*start..*end, 0..1);
                     if d.outline {
-                        pass.set_pipeline(lil(LilPipe { hdr: false, srgb: true, cull: 1, transparent: true, outline: true, spec: d.spec, samples }));
+                        pass.set_pipeline(lil(LilPipe {
+                            hdr: false,
+                            srgb: true,
+                            cull: 1,
+                            transparent: true,
+                            outline: true,
+                            spec: d.spec,
+                            samples,
+                        }));
                         pass.draw(*start..*end, 0..1);
                     }
                 }
@@ -2894,7 +3556,11 @@ impl View3dRenderer {
                 Curve::Aces => 2.0,
             };
             // ブルームの絵の和は、散らしの重み（`BLOOM_SCATTER`）の等比数列の和 1 / (1 − 散らし) になっているので、掛けて 1 に戻す
-            let bloom_gain = if bloom { display.post.bloom_strength * (1.0 - BLOOM_SCATTER) } else { 0.0 };
+            let bloom_gain = if bloom {
+                display.post.bloom_strength * (1.0 - BLOOM_SCATTER)
+            } else {
+                0.0
+            };
             let params: Vec<u8> = [curve, ev.exp2(), bloom_gain, 0.0]
                 .iter()
                 .flat_map(|v| v.to_le_bytes())
@@ -2905,28 +3571,31 @@ impl View3dRenderer {
                 (true, Some(chain)) => &chain.views[0],
                 _ => &self.dummy_bloom,
             };
-            let tone_bind = self.rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pigmentra-3d-tonemap"),
-                layout: &self.tone.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(&hdr.view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.tone.params.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: wgpu::BindingResource::TextureView(bloom_view),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 3,
-                        resource: wgpu::BindingResource::Sampler(&self.bloom_sampler),
-                    },
-                ],
-            });
+            let tone_bind = self
+                .rs
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("pigmentra-3d-tonemap"),
+                    layout: &self.tone.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(&hdr.view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: self.tone.params.as_entire_binding(),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: wgpu::BindingResource::TextureView(bloom_view),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 3,
+                            resource: wgpu::BindingResource::Sampler(&self.bloom_sampler),
+                        },
+                    ],
+                });
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("pigmentra-3d-tonemap"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -2952,39 +3621,52 @@ impl View3dRenderer {
     /// ブルームの段を積む: HDR の絵（解決後）から明るい所を半分の大きさへ取り出し（最初の段）、1 段ごとに半分へ縮めて、
     /// 小さい段から順に 1 つ大きい段へ重みつきで足し戻す。結果は最初の段（`BloomChain::views[0]`）。
     fn encode_bloom(&self, encoder: &mut wgpu::CommandEncoder, display: &Display) {
-        let (Some(pipes), Some(chain), Some(hdr)) =
-            (self.bloom.as_ref(), self.bloom_chain.as_ref(), self.hdr_target.as_ref())
-        else {
+        let (Some(pipes), Some(chain), Some(hdr)) = (
+            self.bloom.as_ref(),
+            self.bloom_chain.as_ref(),
+            self.hdr_target.as_ref(),
+        ) else {
             return;
         };
         let threshold = display.post.bloom_threshold;
         // ひざ: しきい値の下でなめらかに立ち上げる幅（しきい値の半分）
-        let params: Vec<u8> = [threshold, threshold * 0.5 + 1e-4, BLOOM_SCATTER, display.exposure.exp2()]
-            .iter()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let params: Vec<u8> = [
+            threshold,
+            threshold * 0.5 + 1e-4,
+            BLOOM_SCATTER,
+            display.exposure.exp2(),
+        ]
+        .iter()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
         self.rs.queue.write_buffer(&pipes.params, 0, &params);
         let bind = |source: &wgpu::TextureView| {
-            self.rs.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("pigmentra-3d-bloom"),
-                layout: &pipes.layout,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(source),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: wgpu::BindingResource::Sampler(&self.bloom_sampler),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: pipes.params.as_entire_binding(),
-                    },
-                ],
-            })
+            self.rs
+                .device
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("pigmentra-3d-bloom"),
+                    layout: &pipes.layout,
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::TextureView(source),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: wgpu::BindingResource::Sampler(&self.bloom_sampler),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: pipes.params.as_entire_binding(),
+                        },
+                    ],
+                })
         };
-        let mut run = |label: &str, target: &wgpu::TextureView, load: wgpu::LoadOp<wgpu::Color>, pipeline: &wgpu::RenderPipeline, source: &wgpu::TextureView| {
+        let mut run = |label: &str,
+                       target: &wgpu::TextureView,
+                       load: wgpu::LoadOp<wgpu::Color>,
+                       pipeline: &wgpu::RenderPipeline,
+                       source: &wgpu::TextureView| {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some(label),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -3006,14 +3688,50 @@ impl View3dRenderer {
             pass.draw(0..3, 0..1);
         };
         let clear = wgpu::LoadOp::Clear(wgpu::Color::BLACK);
-        run("pigmentra-3d-bloom-prefilter", &chain.views[0], clear, &pipes.prefilter, &hdr.view);
+        run(
+            "pigmentra-3d-bloom-prefilter",
+            &chain.views[0],
+            clear,
+            &pipes.prefilter,
+            &hdr.view,
+        );
         for k in 1..chain.views.len() {
-            run("pigmentra-3d-bloom-down", &chain.views[k], clear, &pipes.down, &chain.views[k - 1]);
+            run(
+                "pigmentra-3d-bloom-down",
+                &chain.views[k],
+                clear,
+                &pipes.down,
+                &chain.views[k - 1],
+            );
         }
         for k in (1..chain.views.len()).rev() {
-            run("pigmentra-3d-bloom-up", &chain.views[k - 1], wgpu::LoadOp::Load, &pipes.up, &chain.views[k]);
+            run(
+                "pigmentra-3d-bloom-up",
+                &chain.views[k - 1],
+                wgpu::LoadOp::Load,
+                &pipes.up,
+                &chain.views[k],
+            );
         }
     }
+}
+
+/// マテリアルの組の鍵（描き直しの鍵に混ぜる。マテリアル 1 つの組は、その番号と同じ値）。
+fn set_key(set: &MaterialSet) -> u64 {
+    match set.as_slice() {
+        [one] => *one as u32 as u64,
+        list => list.iter().fold(0x9e37_79b9_7f4a_7c15, |k, m| {
+            (k ^ (*m as u32 as u64)).wrapping_mul(0x0000_0100_0000_01b3)
+        }),
+    }
+}
+
+/// ほかのセットとして持つか: 今のセットの文書でなく、マテリアルが今のセットと重ならず、モデルに面があるマテリアルを持つ。
+fn holds_other(o: &OtherSet<'_>, id: u128, current: &MaterialSet, shown: &[i32]) -> bool {
+    let m = o.material.as_slice();
+    o.doc.id() != id
+        && !m.iter().any(|m| current.contains(*m))
+        && m.iter().any(|m| shown.contains(m))
 }
 
 /// モデルの面が（見せる形に）あるマテリアル（昇順・重ならない）。
@@ -3062,6 +3780,53 @@ fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ウィンドウの面は、先に溜めるフレームを 1 枚に絞る設定（`LOW_LATENCY` の溜め）で作る。同期は、既定（設定「垂直同期」が切）は待たず、入のときだけ待つ。
+    #[test]
+    fn the_window_surface_is_configured_for_low_latency_and_waits_for_vsync_only_when_asked() {
+        let latency = egui_wgpu::SurfaceConfig::LOW_LATENCY.desired_maximum_frame_latency;
+        assert_eq!(latency, Some(1));
+        for (vsync, mode) in [
+            (false, wgpu::PresentMode::AutoNoVsync),
+            (true, wgpu::PresentMode::AutoVsync),
+        ] {
+            let config = wgpu_configuration(vsync);
+            assert_eq!(config.surface.present_mode, mode, "vsync={vsync}");
+            assert_eq!(config.surface.desired_maximum_frame_latency, latency);
+            assert_eq!(config.surface, surface_config(vsync));
+            assert_ne!(config.surface, egui_wgpu::SurfaceConfig::HIGH_THROUGHPUT);
+        }
+        // 待たないほうが既定の形（設定の既定と同じ向き）
+        let default = surface_config(crate::settings::Settings::default().vsync);
+        assert_eq!(default.present_mode, wgpu::PresentMode::AutoNoVsync);
+    }
+
+    /// 塗った絵のサンプラー: 異方性は 16 まで、GPU が持たなければ 1。異方性を使うときは、wgpu が求める 3 つの補間がすべて Linear。
+    #[test]
+    fn the_paint_sampler_uses_anisotropy_only_when_the_adapter_has_it() {
+        let with = wgpu::DownlevelFlags::ANISOTROPIC_FILTERING;
+        let without = wgpu::DownlevelFlags::empty();
+        assert_eq!(supported_anisotropy(with, PAINT_ANISOTROPY), 16);
+        assert_eq!(supported_anisotropy(without, PAINT_ANISOTROPY), 1);
+        // 既定: 実 GPU は 16、持たない機材と CPU で描くアダプターは 1
+        assert_eq!(default_anisotropy(with, false), 16);
+        assert_eq!(default_anisotropy(without, false), 1);
+        assert_eq!(default_anisotropy(with, true), 1);
+        assert_eq!(default_anisotropy(without, true), 1);
+        // 範囲の外は 1〜16 に収める（0 は wgpu が断る値）
+        assert_eq!(supported_anisotropy(with, 0), 1);
+        assert_eq!(supported_anisotropy(with, 1), 1);
+        assert_eq!(supported_anisotropy(with, 64), 16);
+        for anisotropy in [1u16, 16] {
+            let d = paint_sampler_descriptor(anisotropy);
+            assert_eq!(d.anisotropy_clamp, anisotropy);
+            assert_eq!(d.mag_filter, wgpu::FilterMode::Linear);
+            assert_eq!(d.min_filter, wgpu::FilterMode::Linear);
+            assert_eq!(d.mipmap_filter, wgpu::MipmapFilterMode::Linear);
+            assert_eq!(d.address_mode_u, wgpu::AddressMode::Repeat);
+            assert_eq!(d.address_mode_v, wgpu::AddressMode::Repeat);
+        }
+    }
 
     #[test]
     fn the_shadow_matrix_fits_the_bounding_sphere_into_the_unit_cube() {

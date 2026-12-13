@@ -1,19 +1,20 @@
-//! 層の足し引き・並べ替え・グループ（C# の PaintDocument の AddLayer・AddGroup・GroupLayers・Ungroup・MoveLayerTo・RemoveLayer・
+//! レイヤーの足し引き・並べ替え・グループ（C# の PaintDocument の AddLayer・AddGroup・GroupLayers・Ungroup・MoveLayerTo・RemoveLayer・
 //! ValidateStructure）と、チャンネルの一覧の編集。
 //!
 //! 並びの計算は ID と親の列（[`Tree`]）の上で行い、結果の前後を 1 つの段（Structure）にする。グループの中身はいつもグループの
 //! すぐ下に続けて並ぶ。
 
+use crate::Reason;
 use std::collections::{HashMap, HashSet};
 
 use super::{Command, Document, Order};
 use crate::adjust::AdjustmentSettings;
 use crate::error::CoreError;
-use crate::layer::{ChannelBlend, Layer, LayerId};
+use crate::layer::{ChannelBlend, Layer, LayerId, LayerSetId};
 use crate::surface::Surface;
 use crate::types::{Channel, ChannelInfo, LayerKind, Rgba8};
 
-/// グループの入れ子の上限（1 本の鎖に重なるグループの数。層はこの数のグループの中まで入れられる）。
+/// グループの入れ子の上限（1 本の鎖に重なるグループの数。レイヤーはこの数のグループの中まで入れられる）。
 ///
 /// 合成・面の計算・書き出しはグループの入れ子を再帰でたどる。スタックの実測は合成だけ・Linux だけ（合成を別のスレッドで動かし、
 /// 足りる最小のスタックを 32KB 刻みで探した）: 64 段は dev（opt-level 1）も release も 288KB で溢れ 320KB で収まり、32 段は dev が
@@ -27,6 +28,8 @@ pub const MAX_GROUP_DEPTH: usize = 64;
 pub(crate) struct Tree {
     pub order: Order,
     groups: HashSet<LayerId>,
+    /// レイヤーのレイヤーセット（一番上の段の兄弟は同じレイヤーセットのレイヤーだけ）。
+    sets: HashMap<LayerId, LayerSetId>,
 }
 
 impl Tree {
@@ -58,7 +61,7 @@ impl Tree {
         }
         false
     }
-    /// まとまり（top の層と、グループなら中身）の一番下の位置。
+    /// まとまり（top のレイヤーと、グループなら中身）の一番下の位置。
     pub(super) fn subtree_start(&self, top: usize) -> usize {
         let mut start = top;
         if self.is_group(self.order[top].0) {
@@ -75,13 +78,22 @@ impl Tree {
         let start = self.subtree_start(top);
         self.order[start..=top].iter().map(|e| e.0).collect()
     }
-    /// まとまりを parent の position（その親の兄弟の中の位置、0 = 一番下）へ動かす（C# の MoveSubtreeInternal）。
+    /// 並びの i 番が、親 parent・レイヤーセット set の段の兄弟か。
+    pub(super) fn is_sibling(&self, i: usize, parent: Option<LayerId>, set: LayerSetId) -> bool {
+        self.order[i].1 == parent && self.sets.get(&self.order[i].0) == Some(&set)
+    }
+    /// レイヤーのレイヤーセット。
+    pub(super) fn set_of(&self, id: LayerId) -> LayerSetId {
+        self.sets[&id]
+    }
+    /// まとまりを parent の position（その親の兄弟の中の位置、0 = 一番下。兄弟は同じレイヤーセットのレイヤー）へ動かす（C# の MoveSubtreeInternal）。
     fn move_subtree(&mut self, id: LayerId, parent: Option<LayerId>, position: usize) {
+        let set = self.set_of(id);
         let top = self.index(id);
         let start = self.subtree_start(top);
         let mut block: Vec<_> = self.order.drain(start..=top).collect();
         let siblings: Vec<usize> = (0..self.order.len())
-            .filter(|&i| self.order[i].1 == parent)
+            .filter(|&i| self.is_sibling(i, parent, set))
             .collect();
         let insert_at = if position < siblings.len() {
             self.subtree_start(siblings[position])
@@ -96,7 +108,7 @@ impl Tree {
     }
 }
 
-/// チャンネルを消すときに段が持つ、層のそのチャンネルの中身。
+/// チャンネルを消すときに段が持つ、レイヤーのそのチャンネルの中身。
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ChannelContents {
     surface: Option<Surface>,
@@ -115,13 +127,14 @@ impl Document {
                 .filter(|l| l.is_group())
                 .map(|l| l.id)
                 .collect(),
+            sets: self.layers.iter().map(|l| (l.id, l.set)).collect(),
         }
     }
     fn order(&self) -> Order {
         self.layers.iter().map(|l| (l.id, l.parent)).collect()
     }
 
-    /// 並びの i 番の層がグループ group の中にあるか。
+    /// 並びの i 番のレイヤーがグループ group の中にあるか。
     pub(super) fn is_descendant(&self, i: usize, group: LayerId) -> bool {
         let mut parent = self.layers[i].parent;
         let mut hops = 0;
@@ -141,7 +154,7 @@ impl Document {
         false
     }
 
-    /// 並び・入れ子を order にする。order に無い層は spare へ、spare の層で order にあるものは文書へ。
+    /// 並び・入れ子を order にする。order に無いレイヤーは spare へ、spare のレイヤーで order にあるものは文書へ。
     pub(super) fn restore_structure(&mut self, order: &Order, spare: &mut Vec<Layer>) {
         let mut pool: std::collections::HashMap<LayerId, Layer> = self
             .layers
@@ -150,7 +163,7 @@ impl Document {
             .map(|l| (l.id, l))
             .collect();
         for (id, parent) in order {
-            let mut l = pool.remove(id).expect("並びの層は文書か段にある");
+            let mut l = pool.remove(id).expect("並びのレイヤーは文書か段にある");
             l.parent = *parent;
             self.layers.push(l);
         }
@@ -193,7 +206,7 @@ impl Document {
         Ok(())
     }
 
-    /// 新しい層を above のすぐ上（同じグループの中）へ、なければ一番上へ入れる（1 回の Undo）。
+    /// 新しいレイヤーを above のすぐ上（同じグループ・レイヤーセットの中）へ、なければ最初のレイヤーセットの一番上へ入れる（1 回の Undo）。
     pub(super) fn insert_new(
         &mut self,
         layer: Layer,
@@ -202,22 +215,28 @@ impl Document {
         self.insert_new_costed(layer, above, 128)
     }
 
-    /// `insert_new` の、履歴の費用を指定する形（層が画素やパスを持って入るとき、その分も費用に数える）。
+    /// `insert_new` の、履歴の費用を指定する形（レイヤーが画素やパスを持って入るとき、その分も費用に数える）。
     pub(super) fn insert_new_costed(
         &mut self,
-        mut layer: Layer,
+        layer: Layer,
         above: Option<LayerId>,
         cost: u64,
     ) -> Result<LayerId, CoreError> {
+        self.insert_new_in(layer, above, None, cost)
+    }
+
+    /// `insert_new_costed` の、above が無いときの入れ先のレイヤーセットを選べる形（None は最初のレイヤーセット）。
+    pub(super) fn insert_new_in(
+        &mut self,
+        mut layer: Layer,
+        above: Option<LayerId>,
+        in_set: Option<LayerSetId>,
+        cost: u64,
+    ) -> Result<LayerId, CoreError> {
         self.ensure_no_stroke()?;
-        let (index, parent) = match above {
-            Some(a) => {
-                let i = self.index_of(a)?;
-                (i + 1, self.layers[i].parent)
-            }
-            None => (self.layers.len(), None),
-        };
+        let (index, parent, set) = self.placement_in(above, in_set)?;
         layer.parent = parent;
+        layer.set = set;
         let id = layer.id;
         self.execute(
             Command::Insert {
@@ -230,12 +249,12 @@ impl Document {
         Ok(id)
     }
 
-    /// 空の層を一番上に足す（Color のチャンネルを持つ）。1 回の Undo。
+    /// 空のレイヤーを一番上に足す（Color のチャンネルを持つ）。1 回の Undo。
     pub fn add_layer(&mut self, name: &str) -> Result<LayerId, CoreError> {
         self.add_layer_above(name, None)
     }
 
-    /// 空の層を above のすぐ上（above と同じグループの中。グループの上ならグループと中身の上）に足す（None なら一番上）。
+    /// 空のレイヤーを above のすぐ上（above と同じグループの中。グループの上ならグループと中身の上）に足す（None なら一番上）。
     pub fn add_layer_above(
         &mut self,
         name: &str,
@@ -265,7 +284,7 @@ impl Document {
         self.insert_new(Layer::new(id, name, LayerKind::Group), above)
     }
 
-    /// 塗りつぶしの層を足す。値はチャンネルごと（値のあるチャンネルは有効）で、値のあるチャンネルの画布全体を覆う。見せる所は
+    /// 塗りつぶしレイヤーを足す。値はチャンネルごと（値のあるチャンネルは有効）で、値のあるチャンネルのキャンバス全体を覆う。見せる所は
     /// マスクで絞る。
     pub fn add_fill_layer(
         &mut self,
@@ -286,7 +305,7 @@ impl Document {
         self.insert_new(layer, above)
     }
 
-    /// 調整の層を足す。channels のチャンネルで下の合成を変える（None なら、その調整を使えるチャンネル全部）。色相/彩度は
+    /// 調整レイヤーを足す。channels のチャンネルで下の合成を変える（None なら、その調整を使えるチャンネル全部）。色相/彩度は
     /// 色のチャンネルだけ（使えないチャンネルを名指ししたら断る）。
     pub fn add_adjustment_layer(
         &mut self,
@@ -307,14 +326,16 @@ impl Document {
                 if channels.is_none() {
                     continue;
                 }
-                return Err(CoreError::Unsupported("色相/彩度は色のチャンネルだけ"));
+                return Err(CoreError::Unsupported(
+                    Reason::HueSaturationNeedsColorChannel,
+                ));
             }
             layer.set_enabled(c, true);
         }
         self.insert_new(layer, above)
     }
 
-    /// 層を取り除く。グループは中身ごと。1 回の Undo で、同じ層（ID・画素・属性）が同じ所へ戻る。
+    /// レイヤーを取り除く。グループは中身ごと。1 回の Undo で、同じレイヤー（ID・画素・属性）が同じ所へ戻る。
     pub fn remove_layer(&mut self, id: LayerId) -> Result<(), CoreError> {
         self.ensure_no_stroke()?;
         let top = self.index_of(id)?;
@@ -334,7 +355,7 @@ impl Document {
         )
     }
 
-    /// 層を写す（グループなら中身ごと）: 属性・チャンネルの面と値・有効・合成の設定・マスクを、新しい ID で元のすぐ上（同じグループ）へ。
+    /// レイヤーを写す（グループなら中身ごと）: 属性・チャンネルの面と値・有効・合成の設定・マスクを、新しい ID で元のすぐ上（同じグループ）へ。
     /// タイルは写し元と共有し（書いたときに複製）、画素の予算には全部数える。name が None なら同じ名前。1 回の Undo。写しの ID を返す。
     pub fn duplicate_layer(
         &mut self,
@@ -378,14 +399,15 @@ impl Document {
         Ok(copy_id)
     }
 
-    /// 層（グループなら中身ごと）を、今のグループの兄弟の中の new_index（0 = 一番下）へ動かす。グループが無ければ並びの番号。
+    /// レイヤー（グループなら中身ごと）を、今のグループの兄弟の中の new_index（0 = 一番下）へ動かす。グループが無ければ並びの番号。
     pub fn move_layer(&mut self, id: LayerId, new_index: usize) -> Result<(), CoreError> {
         let parent = self.layer(id).ok_or(CoreError::LayerNotFound)?.parent;
         self.move_layer_to(id, parent, new_index)
     }
 
-    /// 層（グループなら中身ごと）をグループ parent（None は一番上の段）の子の position（0 = 一番下）へ動かす。
-    /// グループを自分の中へは入れられない。同じ所なら何もしない。
+    /// レイヤー（グループなら中身ごと）をグループ parent（None は一番上の段）の子の position（0 = 一番下）へ動かす。
+    /// グループを自分の中へは入れられない。動かせるのは同じレイヤーセットの中だけ（別のレイヤーセットのグループへは断る。一番上の段は、
+    /// そのレイヤーのレイヤーセットの一番上の段）。同じ所なら何もしない。
     pub fn move_layer_to(
         &mut self,
         id: LayerId,
@@ -393,17 +415,20 @@ impl Document {
         position: usize,
     ) -> Result<(), CoreError> {
         self.ensure_no_stroke()?;
-        self.index_of(id)?;
+        let set = self.layers[self.index_of(id)?].set;
         if let Some(p) = parent {
             let pl = self.layer(p).ok_or(CoreError::LayerNotFound)?;
             if !pl.is_group() {
-                return Err(CoreError::InvalidArgument("グループにだけ入れられる"));
+                return Err(CoreError::InvalidArgument(Reason::ParentNotAGroup));
+            }
+            if pl.set != set {
+                return Err(CoreError::InvalidArgument(Reason::IntoGroupOfOtherLayerSet));
             }
             let mut cur = Some(p);
             while let Some(c) = cur {
                 if c == id {
                     return Err(CoreError::InvalidArgument(
-                        "グループを自分の中へは入れられない",
+                        Reason::CannotMoveGroupIntoItself,
                     ));
                 }
                 cur = self.layer(c).and_then(|l| l.parent);
@@ -412,10 +437,10 @@ impl Document {
         let siblings = self
             .layers
             .iter()
-            .filter(|l| l.parent == parent && l.id != id)
+            .filter(|l| l.parent == parent && l.set == set && l.id != id)
             .count();
         if position > siblings {
-            return Err(CoreError::InvalidArgument("new_index"));
+            return Err(CoreError::InvalidArgument(Reason::NewIndex));
         }
         let mut tree = self.tree();
         let before = tree.order.clone();
@@ -436,11 +461,11 @@ impl Document {
         )
     }
 
-    /// 兄弟の層をまとめて新しいグループ（通過）に入れる。グループは一番上の対象の所に置き、対象の並びは保つ。1 回の Undo。
+    /// 兄弟のレイヤーをまとめて新しいグループ（通過）に入れる。グループは一番上の対象の所に置き、対象の並びは保つ。1 回の Undo。
     pub fn group_layers(&mut self, ids: &[LayerId], name: &str) -> Result<LayerId, CoreError> {
         self.ensure_no_stroke()?;
         if ids.is_empty() {
-            return Err(CoreError::InvalidArgument("まとめる層が無い"));
+            return Err(CoreError::InvalidArgument(Reason::NoLayersToMerge));
         }
         let mut members: Vec<usize> = Vec::new();
         for id in ids {
@@ -450,15 +475,20 @@ impl Document {
             }
         }
         let parent = self.layers[members[0]].parent;
+        let set = self.layers[members[0]].set;
+        if members.iter().any(|&i| self.layers[i].set != set) {
+            return Err(CoreError::InvalidArgument(Reason::GroupAcrossLayerSets));
+        }
         if members.iter().any(|&i| self.layers[i].parent != parent) {
             return Err(CoreError::InvalidArgument(
-                "同じグループの中の層だけをまとめられる",
+                Reason::MergeRequiresLayersInSameGroup,
             ));
         }
         members.sort();
         let gid = self.new_layer_id();
         let mut group = Layer::new(gid, name, LayerKind::Group);
         group.parent = parent;
+        group.set = set;
         let mut tree = self.tree();
         let before = tree.order.clone();
         let member_ids: Vec<LayerId> = members.iter().map(|&i| self.layers[i].id).collect();
@@ -470,6 +500,7 @@ impl Document {
         let insert_at = tree.index(*member_ids.last().expect("空でない")) + 1;
         tree.order.insert(insert_at, (gid, parent));
         tree.groups.insert(gid);
+        tree.sets.insert(gid, set);
         for (k, m) in member_ids.iter().enumerate() {
             tree.move_subtree(*m, Some(gid), k);
         }
@@ -491,13 +522,13 @@ impl Document {
         self.ensure_no_stroke()?;
         let index = self.index_of(id)?;
         if !self.layers[index].is_group() {
-            return Err(CoreError::Unsupported("グループではない"));
+            return Err(CoreError::Unsupported(Reason::NotGroup));
         }
         let tree = self.tree();
         let before = tree.order.clone();
         let moved = tree.block(id);
         let parent = self.layers[index].parent;
-        // 外したグループの層（マスクの画素も）は段が持つ
+        // 外したグループのレイヤー（マスクの画素も）は段が持つ
         let held = self.layers[index].allocated_bytes();
         // 子はもうグループのすぐ下にあるので、グループの記録を抜くだけで位置が保たれる
         let after: Order = before
@@ -516,8 +547,8 @@ impl Document {
         )
     }
 
-    /// 全部の層がラスターで、グループ・マスク・チャンネルごとの合成・結果を変えるフィルターが無いか（M1 の合成の形。これが偽なら、
-    /// 層の種類や評価済みの効果を知らない合成（GPU の M1 の経路など）では同じ絵にならない）。
+    /// 全部のレイヤーがラスターで、グループ・マスク・チャンネルごとの合成・結果を変えるフィルターが無いか（M1 の合成の形。これが偽なら、
+    /// レイヤーの種類や評価済みの効果を知らない合成（GPU の M1 の経路など）では同じ絵にならない）。
     pub fn is_plain_stack(&self) -> bool {
         self.layers.iter().all(|l| {
             l.kind == LayerKind::Raster
@@ -532,7 +563,7 @@ impl Document {
     pub fn children_of(&self, parent: Option<LayerId>) -> Result<Vec<LayerId>, CoreError> {
         if let Some(p) = parent {
             if !self.layer(p).ok_or(CoreError::LayerNotFound)?.is_group() {
-                return Err(CoreError::InvalidArgument("グループではない"));
+                return Err(CoreError::InvalidArgument(Reason::NotGroup));
             }
         }
         Ok(self
@@ -551,7 +582,7 @@ impl Document {
             layer = self.layer(p).ok_or(CoreError::LayerNotFound)?;
             depth += 1;
             if depth > self.layers.len() {
-                return Err(CoreError::InvalidArgument("入れ子が輪になっている"));
+                return Err(CoreError::InvalidArgument(Reason::CyclicHierarchy));
             }
         }
         Ok(depth)
@@ -562,9 +593,9 @@ impl Document {
         Self::validate_order(&self.tree())
     }
 
-    /// 並びを 1 回なめて確かめる（上の層から下へ。開いているグループの鎖を持ち、親でない所へ戻れば鎖を閉じる）。
+    /// 並びを 1 回なめて確かめる（上のレイヤーから下へ。開いているグループの鎖を持ち、親でない所へ戻れば鎖を閉じる）。
     /// 親はあってグループ・親は子の上に並ぶ・閉じたグループへ戻らない（= 子が連続している）・グループの入れ子が上限以内。
-    /// 層の数 n に対して O(n)（親の鎖をたどる確かめを層ごとにしない）。
+    /// レイヤーの数 n に対して O(n)（親の鎖をたどる確かめをレイヤーごとにしない）。
     fn validate_order(tree: &Tree) -> Result<(), CoreError> {
         let order = &tree.order;
         let index_of: HashMap<LayerId, usize> =
@@ -576,26 +607,29 @@ impl Document {
                 None => open.clear(),
                 Some(p) => {
                     let Some(&pi) = index_of.get(&p) else {
-                        return Err(CoreError::InvalidArgument("無いグループに入っている"));
+                        return Err(CoreError::InvalidArgument(Reason::ParentGroupNotFound));
                     };
                     if !tree.is_group(p) {
-                        return Err(CoreError::InvalidArgument(
-                            "グループでない層の中に入っている",
-                        ));
+                        return Err(CoreError::InvalidArgument(Reason::ParentNotGroup));
                     }
                     if pi == i {
-                        return Err(CoreError::InvalidArgument(
-                            "グループの入れ子が輪になっている",
-                        ));
+                        return Err(CoreError::InvalidArgument(Reason::CyclicGroupHierarchy));
                     }
                     if pi < i {
-                        return Err(CoreError::InvalidArgument("層はグループの下に並ぶ"));
+                        return Err(CoreError::InvalidArgument(
+                            Reason::LayersMustFollowTheirGroup,
+                        ));
+                    }
+                    if tree.sets.get(&id) != tree.sets.get(&p) {
+                        return Err(CoreError::InvalidArgument(
+                            Reason::GroupChildInOtherLayerSet,
+                        ));
                     }
                     // p が開いていなければ、p の子が途切れてから戻ってきた（子が連続していない）
                     while open.last() != Some(&p) {
                         if open.pop().is_none() {
                             return Err(CoreError::InvalidArgument(
-                                "グループの中身が続いていない",
+                                Reason::GroupChildrenNotContiguous,
                             ));
                         }
                     }
@@ -603,7 +637,7 @@ impl Document {
             }
             if tree.is_group(id) {
                 if open.len() >= MAX_GROUP_DEPTH {
-                    return Err(CoreError::InvalidArgument("グループの入れ子が深すぎる"));
+                    return Err(CoreError::InvalidArgument(Reason::GroupNestingTooDeep));
                 }
                 open.push(id);
             }
@@ -611,13 +645,13 @@ impl Document {
         Ok(())
     }
 
-    /// 並び（親は子の上に並ぶ）の入れ子が上限以内か。層の動かし方・まとめ方を決めたあと、段にする前に確かめる。
+    /// 並び（親は子の上に並ぶ）の入れ子が上限以内か。レイヤーの動かし方・まとめ方を決めたあと、段にする前に確かめる。
     pub(super) fn check_nesting(tree: &Tree) -> Result<(), CoreError> {
         let mut depth: HashMap<LayerId, usize> = HashMap::with_capacity(tree.order.len());
         for &(id, parent) in tree.order.iter().rev() {
             let d = parent.map_or(0, |p| depth.get(&p).map_or(0, |d| d + 1));
             if tree.is_group(id) && d >= MAX_GROUP_DEPTH {
-                return Err(CoreError::InvalidArgument("グループの入れ子が深すぎる"));
+                return Err(CoreError::InvalidArgument(Reason::GroupNestingTooDeep));
             }
             depth.insert(id, d);
         }
@@ -640,16 +674,38 @@ impl Document {
             cur = self.layer(p).ok_or(CoreError::LayerNotFound)?.parent;
         }
         if above + inner > MAX_GROUP_DEPTH {
-            return Err(CoreError::InvalidArgument("グループの入れ子が深すぎる"));
+            return Err(CoreError::InvalidArgument(Reason::GroupNestingTooDeep));
         }
         Ok(())
     }
 
-    /// 読み込み用: 層の親を今の並びの順にまとめて置く（履歴を消す）。入れ子が正しくなければ断って何も変えない。
+    /// 読み込み用: 保存に書かれていなかったラスターの色の面（`add_layer` が足した空の面）を外し、保存した時の形に戻す（履歴を消す）。
+    /// 結合の結果は、色の出力が無ければ色の面を持たない。足したままだと、空でもクリッピングや通過のグループの分離に加わって見た目が
+    /// 変わり、保存し直すと正本も変わる。画素のある面は外さない。
+    pub fn drop_unsaved_color_for_load(&mut self, id: LayerId) -> Result<(), CoreError> {
+        self.ensure_loadable()?;
+        let i = self.index_of(id)?;
+        let layer = &mut self.layers[i];
+        if layer.kind != LayerKind::Raster
+            || !layer
+                .surface(Channel::Color)
+                .is_some_and(|s| s.tile_count() == 0)
+        {
+            return Ok(());
+        }
+        layer.put_surface(Channel::Color, None);
+        layer.set_enabled(Channel::Color, false);
+        self.external_mutation();
+        Ok(())
+    }
+
+    /// 読み込み用: レイヤーの親を今の並びの順にまとめて置く（履歴を消す）。入れ子が正しくなければ断って何も変えない。
     pub fn set_structure_for_load(&mut self, parents: &[Option<LayerId>]) -> Result<(), CoreError> {
         self.ensure_loadable()?;
         if parents.len() != self.layers.len() {
-            return Err(CoreError::InvalidArgument("親の数が層の数と違う"));
+            return Err(CoreError::InvalidArgument(
+                Reason::ParentCountDoesNotMatchLayerCount,
+            ));
         }
         let mut tree = self.tree();
         for (e, p) in tree.order.iter_mut().zip(parents) {
@@ -659,7 +715,7 @@ impl Document {
         for (l, p) in self.layers.iter_mut().zip(parents) {
             l.parent = *p;
         }
-        // 全部の層を 1 枚ずつ（グループの子孫もここで全部通るので、グループごとに子孫を数え直さない）
+        // 全部のレイヤーを 1 枚ずつ（グループの子孫もここで全部通るので、グループごとに子孫を数え直さない）
         for i in 0..self.layers.len() {
             self.mark_layer_alone(i, None);
         }
@@ -674,11 +730,11 @@ impl Document {
         self.ensure_no_stroke()?;
         info.validate()?;
         if self.channels.iter().flatten().any(|c| c.name == info.name) {
-            return Err(CoreError::InvalidArgument("同じ名前のチャンネルがある"));
+            return Err(CoreError::InvalidArgument(Reason::ChannelNameExists));
         }
         let index = (Channel::STANDARD_COUNT..Channel::MAX)
             .find(|&i| self.channels.get(i).is_none_or(|c| c.is_none()))
-            .ok_or(CoreError::InvalidArgument("チャンネルは 64 まで"))?;
+            .ok_or(CoreError::InvalidArgument(Reason::TooManyChannels))?;
         let channel = Channel::from_index(index).expect("64 未満");
         self.execute(
             Command::ChannelInfo {
@@ -702,10 +758,10 @@ impl Document {
         self.ensure_loadable()?;
         info.validate()?;
         if channel.is_standard() || self.channel_info(channel).is_some() {
-            return Err(CoreError::InvalidArgument("その番号のチャンネルはもうある"));
+            return Err(CoreError::InvalidArgument(Reason::ChannelIdExists));
         }
         if self.channels.iter().flatten().any(|c| c.name == info.name) {
-            return Err(CoreError::InvalidArgument("同じ名前のチャンネルがある"));
+            return Err(CoreError::InvalidArgument(Reason::ChannelNameExists));
         }
         let i = channel.index();
         if self.channels.len() <= i {
@@ -726,14 +782,14 @@ impl Document {
         self.ensure_no_stroke()?;
         let old = self.require_channel(channel)?.clone();
         if channel.is_standard() {
-            return Err(CoreError::Unsupported("標準のチャンネルは変えられない"));
+            return Err(CoreError::Unsupported(Reason::CannotChangeBuiltInChannel));
         }
         info.validate()?;
         if old == info {
             return Ok(());
         }
         if info.kind != old.kind {
-            // 有効な調整がその種類に使えなくなる（色相/彩度は色だけ）なら断る: 先にその層のチャンネルを無効に
+            // 有効な調整がその種類に使えなくなる（色相/彩度は色だけ）なら断る: 先にそのレイヤーのチャンネルを無効に
             let stuck = self.layers.iter().any(|l| {
                 l.is_channel_enabled(channel)
                     && l.adjustment
@@ -741,7 +797,7 @@ impl Document {
                         .is_some_and(|a| !a.applies_to(info.kind))
             });
             if stuck {
-                return Err(CoreError::Unsupported("色相/彩度の層が有効"));
+                return Err(CoreError::Unsupported(Reason::HueSaturationLayerEnabled));
             }
         }
         if self
@@ -750,7 +806,7 @@ impl Document {
             .enumerate()
             .any(|(i, c)| i != channel.index() && c.as_ref().is_some_and(|c| c.name == info.name))
         {
-            return Err(CoreError::InvalidArgument("同じ名前のチャンネルがある"));
+            return Err(CoreError::InvalidArgument(Reason::ChannelNameExists));
         }
         let cost = 64 + 2 * (old.name.len() + info.name.len()) as u64;
         self.execute(
@@ -764,12 +820,12 @@ impl Document {
         )
     }
 
-    /// ユーザーチャンネルを消す。層のそのチャンネルの中身（面・塗りつぶしの値・有効・合成の設定）も消え、1 回の Undo で戻る。
+    /// ユーザーチャンネルを消す。レイヤーのそのチャンネルの中身（面・塗りつぶしの値・有効・合成の設定）も消え、1 回の Undo で戻る。
     pub fn remove_channel(&mut self, channel: Channel) -> Result<(), CoreError> {
         self.ensure_no_stroke()?;
         let old = self.require_channel(channel)?.clone();
         if channel.is_standard() {
-            return Err(CoreError::Unsupported("標準のチャンネルは消せない"));
+            return Err(CoreError::Unsupported(Reason::CannotRemoveBuiltInChannel));
         }
         let bytes: u64 = self
             .layers
@@ -800,7 +856,7 @@ impl Document {
         let (from, to) = if backwards { (new, old) } else { (old, new) };
         let i = channel.index();
         if from.is_some() && to.is_none() {
-            // 消す: 層の中身を段へ
+            // 消す: レイヤーの中身を段へ
             for l in 0..self.layers.len() {
                 self.mark_layer(l, Some(channel));
             }
@@ -821,7 +877,7 @@ impl Document {
             }
             self.channels[i] = None;
         } else if from.is_none() && to.is_some() {
-            // 足す（消したのを戻すなら、層の中身も戻す）
+            // 足す（消したのを戻すなら、レイヤーの中身も戻す）
             let bytes: u64 = contents
                 .iter()
                 .filter_map(|(_, c)| c.surface.as_ref())
@@ -859,7 +915,7 @@ impl Document {
     }
 }
 
-/// 層の並び（親は子の上に並ぶ。スマート素材の断片など）の中で、グループが重なる鎖の一番長い数。
+/// レイヤーの並び（親は子の上に並ぶ。スマート素材の断片など）の中で、グループが重なる鎖の一番長い数。
 pub(super) fn group_chain_height(layers: &[Layer]) -> usize {
     let mut depth: HashMap<LayerId, usize> = HashMap::with_capacity(layers.len());
     let mut height = 0;

@@ -1,10 +1,13 @@
-//! Windows の上の帯（OS のタイトルバーを外し、メニューの帯の右端に小さな最小化・最大化・閉じる）と、枠なしの窓の縁。
-//! 窓の枠を外すのは Windows だけ（`main.rs`）だが、帯と縁の中身は OS に依らないので、Linux でも `set_custom_frame(true)` で
-//! Windows の帯を描いて確かめる。窓へ送る頼み（`ViewportCommand`）は、フレームごとの出力から読む。
+//! Windows の上の帯（OS のタイトルバーを外し、メニューの帯の右端に小さな最小化・最大化・閉じる）と、枠なしのウィンドウの縁。
+//! ウィンドウの枠を外すのは Windows だけ（`main.rs`）だが、帯と縁の中身は OS に依らないので、Linux でも `set_custom_frame(true)` で
+//! Windows の帯を描いて確かめる。ウィンドウへ送る頼み（`ViewportCommand`）は、フレームごとの出力から読む。
 use crate::common;
+use crate::common::drive::Drive;
 
 use common::*;
-use egui::{pos2, vec2, CursorIcon, Event, PointerButton, Pos2, Rect, ResizeDirection, ViewportCommand};
+use egui::{
+    pos2, vec2, CursorIcon, Event, PointerButton, Pos2, Rect, ResizeDirection, ViewportCommand,
+};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::{Harness, SnapshotResults};
 use pigmentra_app::lang::Lang;
@@ -12,12 +15,12 @@ use pigmentra_app::pen::PenSample;
 use pigmentra_app::state::{Action, PopupKind};
 use pigmentra_app::titlebar::{self, Button};
 use pigmentra_app::ui::theme as t;
-use pigmentra_app::{shell, Tab, PigmentraApp};
+use pigmentra_app::{shell, PigmentraApp, Tab};
 
 const WIDTH: f32 = 1000.0;
 const HEIGHT: f32 = 700.0;
 
-/// Windows の帯の窓（自前の枠）。
+/// Windows の帯のウィンドウ（自前の枠）。
 fn windows_app(width: f32, height: f32) -> Harness<'static, PigmentraApp> {
     let mut h = app(width, height, 64);
     h.state_mut().set_custom_frame(true);
@@ -26,11 +29,15 @@ fn windows_app(width: f32, height: f32) -> Harness<'static, PigmentraApp> {
 }
 
 fn set_maximized(h: &mut Harness<'_, PigmentraApp>, on: bool) {
-    h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).expect("root").maximized = Some(on);
+    h.input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .expect("root")
+        .maximized = Some(on);
     h.step();
 }
 
-/// 直前のフレームが窓へ送った頼み。
+/// 直前のフレームがウィンドウへ送った頼み。
 fn commands(h: &Harness<'_, PigmentraApp>) -> Vec<ViewportCommand> {
     h.output()
         .viewport_output
@@ -39,7 +46,7 @@ fn commands(h: &Harness<'_, PigmentraApp>) -> Vec<ViewportCommand> {
         .unwrap_or_default()
 }
 
-/// 入力を 1 つずつ 1 フレームで渡し、そのフレームごとに窓へ送った頼みを集める。
+/// 入力を 1 つずつ 1 フレームで渡し、そのフレームごとにウィンドウへ送った頼みを集める。
 fn play(h: &mut Harness<'_, PigmentraApp>, events: Vec<Event>) -> Vec<ViewportCommand> {
     let mut sent = Vec::new();
     for event in events {
@@ -50,21 +57,54 @@ fn play(h: &mut Harness<'_, PigmentraApp>, events: Vec<Event>) -> Vec<ViewportCo
     sent
 }
 
+/// 入力をグループごとに 1 フレームで渡し、そのフレームごとにウィンドウへ送った頼みを集める（winit は、ペン・指の接触の始まりの Touch と、その押しの代わりの入力を、
+/// 同じ入力のまとまりに入れる）。
+fn play_groups(h: &mut Harness<'_, PigmentraApp>, groups: Vec<Vec<Event>>) -> Vec<ViewportCommand> {
+    let mut sent = Vec::new();
+    for group in groups {
+        // `Harness::event` は 1 つごとに 1 フレーム進めるので、まとめて入れる
+        h.input_mut().events.extend(group);
+        h.step();
+        sent.extend(commands(h));
+    }
+    sent
+}
+
+/// ペン・指の押しと引き（離しまで）。
+fn touch_drag(at: Pos2, by: egui::Vec2) -> Vec<Vec<Event>> {
+    vec![
+        vec![touch_start(at), pointer(at), button(at, true)],
+        vec![pointer(at + by * 0.5)],
+        vec![pointer(at + by)],
+        vec![button(at + by, false)],
+    ]
+}
+
 fn pointer(at: Pos2) -> Event {
     Event::PointerMoved(at)
 }
 
 fn button(at: Pos2, pressed: bool) -> Event {
-    Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE }
+    Event::PointerButton {
+        pos: at,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    }
 }
 
-/// Alt を押しながらの左ボタン（3D ビューでは回す操作。モデルに当たらなくても始まるので、押しがビューに渡ったかを確かめられる）。
-fn alt_button(at: Pos2, pressed: bool) -> Event {
-    let modifiers = egui::Modifiers { alt: true, ..egui::Modifiers::NONE };
-    Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers }
+/// Space を押す・離す（3D ビューでは、押しながらの左ボタンがパンになる。モデルに当たらなくても始まるので、押しがビューに渡ったかを確かめられる）。
+fn space(pressed: bool) -> Event {
+    Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }
 }
 
-/// ペンの 1 点（位置は物理の画素。試験の窓は 1 点 = 1 画素）。
+/// ペンの 1 点（位置は物理の画素。試験のウィンドウは 1 点 = 1 画素）。
 fn pen_point(at: Pos2, contact: bool, pressure: f32) -> PenSample {
     PenSample {
         pos: [at.x, at.y],
@@ -80,16 +120,35 @@ fn pen_point(at: Pos2, contact: bool, pressure: f32) -> PenSample {
 }
 
 /// `at` を押して、`by` だけ引いて、離す。
-fn press_and_drag(h: &mut Harness<'_, PigmentraApp>, at: Pos2, by: egui::Vec2) -> Vec<ViewportCommand> {
+fn press_and_drag(
+    h: &mut Harness<'_, PigmentraApp>,
+    at: Pos2,
+    by: egui::Vec2,
+) -> Vec<ViewportCommand> {
     play(
         h,
-        vec![pointer(at), button(at, true), pointer(at + by * 0.5), pointer(at + by), button(at + by, false)],
+        vec![
+            pointer(at),
+            button(at, true),
+            pointer(at + by * 0.5),
+            pointer(at + by),
+            button(at + by, false),
+        ],
     )
 }
 
 /// `at` をダブルクリックする。
 fn double_click(h: &mut Harness<'_, PigmentraApp>, at: Pos2) -> Vec<ViewportCommand> {
-    play(h, vec![pointer(at), button(at, true), button(at, false), button(at, true), button(at, false)])
+    play(
+        h,
+        vec![
+            pointer(at),
+            button(at, true),
+            button(at, false),
+            button(at, true),
+            button(at, false),
+        ],
+    )
 }
 
 fn single_click(h: &mut Harness<'_, PigmentraApp>, at: Pos2) -> Vec<ViewportCommand> {
@@ -121,7 +180,7 @@ fn resizes(commands: &[ViewportCommand]) -> Vec<ResizeDirection> {
 
 /// 入口の印の矩形（名前はツールチップの文）。
 fn link_rect(h: &Harness<'_, PigmentraApp>) -> Rect {
-    let tip = h.state().state.link.tooltip(h.state().state.lang);
+    let tip = h.link().tooltip(h.lang());
     h.get_by_label(&tip).rect()
 }
 
@@ -131,7 +190,7 @@ fn last_menu_title(lang: Lang) -> &'static str {
 
 /// 帯の何も無い所（メニューの見出しの右、クラッシュ・Live Link の印の左）の点。
 fn empty_bar_point(h: &Harness<'_, PigmentraApp>) -> Pos2 {
-    let lang = h.state().state.lang;
+    let lang = h.lang();
     let from = menu_title(h, last_menu_title(lang)).right();
     let to = link_rect(h).left() - 30.0;
     assert!(to - from > 60.0, "何も無い所が足りない: {from}..{to}");
@@ -141,7 +200,9 @@ fn empty_bar_point(h: &Harness<'_, PigmentraApp>) -> Pos2 {
 fn top_shot(h: &mut Harness<'_, PigmentraApp>, name: &str, results: &mut SnapshotResults) {
     // 直前に押した所のポインタが絵に残らないように（乗せた絵は、乗せてから撮る）
     let image = h.render().expect("描画");
-    let cropped = image::imageops::crop_imm(&image, 0, 0, image.width(), t::MENU_BAR_HEIGHT as u32 + 2).to_image();
+    let screen = h.ctx.content_rect();
+    let band = Rect::from_min_size(screen.min, vec2(screen.width(), t::MENU_BAR_HEIGHT));
+    let cropped = common::shot::crop(&image, band, h.ctx.pixels_per_point());
     results.add(egui_kittest::try_image_snapshot(&cropped, name));
 }
 
@@ -153,9 +214,9 @@ fn the_windows_bar_looks_right() {
     let mut results = SnapshotResults::new();
     for (lang, suffix) in [(Lang::Ja, ""), (Lang::En, "_english")] {
         let mut h = windows_app(WIDTH, HEIGHT);
-        h.state_mut().state.lang = lang;
-        h.state_mut().state.project_name = lang.pick("名称未設定", "Untitled").into();
-        h.state_mut().state.modified = true;
+        h.set_lang(lang);
+        *h.project_name_mut() = lang.pick("名称未設定", "Untitled").into();
+        h.set_modified(true);
         h.run();
         h.event(Event::PointerGone);
         h.step();
@@ -166,7 +227,10 @@ fn the_windows_bar_looks_right() {
             top_shot(&mut h, "titlebar_windows_maximized", &mut results);
             set_maximized(&mut h, false);
             // 閉じるに乗せる（赤）、最小化に乗せる
-            let [min, _, close] = titlebar::button_rects(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, t::MENU_BAR_HEIGHT)));
+            let [min, _, close] = titlebar::button_rects(Rect::from_min_size(
+                pos2(0.0, 0.0),
+                vec2(WIDTH, t::MENU_BAR_HEIGHT),
+            ));
             play(&mut h, vec![pointer(close.center())]);
             top_shot(&mut h, "titlebar_windows_close_hover", &mut results);
             play(&mut h, vec![pointer(min.center())]);
@@ -175,23 +239,32 @@ fn the_windows_bar_looks_right() {
     }
 }
 
-/// 枠を外していない窓（Mac・Linux）は、今の帯のまま: ボタンも縁も無い。
+/// 枠を外していないウィンドウ（Mac・Linux）は、今の帯のまま: ボタンも縁も無い。
 #[test]
 fn without_the_custom_frame_the_bar_has_no_buttons_and_the_edges_do_nothing() {
     let mut h = app(WIDTH, HEIGHT, 64);
-    for lang in Lang::ALL {
-        h.state_mut().state.lang = lang;
+    for lang in [Lang::Ja, Lang::En] {
+        h.set_lang(lang);
         h.run();
         for button in Button::ALL {
             for maximized in [false, true] {
-                assert!(h.query_by_label(button.name(lang, maximized)).is_none(), "{lang:?} {button:?}: ボタンがある");
+                assert!(
+                    h.query_by_label(button.name(lang, maximized)).is_none(),
+                    "{lang:?} {button:?}: ボタンがある"
+                );
             }
         }
     }
     let at = pos2(WIDTH - 1.0, HEIGHT / 2.0);
-    let sent = play(&mut h, vec![pointer(at), button(at, true), button(at, false)]);
+    let sent = play(
+        &mut h,
+        vec![pointer(at), button(at, true), button(at, false)],
+    );
     assert!(resizes(&sent).is_empty(), "{sent:?}");
-    assert_ne!(h.output().platform_output.cursor_icon, CursorIcon::ResizeHorizontal);
+    assert_ne!(
+        h.output().platform_output.cursor_icon,
+        CursorIcon::ResizeHorizontal
+    );
     // 帯を引いても動かさず、ダブルクリックでも最大化しない
     let empty = pos2(600.0, t::MENU_BAR_HEIGHT / 2.0);
     let sent = press_and_drag(&mut h, empty, vec2(30.0, 0.0));
@@ -200,34 +273,79 @@ fn without_the_custom_frame_the_bar_has_no_buttons_and_the_edges_do_nothing() {
     assert_eq!(count(&sent, toggles_maximized), 0, "{sent:?}");
 }
 
-/// ボタンは帯の右端に 3 つ並び、帯の下の線の上までの高さで、名前・印は左に収まる（細い窓でも）。
+/// 主のウィンドウの帯も同じ: ペン・指の押しの引きは OS の移動の輪（`StartDrag`）に渡さず、アプリの側で動かす。マウスの引きは今までどおり `StartDrag`（見張りに伝える）。
+#[test]
+fn a_pen_drag_on_the_empty_bar_is_moved_by_the_app_but_a_mouse_drag_still_starts_the_os_move() {
+    let mut h = windows_app(WIDTH, HEIGHT);
+    let mover = TestMover::new(true);
+    h.state_mut().set_pen_mover(Some(mover.clone()));
+    let empty = empty_bar_point(&h);
+    // ペン: 触れた入力と押しを同じ入力のまとまりに入れて、引く
+    let by = vec2(60.0, 20.0);
+    let sent = play_groups(&mut h, touch_drag(empty, by));
+    assert_eq!(mover.calls(), 1, "引き始めでアプリの手を 1 度呼ぶ");
+    assert_eq!(count(&sent, starts_drag), 0, "{sent:?}");
+    assert_eq!(mover.handed(), 0);
+    // 動かせなくても（点が途絶えた・指）、ペン・指の押しは輪に渡さない
+    mover.answer(false);
+    let sent = play_groups(&mut h, touch_drag(empty, by));
+    assert_eq!(mover.calls(), 2);
+    assert_eq!(count(&sent, starts_drag), 0, "{sent:?}");
+    // マウス: 手を呼ばず、StartDrag を出して見張りに伝える
+    let sent = press_and_drag(&mut h, empty, by);
+    assert_eq!(mover.calls(), 2);
+    assert_eq!(count(&sent, starts_drag), 1, "{sent:?}");
+    assert_eq!(mover.handed(), 1);
+    // 手の無い受け口（Windows 以外）は、ペンの接触でも今までどおり StartDrag
+    h.state_mut().set_pen_mover(None);
+    let sent = play_groups(&mut h, touch_drag(empty, by));
+    assert_eq!(count(&sent, starts_drag), 1, "{sent:?}");
+}
+
+/// ボタンは帯の右端に 3 つ並び、帯の下の線の上までの高さで、名前・印は左に収まる（細いウィンドウでも）。
 #[test]
 fn the_buttons_sit_at_the_right_end_and_the_name_and_marks_stay_left_of_them() {
-    for lang in Lang::ALL {
+    for lang in [Lang::Ja, Lang::En] {
         for width in [960.0, 1280.0] {
             let mut h = windows_app(width, HEIGHT);
-            h.state_mut().state.lang = lang;
-            h.state_mut().state.project_name = "とても長いプロジェクトの名前を付けた作品".repeat(3);
-            h.state_mut().state.modified = true;
+            h.set_lang(lang);
+            *h.project_name_mut() = "とても長いプロジェクトの名前を付けた作品".repeat(3);
+            h.set_modified(true);
             h.run();
             let rects = Button::ALL.map(|b| h.get_by_label(b.name(lang, false)).rect());
             for (i, r) in rects.iter().enumerate() {
                 assert_eq!(r.width(), titlebar::BUTTON_WIDTH, "{lang:?} {width}: {i}");
-                assert!(r.top() <= 0.5 && r.bottom() <= t::MENU_BAR_HEIGHT, "{lang:?} {width}: {r:?}");
+                assert!(
+                    r.top() <= 0.5 && r.bottom() <= t::MENU_BAR_HEIGHT,
+                    "{lang:?} {width}: {r:?}"
+                );
             }
-            assert_eq!(rects[2].right(), width, "{lang:?} {width}: 閉じるは窓の右端");
+            assert_eq!(
+                rects[2].right(),
+                width,
+                "{lang:?} {width}: 閉じるはウィンドウの右端"
+            );
             assert!(rects[0].left() < rects[1].left() && rects[1].left() < rects[2].left());
             let icon = link_rect(&h);
-            assert!(icon.right() < rects[0].left(), "{lang:?} {width}: Live Link の印 {icon:?} がボタンに重なる");
+            assert!(
+                icon.right() < rects[0].left(),
+                "{lang:?} {width}: Live Link の印 {icon:?} がボタンに重なる"
+            );
             let last = menu_title(&h, last_menu_title(lang));
-            assert!(icon.left() >= last.right(), "{lang:?} {width}: 印がメニューの見出しに重なる");
+            assert!(
+                icon.left() >= last.right(),
+                "{lang:?} {width}: 印がメニューの見出しに重なる"
+            );
             // 名前の字（明るい画素）が、ボタンの列に入り込まない
             let image = h.render().expect("描画");
             for y in 2..(t::MENU_BAR_HEIGHT as u32 - 2) {
                 let edge = rects[0].left() as u32;
                 for x in edge - 6..edge {
                     let p = image.get_pixel(x, y).0;
-                    assert!(p[0] as u32 + p[1] as u32 + p[2] as u32 <= 330, "{lang:?} {width}: 名前の字がボタンの左の隙間 ({x},{y}) まで来る");
+                    assert!(
+                        p[0] as u32 + p[1] as u32 + p[2] as u32 <= 330,
+                        "{lang:?} {width}: 名前の字がボタンの左の隙間 ({x},{y}) まで来る"
+                    );
                 }
             }
         }
@@ -237,9 +355,9 @@ fn the_buttons_sit_at_the_right_end_and_the_name_and_marks_stay_left_of_them() {
 /// 最大化中は最大化のボタンが「元に戻す」になる（名前・アイコン）。ボタンの名前は日英で出る。
 #[test]
 fn the_maximize_button_becomes_restore_while_maximized() {
-    for lang in Lang::ALL {
+    for lang in [Lang::Ja, Lang::En] {
         let mut h = windows_app(WIDTH, HEIGHT);
-        h.state_mut().state.lang = lang;
+        h.set_lang(lang);
         h.run();
         h.get_by_label(lang.pick("最小化", "Minimize"));
         h.get_by_label(lang.pick("最大化", "Maximize"));
@@ -266,46 +384,66 @@ fn the_button_tooltips_are_only_the_names() {
     }
 }
 
-// ───────── ボタンが窓へ頼むこと ─────────
+// ───────── ボタンがウィンドウへ頼むこと ─────────
 
 #[test]
 fn minimize_and_maximize_and_restore_send_their_commands() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let at = h.get_by_label("最小化").rect().center();
     let sent = single_click(&mut h, at);
-    assert!(sent.iter().any(|c| matches!(c, ViewportCommand::Minimized(true))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ViewportCommand::Minimized(true))),
+        "{sent:?}"
+    );
     assert_eq!(count(&sent, toggles_maximized), 0);
 
     let at = h.get_by_label("最大化").rect().center();
     let sent = single_click(&mut h, at);
-    assert!(sent.iter().any(|c| matches!(c, ViewportCommand::Maximized(true))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ViewportCommand::Maximized(true))),
+        "{sent:?}"
+    );
 
     // 最大化中は、同じボタンが元に戻す
     set_maximized(&mut h, true);
     let at = h.get_by_label("元に戻す").rect().center();
     let sent = single_click(&mut h, at);
-    assert!(sent.iter().any(|c| matches!(c, ViewportCommand::Maximized(false))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ViewportCommand::Maximized(false))),
+        "{sent:?}"
+    );
 }
 
-/// 閉じるは、メニューの「終了」と同じ道（`Action::Quit`。保存していない変更の確かめは、終了の処理が窓を開く実際のアプリで行う）。
+/// 閉じるは、メニューの「終了」と同じ道（`Action::Quit`。保存していない変更の確かめは、終了の処理がウィンドウを開く実際のアプリで行う）。
 #[test]
 fn close_goes_the_same_way_as_the_quit_menu_item() {
     for modified in [false, true] {
         // メニューの「終了」を選んだとき
         let mut via_menu = windows_app(WIDTH, HEIGHT);
-        via_menu.state_mut().state.modified = modified;
-        via_menu.state_mut().state.apply(Action::Quit);
+        via_menu.set_modified(modified);
+        via_menu.act(Action::Quit);
         via_menu.step();
-        let menu = (via_menu.state().state.quit, commands(&via_menu).iter().any(|c| matches!(c, ViewportCommand::Close)));
+        let menu = (
+            via_menu.quit(),
+            commands(&via_menu)
+                .iter()
+                .any(|c| matches!(c, ViewportCommand::Close)),
+        );
         // 閉じるのボタン
         let mut h = windows_app(WIDTH, HEIGHT);
-        h.state_mut().state.modified = modified;
+        h.set_modified(modified);
         h.run();
         let at = h.get_by_label("閉じる").rect().center();
         let sent = single_click(&mut h, at);
-        let button = (h.state().state.quit, sent.iter().any(|c| matches!(c, ViewportCommand::Close)));
+        let button = (
+            h.quit(),
+            sent.iter().any(|c| matches!(c, ViewportCommand::Close)),
+        );
         assert_eq!(button, menu, "modified={modified}");
-        assert!(button.0 && button.1, "modified={modified}: 終了の頼みになり、窓を閉じる頼みが出る（試験の窓は確かめを開かない）");
+        assert!(button.0 && button.1, "modified={modified}: 終了の頼みになり、ウィンドウを閉じる頼みが出る（テストのウィンドウは確かめを開かない）");
     }
 }
 
@@ -328,7 +466,11 @@ fn double_clicking_the_empty_bar_toggles_maximized() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let at = empty_bar_point(&h);
     let sent = double_click(&mut h, at);
-    assert!(sent.iter().any(|c| matches!(c, ViewportCommand::Maximized(true))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ViewportCommand::Maximized(true))),
+        "{sent:?}"
+    );
     assert_eq!(count(&sent, starts_drag), 0, "ダブルクリックは動かさない");
     // 最大化中は元に戻す（前のダブルクリックから離す。続けると 3 回目のクリックになる）
     set_maximized(&mut h, true);
@@ -336,42 +478,58 @@ fn double_clicking_the_empty_bar_toggles_maximized() {
         h.step();
     }
     let sent = double_click(&mut h, at);
-    assert!(sent.iter().any(|c| matches!(c, ViewportCommand::Maximized(false))), "{sent:?}");
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, ViewportCommand::Maximized(false))),
+        "{sent:?}"
+    );
 }
 
 /// 名前の上（右の端）の何も無い所も動かす。
 #[test]
 fn dragging_over_the_project_name_also_moves_the_window() {
     let mut h = windows_app(WIDTH, HEIGHT);
-    let at = pos2(titlebar::content_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, t::MENU_BAR_HEIGHT)), true).right() - 12.0, 12.0);
+    let at = pos2(
+        titlebar::content_rect(
+            Rect::from_min_size(pos2(0.0, 0.0), vec2(WIDTH, t::MENU_BAR_HEIGHT)),
+            true,
+        )
+        .right()
+            - 12.0,
+        12.0,
+    );
     let sent = press_and_drag(&mut h, at, vec2(-30.0, 8.0));
     assert_eq!(count(&sent, starts_drag), 1, "{sent:?}");
 }
 
-/// メニューの見出し・Live Link の印を押したときは、動かさず最大化もしない（メニュー・窓はいつもどおり開く）。
+/// メニューの見出し・Live Link の印を押したときは、動かさず最大化もしない（メニュー・ウィンドウはいつもどおり開く）。
 #[test]
 fn pressing_the_menus_and_the_link_mark_never_moves_the_window() {
-    for lang in Lang::ALL {
+    for lang in [Lang::Ja, Lang::En] {
         let mut h = windows_app(WIDTH, HEIGHT);
-        h.state_mut().state.lang = lang;
+        h.set_lang(lang);
         h.run();
         // メニューの見出し（引いても、ダブルクリックしても）
         for title in shell::menu_titles(lang) {
             let at = menu_title(&h, title).center();
             let sent = press_and_drag(&mut h, at, vec2(24.0, 0.0));
             assert_eq!(count(&sent, starts_drag), 0, "{lang:?} {title}: {sent:?}");
-            h.state_mut().state.popup = None;
+            *h.popup_mut() = None;
             h.run();
             let sent = double_click(&mut h, at);
-            assert_eq!(count(&sent, toggles_maximized), 0, "{lang:?} {title}: {sent:?}");
-            h.state_mut().state.popup = None;
+            assert_eq!(
+                count(&sent, toggles_maximized),
+                0,
+                "{lang:?} {title}: {sent:?}"
+            );
+            *h.popup_mut() = None;
             h.run();
         }
-        // Live Link の印（押すと窓が開く）
+        // Live Link の印（押すとウィンドウが開く）
         let at = link_rect(&h).center();
         let sent = press_and_drag(&mut h, at, vec2(24.0, 0.0));
         assert_eq!(count(&sent, starts_drag), 0, "{lang:?} 印: {sent:?}");
-        h.state_mut().state.popup = None;
+        *h.popup_mut() = None;
         h.run();
         let sent = double_click(&mut h, at);
         assert_eq!(count(&sent, toggles_maximized), 0, "{lang:?} 印: {sent:?}");
@@ -380,11 +538,17 @@ fn pressing_the_menus_and_the_link_mark_never_moves_the_window() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let at = menu_title(&h, "ファイル").center();
     single_click(&mut h, at);
-    assert!(matches!(h.state().state.popup.as_ref().map(|p| p.kind), Some(PopupKind::MenuBar(0))));
+    assert!(matches!(
+        h.popup().as_ref().map(|p| p.kind),
+        Some(PopupKind::MenuBar(0))
+    ));
     let mut h = windows_app(WIDTH, HEIGHT);
     let at = link_rect(&h).center();
     single_click(&mut h, at);
-    assert!(matches!(h.state().state.popup.as_ref().map(|p| p.kind), Some(PopupKind::LiveLink)));
+    assert!(matches!(
+        h.popup().as_ref().map(|p| p.kind),
+        Some(PopupKind::LiveLink)
+    ));
 }
 
 /// ボタンを押したときも、動かさず最大化の切り替えを重ねない（ダブルクリックで最大化を 2 回送らない）。
@@ -404,24 +568,56 @@ fn an_open_menu_covers_the_bar_so_it_does_not_start_a_drag() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let at = menu_title(&h, "ファイル").center();
     single_click(&mut h, at);
-    assert!(h.state().state.popup.is_some());
+    assert!(h.popup().is_some());
     let empty = empty_bar_point(&h);
     let sent = press_and_drag(&mut h, empty, vec2(40.0, 0.0));
     assert_eq!(count(&sent, starts_drag), 0, "{sent:?}");
 }
 
-// ───────── 窓の縁 ─────────
+// ───────── ウィンドウの縁 ─────────
 
 fn edge_cases() -> [(Pos2, ResizeDirection, CursorIcon); 8] {
     [
-        (pos2(WIDTH - 1.0, HEIGHT / 2.0), ResizeDirection::East, CursorIcon::ResizeHorizontal),
-        (pos2(1.0, HEIGHT / 2.0), ResizeDirection::West, CursorIcon::ResizeHorizontal),
-        (pos2(WIDTH / 2.0, HEIGHT - 1.0), ResizeDirection::South, CursorIcon::ResizeVertical),
-        (pos2(WIDTH / 2.0, 1.0), ResizeDirection::North, CursorIcon::ResizeVertical),
-        (pos2(1.0, 1.0), ResizeDirection::NorthWest, CursorIcon::ResizeNwSe),
-        (pos2(WIDTH - 1.0, 1.0), ResizeDirection::NorthEast, CursorIcon::ResizeNeSw),
-        (pos2(1.0, HEIGHT - 1.0), ResizeDirection::SouthWest, CursorIcon::ResizeNeSw),
-        (pos2(WIDTH - 1.0, HEIGHT - 1.0), ResizeDirection::SouthEast, CursorIcon::ResizeNwSe),
+        (
+            pos2(WIDTH - 1.0, HEIGHT / 2.0),
+            ResizeDirection::East,
+            CursorIcon::ResizeHorizontal,
+        ),
+        (
+            pos2(1.0, HEIGHT / 2.0),
+            ResizeDirection::West,
+            CursorIcon::ResizeHorizontal,
+        ),
+        (
+            pos2(WIDTH / 2.0, HEIGHT - 1.0),
+            ResizeDirection::South,
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            pos2(WIDTH / 2.0, 1.0),
+            ResizeDirection::North,
+            CursorIcon::ResizeVertical,
+        ),
+        (
+            pos2(1.0, 1.0),
+            ResizeDirection::NorthWest,
+            CursorIcon::ResizeNwSe,
+        ),
+        (
+            pos2(WIDTH - 1.0, 1.0),
+            ResizeDirection::NorthEast,
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            pos2(1.0, HEIGHT - 1.0),
+            ResizeDirection::SouthWest,
+            CursorIcon::ResizeNeSw,
+        ),
+        (
+            pos2(WIDTH - 1.0, HEIGHT - 1.0),
+            ResizeDirection::SouthEast,
+            CursorIcon::ResizeNwSe,
+        ),
     ]
 }
 
@@ -433,7 +629,11 @@ fn pressing_a_window_edge_begins_a_resize_in_that_direction() {
         // 乗せただけ: 形が変わるが、頼みは出ない
         let sent = play(&mut h, vec![pointer(at)]);
         assert!(sent.is_empty(), "{direction:?}: {sent:?}");
-        assert_eq!(h.output().platform_output.cursor_icon, cursor, "{direction:?}: 乗せたときの形");
+        assert_eq!(
+            h.output().platform_output.cursor_icon,
+            cursor,
+            "{direction:?}: 乗せたときの形"
+        );
         let sent = play(&mut h, vec![button(at, true)]);
         assert_eq!(resizes(&sent), vec![direction], "{direction:?}: {sent:?}");
         // 離したあと、次の押しは新しく受ける
@@ -447,53 +647,83 @@ fn pressing_a_window_edge_begins_a_resize_in_that_direction() {
 fn inside_the_edge_nothing_resizes_and_the_cursor_stays() {
     let mut h = windows_app(WIDTH, HEIGHT);
     for at in [
-        pos2(WIDTH - titlebar::EDGE - 2.0, HEIGHT / 2.0),
+        // （右の列の組の境目を避けた高さ）
+        pos2(WIDTH - titlebar::EDGE - 2.0, 250.0),
         pos2(titlebar::EDGE + 2.0, HEIGHT / 2.0),
         pos2(WIDTH / 2.0, HEIGHT - titlebar::EDGE - 2.0),
         pos2(WIDTH / 2.0, 300.0),
     ] {
-        let sent = play(&mut h, vec![pointer(at), button(at, true), button(at, false)]);
+        let sent = play(
+            &mut h,
+            vec![pointer(at), button(at, true), button(at, false)],
+        );
         assert!(resizes(&sent).is_empty(), "{at:?}: {sent:?}");
         let cursor = h.output().platform_output.cursor_icon;
         assert!(
-            !matches!(cursor, CursorIcon::ResizeHorizontal | CursorIcon::ResizeVertical | CursorIcon::ResizeNwSe | CursorIcon::ResizeNeSw),
+            !matches!(
+                cursor,
+                CursorIcon::ResizeHorizontal
+                    | CursorIcon::ResizeVertical
+                    | CursorIcon::ResizeNwSe
+                    | CursorIcon::ResizeNeSw
+            ),
             "{at:?}: {cursor:?}"
         );
     }
 }
 
-/// 最大化中は縁が無い（最大化した窓は、縁で大きさを変えない）。
+/// 最大化中は縁が無い（最大化したウィンドウは、縁で大きさを変えない）。
 #[test]
 fn while_maximized_the_edges_do_nothing() {
     let mut h = windows_app(WIDTH, HEIGHT);
     set_maximized(&mut h, true);
     for (at, direction, cursor) in edge_cases() {
         let sent = play(&mut h, vec![pointer(at)]);
-        assert_ne!(h.output().platform_output.cursor_icon, cursor, "{direction:?}");
+        assert_ne!(
+            h.output().platform_output.cursor_icon,
+            cursor,
+            "{direction:?}"
+        );
         let sent2 = play(&mut h, vec![button(at, true), button(at, false)]);
-        assert!(resizes(&sent).is_empty() && resizes(&sent2).is_empty(), "{direction:?}: {sent:?} {sent2:?}");
+        assert!(
+            resizes(&sent).is_empty() && resizes(&sent2).is_empty(),
+            "{direction:?}: {sent:?} {sent2:?}"
+        );
     }
     // 全画面も同じ
     set_maximized(&mut h, false);
-    h.input_mut().viewports.get_mut(&egui::ViewportId::ROOT).unwrap().fullscreen = Some(true);
+    h.input_mut()
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .fullscreen = Some(true);
     h.step();
     let at = pos2(WIDTH - 1.0, HEIGHT / 2.0);
-    let sent = play(&mut h, vec![pointer(at), button(at, true), button(at, false)]);
+    let sent = play(
+        &mut h,
+        vec![pointer(at), button(at, true), button(at, false)],
+    );
     assert!(resizes(&sent).is_empty(), "{sent:?}");
 }
 
-/// 開いているメニュー・窓が縁を覆っているときは、縁を押しても大きさを変えない（押しはそのメニューのもの）。
+/// 開いているメニュー・ウィンドウが縁を覆っているときは、縁を押しても大きさを変えない（押しはそのメニューのもの）。
 #[test]
 fn a_menu_over_the_edge_keeps_the_press() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let at = menu_title(&h, "ファイル").center();
     single_click(&mut h, at);
-    assert!(h.state().state.popup.is_some());
+    assert!(h.popup().is_some());
     let edge = pos2(1.0, HEIGHT / 2.0);
     let sent = play(&mut h, vec![pointer(edge)]);
-    assert_ne!(h.output().platform_output.cursor_icon, CursorIcon::ResizeHorizontal);
+    assert_ne!(
+        h.output().platform_output.cursor_icon,
+        CursorIcon::ResizeHorizontal
+    );
     let sent2 = play(&mut h, vec![button(edge, true), button(edge, false)]);
-    assert!(resizes(&sent).is_empty() && resizes(&sent2).is_empty(), "{sent:?} {sent2:?}");
+    assert!(
+        resizes(&sent).is_empty() && resizes(&sent2).is_empty(),
+        "{sent:?} {sent2:?}"
+    );
 }
 
 /// ペン・タッチの押し（winit は Touch と、同じ押しのポインタを同じフレームで届ける）は、縁の押しとして受けない。
@@ -526,20 +756,30 @@ fn an_edge_press_over_the_canvas_does_not_paint() {
     h.state_mut().dock = egui_dock::DockState::new(vec![Tab::Canvas]);
     h.run();
     let canvas = canvas_rect(&h);
-    assert!(canvas.right() >= WIDTH - 1.0, "キャンバスが窓の右端まで届く: {canvas:?}");
+    assert!(
+        canvas.right() >= WIDTH - 1.0,
+        "キャンバスがウィンドウの右端まで届く: {canvas:?}"
+    );
     let y = canvas.center().y;
     // 縁（右端）: 大きさを変える頼みが出て、ストロークは始まらない
     let edge = pos2(WIDTH - 1.0, y);
     let sent = play(&mut h, vec![pointer(edge), button(edge, true)]);
     assert_eq!(resizes(&sent), vec![ResizeDirection::East], "{sent:?}");
     play(&mut h, vec![pointer(edge - vec2(0.0, 8.0))]);
-    assert!(!h.state().state.is_stroking(), "縁の押しでストロークが始まった");
+    assert!(!h.app().is_stroking(), "縁の押しでストロークが始まった");
     play(&mut h, vec![button(edge - vec2(0.0, 8.0), false)]);
     // 縁より内側: 描き始める（対照）
     let inner = pos2(WIDTH - titlebar::EDGE - 20.0, y);
-    let sent = play(&mut h, vec![pointer(inner), button(inner, true), pointer(inner - vec2(0.0, 8.0))]);
+    let sent = play(
+        &mut h,
+        vec![
+            pointer(inner),
+            button(inner, true),
+            pointer(inner - vec2(0.0, 8.0)),
+        ],
+    );
     assert!(resizes(&sent).is_empty(), "{sent:?}");
-    assert!(h.state().state.is_stroking(), "縁の内側ではストロークが始まる");
+    assert!(h.app().is_stroking(), "縁の内側ではストロークが始まる");
     play(&mut h, vec![button(inner - vec2(0.0, 8.0), false)]);
 }
 
@@ -551,13 +791,23 @@ fn a_press_at_the_edge_during_a_stroke_does_not_begin_a_resize() {
     h.run();
     let y = canvas_rect(&h).center().y;
     let inner = pos2(WIDTH - titlebar::EDGE - 20.0, y);
-    play(&mut h, vec![pointer(inner), button(inner, true), pointer(inner - vec2(0.0, 8.0))]);
-    assert!(h.state().state.is_stroking(), "描いている最中");
+    play(
+        &mut h,
+        vec![
+            pointer(inner),
+            button(inner, true),
+            pointer(inner - vec2(0.0, 8.0)),
+        ],
+    );
+    assert!(h.app().is_stroking(), "描いている最中");
     let edge = pos2(WIDTH - 1.0, y);
     let sent = play(&mut h, vec![pointer(edge), button(edge, true)]);
-    assert!(resizes(&sent).is_empty(), "描いている最中の縁の押しが大きさを変えた: {sent:?}");
+    assert!(
+        resizes(&sent).is_empty(),
+        "描いている最中の縁の押しが大きさを変えた: {sent:?}"
+    );
     play(&mut h, vec![button(edge, false)]);
-    assert!(!h.state().state.is_stroking());
+    assert!(!h.app().is_stroking());
     // 描き終えたあとは、同じ縁の押しを受ける（対照）
     let sent = play(&mut h, vec![button(edge, true)]);
     assert_eq!(resizes(&sent), vec![ResizeDirection::East], "{sent:?}");
@@ -582,9 +832,16 @@ fn the_pen_blocks_an_edge_press_by_contact_not_by_pressure() {
         let sent = commands(&h);
         let got = resizes(&sent);
         if resizes_expected {
-            assert_eq!(got, vec![ResizeDirection::East], "contact={contact} pressure={pressure}: {sent:?}");
+            assert_eq!(
+                got,
+                vec![ResizeDirection::East],
+                "contact={contact} pressure={pressure}: {sent:?}"
+            );
         } else {
-            assert!(got.is_empty(), "contact={contact} pressure={pressure}: {sent:?}");
+            assert!(
+                got.is_empty(),
+                "contact={contact} pressure={pressure}: {sent:?}"
+            );
         }
     }
 }
@@ -599,10 +856,16 @@ fn a_stroke_that_runs_into_the_edge_keeps_painting_and_does_not_resize() {
     let start = pos2(WIDTH - 60.0, y);
     let sent = play(
         &mut h,
-        vec![pointer(start), button(start, true), pointer(start + vec2(20.0, 0.0)), pointer(pos2(WIDTH - 1.0, y)), pointer(pos2(WIDTH - 1.0, y + 6.0))],
+        vec![
+            pointer(start),
+            button(start, true),
+            pointer(start + vec2(20.0, 0.0)),
+            pointer(pos2(WIDTH - 1.0, y)),
+            pointer(pos2(WIDTH - 1.0, y + 6.0)),
+        ],
     );
     assert!(resizes(&sent).is_empty(), "{sent:?}");
-    assert!(h.state().state.is_stroking());
+    assert!(h.app().is_stroking());
     play(&mut h, vec![button(pos2(WIDTH - 1.0, y + 6.0), false)]);
 }
 
@@ -612,67 +875,104 @@ fn the_top_edge_yields_to_the_menu_titles_but_resizes_over_the_empty_bar() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let title = menu_title(&h, "ファイル");
     let at = pos2(title.center().x, 3.0);
-    assert!(title.top() <= 2.0 && at.y < titlebar::EDGE, "見出しは上の縁に届く: {title:?}");
-    let sent = play(&mut h, vec![pointer(at), button(at, true), button(at, false)]);
+    assert!(
+        title.top() <= 2.0 && at.y < titlebar::EDGE,
+        "見出しは上の縁に届く: {title:?}"
+    );
+    let sent = play(
+        &mut h,
+        vec![pointer(at), button(at, true), button(at, false)],
+    );
     assert!(resizes(&sent).is_empty(), "{sent:?}");
-    assert!(matches!(h.state().state.popup.as_ref().map(|p| p.kind), Some(PopupKind::MenuBar(0))), "メニューが開く");
-    h.state_mut().state.popup = None;
+    assert!(
+        matches!(
+            h.popup().as_ref().map(|p| p.kind),
+            Some(PopupKind::MenuBar(0))
+        ),
+        "メニューが開く"
+    );
+    *h.popup_mut() = None;
     h.run();
     let empty = pos2(empty_bar_point(&h).x, 1.0);
     let sent = play(&mut h, vec![pointer(empty), button(empty, true)]);
     assert_eq!(resizes(&sent), vec![ResizeDirection::North], "{sent:?}");
 }
 
-/// 上の縁にかかる Live Link の印（egui の押しを持たず、生の押しで窓を開く）も、メニューの見出しと同じく縁より先に押しを受ける。
+/// 上の縁にかかる Live Link の印（egui の押しを持たず、生の押しでウィンドウを開く）も、メニューの見出しと同じく縁より先に押しを受ける。
 #[test]
 fn the_top_edge_yields_to_the_link_mark() {
     let mut h = windows_app(WIDTH, HEIGHT);
     let mark = link_rect(&h);
     let at = pos2(mark.center().x, 2.0);
-    assert!(mark.top() <= 2.0 && at.y < titlebar::EDGE, "印は上の縁に届く: {mark:?}");
-    let sent = play(&mut h, vec![pointer(at), button(at, true), button(at, false)]);
-    assert!(resizes(&sent).is_empty(), "印の上の押しが縁になった: {sent:?}");
-    assert!(matches!(h.state().state.popup.as_ref().map(|p| p.kind), Some(PopupKind::LiveLink)), "Live Link の窓が開く");
+    assert!(
+        mark.top() <= 2.0 && at.y < titlebar::EDGE,
+        "印は上の縁に届く: {mark:?}"
+    );
+    let sent = play(
+        &mut h,
+        vec![pointer(at), button(at, true), button(at, false)],
+    );
+    assert!(
+        resizes(&sent).is_empty(),
+        "印の上の押しが縁になった: {sent:?}"
+    );
+    assert!(
+        matches!(
+            h.popup().as_ref().map(|p| p.kind),
+            Some(PopupKind::LiveLink)
+        ),
+        "Live Link のウィンドウが開く"
+    );
     // 印の外の同じ高さ（何も無い所）は、上へ大きさを変える（対照）
-    h.state_mut().state.popup = None;
+    *h.popup_mut() = None;
     h.run();
     let empty = pos2(empty_bar_point(&h).x, 2.0);
     let sent = play(&mut h, vec![pointer(empty), button(empty, true)]);
     assert_eq!(resizes(&sent), vec![ResizeDirection::North], "{sent:?}");
 }
 
-/// 3D ビューでも、縁の押しは回す操作の始まりにならない（ビューの入力は別の経路）。縁の 1 点内側では始まる。3D ビューが窓の縁に届くのは
-/// 右だけ（左は道具の列、下は状態の帯）。
+/// 3D ビューでも、縁の押しは視点の操作（Space + 左のパン）の始まりにならない（ビューの入力は別の経路）。縁の 1 点内側では始まる。縁の大きさ変えは
+/// 左ボタンの押しだけで始まる。3D ビューがウィンドウの縁に届くのは右だけ（左はツールの列、下は状態の帯）。
 #[test]
 fn an_edge_press_over_the_3d_view_does_not_start_a_navigation() {
     let mut h = windows_app(WIDTH, HEIGHT);
-    h.state_mut().state.view3d.load_demo();
+    h.view3d_mut().load_demo();
     h.state_mut().dock = egui_dock::DockState::new(vec![Tab::View3d]);
     h.run();
     let y = HEIGHT / 2.0;
     let edge = pos2(WIDTH - 1.0, y);
-    let sent = play(&mut h, vec![pointer(edge), alt_button(edge, true)]);
+    play(&mut h, vec![space(true)]);
+    let sent = play(&mut h, vec![pointer(edge), button(edge, true)]);
     assert_eq!(resizes(&sent), vec![ResizeDirection::East], "{sent:?}");
-    assert!(h.state().state.view3d.input.nav.is_none(), "縁の押しで回す操作が始まった");
-    // 縁の押しを持ったまま動かしても、回さない
+    assert!(
+        h.view3d().view.input.nav.is_none(),
+        "縁の押しで視点の操作が始まった"
+    );
+    // 縁の押しを持ったまま動かしても、動かさない
     let moved = edge + vec2(-30.0, 12.0);
     play(&mut h, vec![pointer(moved)]);
-    assert!(h.state().state.view3d.input.nav.is_none(), "縁の押しのまま動かして回した");
-    play(&mut h, vec![alt_button(moved, false)]);
-    // 縁の 1 点内側（縁の幅の外）では、同じ押しが回す操作を始める（対照）
+    assert!(
+        h.view3d().view.input.nav.is_none(),
+        "縁の押しのまま動かして視点を動かした"
+    );
+    play(&mut h, vec![button(moved, false)]);
+    // 縁の 1 点内側（縁の幅の外）では、同じ押しが視点の操作を始める（対照）
     let inner = pos2(WIDTH - titlebar::EDGE - 1.0, y);
-    let sent = play(&mut h, vec![pointer(inner), alt_button(inner, true)]);
+    let sent = play(&mut h, vec![pointer(inner), button(inner, true)]);
     assert!(resizes(&sent).is_empty(), "{sent:?}");
-    assert!(h.state().state.view3d.input.nav.is_some(), "縁の内側で回す操作が始まらない");
-    play(&mut h, vec![alt_button(inner, false)]);
-    assert!(h.state().state.view3d.input.nav.is_none());
+    assert!(
+        h.view3d().view.input.nav.is_some(),
+        "縁の内側で視点の操作が始まらない"
+    );
+    play(&mut h, vec![button(inner, false), space(false)]);
+    assert!(h.view3d().view.input.nav.is_none());
 }
 
 /// 右の縁にあるスクロールのつまみは、縁より先に押しを受ける（つまみを掴んで動かせる）。
 #[test]
 fn a_scroll_thumb_at_the_right_edge_keeps_its_press() {
-    // 背の低い窓で、右のパネルの欄があふれてつまみが出る
-    let mut h = windows_app(WIDTH, 330.0);
+    // 背の低いウィンドウで、右のパネルの欄があふれてつまみが出る
+    let mut h = windows_app(WIDTH, 400.0);
     h.run();
     let thumbs: Vec<Rect> = h
         .get_all_by_role(egui::accesskit::Role::ScrollBar)
@@ -682,7 +982,18 @@ fn a_scroll_thumb_at_the_right_edge_keeps_its_press() {
     assert!(!thumbs.is_empty(), "右の縁に届くつまみの溝が出ている");
     for thumb in thumbs {
         let at = pos2(WIDTH - 1.0, thumb.center().y);
-        let sent = play(&mut h, vec![pointer(at), button(at, true), pointer(at + vec2(0.0, 12.0)), button(at + vec2(0.0, 12.0), false)]);
-        assert!(resizes(&sent).is_empty(), "つまみの上の押しが縁になった: {sent:?} {thumb:?}");
+        let sent = play(
+            &mut h,
+            vec![
+                pointer(at),
+                button(at, true),
+                pointer(at + vec2(0.0, 12.0)),
+                button(at + vec2(0.0, 12.0), false),
+            ],
+        );
+        assert!(
+            resizes(&sent).is_empty(),
+            "つまみの上の押しが縁になった: {sent:?} {thumb:?}"
+        );
     }
 }

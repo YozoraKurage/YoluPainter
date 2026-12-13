@@ -1,4 +1,4 @@
-//! 見た目の設定の欄（右のプロパティの「マテリアル」のタブ）: 種類（標準・lilToon）と、lilToon のときはインスペクター（lilToon 2.3.4 の
+//! 見た目の設定の欄（右のドックの「マテリアル」のパネル）: 種類（標準・lilToon）と、lilToon のときはインスペクター（lilToon 2.3.4 の
 //! 詳細設定）と同じ節の分け方・並び・名前の欄（見た目はよるぺの欄の部品）。描画モード → 基本設定 → ライティング・明るさ設定 → UV 設定 →
 //! [色設定] メインカラー / 透過設定・影設定・リムシェード・発光設定 → [ノーマルマップ・光沢設定] ノーマルマップ設定・逆光ライト・
 //! 光沢設定・マットキャップ設定・リムライト設定・ラメ設定 → [拡張設定] 輪郭線設定・距離フェード。機能の入切は、その機能の節の頭
@@ -18,7 +18,7 @@ use pigmentra_core::look::{LookKind, LookValue, PlaneSource, TextureSource};
 use pigmentra_core::ChannelKind;
 
 use super::fields::{self, copy_mode, mirror_mode, specular_mode};
-use super::liltoon::{self, Kind, RenderMode, SlotDefault, SlotUse, SLOTS};
+use super::liltoon::{self, Kind, Label, RenderMode, SlotDefault, SlotUse, SLOTS};
 use super::{LightingPreset, LookOp, Section};
 use crate::lang::Lang;
 use crate::m2::channel_name;
@@ -66,7 +66,7 @@ pub fn look_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         app,
         rows,
         "look",
-        lang.pick("見た目", "Look"),
+        lang.t("look-look"),
         "view_in_ar",
         None,
     );
@@ -74,21 +74,24 @@ pub fn look_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         return;
     }
     let free = !app.is_stroking() && app.read_only_reason().is_none();
-    let look = app.doc.drawn_look().clone();
+    let look = app.session.doc.drawn_look().clone();
     let kind_name = kind_label(lang, look.kind);
     if let Some(at) = choice(
         ui,
         rows,
         "look.kind",
-        lang.pick("種類", "Kind"),
+        lang.t("look-kind"),
         &kind_name,
-        lang.pick(
-            "このテクスチャセットの面を 3D ビューで描く方式（標準は PBR、lilToon は lilToon 2.3 の見た目の再現）",
-            "How the 3D View draws this texture set (Standard is PBR, lilToon reproduces the look of lilToon 2.3)",
-        ),
+        lang.t("look-how-the-3d-view-draws-tip"),
         free,
     ) {
-        open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Kind), at, at.width());
+        open_popup(
+            app,
+            &ui.ctx().clone(),
+            Popup::Look(LookChoice::Kind),
+            at,
+            at.width(),
+        );
     }
     received_row(ui, app, rows, free);
     if look.kind != LookKind::LilToon {
@@ -100,13 +103,10 @@ pub fn look_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         ui,
         row,
         "look.template",
-        lang.pick("lilToon のひな形", "lilToon Template"),
+        lang.t("look-liltoon-template"),
         false,
         free,
-        Some(lang.pick(
-            "入にしている機能（メインカラー 2nd・3rd・影・リムシェード・発光・異方性反射・逆光ライト・光沢・マットキャップ・リムライト・ラメ・輪郭線）のマスクのユーザーチャンネルを作って割り当てる。機能が 1 つも入でなければ影を入にする",
-            "Creates user channels for the masks of enabled features (Main Color 2nd/3rd, shadow, rim shade, emission, anisotropy, backlight, reflection, MatCap, rim light, glitter, outline) and assigns them; turns the shadow on when nothing is on",
-        )),
+        Some(lang.t("look-creates-user-channels-for-the-tip")),
         Some("auto_awesome"),
     )
     .clicked()
@@ -118,19 +118,19 @@ pub fn look_section(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
     base(ui, app, rows, free);
     lighting(ui, app, rows, free);
     uv(ui, app, rows, free);
-    group(ui, rows, lang.pick("色設定", "Color"));
+    group(ui, rows, lang.t("look-color"));
     main_color(ui, app, rows, free);
     shadow(ui, app, rows, free);
     rim_shade(ui, app, rows, free);
     emission(ui, app, rows, free);
-    group(ui, rows, lang.pick("ノーマルマップ・光沢設定", "Normal Map & Reflection"));
+    group(ui, rows, lang.t("look-normal-map-reflection"));
     normal_map(ui, app, rows, free);
     backlight(ui, app, rows, free);
     reflection(ui, app, rows, free);
     matcap(ui, app, rows, free);
     rim(ui, app, rows, free);
     glitter(ui, app, rows, free);
-    group(ui, rows, lang.pick("拡張設定", "Advanced"));
+    group(ui, rows, lang.t("look-advanced"));
     outline(ui, app, rows, free);
     distance_fade(ui, app, rows, free);
     rows.indent = t::SECTION_INDENT;
@@ -147,37 +147,38 @@ fn group(ui: &mut Ui, rows: &mut Rows, text: &str) {
 /// Unity から受けた値の行（受けているセットだけ）: 名前・様子（接続中・最後の値）と、欄で変えた値を外して Unity に合わせるボタン。
 fn received_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     let lang = app.lang;
-    let Some(received) = app.doc.received_look() else {
+    let Some(received) = app.session.doc.received_look() else {
         return;
     };
-    let live = app.sets.current().bound.is_some()
-        && app.model.as_ref().is_some_and(|m| m.is_link() && m.live);
-    let mine = app.doc.look();
+    let live = !app.session.sets.current().bound.is_empty()
+        && app
+            .session
+            .model
+            .as_ref()
+            .is_some_and(|m| m.is_link() && m.live);
+    let mine = app.session.doc.look();
     let changed = mine.properties.len()
         + usize::from(!mine.shader.is_empty())
         + usize::from(!mine.keywords.is_empty())
         + usize::from(mine.kind_chosen);
     let mut tip = vec![if received.source.is_empty() {
-        lang.pick("Unity のマテリアルの値", "Values of the Unity material").to_owned()
+        lang.t("look-values-of-the-unity-material-tip").to_owned()
     } else {
         received.source.clone()
     }];
-    tip.push(lang.pick(
-        format!("欄で変えた値 {changed}（印 • の付いた項目）"),
-        format!("{changed} values changed here (marked •)"),
-    ));
+    tip.push(lang.f("look-values-changed-here-marked", &[("changed", &changed)]));
     for (slot, why) in &received.missing {
         let label = liltoon::slot(slot).map_or(slot.as_str(), |s| s.label(lang));
         tip.push(format!("{label}: {}", missing_text(lang, *why)));
     }
     let tip = tip.join("\n");
     let state = if live {
-        lang.pick("接続中", "Connected")
+        lang.t("look-connected")
     } else {
-        lang.pick("最後の値", "Last received")
+        lang.t("look-last-received")
     };
     let row = rows.row(t::ROW_HEIGHT, 2.0);
-    let name = lang.pick("Unity の値", "Unity Values");
+    let name = lang.t("look-unity-values");
     w::text(
         ui.painter(),
         Rect::from_min_size(row.min, vec2(LABEL_W, row.height())),
@@ -192,21 +193,24 @@ fn received_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         t::LABEL.with_color(if live { t::TEXT } else { t::TEXT_DIM }),
         w::Align::Left,
     );
-    let response = ui.interact(row, ui.make_persistent_id("look.received"), egui::Sense::hover());
-    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{name}: {state}")));
+    let response = ui.interact(
+        row,
+        ui.make_persistent_id("look.received"),
+        egui::Sense::hover(),
+    );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::WidgetType::Label, true, format!("{name}: {state}"))
+    });
     response.on_hover_text(tip);
     let b = rows.row(24.0, 4.0);
     if w::button(
         ui,
         b,
         "look.follow",
-        lang.pick("Unity に合わせる", "Match Unity"),
+        lang.t("look-match-unity"),
         false,
         free && changed > 0,
-        Some(lang.pick(
-            "欄で変えた値・描画モード・輪郭線・種類の選びを外し、Unity の値で描く（スロットの割り当ては残す）",
-            "Drops the values, rendering mode, outline and kind changed here and draws with the Unity values (slot assignments stay)",
-        )),
+        Some(lang.t("look-drops-the-values-rendering-mode-tip")),
         Some("sync"),
     )
     .clicked()
@@ -219,35 +223,43 @@ fn received_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 fn missing_short(lang: Lang, why: pigmentra_core::look::MissingImage) -> &'static str {
     use pigmentra_core::look::MissingImage;
     match why {
-        MissingImage::Pending => lang.pick("Unity（届いていない）", "Unity (not here yet)"),
-        MissingImage::OverBudget => lang.pick("Unity（送らない）", "Unity (not sent)"),
-        MissingImage::Unreadable => lang.pick("Unity（読めない）", "Unity (unreadable)"),
+        MissingImage::OverBudget => lang.t("look-unity-over-budget"),
+        MissingImage::Unreadable => lang.t("look-unity-unreadable"),
+        MissingImage::NotAFile => lang.t("look-unity-no-file"),
     }
 }
 
 fn missing_text(lang: Lang, why: pigmentra_core::look::MissingImage) -> &'static str {
     use pigmentra_core::look::MissingImage;
     match why {
-        MissingImage::Pending => lang.pick("Unity のテクスチャ（届いていない）", "Unity texture (not here yet)"),
-        MissingImage::OverBudget => lang.pick("Unity のテクスチャ（予算を超えたので送らない）", "Unity texture (over the budget, not sent)"),
-        MissingImage::Unreadable => lang.pick("Unity のテクスチャ（読めない）", "Unity texture (unreadable)"),
+        MissingImage::OverBudget => lang.t("look-unity-texture-over-the-budget"),
+        MissingImage::Unreadable => lang.t("look-unity-texture-the-file-cannot"),
+        MissingImage::NotAFile => lang.t("look-unity-texture-only-inside-unity"),
     }
 }
 
 /// Unity から受けた値があり、欄でこの項目を変えている（欄の値が勝っている）なら、ツールチップに添える Unity の値。
 fn overridden(app: &AppState, name: &str) -> Option<String> {
-    let received = app.doc.received_look()?;
-    if !app.doc.look().properties.contains_key(name) {
+    let received = app.session.doc.received_look()?;
+    if !app.session.doc.look().properties.contains_key(name) {
         return None;
     }
     let v = received.look.get(name).map_or_else(
-        || app.lang.pick("（既定）", "(default)").to_owned(),
+        || app.lang.t("look-default").to_owned(),
         |v| match v {
             LookValue::Float(x) => format!("{x:.3}"),
             LookValue::Int(x) => x.to_string(),
             LookValue::Color(c) => {
-                let c = if liltoon::is_linear_color(name) { to_gamma(c) } else { c };
-                format!("{} · {:.2}", crate::state::to_hex([c[0], c[1], c[2], 1.0]), c[3])
+                let c = if liltoon::is_linear_color(name) {
+                    to_gamma(c)
+                } else {
+                    c
+                };
+                format!(
+                    "{} · {:.2}",
+                    crate::state::to_hex([c[0], c[1], c[2], 1.0]),
+                    c[3]
+                )
             }
             LookValue::Vector(c) => format!("({:.3}, {:.3}, {:.3}, {:.3})", c[0], c[1], c[2], c[3]),
         },
@@ -265,26 +277,55 @@ fn marked(app: &AppState, name: &str, label: &str) -> (String, String) {
 
 pub fn kind_label(lang: Lang, kind: LookKind) -> String {
     match kind {
-        LookKind::Standard => lang.pick("標準（PBR）", "Standard (PBR)").into(),
+        LookKind::Standard => lang.t("look-standard-pbr").into(),
         LookKind::LilToon => "lilToon".into(),
     }
 }
 
-fn choice(ui: &mut Ui, rows: &mut Rows, id: &str, label: &str, value: &str, tooltip: &str, enabled: bool) -> Option<Rect> {
+fn choice(
+    ui: &mut Ui,
+    rows: &mut Rows,
+    id: &str,
+    label: &str,
+    value: &str,
+    tooltip: &str,
+    enabled: bool,
+) -> Option<Rect> {
     let r = rows.row(t::ROW_HEIGHT, 4.0);
-    let (response, b) = w::dropdown(ui, r, id, Some(label), value, Some(tooltip), enabled, LABEL_W);
+    // 名前が基準の幅に入らないとき（英語の「Rendering Mode」など）は、名前の幅まで広げる。ただし行の 6 割まで（値の箱を読めるように残す。それでも入らなければ
+    // 名前を「…」で詰める）
+    let label_width = (w::text_width(ui.painter(), label, t::LABEL) + 10.0)
+        .clamp(LABEL_W, (r.width() * 0.6).max(LABEL_W));
+    let shown = w::fit(ui.painter(), label, label_width - 10.0, t::LABEL);
+    let (response, b) = w::dropdown(
+        ui,
+        r,
+        id,
+        Some(&shown),
+        value,
+        Some(tooltip),
+        enabled,
+        label_width,
+    );
     response.clicked().then_some(b)
 }
 
-fn sub(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, key: &'static str, ja: &str, en: &str, section: Section) -> bool {
+fn sub(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    key: &'static str,
+    title: fn(Lang) -> &'static str,
+    section: Section,
+) -> bool {
     let lang = app.lang;
     let (open, reset) = subsection(
         ui,
         app,
         rows,
         key,
-        lang.pick(ja, en),
-        Some(lang.pick("この節の値を既定に戻す", "Reset this section")),
+        title(lang),
+        Some(lang.t("look-reset-this-section")),
     );
     if reset && !app.is_stroking() {
         app.apply(look_action(LookOp::Reset(section)));
@@ -300,9 +341,15 @@ fn inner(rows: &mut Rows, f: impl FnOnce(&mut Rows)) {
 }
 
 /// 機能の入切（その機能の頭の行）。入なら true。
-fn feature(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, free: bool) -> bool {
+fn feature(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    free: bool,
+) -> bool {
     toggle_prop(ui, app, rows, name, free);
-    liltoon::on(app.doc.drawn_look(), name)
+    liltoon::on(app.session.doc.drawn_look(), name)
 }
 
 // ───────── 値の行 ─────────
@@ -332,7 +379,7 @@ fn float_row_in(
         Kind::Angle => (-180.0, 180.0, 1.0),
         _ => (0.0, 1.0, 1.0),
     };
-    let raw = liltoon::number(app.doc.drawn_look(), name);
+    let raw = liltoon::number(app.session.doc.drawn_look(), name);
     let shown = match prop.kind {
         Kind::Angle => raw.to_degrees(),
         Kind::Lod => raw.max(0.0).powf(0.25),
@@ -368,12 +415,27 @@ fn float_row_in(
 }
 
 /// 範囲を逆に見せる行（lilToon の `InvBorderGUI`: 欄の値は 1 − 値。リムライト・逆光ライトの範囲）。
-fn inv_border_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, enabled: bool) {
-    let raw = liltoon::number(app.doc.drawn_look(), name);
-    let (label, tip) = marked(app, name, app.lang.pick("範囲", "Border"));
-    let spec = SliderSpec::new(&label, 0.0, 1.0, NumberFormat { decimals: 2, trim: false, suffix: "" })
-        .tooltip(&tip)
-        .enabled(enabled);
+fn inv_border_row(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    enabled: bool,
+) {
+    let raw = liltoon::number(app.session.doc.drawn_look(), name);
+    let (label, tip) = marked(app, name, app.lang.t("look-border"));
+    let spec = SliderSpec::new(
+        &label,
+        0.0,
+        1.0,
+        NumberFormat {
+            decimals: 2,
+            trim: false,
+            suffix: "",
+        },
+    )
+    .tooltip(&tip)
+    .enabled(enabled);
     let out = w::slider(ui, rows.slider_row(), ("look.inv", name), 1.0 - raw, &spec);
     if out.changed {
         app.apply(look_action(LookOp::Value {
@@ -384,13 +446,27 @@ fn inv_border_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'stat
     }
 }
 
-fn toggle_prop(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, enabled: bool) {
+fn toggle_prop(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    enabled: bool,
+) {
     let Some(prop) = liltoon::prop(name) else {
         return;
     };
-    let on = liltoon::on(app.doc.drawn_look(), name);
+    let on = liltoon::on(app.session.doc.drawn_look(), name);
     let (label, tip) = marked(app, name, prop.label(app.lang));
-    if let Some(next) = toggle_row(ui, rows, &format!("look.t.{name}"), &label, on, Some(&tip), enabled) {
+    if let Some(next) = toggle_row(
+        ui,
+        rows,
+        &format!("look.t.{name}"),
+        &label,
+        on,
+        Some(&tip),
+        enabled,
+    ) {
         app.apply(look_action(LookOp::Value {
             name,
             value: LookValue::Float(f32::from(next)),
@@ -399,7 +475,13 @@ fn toggle_prop(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static 
     }
 }
 
-fn choice_prop(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, enabled: bool) {
+fn choice_prop(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    enabled: bool,
+) {
     let Some(prop) = liltoon::prop(name) else {
         return;
     };
@@ -407,15 +489,31 @@ fn choice_prop(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static 
         return;
     };
     let lang = app.lang;
-    let at = liltoon::number(app.doc.drawn_look(), name).round().max(0.0) as usize;
-    let mut value = options.get(at).map_or("?", |o| lang.pick(o.0, o.1)).to_owned();
+    let at = liltoon::number(app.session.doc.drawn_look(), name)
+        .round()
+        .max(0.0) as usize;
+    let mut value = options.get(at).map_or("?", |o| o.get(lang)).to_owned();
     let (label, mut tip) = marked(app, name, prop.label(lang));
     if !choice_drawn(name, at) {
-        value = format!("{value}{}", lang.pick("（描かない）", " (not drawn)"));
+        value = format!("{value}{}", lang.t("look-not-drawn"));
         tip += &format!("\n{}", not_drawn_reason(lang, name));
     }
-    if let Some(r) = choice(ui, rows, &format!("look.c.{name}"), &label, &value, &tip, enabled) {
-        open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Prop(name)), r, r.width());
+    if let Some(r) = choice(
+        ui,
+        rows,
+        &format!("look.c.{name}"),
+        &label,
+        &value,
+        &tip,
+        enabled,
+    ) {
+        open_popup(
+            app,
+            &ui.ctx().clone(),
+            Popup::Look(LookChoice::Prop(name)),
+            r,
+            r.width(),
+        );
     }
 }
 
@@ -437,7 +535,7 @@ fn to_linear(c: [f32; 4]) -> [f32; 4] {
     ]
 }
 
-/// 色の行（見本を押すと描画色、16 進で打つ）。`alpha` があれば、その名前で不透明度の行も出す。発光の色（Unity の [HDR]）は値が
+/// 色の行（見本を押すと色のウィンドウ、16 進で打つ）。`alpha` があれば、その名前で不透明度の行も出す。発光の色（Unity の [HDR]）は値が
 /// リニアなので、見本と 16 進はガンマに直して見せ、明るさ（1 を超える倍率）の行も出す。`label` は名前の差し替え（無ければ表の名前）。
 fn color_row(
     ui: &mut Ui,
@@ -445,32 +543,48 @@ fn color_row(
     rows: &mut Rows,
     name: &'static str,
     label: Option<&str>,
-    alpha: Option<(&str, &str)>,
+    alpha: Option<fn(Lang) -> &'static str>,
     enabled: bool,
 ) {
     let Some(prop) = liltoon::prop(name) else {
         return;
     };
     let lang = app.lang;
-    let raw = liltoon::value(app.doc.drawn_look(), name);
+    let raw = liltoon::value(app.session.doc.drawn_look(), name);
     let linear = liltoon::is_linear_color(name);
-    let intensity = if linear { raw[0].max(raw[1]).max(raw[2]).max(1.0) } else { 1.0 };
-    let unit = [raw[0] / intensity, raw[1] / intensity, raw[2] / intensity, raw[3]];
+    let intensity = if linear {
+        raw[0].max(raw[1]).max(raw[2]).max(1.0)
+    } else {
+        1.0
+    };
+    let unit = [
+        raw[0] / intensity,
+        raw[1] / intensity,
+        raw[2] / intensity,
+        raw[3],
+    ];
     let shown = if linear { to_gamma(unit) } else { unit };
     let row = rows.row(t::ROW_HEIGHT, 2.0);
-    let (label, unity) = marked(app, name, label.unwrap_or(prop.label(lang)));
+    let title = label.unwrap_or(prop.label(lang)).to_owned();
+    let (label, unity) = marked(app, name, &title);
     let label_rect = Rect::from_min_size(row.min, vec2(LABEL_W, row.height()));
     w::text(
         ui.painter(),
         label_rect,
         &label,
-        t::LABEL.with_color(if enabled { t::TEXT } else { t::TEXT_DISABLED }),
+        t::LABEL.with_color(w::label_color(ui, ("look.color.text", name), enabled)),
         w::Align::Left,
     );
-    ui.interact(label_rect, ui.make_persistent_id(("look.color.label", name)), egui::Sense::hover())
-        .on_hover_text(unity);
-    let swatch = Rect::from_min_size(pos2(row.left() + LABEL_W, row.top() + 1.0), vec2(36.0, row.height() - 2.0));
-    let tip = lang.pick(format!("{name}（押すと描画色）"), format!("{name} (click to take the paint color)"));
+    ui.interact(
+        label_rect,
+        ui.make_persistent_id(("look.color.label", name)),
+        egui::Sense::hover(),
+    )
+    .on_hover_text(unity);
+    let swatch = Rect::from_min_size(
+        pos2(row.left() + LABEL_W, row.top() + 1.0),
+        vec2(36.0, row.height() - 2.0),
+    );
     let set = |app: &mut AppState, gamma: [f32; 3], drag: bool| {
         let mut c = [gamma[0], gamma[1], gamma[2], raw[3]];
         if linear {
@@ -483,25 +597,69 @@ fn color_row(
             drag,
         }));
     };
-    if w::color_swatch(ui, swatch, ("look.swatch", name), [shown[0], shown[1], shown[2], 1.0], &tip, enabled).clicked() && enabled {
-        let m = app.color.main;
-        set(app, [m[0], m[1], m[2]], false);
+    // 押すと色のウィンドウ（相手は文書とプロパティごと）。ウィンドウの変更はその場で当て、ドラッグ 1 回を 1 回の取り消しにまとめる
+    let current = crate::panels::color_window::Pick::from_floats(shown, false);
+    if let Some(u) = crate::panels::color_window::field(
+        ui,
+        swatch,
+        egui::Id::new(("look.color", app.session.doc.id(), name)),
+        &title,
+        current,
+        name,
+        enabled,
+    ) {
+        if u.pick != current {
+            set(app, u.pick.rgb_floats(), u.dragging);
+        }
+        if u.done {
+            app.m2_end_drag();
+        }
     }
-    let hex_rect = Rect::from_min_max(pos2(swatch.right() + 4.0, row.top() + 1.0), pos2(row.right(), row.bottom() - 1.0));
-    if hex_rect.width() > 40.0 && enabled {
+    let hex_rect = Rect::from_min_max(
+        pos2(swatch.right() + 4.0, row.top() + 1.0),
+        pos2(row.right(), row.bottom() - 1.0),
+    );
+    // 押せない間は出さない。描いている間は、描き始める前に出ていたものを出したまま（押せない入れ物に入れて、打てなくする）
+    let hex_shown = w::look_enabled(ui, ui.make_persistent_id(("look.hex.shown", name)), enabled);
+    if hex_rect.width() > 40.0 && hex_shown {
         let current = crate::state::to_hex([shown[0], shown[1], shown[2], 1.0]);
-        let out = w::text_field(ui, hex_rect, ("look.hex", name), &current, Some(lang.pick("16 進（#RRGGBB）", "Hex (#RRGGBB)")), false);
-        if let Some(text) = out.committed {
+        let out = w::enabled_scope(ui, ("look.hex.scope", name), enabled, |ui| {
+            w::text_field(
+                ui,
+                hex_rect,
+                ("look.hex", name),
+                &current,
+                Some(lang.t("look-hex-rrggbb-tip")),
+                false,
+            )
+        })
+        .inner;
+        if let Some(text) = out.committed.filter(|_| enabled) {
             if let Some(rgb) = crate::state::parse_hex(&text) {
                 set(app, rgb, false);
             }
         }
     }
     if linear {
-        let spec = SliderSpec::new(lang.pick("明るさ", "Intensity"), 0.0, 8.0, NumberFormat { decimals: 2, trim: false, suffix: "" })
-            .tooltip(name)
-            .enabled(enabled);
-        let out = w::slider(ui, rows.slider_row(), ("look.intensity", name), intensity, &spec);
+        let spec = SliderSpec::new(
+            lang.t("look-intensity"),
+            0.0,
+            8.0,
+            NumberFormat {
+                decimals: 2,
+                trim: false,
+                suffix: "",
+            },
+        )
+        .tooltip(name)
+        .enabled(enabled);
+        let out = w::slider(
+            ui,
+            rows.slider_row(),
+            ("look.intensity", name),
+            intensity,
+            &spec,
+        );
         if out.changed {
             let k = out.value.max(0.0) / intensity;
             app.apply(look_action(LookOp::Value {
@@ -511,10 +669,19 @@ fn color_row(
             }));
         }
     }
-    if let Some((ja, en)) = alpha {
-        let spec = SliderSpec::new(lang.pick(ja, en), 0.0, 1.0, NumberFormat { decimals: 2, trim: false, suffix: "" })
-            .tooltip(name)
-            .enabled(enabled);
+    if let Some(alpha_label) = alpha {
+        let spec = SliderSpec::new(
+            alpha_label(lang),
+            0.0,
+            1.0,
+            NumberFormat {
+                decimals: 2,
+                trim: false,
+                suffix: "",
+            },
+        )
+        .tooltip(name)
+        .enabled(enabled);
         let out = w::slider(ui, rows.slider_row(), ("look.alpha", name), raw[3], &spec);
         if out.changed {
             app.apply(look_action(LookOp::Value {
@@ -527,7 +694,7 @@ fn color_row(
 }
 
 /// lilToon の「不透明度」（`LocalizedPropertyAlpha`）の名前。
-const ALPHA: Option<(&str, &str)> = Some(("不透明度", "Alpha"));
+const ALPHA: Option<fn(Lang) -> &'static str> = Some(|l| l.t("look-alpha"));
 
 /// ベクトルの成分の行（色調補正の HSVG など）。
 #[allow(clippy::too_many_arguments)]
@@ -541,12 +708,27 @@ fn vector_part(
     range: (f32, f32),
     enabled: bool,
 ) {
-    let v = liltoon::value(app.doc.drawn_look(), name);
+    let v = liltoon::value(app.session.doc.drawn_look(), name);
     let (label, tip) = marked(app, name, label);
-    let spec = SliderSpec::new(&label, range.0, range.1, NumberFormat { decimals: 2, trim: false, suffix: "" })
-        .tooltip(&tip)
-        .enabled(enabled);
-    let out = w::slider(ui, rows.slider_row(), ("look.v", name, index), v[index], &spec);
+    let spec = SliderSpec::new(
+        &label,
+        range.0,
+        range.1,
+        NumberFormat {
+            decimals: 2,
+            trim: false,
+            suffix: "",
+        },
+    )
+    .tooltip(&tip)
+    .enabled(enabled);
+    let out = w::slider(
+        ui,
+        rows.slider_row(),
+        ("look.v", name, index),
+        v[index],
+        &spec,
+    );
     if out.changed {
         let mut next = v;
         next[index] = out.value;
@@ -559,10 +741,26 @@ fn vector_part(
 }
 
 /// ベクトルの成分の入切（`[lilFFFB]` の 4 つ目・`[lilVec3B]` の w）。
-fn vector_toggle(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, index: usize, label: &str, enabled: bool) {
-    let v = liltoon::value(app.doc.drawn_look(), name);
+fn vector_toggle(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    index: usize,
+    label: &str,
+    enabled: bool,
+) {
+    let v = liltoon::value(app.session.doc.drawn_look(), name);
     let (label, tip) = marked(app, name, label);
-    if let Some(next) = toggle_row(ui, rows, &format!("look.vt.{name}.{index}"), &label, v[index] != 0.0, Some(&tip), enabled) {
+    if let Some(next) = toggle_row(
+        ui,
+        rows,
+        &format!("look.vt.{name}.{index}"),
+        &label,
+        v[index] != 0.0,
+        Some(&tip),
+        enabled,
+    ) {
         let mut out = v;
         out[index] = f32::from(next);
         app.apply(look_action(LookOp::Value {
@@ -576,14 +774,56 @@ fn vector_toggle(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'stati
 /// HSV / ガンマの 4 つの行（`[lilHSVG]`）。
 fn hsvg(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, enabled: bool) {
     let lang = app.lang;
-    vector_part(ui, app, rows, name, 0, lang.pick("色相", "Hue"), (-0.5, 0.5), enabled);
-    vector_part(ui, app, rows, name, 1, lang.pick("彩度", "Saturation"), (0.0, 2.0), enabled);
-    vector_part(ui, app, rows, name, 2, lang.pick("明度", "Value"), (0.0, 2.0), enabled);
-    vector_part(ui, app, rows, name, 3, lang.pick("ガンマ", "Gamma"), (0.01, 2.0), enabled);
+    vector_part(
+        ui,
+        app,
+        rows,
+        name,
+        0,
+        lang.t("look-hue"),
+        (-0.5, 0.5),
+        enabled,
+    );
+    vector_part(
+        ui,
+        app,
+        rows,
+        name,
+        1,
+        lang.t("look-saturation"),
+        (0.0, 2.0),
+        enabled,
+    );
+    vector_part(
+        ui,
+        app,
+        rows,
+        name,
+        2,
+        lang.t("look-value"),
+        (0.0, 2.0),
+        enabled,
+    );
+    vector_part(
+        ui,
+        app,
+        rows,
+        name,
+        3,
+        lang.t("look-gamma"),
+        (0.01, 2.0),
+        enabled,
+    );
 }
 
 /// タイリングとオフセット（Unity の `TextureScaleOffsetProperty`。`<名前>_ST`）。
-fn tiling_offset(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, enabled: bool) {
+fn tiling_offset(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    enabled: bool,
+) {
     vector_part(ui, app, rows, name, 0, "Tiling X", (-10.0, 10.0), enabled);
     vector_part(ui, app, rows, name, 1, "Tiling Y", (-10.0, 10.0), enabled);
     vector_part(ui, app, rows, name, 2, "Offset X", (-1.0, 1.0), enabled);
@@ -591,13 +831,34 @@ fn tiling_offset(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'stati
 }
 
 /// 角度（`_ScrollRotate` の z。ラジアンを度で見せる。スクロール・回転の速さは時間で動く値なので出さない）。
-fn scroll_angle(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, enabled: bool) {
-    let v = liltoon::value(app.doc.drawn_look(), name);
-    let (label, tip) = marked(app, name, app.lang.pick("角度", "Angle"));
-    let spec = SliderSpec::new(&label, -180.0, 180.0, NumberFormat { decimals: 1, trim: false, suffix: "°" })
-        .tooltip(&tip)
-        .enabled(enabled);
-    let out = w::slider(ui, rows.slider_row(), ("look.angle", name), v[2].to_degrees(), &spec);
+fn scroll_angle(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    enabled: bool,
+) {
+    let v = liltoon::value(app.session.doc.drawn_look(), name);
+    let (label, tip) = marked(app, name, app.lang.t("look-angle"));
+    let spec = SliderSpec::new(
+        &label,
+        -180.0,
+        180.0,
+        NumberFormat {
+            decimals: 1,
+            trim: false,
+            suffix: "°",
+        },
+    )
+    .tooltip(&tip)
+    .enabled(enabled);
+    let out = w::slider(
+        ui,
+        rows.slider_row(),
+        ("look.angle", name),
+        v[2].to_degrees(),
+        &spec,
+    );
     if out.changed {
         let mut next = v;
         next[2] = out.value.to_radians();
@@ -624,10 +885,25 @@ fn remap_rows(
     let (min, max) = fields::remap_shown(scale, offset);
     let mut out = None;
     for (which, label, value) in [(0, labels.0, min), (1, labels.1, max)] {
-        let spec = SliderSpec::new(label, -0.01, 1.01, NumberFormat { decimals: 2, trim: false, suffix: "" })
-            .tooltip(tip)
-            .enabled(enabled);
-        let o = w::slider(ui, rows.slider_row(), ("look.remap", id.0, id.1, which), value, &spec);
+        let spec = SliderSpec::new(
+            label,
+            -0.01,
+            1.01,
+            NumberFormat {
+                decimals: 2,
+                trim: false,
+                suffix: "",
+            },
+        )
+        .tooltip(tip)
+        .enabled(enabled);
+        let o = w::slider(
+            ui,
+            rows.slider_row(),
+            ("look.remap", id.0, id.1, which),
+            value,
+            &spec,
+        );
         if o.changed {
             let (mut lo, mut hi) = (min, max);
             if which == 0 {
@@ -643,12 +919,32 @@ fn remap_rows(
 
 /// AO の範囲（lilToon の 1st Min・Max のように、スケールとオフセットを最小・最大で見せる）。
 fn ao_range(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, enabled: bool) {
-    for (k, (min_label, max_label)) in [("1st Min", "1st Max"), ("2nd Min", "2nd Max"), ("3rd Min", "3rd Max")].iter().enumerate() {
-        let (name, i) = if k < 2 { ("_ShadowAOShift", k * 2) } else { ("_ShadowAOShift2", 0) };
-        let v = liltoon::value(app.doc.drawn_look(), name);
+    for (k, (min_label, max_label)) in [
+        ("1st Min", "1st Max"),
+        ("2nd Min", "2nd Max"),
+        ("3rd Min", "3rd Max"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let (name, i) = if k < 2 {
+            ("_ShadowAOShift", k * 2)
+        } else {
+            ("_ShadowAOShift2", 0)
+        };
+        let v = liltoon::value(app.session.doc.drawn_look(), name);
         let (min_label, tip) = marked(app, name, min_label);
         let (max_label, _) = marked(app, name, max_label);
-        if let Some((lo, hi)) = remap_rows(ui, rows, ("ao", k), (&min_label, &max_label), &tip, v[i], v[i + 1], enabled) {
+        if let Some((lo, hi)) = remap_rows(
+            ui,
+            rows,
+            ("ao", k),
+            (&min_label, &max_label),
+            &tip,
+            v[i],
+            v[i + 1],
+            enabled,
+        ) {
             let (s, o) = fields::remap_values(lo, hi);
             let mut next = v;
             next[i] = s;
@@ -666,9 +962,18 @@ fn ao_range(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, enabled: bool) {
 
 fn default_name(lang: Lang, d: SlotDefault) -> &'static str {
     match d {
-        SlotDefault::White => lang.pick("白", "White"),
-        SlotDefault::Black => lang.pick("黒", "Black"),
-        SlotDefault::Bump => lang.pick("平ら", "Flat"),
+        SlotDefault::White => lang.t("look-white"),
+        SlotDefault::Black => lang.t("look-black"),
+        SlotDefault::Bump => lang.t("look-flat"),
+    }
+}
+
+/// 「〜で描く」に入れる既定の名前（英語は文の中なので小文字）。
+fn drawn_name(lang: Lang, d: SlotDefault) -> String {
+    let name = default_name(lang, d);
+    match lang {
+        Lang::Ja | Lang::ZhTw => name.to_owned(),
+        Lang::En => name.to_lowercase(),
     }
 }
 
@@ -677,18 +982,19 @@ fn source_name(app: &AppState, slot: &liltoon::Slot, source: Option<&TextureSour
     match source {
         None => default_name(lang, slot.default).into(),
         Some(TextureSource::Channel(c)) => {
-            if app.doc.channel_info(*c).is_some() {
-                channel_name(lang, &app.doc, *c)
+            if app.session.doc.channel_info(*c).is_some() {
+                channel_name(lang, &app.session.doc, *c)
             } else {
-                lang.pick("（無いチャンネル）", "(missing channel)").into()
+                lang.t("look-missing-channel").into()
             }
         }
-        Some(TextureSource::Packed(_)) => lang.pick("成分ごと", "Per Component").into(),
+        Some(TextureSource::Packed(_)) => lang.t("look-per-component").into(),
         Some(TextureSource::Image(id)) => {
             let rid = crate::fx::inputs::resource_id(*id);
-            app.shelf
-                .get(&rid)
-                .map_or_else(|| lang.pick("（無い画像）", "(missing image)").to_owned(), |r| r.name.clone())
+            app.shelf.get(&rid).map_or_else(
+                || lang.t("look-missing-image").to_owned(),
+                |r| r.name.clone(),
+            )
         }
     }
 }
@@ -698,8 +1004,13 @@ fn plane_name(app: &AppState, p: PlaneSource) -> String {
         PlaneSource::Zero => "0".into(),
         PlaneSource::One => "1".into(),
         PlaneSource::Channel { channel, component } => {
-            let name = channel_name(app.lang, &app.doc, channel);
-            if app.doc.channel_info(channel).is_some_and(|i| i.kind == ChannelKind::Scalar) {
+            let name = channel_name(app.lang, &app.session.doc, channel);
+            if app
+                .session
+                .doc
+                .channel_info(channel)
+                .is_some_and(|i| i.kind == ChannelKind::Scalar)
+            {
                 name
             } else {
                 format!("{name} {}", ["R", "G", "B", "A"][component.min(3) as usize])
@@ -708,7 +1019,7 @@ fn plane_name(app: &AppState, p: PlaneSource) -> String {
     }
 }
 
-/// スロットが読むユーザーチャンネルが、3D ビューの配列の層の上限（16）を超えて描かれないか（17 個目から）。
+/// スロットが読むユーザーチャンネルが、3D ビューの配列のレイヤーの上限（16）を超えて描かれないか（17 個目から）。
 pub fn slot_over_layer_limit(doc: &pigmentra_core::Document, name: &str) -> bool {
     let look = doc.drawn_look();
     let Some(source) = look.textures.get(name) else {
@@ -718,7 +1029,7 @@ pub fn slot_over_layer_limit(doc: &pigmentra_core::Document, name: &str) -> bool
     !dropped.is_empty() && source.channels().iter().any(|c| dropped.contains(c))
 }
 
-/// スロットの Unity から受けた絵が、3D ビューの受けた絵の配列の層の上限（16）を超えて描かれないか（スロットの並びで 17 枚目から）。
+/// スロットの Unity から受けた絵が、3D ビューの受けた絵の配列のレイヤーの上限（16）を超えて描かれないか（スロットの並びで 17 枚目から）。
 pub fn slot_over_received_limit(doc: &pigmentra_core::Document, name: &str) -> bool {
     let look = doc.drawn_look();
     let source = look.textures.get(name);
@@ -732,57 +1043,65 @@ pub fn slot_over_received_limit(doc: &pigmentra_core::Document, name: &str) -> b
 
 /// 今描いているチャンネルが、このスロットのチャンネルか（スロットの行の描く口の印）。
 pub fn painting_slot(app: &AppState, name: &str) -> bool {
-    super::slot_channel(&app.doc, name).is_some_and(|c| c == app.m2.paint_channel)
+    super::slot_channel(&app.session.doc, name).is_some_and(|c| c == app.m2.paint_channel)
 }
 
 /// スロットの行: 名前（`label`。無ければスロットの名前）・割り当て（押すと選ぶ）・右に描く口のボタン（筆。マットキャップの絵の
 /// スロットには無い）。成分ごとの詰め合わせは、その下に成分ごとの行。
-fn slot_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str, label: Option<&str>, enabled: bool) {
+fn slot_row(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    name: &'static str,
+    label: Option<&str>,
+    enabled: bool,
+) {
     let Some(index) = liltoon::slot_index(name) else {
         return;
     };
     let slot = SLOTS[index];
     let lang = app.lang;
-    let source = app.doc.drawn_look().textures.get(name).copied();
+    let source = app.session.doc.drawn_look().textures.get(name).copied();
     let mut value = source_name(app, &slot, source.as_ref());
-    let mut tip = lang.pick(
-        format!("{name}: 読むチャンネル（成分ごとに選ぶこともできる）。割り当てないと {} のテクスチャ", default_name(lang, slot.default)),
-        format!("{name}: the channel it reads (or one per component). Unassigned reads a {} texture", default_name(lang, slot.default)),
+    let mut tip = lang.f(
+        "look-the-channel-it-reads-or-tip",
+        &[
+            ("name", &name),
+            ("default", &default_name(lang, slot.default)),
+        ],
     );
-    let yields = crate::view3d::look_gpu::yields_to_unity_texture(&app.doc, name, source.as_ref());
+    let yields =
+        crate::view3d::look_gpu::yields_to_unity_texture(&app.session.doc, name, source.as_ref());
     if source.is_none() || yields {
         // 割り当てていないスロット（と、流し込み先でないスロットの、使っていない標準のチャンネルの割り当て）は、Unity から受けた絵が
         // あればそれで、無ければスロットの既定のテクスチャで描く（Unity も空のテクスチャを既定で読む）
-        if let Some(received) = app.doc.received_look() {
+        if let Some(received) = app.session.doc.received_look() {
             if let Some(image) = received.images.get(name) {
-                value = lang.pick("Unity のテクスチャ", "Unity texture").into();
+                value = lang.t("look-unity-texture").into();
                 tip += &format!("\n{}×{}", image.width, image.height);
             } else if let Some(why) = received.missing.get(name) {
                 value = missing_short(lang, *why).into();
                 tip += &format!("\n{}", missing_text(lang, *why));
             } else if yields {
                 value = default_name(lang, slot.default).into();
-                tip += &lang.pick(
-                    format!("\nUnity ではテクスチャが空（{}で描く）", default_name(lang, slot.default)),
-                    format!("\nThe texture is empty in Unity (drawn {})", default_name(lang, slot.default).to_lowercase()),
+                tip += &lang.f(
+                    "look-the-texture-is-empty-in",
+                    &[("default", &drawn_name(lang, slot.default))],
                 );
             }
         }
     }
-    if slot_over_layer_limit(&app.doc, name) {
+    if slot_over_layer_limit(&app.session.doc, name) {
         // 3D ビューが持つユーザーチャンネルは 16 個まで（スロットの並びで先のものから）。超えた分は割り当てのない既定で描く
-        value = format!("{value}{}", lang.pick("（描かない）", " (not drawn)"));
-        tip += lang.pick(
-            "\n3D ビューで描かない: lilToon のスロットが読むユーザーチャンネルは 16 個まで",
-            "\nNot drawn in the 3D View: lilToon slots read up to 16 user channels",
-        );
+        value = format!("{value}{}", lang.t("look-not-drawn"));
+        tip += lang.t("look-not-drawn-in-the-3d");
     }
-    if slot_over_received_limit(&app.doc, name) {
+    if slot_over_received_limit(&app.session.doc, name) {
         // 3D ビューが持つ Unity のテクスチャも 16 枚まで（スロットの並びで先のものから）。超えた分は割り当てのない既定で描く
-        value = format!("{value}{}", lang.pick("（描かない）", " (not drawn)"));
-        tip += &lang.pick(
-            format!("\n3D ビューで描かない: Unity のテクスチャは 16 枚まで（{}で描く）", default_name(lang, slot.default)),
-            format!("\nNot drawn in the 3D View: up to 16 Unity textures (drawn {})", default_name(lang, slot.default).to_lowercase()),
+        value = format!("{value}{}", lang.t("look-not-drawn"));
+        tip += &lang.f(
+            "look-not-drawn-in-the-3d-2",
+            &[("default", &drawn_name(lang, slot.default))],
         );
     }
     let row = rows.row(t::ROW_HEIGHT, 4.0);
@@ -803,21 +1122,38 @@ fn slot_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str
         LABEL_W,
     );
     if response.clicked() {
-        open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Slot(index)), b, b.width().max(180.0));
+        open_popup(
+            app,
+            &ui.ctx().clone(),
+            Popup::Look(LookChoice::Slot(index)),
+            b,
+            b.width().max(180.0),
+        );
     }
     if paintable {
         let painting = painting_slot(app, name);
-        let button = Rect::from_min_size(pos2(row.right() - PAINT_W, row.top()), vec2(PAINT_W, row.height()));
+        let button = Rect::from_min_size(
+            pos2(row.right() - PAINT_W, row.top()),
+            vec2(PAINT_W, row.height()),
+        );
         let what = slot.label(lang);
-        let tip = if super::slot_channel(&app.doc, name).is_some() {
-            lang.pick(format!("{what}を描く"), format!("Paint {what}"))
+        let tip = if super::slot_channel(&app.session.doc, name).is_some() {
+            lang.f("look-paint-tip", &[("what", &what)])
         } else {
-            lang.pick(
-                format!("{what}を描く（描くチャンネルを作って割り当てる）"),
-                format!("Paint {what} (creates and assigns a channel to paint)"),
-            )
+            lang.f("look-paint-creates-and-assigns-a-tip", &[("what", &what)])
         };
-        if w::icon_button(ui, button, ("look.paint", name), "paint_brush", &tip, painting, enabled, 14.0).clicked() {
+        if w::icon_button(
+            ui,
+            button,
+            ("look.paint", name),
+            "paint_brush",
+            &tip,
+            painting,
+            enabled,
+            14.0,
+        )
+        .clicked()
+        {
             app.apply(look_action(LookOp::PaintSlot(name)));
         }
     }
@@ -827,9 +1163,24 @@ fn slot_row(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, name: &'static str
             let value = plane_name(app, *plane);
             let r = rows.row(t::ROW_HEIGHT, 2.0);
             let r = Rect::from_min_max(pos2(r.left() + 14.0, r.top()), r.max);
-            let (response, b) = w::dropdown(ui, r, ("look.plane", name, k), Some(label), &value, Some(name), enabled, LABEL_W - 14.0);
+            let (response, b) = w::dropdown(
+                ui,
+                r,
+                ("look.plane", name, k),
+                Some(label),
+                &value,
+                Some(name),
+                enabled,
+                LABEL_W - 14.0,
+            );
             if response.clicked() {
-                open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Plane(index, k as u8)), b, b.width().max(180.0));
+                open_popup(
+                    app,
+                    &ui.ctx().clone(),
+                    Popup::Look(LookChoice::Plane(index, k as u8)),
+                    b,
+                    b.width().max(180.0),
+                );
             }
         }
     }
@@ -844,11 +1195,13 @@ fn texture_color(
     slot: &'static str,
     label: &str,
     color: &'static str,
-    alpha: Option<(&str, &str)>,
+    alpha: Option<fn(Lang) -> &'static str>,
     enabled: bool,
 ) {
     slot_row(ui, app, rows, slot, Some(label), enabled);
-    inner(rows, |rows| color_row(ui, app, rows, color, None, alpha, enabled));
+    inner(rows, |rows| {
+        color_row(ui, app, rows, color, None, alpha, enabled)
+    });
 }
 
 // ───────── 節 ─────────
@@ -856,23 +1209,29 @@ fn texture_color(
 /// 描画モード（lilToon は基本設定の見出しの上。Unity ではシェーダーの名前が変わる）。
 fn rendering_mode(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     let lang = app.lang;
-    let look = app.doc.drawn_look().clone();
+    let look = app.session.doc.drawn_look().clone();
     let info = liltoon::shader_info(&look);
     let mut mode = info.mode.label(lang).to_owned();
     if !info.exact {
         mode = format!("{mode}（{}）", look.shader_name());
     }
     let mut tip = if info.exact {
-        lang.pick("_TransparentMode（Unity ではシェーダーの名前）", "_TransparentMode (the shader name in Unity)").to_owned()
+        lang.t("look-transparentmode-the-shader-name-in-tip")
+            .to_owned()
     } else {
-        lang.pick(
-            format!("{}: この版の機能は描かない（近い描き方で描く）", look.shader_name()),
-            format!("{}: this variant's own features are not drawn (closest look)", look.shader_name()),
+        lang.f(
+            "look-this-variant-s-own-features-tip",
+            &[("shader_name", &look.shader_name())],
         )
     };
-    let mut label = lang.pick("描画モード", "Rendering Mode").to_owned();
+    let mut label = lang.t("look-rendering-mode").to_owned();
     // 欄で描画モードを変えている（シェーダーの名前が利用者の設定にある）なら、ほかの項目と同じく印と Unity の値
-    if let Some(received) = app.doc.received_look().filter(|_| !app.doc.look().shader.is_empty()) {
+    if let Some(received) = app
+        .session
+        .doc
+        .received_look()
+        .filter(|_| !app.session.doc.look().shader.is_empty())
+    {
         let unity = liltoon::shader_info(&received.look);
         if unity.mode != info.mode {
             label += " •";
@@ -881,15 +1240,28 @@ fn rendering_mode(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) 
     }
     rows.indent = t::SECTION_INDENT;
     if let Some(r) = choice(ui, rows, "look.mode", &label, &mode, &tip, free) {
-        open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Mode), r, r.width());
+        open_popup(
+            app,
+            &ui.ctx().clone(),
+            Popup::Look(LookChoice::Mode),
+            r,
+            r.width(),
+        );
     }
 }
 
 fn base(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.base", "基本設定", "Base Setting", Section::Base) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.base",
+        |l| l.t("look-base-setting"),
+        Section::Base,
+    ) {
         return;
     }
-    let look = app.doc.drawn_look().clone();
+    let look = app.session.doc.drawn_look().clone();
     if liltoon::shader_info(&look).mode != RenderMode::Opaque {
         float_row(ui, app, rows, "_Cutoff", free);
     }
@@ -906,12 +1278,24 @@ fn base(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn lighting(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.lighting", "ライティング・明るさ設定", "Lighting", Section::Lighting) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.lighting",
+        |l| l.t("look-lighting"),
+        Section::Lighting,
+    ) {
         return;
     }
     let lang = app.lang;
-    group_label(ui, rows, lang.pick("基本設定", "Base Setting"));
-    for name in ["_LightMinLimit", "_LightMaxLimit", "_MonochromeLighting", "_ShadowEnvStrength"] {
+    group_label(ui, rows, lang.t("look-base-setting"));
+    for name in [
+        "_LightMinLimit",
+        "_LightMaxLimit",
+        "_MonochromeLighting",
+        "_ShadowEnvStrength",
+    ] {
         float_row_in(ui, app, rows, "lighting", name, None, free);
     }
     // プリセットを適用（lilToon の `ApplyLightingPreset`）
@@ -919,24 +1303,48 @@ fn lighting(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     w::text(
         ui.painter(),
         Rect::from_min_size(row.min, vec2(LABEL_W, row.height())),
-        lang.pick("プリセットを適用", "Apply Preset"),
-        t::LABEL.with_color(if free { t::TEXT } else { t::TEXT_DISABLED }),
+        lang.t("look-apply-preset"),
+        t::LABEL.with_color(w::label_color(ui, "look.preset.label", free)),
         w::Align::Left,
     );
-    let buttons = Rows::split(Rect::from_min_max(pos2(row.left() + LABEL_W, row.top()), row.max), 2, 4.0);
-    for (b, preset, ja, en) in [
-        (buttons[0], LightingPreset::Default, "通常", "Default"),
-        (buttons[1], LightingPreset::SemiMonochrome, "半モノクロ", "Semi-monochrome"),
-    ] {
-        if w::button(ui, b, ("look.preset", ja), lang.pick(ja, en), false, free, None, None).clicked() {
+    let buttons = Rows::split(
+        Rect::from_min_max(pos2(row.left() + LABEL_W, row.top()), row.max),
+        2,
+        4.0,
+    );
+    for (i, (b, preset, label)) in [
+        (
+            buttons[0],
+            LightingPreset::Default,
+            lang.t("look-default-2"),
+        ),
+        (
+            buttons[1],
+            LightingPreset::SemiMonochrome,
+            lang.t("look-semi-monochrome"),
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if w::button(ui, b, ("look.preset", i), label, false, free, None, None).clicked() {
             app.apply(look_action(LookOp::LightingPreset(preset)));
         }
     }
-    group_label(ui, rows, lang.pick("拡張設定", "Advanced"));
+    group_label(ui, rows, lang.t("look-advanced"));
     float_row(ui, app, rows, "_AsUnlit", free);
-    let label = lang.pick("ライト方向のオーバーライド", "Light Direction Override");
+    let label = lang.t("look-light-direction-override");
     for (k, axis) in ["X", "Y", "Z"].iter().enumerate() {
-        vector_part(ui, app, rows, "_LightDirectionOverride", k, &format!("{label} {axis}"), (-1.0, 1.0), free);
+        vector_part(
+            ui,
+            app,
+            rows,
+            "_LightDirectionOverride",
+            k,
+            &format!("{label} {axis}"),
+            (-1.0, 1.0),
+            free,
+        );
     }
     inner(rows, |rows| {
         vector_toggle(
@@ -945,14 +1353,21 @@ fn lighting(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             rows,
             "_LightDirectionOverride",
             3,
-            lang.pick("オブジェクトの向きに追従", "Object direction following"),
+            lang.t("look-object-direction-following"),
             free,
         );
     });
 }
 
 fn uv(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.uv", "UV設定", "UV Setting", Section::Uv) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.uv",
+        |l| l.t("look-uv-setting"),
+        Section::Uv,
+    ) {
         return;
     }
     tiling_offset(ui, app, rows, "_MainTex_ST", free);
@@ -961,30 +1376,47 @@ fn uv(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn main_color(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.main", "メインカラー / 透過設定", "Main Color / Alpha", Section::Main) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.main",
+        |l| l.t("look-main-color-alpha-2"),
+        Section::Main,
+    ) {
         return;
     }
     let lang = app.lang;
-    let mode = liltoon::shader_info(app.doc.drawn_look()).mode;
+    let mode = liltoon::shader_info(app.session.doc.drawn_look()).mode;
     group_label(
         ui,
         rows,
         if mode == RenderMode::Opaque {
-            lang.pick("メインカラー", "Main Color")
+            lang.t("look-main-color")
         } else {
-            lang.pick("メインカラー / 透過", "Main Color / Alpha")
+            lang.t("look-main-color-alpha")
         },
     );
     let main_label = if mode == RenderMode::Opaque {
-        lang.pick("色", "Color")
+        lang.t("look-color-2")
     } else {
-        lang.pick("色 / 透明度", "Color / Alpha")
+        lang.t("look-color-alpha")
     };
     texture_color(ui, app, rows, "_MainTex", main_label, "_Color", ALPHA, free);
-    group_label(ui, rows, lang.pick("色調補正", "Color Adjust"));
-    slot_row(ui, app, rows, "_MainColorAdjustMask", Some(lang.pick("マスク", "Mask")), free);
+    group_label(ui, rows, lang.t("look-color-adjust"));
+    slot_row(
+        ui,
+        app,
+        rows,
+        "_MainColorAdjustMask",
+        Some(lang.t("look-mask")),
+        free,
+    );
     hsvg(ui, app, rows, "_MainTexHSVG", free);
-    for (prefix, toggle) in [("_Main2nd", "_UseMain2ndTex"), ("_Main3rd", "_UseMain3rdTex")] {
+    for (prefix, toggle) in [
+        ("_Main2nd", "_UseMain2ndTex"),
+        ("_Main3rd", "_UseMain3rdTex"),
+    ] {
         rows.space(2.0);
         if feature(ui, app, rows, toggle, free) {
             inner(rows, |rows| layer(ui, app, rows, prefix, free));
@@ -993,7 +1425,7 @@ fn main_color(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     if mode != RenderMode::Opaque {
         rows.space(2.0);
         choice_prop(ui, app, rows, "_AlphaMaskMode", free);
-        if liltoon::number(app.doc.drawn_look(), "_AlphaMaskMode").round() >= 1.0 {
+        if liltoon::number(app.session.doc.drawn_look(), "_AlphaMaskMode").round() >= 1.0 {
             inner(rows, |rows| alpha_mask(ui, app, rows, free));
         }
     }
@@ -1009,58 +1441,142 @@ fn layer(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, prefix: &'static str,
         app,
         rows,
         pick("_Main2ndTex", "_Main3rdTex"),
-        lang.pick("色", "Color"),
+        lang.t("look-color-2"),
         pick("_Color2nd", "_Color3rd"),
         ALPHA,
         free,
     );
     inner(rows, |rows| {
-        toggle_prop(ui, app, rows, pick("_Main2ndTexIsMSDF", "_Main3rdTexIsMSDF"), free);
-        choice_prop(ui, app, rows, pick("_Main2ndTex_Cull", "_Main3rdTex_Cull"), free);
+        toggle_prop(
+            ui,
+            app,
+            rows,
+            pick("_Main2ndTexIsMSDF", "_Main3rdTexIsMSDF"),
+            free,
+        );
+        choice_prop(
+            ui,
+            app,
+            rows,
+            pick("_Main2ndTex_Cull", "_Main3rdTex_Cull"),
+            free,
+        );
     });
-    float_row(ui, app, rows, pick("_Main2ndEnableLighting", "_Main3rdEnableLighting"), free);
-    choice_prop(ui, app, rows, pick("_Main2ndTexBlendMode", "_Main3rdTexBlendMode"), free);
-    choice_prop(ui, app, rows, pick("_Main2ndTexAlphaMode", "_Main3rdTexAlphaMode"), free);
+    float_row(
+        ui,
+        app,
+        rows,
+        pick("_Main2ndEnableLighting", "_Main3rdEnableLighting"),
+        free,
+    );
+    choice_prop(
+        ui,
+        app,
+        rows,
+        pick("_Main2ndTexBlendMode", "_Main3rdTexBlendMode"),
+        free,
+    );
+    choice_prop(
+        ui,
+        app,
+        rows,
+        pick("_Main2ndTexAlphaMode", "_Main3rdTexAlphaMode"),
+        free,
+    );
     rows.space(2.0);
-    choice_prop(ui, app, rows, pick("_Main2ndTex_UVMode", "_Main3rdTex_UVMode"), free);
+    choice_prop(
+        ui,
+        app,
+        rows,
+        pick("_Main2ndTex_UVMode", "_Main3rdTex_UVMode"),
+        free,
+    );
     let decal = pick("_Main2ndTexIsDecal", "_Main3rdTexIsDecal");
     // 切にするとミラー・複製のフラグも 0 に（lilToon の `UV4Decal` と同じ。`fields::decal_op`）
     if let Some(prop) = liltoon::prop(decal) {
-        let on = liltoon::on(app.doc.drawn_look(), decal);
+        let on = liltoon::on(app.session.doc.drawn_look(), decal);
         let (label, tip) = marked(app, decal, prop.label(app.lang));
-        if let Some(next) = toggle_row(ui, rows, &format!("look.t.{decal}"), &label, on, Some(&tip), free) {
+        if let Some(next) = toggle_row(
+            ui,
+            rows,
+            &format!("look.t.{decal}"),
+            &label,
+            on,
+            Some(&tip),
+            free,
+        ) {
             app.apply(look_action(fields::decal_op(prefix, next)));
         }
     }
     let st = pick("_Main2ndTex_ST", "_Main3rdTex_ST");
-    if liltoon::on(app.doc.drawn_look(), decal) {
+    if liltoon::on(app.session.doc.drawn_look(), decal) {
         inner(rows, |rows| decal_rows(ui, app, rows, prefix, st, free));
     } else {
         tiling_offset(ui, app, rows, st, free);
     }
-    float_row(ui, app, rows, pick("_Main2ndTexAngle", "_Main3rdTexAngle"), free);
+    float_row(
+        ui,
+        app,
+        rows,
+        pick("_Main2ndTexAngle", "_Main3rdTexAngle"),
+        free,
+    );
     rows.space(2.0);
     slot_row(
         ui,
         app,
         rows,
         pick("_Main2ndBlendMask", "_Main3rdBlendMask"),
-        Some(lang.pick("マスク", "Mask")),
+        Some(lang.t("look-mask")),
         free,
     );
-    group_label(ui, rows, lang.pick("距離フェード", "Distance Fade"));
+    group_label(ui, rows, lang.t("look-distance-fade"));
     let fade = pick("_Main2ndDistanceFade", "_Main3rdDistanceFade");
     inner(rows, |rows| {
-        vector_part(ui, app, rows, fade, 0, lang.pick("開始距離", "Start Distance"), (0.0, 10.0), free);
-        vector_part(ui, app, rows, fade, 1, lang.pick("終了距離", "End Distance"), (0.0, 10.0), free);
-        vector_part(ui, app, rows, fade, 2, lang.pick("強度", "Strength"), (0.0, 1.0), free);
+        vector_part(
+            ui,
+            app,
+            rows,
+            fade,
+            0,
+            lang.t("look-start-distance"),
+            (0.0, 10.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            fade,
+            1,
+            lang.t("look-end-distance"),
+            (0.0, 10.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            fade,
+            2,
+            lang.t("look-strength"),
+            (0.0, 1.0),
+            free,
+        );
     });
 }
 
 /// デカールの置き方（lilToon の `UV4Decal`: ミラーモード・複製モードと、タイリング・オフセットを位置と大きさで見せる行）。
-fn decal_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, prefix: &'static str, st: &'static str, free: bool) {
+fn decal_rows(
+    ui: &mut Ui,
+    app: &mut AppState,
+    rows: &mut Rows,
+    prefix: &'static str,
+    st: &'static str,
+    free: bool,
+) {
     let lang = app.lang;
-    let look = app.doc.drawn_look().clone();
+    let look = app.session.doc.drawn_look().clone();
     let p = |s: &str| format!("{prefix}Tex{s}");
     let on = |s: &str| liltoon::on(&look, &p(s));
     let mirror = mirror_mode(on("IsLeftOnly"), on("IsRightOnly"), on("ShouldFlipMirror"));
@@ -1069,37 +1585,67 @@ fn decal_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, prefix: &'static
         ui,
         rows,
         &format!("look.mirror.{prefix}"),
-        lang.pick("ミラーモード", "Mirror Mode"),
-        MIRROR[mirror].pick(lang),
-        &format!("{}, {}, {}", p("IsLeftOnly"), p("IsRightOnly"), p("ShouldFlipMirror")),
+        lang.t("look-mirror-mode"),
+        MIRROR[mirror].get(lang),
+        &format!(
+            "{}, {}, {}",
+            p("IsLeftOnly"),
+            p("IsRightOnly"),
+            p("ShouldFlipMirror")
+        ),
         free,
     ) {
-        open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Mirror(prefix)), r, r.width());
+        open_popup(
+            app,
+            &ui.ctx().clone(),
+            Popup::Look(LookChoice::Mirror(prefix)),
+            r,
+            r.width(),
+        );
     }
     if let Some(r) = choice(
         ui,
         rows,
         &format!("look.copy.{prefix}"),
-        lang.pick("複製モード", "Copy Mode"),
-        COPY[copy].pick(lang),
+        lang.t("look-copy-mode"),
+        COPY[copy].get(lang),
         &format!("{}, {}", p("ShouldCopy"), p("ShouldFlipCopy")),
         free,
     ) {
-        open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::Copy(prefix)), r, r.width());
+        open_popup(
+            app,
+            &ui.ctx().clone(),
+            Popup::Look(LookChoice::Copy(prefix)),
+            r,
+            r.width(),
+        );
     }
     // scale & offset → 大きさと位置（lilToon の欄と同じ換算）
     let mut next = fields::decal_shown(liltoon::value(&look, st), copy > 0);
     let mut changed = false;
-    for (k, (ja, en), lo) in [
-        (0, ("X座標", "Position X"), if copy > 0 { 0.5 } else { 0.0 }),
-        (1, ("Y座標", "Position Y"), 0.0),
-        (2, ("X軸サイズ", "Scale X"), -1.0),
-        (3, ("Y軸サイズ", "Scale Y"), -1.0),
+    for (k, name, lo) in [
+        (
+            0,
+            lang.t("look-position-x"),
+            if copy > 0 { 0.5 } else { 0.0 },
+        ),
+        (1, lang.t("look-position-y"), 0.0),
+        (2, lang.t("look-scale-x-2"), -1.0),
+        (3, lang.t("look-scale-y-2"), -1.0),
     ] {
-        let (label, tip) = marked(app, st, lang.pick(ja, en));
-        let spec = SliderSpec::new(&label, lo, 1.0, NumberFormat { decimals: 3, trim: false, suffix: "" })
-            .tooltip(&tip)
-            .enabled(free);
+        let (label, tip) = marked(app, st, name);
+        let spec = SliderSpec::new(
+            &label,
+            lo,
+            1.0,
+            NumberFormat {
+                decimals: 3,
+                trim: false,
+                suffix: "",
+            },
+        )
+        .tooltip(&tip)
+        .enabled(free);
         let out = w::slider(ui, rows.slider_row(), ("look.decal", st, k), next[k], &spec);
         if out.changed {
             changed = true;
@@ -1111,47 +1657,79 @@ fn decal_rows(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, prefix: &'static
     }
 }
 
-/// 日英の名前 1 つ。
-#[derive(Clone, Copy)]
-struct Name(&'static str, &'static str);
-
-impl Name {
-    fn pick(self, lang: Lang) -> &'static str {
-        lang.pick(self.0, self.1)
-    }
-}
-
-const MIRROR: [Name; 5] = [
-    Name("通常", "Normal"),
-    Name("反転", "Flip"),
-    Name("左のみ", "Left Only"),
-    Name("右のみ", "Right Only"),
-    Name("右のみ・反転", "Flip Right Only"),
+const MIRROR: [Label; 5] = [
+    Label::new(|l| l.t("look-normal")),
+    Label::new(|l| l.t("look-flip")),
+    Label::new(|l| l.t("look-left-only-2")),
+    Label::new(|l| l.t("look-right-only-2")),
+    Label::new(|l| l.t("look-flip-right-only")),
 ];
-const COPY: [Name; 3] = [Name("通常", "Normal"), Name("左右対称", "Symmetry"), Name("反転", "Flip")];
-const SPECULAR: [Name; 3] = [Name("無効", "None"), Name("リアル", "Realistic"), Name("トゥーン", "Toon")];
+const COPY: [Label; 3] = [
+    Label::new(|l| l.t("look-normal")),
+    Label::new(|l| l.t("look-symmetry")),
+    Label::new(|l| l.t("look-flip")),
+];
+const SPECULAR: [Label; 3] = [
+    Label::new(|l| l.t("look-none-2")),
+    Label::new(|l| l.t("look-realistic")),
+    Label::new(|l| l.t("look-toon")),
+];
 
 /// アルファマスクの中身（lilToon の欄: マスク・反転・透明度・Cutoff。スケールとオフセットはこの 2 つから決まる）。
 fn alpha_mask(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     let lang = app.lang;
-    slot_row(ui, app, rows, "_AlphaMask", Some(lang.pick("アルファマスク", "Alpha Mask")), free);
-    let look = app.doc.drawn_look().clone();
+    slot_row(
+        ui,
+        app,
+        rows,
+        "_AlphaMask",
+        Some(lang.t("look-alpha-mask")),
+        free,
+    );
+    let look = app.session.doc.drawn_look().clone();
     let (invert, transparency) = fields::alpha_mask_shown(
         liltoon::number(&look, "_AlphaMaskScale"),
         liltoon::number(&look, "_AlphaMaskValue"),
     );
     let set = |app: &mut AppState, invert: bool, transparency: f32, drag: bool| {
-        app.apply(look_action(fields::alpha_mask_op(invert, transparency, drag)));
+        app.apply(look_action(fields::alpha_mask_op(
+            invert,
+            transparency,
+            drag,
+        )));
     };
     let (label, tip) = marked(app, "_AlphaMaskScale", "Invert");
-    if let Some(next) = toggle_row(ui, rows, "look.alphamask.invert", &label, invert, Some(&tip), free) {
+    if let Some(next) = toggle_row(
+        ui,
+        rows,
+        "look.alphamask.invert",
+        &label,
+        invert,
+        Some(&tip),
+        free,
+    ) {
         set(app, next, transparency, false);
     }
     let (label, tip) = marked(app, "_AlphaMaskValue", "Transparency");
-    let spec = SliderSpec::new(&label, -1.0, 1.0, NumberFormat { decimals: 2, trim: false, suffix: "" })
-        .tooltip(&tip)
-        .enabled(free);
-    let out = w::slider(ui, rows.slider_row(), "look.alphamask.transparency", transparency, &spec);
+    let spec = SliderSpec::new(
+        &label,
+        -1.0,
+        1.0,
+        NumberFormat {
+            decimals: 2,
+            trim: false,
+            suffix: "",
+        },
+    )
+    .tooltip(&tip)
+    .enabled(free);
+    let out = w::slider(
+        ui,
+        rows.slider_row(),
+        "look.alphamask.transparency",
+        transparency,
+        &spec,
+    );
     if out.changed {
         set(app, invert, out.value, true);
     }
@@ -1159,7 +1737,14 @@ fn alpha_mask(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.shadow", "影設定", "Shadow", Section::Shadow) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.shadow",
+        |l| l.t("look-shadow-2"),
+        Section::Shadow,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1168,9 +1753,16 @@ fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     }
     inner(rows, |rows| {
         choice_prop(ui, app, rows, "_ShadowMaskType", free);
-        let mask_type = liltoon::number(app.doc.drawn_look(), "_ShadowMaskType").round();
+        let mask_type = liltoon::number(app.session.doc.drawn_look(), "_ShadowMaskType").round();
         if mask_type == 1.0 {
-            slot_row(ui, app, rows, "_ShadowStrengthMask", Some(lang.pick("マスク", "Mask")), free);
+            slot_row(
+                ui,
+                app,
+                rows,
+                "_ShadowStrengthMask",
+                Some(lang.t("look-mask")),
+                free,
+            );
             inner(rows, |rows| {
                 float_row(ui, app, rows, "_ShadowStrengthMaskLOD", free);
                 float_row(ui, app, rows, "_ShadowFlatBorder", free);
@@ -1181,11 +1773,26 @@ fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             slot_row(ui, app, rows, "_ShadowStrengthMask", Some("SDF"), free);
             inner(rows, |rows| {
                 float_row(ui, app, rows, "_ShadowStrengthMaskLOD", free);
-                float_row_in(ui, app, rows, "", "_ShadowFlatBlur", Some("Blend Y Direction"), free);
+                float_row_in(
+                    ui,
+                    app,
+                    rows,
+                    "",
+                    "_ShadowFlatBlur",
+                    Some("Blend Y Direction"),
+                    free,
+                );
             });
             float_row(ui, app, rows, "_ShadowStrength", free);
         } else {
-            slot_row(ui, app, rows, "_ShadowStrengthMask", Some(lang.pick("マスクと強度", "Mask & Strength")), free);
+            slot_row(
+                ui,
+                app,
+                rows,
+                "_ShadowStrengthMask",
+                Some(lang.t("look-mask-strength")),
+                free,
+            );
             inner(rows, |rows| {
                 float_row(ui, app, rows, "_ShadowStrength", free);
                 float_row(ui, app, rows, "_ShadowStrengthMaskLOD", free);
@@ -1197,17 +1804,32 @@ fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             (
                 "_ShadowColorTex",
                 "_ShadowColor",
-                ["_ShadowBorder", "_ShadowBlur", "_ShadowNormalStrength", "_ShadowReceive"],
+                [
+                    "_ShadowBorder",
+                    "_ShadowBlur",
+                    "_ShadowNormalStrength",
+                    "_ShadowReceive",
+                ],
             ),
             (
                 "_Shadow2ndColorTex",
                 "_Shadow2ndColor",
-                ["_Shadow2ndBorder", "_Shadow2ndBlur", "_Shadow2ndNormalStrength", "_Shadow2ndReceive"],
+                [
+                    "_Shadow2ndBorder",
+                    "_Shadow2ndBlur",
+                    "_Shadow2ndNormalStrength",
+                    "_Shadow2ndReceive",
+                ],
             ),
             (
                 "_Shadow3rdColorTex",
                 "_Shadow3rdColor",
-                ["_Shadow3rdBorder", "_Shadow3rdBlur", "_Shadow3rdNormalStrength", "_Shadow3rdReceive"],
+                [
+                    "_Shadow3rdBorder",
+                    "_Shadow3rdBlur",
+                    "_Shadow3rdNormalStrength",
+                    "_Shadow3rdReceive",
+                ],
             ),
         ]
         .into_iter()
@@ -1219,8 +1841,16 @@ fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             inner(rows, |rows| {
                 // 1 影の色の A は使わない（lilToon の欄も出さない）。2 影・3 影は A が強さ
                 let alpha = if k > 0 { ALPHA } else { None };
-                color_row(ui, app, rows, color, Some(lang.pick("色", "Color")), alpha, free);
-                if k == 0 || liltoon::value(app.doc.drawn_look(), color)[3] > 0.0 {
+                color_row(
+                    ui,
+                    app,
+                    rows,
+                    color,
+                    Some(lang.t("look-color-2")),
+                    alpha,
+                    free,
+                );
+                if k == 0 || liltoon::value(app.session.doc.drawn_look(), color)[3] > 0.0 {
                     for name in names {
                         float_row(ui, app, rows, name, free);
                     }
@@ -1235,7 +1865,9 @@ fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         float_row_in(ui, app, rows, "shadow", "_ShadowEnvStrength", None, free);
         rows.space(2.0);
         slot_row(ui, app, rows, "_ShadowBlurMask", None, free);
-        inner(rows, |rows| float_row(ui, app, rows, "_ShadowBlurMaskLOD", free));
+        inner(rows, |rows| {
+            float_row(ui, app, rows, "_ShadowBlurMaskLOD", free)
+        });
         rows.space(2.0);
         slot_row(ui, app, rows, "_ShadowBorderMask", None, free);
         inner(rows, |rows| {
@@ -1247,7 +1879,14 @@ fn shadow(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn rim_shade(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.rimshade", "リムシェード", "RimShade", Section::RimShade) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.rimshade",
+        |l| l.t("look-rimshade"),
+        Section::RimShade,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1255,15 +1894,36 @@ fn rim_shade(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         return;
     }
     inner(rows, |rows| {
-        texture_color(ui, app, rows, "_RimShadeMask", lang.pick("色 / マスク", "Color / Mask"), "_RimShadeColor", ALPHA, free);
-        for name in ["_RimShadeNormalStrength", "_RimShadeBorder", "_RimShadeBlur", "_RimShadeFresnelPower"] {
+        texture_color(
+            ui,
+            app,
+            rows,
+            "_RimShadeMask",
+            lang.t("look-color-mask"),
+            "_RimShadeColor",
+            ALPHA,
+            free,
+        );
+        for name in [
+            "_RimShadeNormalStrength",
+            "_RimShadeBorder",
+            "_RimShadeBlur",
+            "_RimShadeFresnelPower",
+        ] {
             float_row(ui, app, rows, name, free);
         }
     });
 }
 
 fn emission(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.emission", "発光設定", "Emission", Section::Emission) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.emission",
+        |l| l.t("look-emission-2"),
+        Section::Emission,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1299,11 +1959,20 @@ fn emission(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             continue;
         }
         inner(rows, |rows| {
-            texture_color(ui, app, rows, names[1], lang.pick("色 / マスク", "Color / Mask"), names[2], ALPHA, free);
+            texture_color(
+                ui,
+                app,
+                rows,
+                names[1],
+                lang.t("look-color-mask"),
+                names[2],
+                ALPHA,
+                free,
+            );
             inner(rows, |rows| choice_prop(ui, app, rows, names[3], free));
             float_row(ui, app, rows, names[4], free);
             rows.space(2.0);
-            slot_row(ui, app, rows, names[5], Some(lang.pick("マスク", "Mask")), free);
+            slot_row(ui, app, rows, names[5], Some(lang.t("look-mask")), free);
             inner(rows, |rows| float_row(ui, app, rows, names[6], free));
             choice_prop(ui, app, rows, names[7], free);
             float_row(ui, app, rows, names[8], free);
@@ -1312,11 +1981,18 @@ fn emission(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn normal_map(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.normal", "ノーマルマップ設定", "Normal Map", Section::Normal) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.normal",
+        |l| l.t("look-normal-map-2"),
+        Section::Normal,
+    ) {
         return;
     }
     let lang = app.lang;
-    let normal = lang.pick("ノーマルマップ", "Normal Map");
+    let normal = lang.t("look-normal-map");
     if feature(ui, app, rows, "_UseBumpMap", free) {
         inner(rows, |rows| {
             slot_row(ui, app, rows, "_BumpMap", Some(normal), free);
@@ -1329,18 +2005,32 @@ fn normal_map(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             slot_row(ui, app, rows, "_Bump2ndMap", Some(normal), free);
             float_row(ui, app, rows, "_Bump2ndScale", free);
             choice_prop(ui, app, rows, "_Bump2ndMap_UVMode", free);
-            slot_row(ui, app, rows, "_Bump2ndScaleMask", Some(lang.pick("マスクと強度", "Mask & Strength")), free);
+            slot_row(
+                ui,
+                app,
+                rows,
+                "_Bump2ndScaleMask",
+                Some(lang.t("look-mask-strength")),
+                free,
+            );
         });
     }
     rows.space(2.0);
     if feature(ui, app, rows, "_UseAnisotropy", free) {
         inner(rows, |rows| {
             slot_row(ui, app, rows, "_AnisotropyTangentMap", Some(normal), free);
-            slot_row(ui, app, rows, "_AnisotropyScaleMask", Some(lang.pick("マスクと強度", "Mask & Strength")), free);
+            slot_row(
+                ui,
+                app,
+                rows,
+                "_AnisotropyScaleMask",
+                Some(lang.t("look-mask-strength")),
+                free,
+            );
             float_row(ui, app, rows, "_AnisotropyScale", free);
-            group_label(ui, rows, lang.pick("適用先", "Apply to"));
+            group_label(ui, rows, lang.t("look-apply-to"));
             toggle_prop(ui, app, rows, "_Anisotropy2Reflection", free);
-            if liltoon::on(app.doc.drawn_look(), "_Anisotropy2Reflection") {
+            if liltoon::on(app.session.doc.drawn_look(), "_Anisotropy2Reflection") {
                 inner(rows, |rows| {
                     group_label(ui, rows, "1st Specular");
                     for name in [
@@ -1362,7 +2052,14 @@ fn normal_map(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
                     ] {
                         float_row(ui, app, rows, name, free);
                     }
-                    slot_row(ui, app, rows, "_AnisotropyShiftNoiseMask", Some(lang.pick("ノイズ", "Noise")), free);
+                    slot_row(
+                        ui,
+                        app,
+                        rows,
+                        "_AnisotropyShiftNoiseMask",
+                        Some(lang.t("look-noise")),
+                        free,
+                    );
                 });
             }
             toggle_prop(ui, app, rows, "_Anisotropy2MatCap", free);
@@ -1372,7 +2069,14 @@ fn normal_map(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn backlight(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.backlight", "逆光ライト", "Backlight", Section::Backlight) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.backlight",
+        |l| l.t("look-backlight"),
+        Section::Backlight,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1380,7 +2084,16 @@ fn backlight(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         return;
     }
     inner(rows, |rows| {
-        texture_color(ui, app, rows, "_BacklightColorTex", lang.pick("色 / マスク", "Color / Mask"), "_BacklightColor", ALPHA, free);
+        texture_color(
+            ui,
+            app,
+            rows,
+            "_BacklightColorTex",
+            lang.t("look-color-mask"),
+            "_BacklightColor",
+            ALPHA,
+            free,
+        );
         inner(rows, |rows| {
             float_row(ui, app, rows, "_BacklightMainStrength", free);
             toggle_prop(ui, app, rows, "_BacklightReceiveShadow", free);
@@ -1389,14 +2102,25 @@ fn backlight(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         rows.space(2.0);
         float_row(ui, app, rows, "_BacklightNormalStrength", free);
         inv_border_row(ui, app, rows, "_BacklightBorder", free);
-        for name in ["_BacklightBlur", "_BacklightDirectivity", "_BacklightViewStrength"] {
+        for name in [
+            "_BacklightBlur",
+            "_BacklightDirectivity",
+            "_BacklightViewStrength",
+        ] {
             float_row(ui, app, rows, name, free);
         }
     });
 }
 
 fn reflection(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.reflection", "光沢設定", "Reflections", Section::Reflection) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.reflection",
+        |l| l.t("look-reflections"),
+        Section::Reflection,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1404,23 +2128,63 @@ fn reflection(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         return;
     }
     inner(rows, |rows| {
-        slot_row(ui, app, rows, "_SmoothnessTex", Some(lang.pick("滑らかさ", "Smoothness")), free);
+        slot_row(
+            ui,
+            app,
+            rows,
+            "_SmoothnessTex",
+            Some(lang.t("look-smoothness")),
+            free,
+        );
         inner(rows, |rows| {
             float_row(ui, app, rows, "_Smoothness", free);
             float_row(ui, app, rows, "_GSAAStrength", free);
         });
         rows.space(2.0);
-        slot_row(ui, app, rows, "_MetallicGlossMap", Some(lang.pick("金属度", "Metallic")), free);
+        slot_row(
+            ui,
+            app,
+            rows,
+            "_MetallicGlossMap",
+            Some(lang.t("look-metallic")),
+            free,
+        );
         inner(rows, |rows| float_row(ui, app, rows, "_Metallic", free));
         rows.space(2.0);
-        texture_color(ui, app, rows, "_ReflectionColorTex", lang.pick("色 / マスク", "Color / Mask"), "_ReflectionColor", ALPHA, free);
+        texture_color(
+            ui,
+            app,
+            rows,
+            "_ReflectionColorTex",
+            lang.t("look-color-mask"),
+            "_ReflectionColor",
+            ALPHA,
+            free,
+        );
         inner(rows, |rows| float_row(ui, app, rows, "_Reflectance", free));
         rows.space(2.0);
-        let look = app.doc.drawn_look().clone();
-        let mode = specular_mode(liltoon::on(&look, "_ApplySpecular"), liltoon::on(&look, "_SpecularToon"));
-        let (label, _) = marked(app, "_ApplySpecular", lang.pick("光沢のタイプ", "Specular Mode"));
-        if let Some(r) = choice(ui, rows, "look.specular", &label, SPECULAR[mode].pick(lang), "_ApplySpecular, _SpecularToon", free) {
-            open_popup(app, &ui.ctx().clone(), Popup::Look(LookChoice::SpecularMode), r, r.width());
+        let look = app.session.doc.drawn_look().clone();
+        let mode = specular_mode(
+            liltoon::on(&look, "_ApplySpecular"),
+            liltoon::on(&look, "_SpecularToon"),
+        );
+        let (label, _) = marked(app, "_ApplySpecular", lang.t("look-specular-mode"));
+        if let Some(r) = choice(
+            ui,
+            rows,
+            "look.specular",
+            &label,
+            SPECULAR[mode].get(lang),
+            "_ApplySpecular, _SpecularToon",
+            free,
+        ) {
+            open_popup(
+                app,
+                &ui.ctx().clone(),
+                Popup::Look(LookChoice::SpecularMode),
+                r,
+                r.width(),
+            );
         }
         if mode > 0 {
             inner(rows, |rows| {
@@ -1432,10 +2196,12 @@ fn reflection(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             });
         }
         toggle_prop(ui, app, rows, "_ApplyReflection", free);
-        if liltoon::on(app.doc.drawn_look(), "_ApplyReflection") {
-            inner(rows, |rows| float_row(ui, app, rows, "_ReflectionNormalStrength", free));
+        if liltoon::on(app.session.doc.drawn_look(), "_ApplyReflection") {
+            inner(rows, |rows| {
+                float_row(ui, app, rows, "_ReflectionNormalStrength", free)
+            });
         }
-        if liltoon::shader_info(app.doc.drawn_look()).mode == RenderMode::Transparent {
+        if liltoon::shader_info(app.session.doc.drawn_look()).mode == RenderMode::Transparent {
             toggle_prop(ui, app, rows, "_ReflectionApplyTransparency", free);
         }
         choice_prop(ui, app, rows, "_ReflectionBlendMode", free);
@@ -1508,11 +2274,19 @@ const MATCAPS: [MatCapNames; 2] = [
 ];
 
 fn matcap(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.matcap", "マットキャップ設定", "MatCap", Section::MatCap) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.matcap",
+        |l| l.t("look-matcap-3"),
+        Section::MatCap,
+    ) {
         return;
     }
     let lang = app.lang;
-    let transparent = liltoon::shader_info(app.doc.drawn_look()).mode == RenderMode::Transparent;
+    let transparent =
+        liltoon::shader_info(app.session.doc.drawn_look()).mode == RenderMode::Transparent;
     for (k, m) in MATCAPS.iter().enumerate() {
         if k > 0 {
             rows.space(2.0);
@@ -1521,7 +2295,16 @@ fn matcap(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             continue;
         }
         inner(rows, |rows| {
-            texture_color(ui, app, rows, m.tex, lang.pick("マットキャップ", "MatCap"), m.color, ALPHA, free);
+            texture_color(
+                ui,
+                app,
+                rows,
+                m.tex,
+                lang.t("look-matcap"),
+                m.color,
+                ALPHA,
+                free,
+            );
             inner(rows, |rows| {
                 toggle_prop(ui, app, rows, m.zrot, free);
                 toggle_prop(ui, app, rows, m.perspective, free);
@@ -1529,7 +2312,7 @@ fn matcap(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             float_row(ui, app, rows, m.main, free);
             float_row(ui, app, rows, m.normal, free);
             rows.space(2.0);
-            slot_row(ui, app, rows, m.mask, Some(lang.pick("マスク", "Mask")), free);
+            slot_row(ui, app, rows, m.mask, Some(lang.t("look-mask")), free);
             inner(rows, |rows| float_row(ui, app, rows, m.blend, free));
             float_row(ui, app, rows, m.lighting, free);
             float_row(ui, app, rows, m.shadow, free);
@@ -1541,9 +2324,9 @@ fn matcap(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
             }
             rows.space(2.0);
             toggle_prop(ui, app, rows, m.custom, free);
-            if liltoon::on(app.doc.drawn_look(), m.custom) {
+            if liltoon::on(app.session.doc.drawn_look(), m.custom) {
                 inner(rows, |rows| {
-                    slot_row(ui, app, rows, m.bump, Some(lang.pick("ノーマルマップ", "Normal Map")), free);
+                    slot_row(ui, app, rows, m.bump, Some(lang.t("look-normal-map")), free);
                     float_row(ui, app, rows, m.bump_scale, free);
                 });
             }
@@ -1552,7 +2335,14 @@ fn matcap(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn rim(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.rim", "リムライト設定", "Rim Light", Section::Rim) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.rim",
+        |l| l.t("look-rim-light-2"),
+        Section::Rim,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1560,18 +2350,27 @@ fn rim(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         return;
     }
     inner(rows, |rows| {
-        texture_color(ui, app, rows, "_RimColorTex", lang.pick("色 / マスク", "Color / Mask"), "_RimColor", ALPHA, free);
+        texture_color(
+            ui,
+            app,
+            rows,
+            "_RimColorTex",
+            lang.t("look-color-mask"),
+            "_RimColor",
+            ALPHA,
+            free,
+        );
         for name in ["_RimMainStrength", "_RimEnableLighting", "_RimShadowMask"] {
             float_row(ui, app, rows, name, free);
         }
         toggle_prop(ui, app, rows, "_RimBackfaceMask", free);
-        if liltoon::shader_info(app.doc.drawn_look()).mode == RenderMode::Transparent {
+        if liltoon::shader_info(app.session.doc.drawn_look()).mode == RenderMode::Transparent {
             toggle_prop(ui, app, rows, "_RimApplyTransparency", free);
         }
         choice_prop(ui, app, rows, "_RimBlendMode", free);
         rows.space(2.0);
         float_row(ui, app, rows, "_RimDirStrength", free);
-        if liltoon::number(app.doc.drawn_look(), "_RimDirStrength") != 0.0 {
+        if liltoon::number(app.session.doc.drawn_look(), "_RimDirStrength") != 0.0 {
             inner(rows, |rows| {
                 float_row(ui, app, rows, "_RimDirRange", free);
                 inv_border_row(ui, app, rows, "_RimBorder", free);
@@ -1592,7 +2391,14 @@ fn rim(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn glitter(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.glitter", "ラメ設定", "Glitter", Section::Glitter) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.glitter",
+        |l| l.t("look-glitter-2"),
+        Section::Glitter,
+    ) {
         return;
     }
     let lang = app.lang;
@@ -1601,24 +2407,73 @@ fn glitter(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     }
     inner(rows, |rows| {
         choice_prop(ui, app, rows, "_GlitterUVMode", free);
-        texture_color(ui, app, rows, "_GlitterColorTex", lang.pick("色 / マスク", "Color / Mask"), "_GlitterColor", ALPHA, free);
+        texture_color(
+            ui,
+            app,
+            rows,
+            "_GlitterColorTex",
+            lang.t("look-color-mask"),
+            "_GlitterColor",
+            ALPHA,
+            free,
+        );
         inner(rows, |rows| {
             choice_prop(ui, app, rows, "_GlitterColorTex_UVMode", free);
-            for name in ["_GlitterMainStrength", "_GlitterEnableLighting", "_GlitterShadowMask"] {
+            for name in [
+                "_GlitterMainStrength",
+                "_GlitterEnableLighting",
+                "_GlitterShadowMask",
+            ] {
                 float_row(ui, app, rows, name, free);
             }
             toggle_prop(ui, app, rows, "_GlitterBackfaceMask", free);
-            if liltoon::shader_info(app.doc.drawn_look()).mode == RenderMode::Transparent {
+            if liltoon::shader_info(app.session.doc.drawn_look()).mode == RenderMode::Transparent {
                 toggle_prop(ui, app, rows, "_GlitterApplyTransparency", free);
             }
         });
         rows.space(2.0);
         glitter_params(ui, app, rows, free);
         let p2 = "_GlitterParams2";
-        vector_part(ui, app, rows, p2, 0, lang.pick("点滅の速度", "Blink Speed"), (0.0, 10.0), free);
-        vector_part(ui, app, rows, p2, 1, lang.pick("角度制限", "Angle limit"), (0.0, 1.0), free);
-        vector_part(ui, app, rows, p2, 2, lang.pick("ライト方向の影響度", "Light direction strength"), (0.0, 1.0), free);
-        vector_part(ui, app, rows, p2, 3, lang.pick("ランダムカラー", "Color Randomness"), (0.0, 1.0), free);
+        vector_part(
+            ui,
+            app,
+            rows,
+            p2,
+            0,
+            lang.t("look-blink-speed"),
+            (0.0, 10.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            p2,
+            1,
+            lang.t("look-angle-limit"),
+            (0.0, 1.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            p2,
+            2,
+            lang.t("look-light-direction-strength"),
+            (0.0, 1.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            p2,
+            3,
+            lang.t("look-color-randomness"),
+            (0.0, 1.0),
+            free,
+        );
         float_row(ui, app, rows, "_GlitterNormalStrength", free);
         float_row(ui, app, rows, "_GlitterPostContrast", free);
     });
@@ -1628,24 +2483,33 @@ fn glitter(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 /// 感度は `_GlitterSensitivity` / 密度）。
 fn glitter_params(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     let lang = app.lang;
-    let look = app.doc.drawn_look().clone();
+    let look = app.session.doc.drawn_look().clone();
     let mut next = fields::glitter_shown(
         liltoon::value(&look, "_GlitterParams1"),
         liltoon::number(&look, "_GlitterSensitivity"),
     );
     let mut changed = false;
-    let specs: [(&str, &str, f32, f32); 5] = [
-        ("サイズ X", "Scale X", 0.0, 10.0),
-        ("サイズ Y", "Scale Y", 0.0, 10.0),
-        ("パーティクルサイズ", "Particle Size", 0.0, 2.0),
-        ("密度", "Density", 0.001, 1.0),
-        ("感度", "Sensitivity", 0.0, 100.0),
+    let specs: [(&str, f32, f32); 5] = [
+        (lang.t("look-scale-x"), 0.0, 10.0),
+        (lang.t("look-scale-y"), 0.0, 10.0),
+        (lang.t("look-particle-size"), 0.0, 2.0),
+        (lang.t("look-density"), 0.001, 1.0),
+        (lang.t("look-sensitivity"), 0.0, 100.0),
     ];
-    for (k, (ja, en, lo, hi)) in specs.into_iter().enumerate() {
-        let (label, tip) = marked(app, "_GlitterParams1", lang.pick(ja, en));
-        let spec = SliderSpec::new(&label, lo, hi, NumberFormat { decimals: 3, trim: false, suffix: "" })
-            .tooltip(&tip)
-            .enabled(free);
+    for (k, (name, lo, hi)) in specs.into_iter().enumerate() {
+        let (label, tip) = marked(app, "_GlitterParams1", name);
+        let spec = SliderSpec::new(
+            &label,
+            lo,
+            hi,
+            NumberFormat {
+                decimals: 3,
+                trim: false,
+                suffix: "",
+            },
+        )
+        .tooltip(&tip)
+        .enabled(free);
         let out = w::slider(ui, rows.slider_row(), ("look.glitter", k), next[k], &spec);
         if out.changed {
             changed = true;
@@ -1661,22 +2525,49 @@ fn glitter_params(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) 
 }
 
 fn outline(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.outline", "輪郭線設定", "Outline", Section::Outline) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.outline",
+        |l| l.t("look-outline-2"),
+        Section::Outline,
+    ) {
         return;
     }
     let lang = app.lang;
     // 節の頭の入切（Unity ではシェーダーの名前が変わる: lilToon ↔ lilToonOutline）
-    let info = liltoon::shader_info(app.doc.drawn_look());
-    let mut label = lang.pick("輪郭線", "Outline").to_owned();
+    let info = liltoon::shader_info(app.session.doc.drawn_look());
+    let mut label = lang.t("look-outline").to_owned();
     let mut tip = "lilToonOutline".to_owned();
-    if let Some(received) = app.doc.received_look().filter(|_| !app.doc.look().shader.is_empty()) {
+    if let Some(received) = app
+        .session
+        .doc
+        .received_look()
+        .filter(|_| !app.session.doc.look().shader.is_empty())
+    {
         let unity = liltoon::shader_info(&received.look);
         if unity.outline != info.outline {
             label += " •";
-            tip += &format!("\nUnity: {}", if unity.outline { lang.pick("入", "On") } else { lang.pick("切", "Off") });
+            tip += &format!(
+                "\nUnity: {}",
+                if unity.outline {
+                    lang.t("look-on")
+                } else {
+                    lang.t("look-off")
+                }
+            );
         }
     }
-    if let Some(next) = toggle_row(ui, rows, "look.outline", &label, info.outline, Some(tip.as_str()), free) {
+    if let Some(next) = toggle_row(
+        ui,
+        rows,
+        "look.outline",
+        &label,
+        info.outline,
+        Some(tip.as_str()),
+        free,
+    ) {
         app.apply(look_action(LookOp::Outline(next)));
     }
     if !info.outline {
@@ -1684,24 +2575,42 @@ fn outline(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
     }
     inner(rows, |rows| {
         let label = if info.mode == RenderMode::Opaque {
-            lang.pick("色", "Color")
+            lang.t("look-color-2")
         } else {
-            lang.pick("色 / 透明度", "Color / Alpha")
+            lang.t("look-color-alpha")
         };
-        texture_color(ui, app, rows, "_OutlineTex", label, "_OutlineColor", ALPHA, free);
+        texture_color(
+            ui,
+            app,
+            rows,
+            "_OutlineTex",
+            label,
+            "_OutlineColor",
+            ALPHA,
+            free,
+        );
         inner(rows, |rows| hsvg(ui, app, rows, "_OutlineTexHSVG", free));
         rows.space(2.0);
-        group_label(ui, rows, lang.pick("ハイライト", "Highlight"));
+        group_label(ui, rows, lang.t("look-highlight"));
         inner(rows, |rows| {
             color_row(ui, app, rows, "_OutlineLitColor", None, ALPHA, free);
-            if liltoon::value(app.doc.drawn_look(), "_OutlineLitColor")[3] > 0.0 {
+            if liltoon::value(app.session.doc.drawn_look(), "_OutlineLitColor")[3] > 0.0 {
                 toggle_prop(ui, app, rows, "_OutlineLitApplyTex", free);
-                let look = app.doc.drawn_look().clone();
+                let look = app.session.doc.drawn_look().clone();
                 let scale = liltoon::number(&look, "_OutlineLitScale");
                 let offset = liltoon::number(&look, "_OutlineLitOffset");
                 let (min_label, tip) = marked(app, "_OutlineLitScale", "Min");
                 let (max_label, _) = marked(app, "_OutlineLitScale", "Max");
-                if let Some((lo, hi)) = remap_rows(ui, rows, ("outline", 0), (&min_label, &max_label), &tip, scale, offset, free) {
+                if let Some((lo, hi)) = remap_rows(
+                    ui,
+                    rows,
+                    ("outline", 0),
+                    (&min_label, &max_label),
+                    &tip,
+                    scale,
+                    offset,
+                    free,
+                ) {
                     app.apply(look_action(fields::outline_lit_op(lo, hi, true)));
                 }
                 toggle_prop(ui, app, rows, "_OutlineLitShadowReceive", free);
@@ -1710,7 +2619,14 @@ fn outline(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
         rows.space(2.0);
         float_row(ui, app, rows, "_OutlineEnableLighting", free);
         rows.space(2.0);
-        slot_row(ui, app, rows, "_OutlineWidthMask", Some(lang.pick("マスクと太さ", "Mask & Width")), free);
+        slot_row(
+            ui,
+            app,
+            rows,
+            "_OutlineWidthMask",
+            Some(lang.t("look-mask-width")),
+            free,
+        );
         inner(rows, |rows| {
             float_row_in(ui, app, rows, "", "_OutlineWidth", Some("Width"), free);
             float_row(ui, app, rows, "_OutlineFixWidth", free);
@@ -1722,21 +2638,63 @@ fn outline(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 }
 
 fn distance_fade(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
-    if !sub(ui, app, rows, "look.distancefade", "距離フェード", "Distance Fade", Section::DistanceFade) {
+    if !sub(
+        ui,
+        app,
+        rows,
+        "look.distancefade",
+        |l| l.t("look-distance-fade"),
+        Section::DistanceFade,
+    ) {
         return;
     }
     let lang = app.lang;
     color_row(ui, app, rows, "_DistanceFadeColor", None, ALPHA, free);
     inner(rows, |rows| {
         let name = "_DistanceFade";
-        vector_part(ui, app, rows, name, 0, lang.pick("開始距離", "Start Distance"), (0.0, 10.0), free);
-        vector_part(ui, app, rows, name, 1, lang.pick("終了距離", "End Distance"), (0.0, 10.0), free);
-        vector_part(ui, app, rows, name, 2, lang.pick("強度", "Strength"), (0.0, 1.0), free);
-        vector_toggle(ui, app, rows, name, 3, lang.pick("裏面を影にする", "Backface Force Shadow"), free);
+        vector_part(
+            ui,
+            app,
+            rows,
+            name,
+            0,
+            lang.t("look-start-distance"),
+            (0.0, 10.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            name,
+            1,
+            lang.t("look-end-distance"),
+            (0.0, 10.0),
+            free,
+        );
+        vector_part(
+            ui,
+            app,
+            rows,
+            name,
+            2,
+            lang.t("look-strength"),
+            (0.0, 1.0),
+            free,
+        );
+        vector_toggle(
+            ui,
+            app,
+            rows,
+            name,
+            3,
+            lang.t("look-backface-force-shadow"),
+            free,
+        );
         choice_prop(ui, app, rows, "_DistanceFadeMode", free);
     });
     rows.space(2.0);
-    group_label(ui, rows, lang.pick("リムライト", "Rim Light"));
+    group_label(ui, rows, lang.t("look-rim-light"));
     inner(rows, |rows| {
         color_row(ui, app, rows, "_DistanceFadeRimColor", None, ALPHA, free);
         float_row(ui, app, rows, "_DistanceFadeRimFresnelPower", free);
@@ -1749,7 +2707,7 @@ fn distance_fade(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, free: bool) {
 pub fn entries(app: &AppState, choice: LookChoice) -> Vec<Entry<Action>> {
     let lang = app.lang;
     let free = !app.is_stroking() && app.read_only_reason().is_none();
-    let look = app.doc.drawn_look();
+    let look = app.session.doc.drawn_look();
     // 複数のプロパティを 1 回で決める項目（ミラーモード・複製モード・光沢のタイプ）は `fields` の操作
     // 接頭辞と名前の後ろからプロパティの名前（表の 'static の名前）
     let named = |prefix: &str, s: &str| -> &'static str {
@@ -1786,7 +2744,7 @@ pub fn entries(app: &AppState, choice: LookChoice) -> Vec<Entry<Action>> {
                 .enumerate()
                 .map(|(i, o)| {
                     let mut e = Entry::item(
-                        lang.pick(o.0, o.1),
+                        o.get(lang),
                         look_action(LookOp::Value {
                             name,
                             value: LookValue::Float(i as f32),
@@ -1805,25 +2763,36 @@ pub fn entries(app: &AppState, choice: LookChoice) -> Vec<Entry<Action>> {
         LookChoice::Slot(index) => slot_entries(app, index, free),
         LookChoice::Plane(index, k) => plane_entries(app, index, k, free),
         LookChoice::SpecularMode => {
-            let current = specular_mode(liltoon::on(look, "_ApplySpecular"), liltoon::on(look, "_SpecularToon"));
+            let current = specular_mode(
+                liltoon::on(look, "_ApplySpecular"),
+                liltoon::on(look, "_SpecularToon"),
+            );
             SPECULAR
                 .iter()
                 .enumerate()
                 .map(|(i, n)| {
-                    Entry::item(n.pick(lang), look_action(fields::specular_op(i)))
+                    Entry::item(n.get(lang), look_action(fields::specular_op(i)))
                         .radio(current == i)
                         .enabled(free)
                 })
                 .collect()
         }
         LookChoice::Mirror(prefix) => {
-            let (left, right, flip) = (named(prefix, "IsLeftOnly"), named(prefix, "IsRightOnly"), named(prefix, "ShouldFlipMirror"));
-            let current = mirror_mode(liltoon::on(look, left), liltoon::on(look, right), liltoon::on(look, flip));
+            let (left, right, flip) = (
+                named(prefix, "IsLeftOnly"),
+                named(prefix, "IsRightOnly"),
+                named(prefix, "ShouldFlipMirror"),
+            );
+            let current = mirror_mode(
+                liltoon::on(look, left),
+                liltoon::on(look, right),
+                liltoon::on(look, flip),
+            );
             MIRROR
                 .iter()
                 .enumerate()
                 .map(|(i, n)| {
-                    Entry::item(n.pick(lang), look_action(fields::mirror_op(prefix, i)))
+                    Entry::item(n.get(lang), look_action(fields::mirror_op(prefix, i)))
                         .radio(current == i)
                         .enabled(free)
                 })
@@ -1835,7 +2804,7 @@ pub fn entries(app: &AppState, choice: LookChoice) -> Vec<Entry<Action>> {
             COPY.iter()
                 .enumerate()
                 .map(|(i, n)| {
-                    Entry::item(n.pick(lang), look_action(fields::copy_op(prefix, i)))
+                    Entry::item(n.get(lang), look_action(fields::copy_op(prefix, i)))
                         .radio(current == i)
                         .enabled(free)
                 })
@@ -1859,11 +2828,11 @@ fn choice_drawn(name: &str, value: usize) -> bool {
 /// 描かない値の理由（ツールチップ）。
 fn not_drawn_reason(lang: Lang, name: &str) -> &'static str {
     if name.ends_with("UVMode") {
-        lang.pick("描かない（モデルの UV は UV0 だけ。UV0 で読む）", "Not drawn (the model has UV0 only; reads UV0)")
+        lang.t("look-not-drawn-the-model-has")
     } else if name == "_OutlineVertexR2Width" {
-        lang.pick("描かない（モデルの頂点カラーを持たない）", "Not drawn (the model has no vertex colors)")
+        lang.t("look-not-drawn-the-model-has-2")
     } else {
-        lang.pick("描かない（値は持つ）", "Not drawn (the value is kept)")
+        lang.t("look-not-drawn-the-value-is")
     }
 }
 
@@ -1872,16 +2841,16 @@ fn slot_entries(app: &AppState, index: usize, free: bool) -> Vec<Entry<Action>> 
     let slot = SLOTS[index];
     let name = slot.name;
     // 選べる項目の印は利用者の割り当て（割り当てを外すと、Unity から受けた割り当て・絵か既定で描く）
-    let current = app.doc.look().textures.get(name).copied();
+    let current = app.session.doc.look().textures.get(name).copied();
     let set = |source: Option<TextureSource>| look_action(LookOp::Texture { slot: name, source });
-    let received = app.doc.received_look();
+    let received = app.session.doc.received_look();
     let unset = match received {
         Some(r) if r.look.textures.contains_key(name) => format!(
             "{}（Unity）",
             source_name(app, &slot, r.look.textures.get(name))
         ),
         Some(r) if r.images.contains_key(name) || r.missing.contains_key(name) => {
-            lang.pick("Unity のテクスチャ", "Unity texture").to_owned()
+            lang.t("look-unity-texture").to_owned()
         }
         _ => default_name(lang, slot.default).to_owned(),
     };
@@ -1889,23 +2858,38 @@ fn slot_entries(app: &AppState, index: usize, free: bool) -> Vec<Entry<Action>> 
         .radio(current.is_none())
         .enabled(free)];
     v.push(Entry::Separator);
-    for c in app.doc.channels() {
+    for c in app.session.doc.channels() {
         v.push(
-            Entry::item(channel_name(lang, &app.doc, c), set(Some(TextureSource::Channel(c))))
-                .radio(current == Some(TextureSource::Channel(c)))
-                .enabled(free),
+            Entry::item(
+                channel_name(lang, &app.session.doc, c),
+                set(Some(TextureSource::Channel(c))),
+            )
+            .radio(current == Some(TextureSource::Channel(c)))
+            .enabled(free),
         );
     }
     // チャンネルの選択肢の最後: スロットの名前で新しいチャンネルを作って割り当てる（マットキャップの絵のスロットは描くものではない）
     if let Some(spec) = super::paint_channel_spec(&slot, lang) {
-        let made = super::free_name(&app.doc, &spec.name);
-        v.push(new_channel_entry(lang, &made, LookOp::NewChannel { slot: name, plane: None }, free));
+        let made = super::free_name(&app.session.doc, &spec.name);
+        v.push(new_channel_entry(
+            lang,
+            &made,
+            LookOp::NewChannel {
+                slot: name,
+                plane: None,
+            },
+            free,
+        ));
     }
     v.push(Entry::Separator);
     let packed = match current {
         Some(TextureSource::Packed(p)) => p,
         Some(TextureSource::Channel(c)) => {
-            let scalar = app.doc.channel_info(c).is_some_and(|i| i.kind == ChannelKind::Scalar);
+            let scalar = app
+                .session
+                .doc
+                .channel_info(c)
+                .is_some_and(|i| i.kind == ChannelKind::Scalar);
             std::array::from_fn(|k| {
                 if scalar && k == 3 {
                     PlaneSource::One
@@ -1919,16 +2903,30 @@ fn slot_entries(app: &AppState, index: usize, free: bool) -> Vec<Entry<Action>> 
         }
         _ => {
             let d = slot.default.rgba();
-            std::array::from_fn(|k| if d[k] > 0.5 { PlaneSource::One } else { PlaneSource::Zero })
+            std::array::from_fn(|k| {
+                if d[k] > 0.5 {
+                    PlaneSource::One
+                } else {
+                    PlaneSource::Zero
+                }
+            })
         }
     };
     v.push(
-        Entry::item(lang.pick("成分ごと", "Per Component"), set(Some(TextureSource::Packed(packed))))
-            .radio(matches!(current, Some(TextureSource::Packed(_))))
-            .enabled(free),
+        Entry::item(
+            lang.t("look-per-component"),
+            set(Some(TextureSource::Packed(packed))),
+        )
+        .radio(matches!(current, Some(TextureSource::Packed(_))))
+        .enabled(free),
     );
     if slot.usage == SlotUse::Image {
-        let images: Vec<_> = app.shelf.resources().iter().filter(|r| r.kind == "image").collect();
+        let images: Vec<_> = app
+            .shelf
+            .resources()
+            .iter()
+            .filter(|r| r.kind == "image")
+            .collect();
         if !images.is_empty() {
             v.push(Entry::Separator);
         }
@@ -1949,7 +2947,14 @@ fn slot_entries(app: &AppState, index: usize, free: bool) -> Vec<Entry<Action>> 
 fn plane_entries(app: &AppState, index: usize, k: u8, free: bool) -> Vec<Entry<Action>> {
     let lang = app.lang;
     let slot = SLOTS[index];
-    let Some(TextureSource::Packed(planes)) = app.doc.drawn_look().textures.get(slot.name).copied() else {
+    let Some(TextureSource::Packed(planes)) = app
+        .session
+        .doc
+        .drawn_look()
+        .textures
+        .get(slot.name)
+        .copied()
+    else {
         return Vec::new();
     };
     let set = |p: PlaneSource| {
@@ -1962,35 +2967,59 @@ fn plane_entries(app: &AppState, index: usize, k: u8, free: bool) -> Vec<Entry<A
     };
     let current = planes[k as usize];
     let mut v = vec![
-        Entry::item("0", set(PlaneSource::Zero)).radio(current == PlaneSource::Zero).enabled(free),
-        Entry::item("1", set(PlaneSource::One)).radio(current == PlaneSource::One).enabled(free),
+        Entry::item("0", set(PlaneSource::Zero))
+            .radio(current == PlaneSource::Zero)
+            .enabled(free),
+        Entry::item("1", set(PlaneSource::One))
+            .radio(current == PlaneSource::One)
+            .enabled(free),
         Entry::Separator,
     ];
-    for c in app.doc.channels() {
-        let scalar = app.doc.channel_info(c).is_some_and(|i| i.kind == ChannelKind::Scalar);
+    for c in app.session.doc.channels() {
+        let scalar = app
+            .session
+            .doc
+            .channel_info(c)
+            .is_some_and(|i| i.kind == ChannelKind::Scalar);
         let components: &[u8] = if scalar { &[0] } else { &[0, 1, 2, 3] };
         for &component in components {
-            let p = PlaneSource::Channel { channel: c, component };
-            let name = channel_name(lang, &app.doc, c);
-            let label = if scalar { name } else { format!("{name} {}", ["R", "G", "B", "A"][component as usize]) };
+            let p = PlaneSource::Channel {
+                channel: c,
+                component,
+            };
+            let name = channel_name(lang, &app.session.doc, c);
+            let label = if scalar {
+                name
+            } else {
+                format!("{name} {}", ["R", "G", "B", "A"][component as usize])
+            };
             v.push(Entry::item(label, set(p)).radio(current == p).enabled(free));
         }
     }
     // 最後: この成分だけの新しいスカラーのチャンネル（名前は描く口と同じ名前に成分の文字）
     if k < 4 {
-        let base = super::paint_channel_spec(&slot, lang).map_or_else(|| slot.label(lang).to_owned(), |spec| spec.name);
-        let made = super::free_name(&app.doc, &format!("{base} {}", ["R", "G", "B", "A"][k as usize]));
-        v.push(new_channel_entry(lang, &made, LookOp::NewChannel { slot: slot.name, plane: Some(k) }, free));
+        let base = super::paint_channel_spec(&slot, lang)
+            .map_or_else(|| slot.label(lang).to_owned(), |spec| spec.name);
+        let made = super::free_name(
+            &app.session.doc,
+            &format!("{base} {}", ["R", "G", "B", "A"][k as usize]),
+        );
+        v.push(new_channel_entry(
+            lang,
+            &made,
+            LookOp::NewChannel {
+                slot: slot.name,
+                plane: Some(k),
+            },
+            free,
+        ));
     }
     v
 }
 
 /// 「新しいチャンネル」の項目（押すと `made` の名前でチャンネルを作って割り当て、描くチャンネルにする。何が起きるかはツールチップ）。
 fn new_channel_entry(lang: Lang, made: &str, op: LookOp, free: bool) -> Entry<Action> {
-    Entry::item(lang.pick("新しいチャンネル", "New Channel"), look_action(op))
+    Entry::item(lang.t("look-new-channel"), look_action(op))
         .enabled(free)
-        .tooltip(lang.pick(
-            format!("「{made}」を作って割り当てる（描くチャンネルにもなる）"),
-            format!("Creates and assigns \"{made}\", and makes it the channel to paint"),
-        ))
+        .tooltip(lang.f("look-creates-and-assigns-and-makes-tip", &[("made", &made)]))
 }

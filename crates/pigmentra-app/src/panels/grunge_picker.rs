@@ -19,17 +19,17 @@ pub const GAP: f32 = 4.0;
 /// プリセットの名前。
 pub fn preset_name(lang: Lang, preset: GrungePreset) -> &'static str {
     match preset {
-        GrungePreset::Stain => lang.pick("汚れの斑", "Stains"),
-        GrungePreset::Rust => lang.pick("錆の斑", "Rust"),
-        GrungePreset::Scratches => lang.pick("傷の筋", "Scratches"),
-        GrungePreset::Dust => lang.pick("ほこり", "Dust"),
-        GrungePreset::Fingerprints => lang.pick("指紋", "Fingerprints"),
-        GrungePreset::Weave => lang.pick("布目", "Weave"),
-        GrungePreset::Cracks => lang.pick("ひび", "Cracks"),
-        GrungePreset::Splatter => lang.pick("飛沫", "Splatter"),
-        GrungePreset::Peeling => lang.pick("塗装の剥げ", "Peeling"),
-        GrungePreset::WoodGrain => lang.pick("木目", "Wood Grain"),
-        GrungePreset::Pebbles => lang.pick("革のしぼ", "Leather Grain"),
+        GrungePreset::Stain => lang.t("panels-stains"),
+        GrungePreset::Rust => lang.t("panels-rust"),
+        GrungePreset::Scratches => lang.t("panels-scratches"),
+        GrungePreset::Dust => lang.t("panels-dust"),
+        GrungePreset::Fingerprints => lang.t("panels-fingerprints"),
+        GrungePreset::Weave => lang.t("panels-weave"),
+        GrungePreset::Cracks => lang.t("panels-cracks"),
+        GrungePreset::Splatter => lang.t("panels-splatter"),
+        GrungePreset::Peeling => lang.t("panels-peeling"),
+        GrungePreset::WoodGrain => lang.t("panels-wood-grain"),
+        GrungePreset::Pebbles => lang.t("panels-leather-grain"),
     }
 }
 
@@ -82,14 +82,14 @@ fn images(ctx: &Context) -> Option<Images> {
             ctx.request_repaint();
         });
     }
-    // 別の窓（コンテキスト）からも、できるまで見に来る
+    // 別のウィンドウ（コンテキスト）からも、できるまで見に来る
     ctx.request_repaint_after(std::time::Duration::from_millis(30));
     None
 }
 
 type Textures = Arc<Mutex<HashMap<GrungePreset, TextureHandle>>>;
 
-/// プリセットの見本のテクスチャ（できていれば。初めて使うときにこの窓の GPU へ上げる）。
+/// プリセットの見本のテクスチャ（できていれば。初めて使うときにこのウィンドウの GPU へ上げる）。
 pub fn texture(ctx: &Context, preset: GrungePreset) -> Option<TextureHandle> {
     let images = images(ctx)?;
     let textures: Textures = ctx.data_mut(|d| {
@@ -110,7 +110,7 @@ pub fn texture(ctx: &Context, preset: GrungePreset) -> Option<TextureHandle> {
     Some(handle)
 }
 
-/// 見本が全部できているか（この窓のテクスチャに上げたかは問わない）。
+/// 見本が全部できているか（このウィンドウのテクスチャに上げたかは問わない）。
 pub fn ready() -> bool {
     store().lock().unwrap().images.is_some()
 }

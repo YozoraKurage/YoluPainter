@@ -74,8 +74,7 @@ fn check(g: &mut ResidentCompositor, d: &Document, what: &str, premultiplied: bo
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     // インスタンスは 1 つだけ作り、デバイスを `from_device` で共有する（インスタンスを作り直すと落ちる環境がある）
-    let instance =
-        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let instance = wgpu::Instance::new(pigmentra_gpu::instance_descriptor());
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
     let info = adapter.get_info();
@@ -152,9 +151,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         d.undo()?;
         worst = worst.max(check(&mut g, &d, "取消", premultiplied));
         d.move_layer_to(clip, None, 0)?;
-        worst = worst.max(check(&mut g, &d, "層の並べ替え", premultiplied));
+        worst = worst.max(check(&mut g, &d, "レイヤーの並べ替え", premultiplied));
         d.remove_layer(a)?;
-        worst = worst.max(check(&mut g, &d, "層の削除", premultiplied));
+        worst = worst.max(check(&mut g, &d, "レイヤーの削除", premultiplied));
     }
     println!("最大差の最悪値 {worst}");
     Ok(())

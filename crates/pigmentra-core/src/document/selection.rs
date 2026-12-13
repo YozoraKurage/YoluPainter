@@ -6,6 +6,7 @@
 //! - 塗りつぶし（バケツ）は、渡した範囲と選択範囲の重なり（どちらかが無ければもう片方、どちらも無ければ全体）を、量の割合で
 //!   塗る。どれも 1 回の Undo で、タイルの前後の状態を持つ。予算（ストロークの巻き戻しと画素）を超えたら何も変えずに断る。
 
+use crate::Reason;
 use rayon::prelude::*;
 
 use super::{Command, Document, Entry, Target, TileChange};
@@ -45,7 +46,7 @@ impl Document {
         self.set_selection(None)
     }
 
-    /// 新しい形を今の選択範囲と組み合わせて選択範囲にする（画面の選択の道具: Shift で足す・Ctrl で引く・両方で重ねる）。
+    /// 新しい形を今の選択範囲と組み合わせて選択範囲にする（画面の選択のツール: Shift で足す・Ctrl で引く・両方で重ねる）。
     /// 置き換えか選択が無いときは形そのもの（引くなら選択なし）。1 回の Undo。
     pub fn combine_selection(
         &mut self,
@@ -67,7 +68,7 @@ impl Document {
         self.ensure_no_stroke()?;
         if !self.undo.is_empty() || !self.redo.is_empty() {
             return Err(CoreError::Unsupported(
-                "選択範囲を戻せるのは読み込みの直後だけ",
+                Reason::SelectionRestoreOnlyAfterLoading,
             ));
         }
         self.check_selection_size(mask.as_ref())?;
@@ -82,14 +83,16 @@ impl Document {
                     || m.height() != self.height
                     || m.tile_size() != self.tile_size =>
             {
-                Err(CoreError::InvalidArgument("選択範囲の大きさが文書と違う"))
+                Err(CoreError::InvalidArgument(
+                    Reason::SelectionSizeDoesNotMatchCanvas,
+                ))
             }
             _ => Ok(()),
         }
     }
 
-    /// 層のチャンネルを色で塗る（バケツ）: region（無ければ選択範囲、それも無ければ全体）の量 × 不透明度だけ Normal で重ねる。
-    /// erase なら色のアルファ × 量だけアルファを減らす。ラスターの層の有効なチャンネルだけ。画素が変わらなければ false
+    /// レイヤーのチャンネルを色で塗る（バケツ）: region（無ければ選択範囲、それも無ければ全体）の量 × 不透明度だけ Normal で重ねる。
+    /// erase なら色のアルファ × 量だけアルファを減らす。ラスターレイヤーの有効なチャンネルだけ。画素が変わらなければ false
     /// （履歴に積まない）。
     #[allow(clippy::too_many_arguments)]
     pub fn fill(
@@ -101,21 +104,21 @@ impl Document {
         region: Option<&SelectionMask>,
         erase: bool,
     ) -> Result<bool, CoreError> {
-        require_finite(opacity, "opacity")?;
+        require_finite(opacity, Reason::Opacity)?;
         if !(0.0..=1.0).contains(&opacity) {
-            return Err(CoreError::InvalidArgument("opacity"));
+            return Err(CoreError::InvalidArgument(Reason::Opacity));
         }
         self.ensure_no_stroke()?;
         self.require_channel(channel)?;
         let index = self.index_of(layer)?;
         if self.layers[index].kind != LayerKind::Raster {
-            return Err(CoreError::Unsupported("塗りつぶしはラスターの層だけ"));
+            return Err(CoreError::Unsupported(Reason::FillNeedsRasterLayer));
         }
         if !self.layers[index].is_channel_enabled(channel) {
-            return Err(CoreError::Unsupported("無効のチャンネルには塗れない"));
+            return Err(CoreError::Unsupported(Reason::CannotFillDisabledChannel));
         }
         let keep_alpha = self.pixel_write_guard(layer, erase)?;
-        // パスの層の断りはロックのあと（C# の PaintableSurface は RefuseLockedPixels → RefusePathLayer の順）
+        // パスレイヤーの断りはロックのあと（C# の PaintableSurface は RefuseLockedPixels → RefusePathLayer の順）
         self.refuse_path_layer(index)?;
         let created = self.ensure_surface(index, channel);
         let r = self.edit_region(
@@ -130,7 +133,7 @@ impl Document {
         r
     }
 
-    /// 層のマスクを塗る（バケツ）: 隠す量を、amount × 範囲の量の割合だけ 255 へ（reveal なら 0 へ）寄せる。どの種類の層の
+    /// レイヤーのマスクを塗る（バケツ）: 隠す量を、amount × 範囲の量の割合だけ 255 へ（reveal なら 0 へ）寄せる。どの種類のレイヤーの
     /// マスクにも塗れる。
     pub fn fill_mask(
         &mut self,
@@ -139,15 +142,15 @@ impl Document {
         region: Option<&SelectionMask>,
         reveal: bool,
     ) -> Result<bool, CoreError> {
-        require_finite(amount, "amount")?;
+        require_finite(amount, Reason::Amount)?;
         if !(0.0..=1.0).contains(&amount) {
-            return Err(CoreError::InvalidArgument("amount"));
+            return Err(CoreError::InvalidArgument(Reason::Amount));
         }
         self.ensure_no_stroke()?;
         let index = self.index_of(layer)?;
         // マスクの有無がロックより先（C# の RequireMask のあとに RefuseLockedAttributes）
         if self.layers[index].mask.is_none() {
-            return Err(CoreError::Unsupported("層にマスクが無い"));
+            return Err(CoreError::Unsupported(Reason::LayerHasNoMask));
         }
         self.refuse_lock(layer, super::LayerLocks::ALL)?;
         self.edit_region(index, Target::Mask, region, move |start, coverage| {
@@ -164,7 +167,9 @@ impl Document {
             return Ok(self.selection.clone());
         };
         if r.width() != self.width || r.height() != self.height || r.tile_size() != self.tile_size {
-            return Err(CoreError::InvalidArgument("範囲の大きさが文書と違う"));
+            return Err(CoreError::InvalidArgument(
+                Reason::RegionSizeDoesNotMatchCanvas,
+            ));
         }
         Ok(Some(match &self.selection {
             None => r.clone(),
@@ -231,6 +236,7 @@ impl Document {
                 layer,
                 target,
                 changes,
+                created: false,
             },
             cost,
         });
@@ -257,7 +263,9 @@ impl Document {
         let mut changes: Vec<TileChange> = Vec::new();
         let mut failure = None;
         'batches: for chunk in coords.chunks(batch) {
-            let computed: Vec<Option<(bool, Option<Tile>)>> = {
+            // 選ばれていないタイルは None、ほかは（今と同じか, 書いた後のタイル）
+            type Computed = Option<(bool, Option<Tile>)>;
+            let computed: Vec<Result<Computed, CoreError>> = {
                 let surface = &*surface;
                 chunk
                     .par_iter()
@@ -266,13 +274,11 @@ impl Document {
                         if let Some(m) = &effective {
                             if !m.copy_tile(coord, &mut amounts).expect("文書の中のタイル")
                             {
-                                return None; // 選ばれていないタイル
+                                return Ok(None); // 選ばれていないタイル
                             }
                         }
                         let mut bytes = vec![0u8; n * 4];
-                        surface
-                            .copy_tile(coord, &mut bytes)
-                            .expect("文書の中のタイル");
+                        surface.copy_tile(coord, &mut bytes)?;
                         let w = (width - coord.x * ts).min(ts) as usize;
                         let h = (height - coord.y * ts).min(ts) as usize;
                         let t = ts as usize;
@@ -293,12 +299,22 @@ impl Document {
                                 bytes[o..o + 4].copy_from_slice(&next.to_array());
                             }
                         }
-                        let after = Tile::from_bytes(&bytes);
-                        Some((Tile::same(surface.tile(coord), after.as_ref()), after))
+                        let after = Tile::from_vec(bytes);
+                        Ok(Some((
+                            Tile::same(surface.tile(coord), after.as_ref()),
+                            after,
+                        )))
                     })
                     .collect()
             };
             for (&coord, result) in chunk.iter().zip(computed) {
+                let result = match result {
+                    Ok(r) => r,
+                    Err(e) => {
+                        failure = Some(e);
+                        break 'batches;
+                    }
+                };
                 let Some((same, after)) = result else {
                     continue; // 選ばれていないタイル
                 };

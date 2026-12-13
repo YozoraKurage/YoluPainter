@@ -12,22 +12,26 @@ pub fn is_installed_copy(exe: &Path) -> bool {
 
 /// 落としたインストーラーを置く利用者ごとのフォルダ（ほかの利用者が差し替えられない場所）。
 /// アンインストーラーもここを片付ける（installer/pigmentra.nsi の `updates`）。
+/// macOS は何も落とさない（新しい版を知らせて、リリースのページを開くだけ）ので、置き場を持たない。
 pub fn staging_dir() -> Option<PathBuf> {
-    let absolute = |key: &str| {
-        std::env::var_os(key)
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-    };
-    let base = if cfg!(windows) {
-        absolute("LOCALAPPDATA")?
-    } else {
-        absolute("XDG_CACHE_HOME").or_else(|| absolute("HOME").map(|home| home.join(".cache")))?
+    staging_for(std::env::consts::OS, |key| {
+        std::env::var_os(key).map(PathBuf::from)
+    })
+}
+
+fn staging_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let absolute = |key: &str| env(key).filter(|p| p.is_absolute());
+    let base = match os {
+        "windows" => absolute("LOCALAPPDATA")?,
+        "macos" => return None,
+        _ => absolute("XDG_CACHE_HOME")
+            .or_else(|| absolute("HOME").map(|home| home.join(".cache")))?,
     };
     Some(base.join("Pigmentra").join("updates"))
 }
 
 /// この実行ファイルを動かしている、自分以外の起動があるか。インストーラーは、動いている exe を書き換えられず待つので、
-/// 別の窓が開いたまま更新を始めると、更新した窓だけが閉じて何も入らない。更新を始める前に、これで断る。
+/// 別のウィンドウが開いたまま更新を始めると、更新したウィンドウだけが閉じて何も入らない。更新を始める前に、これで断る。
 ///
 /// 見つけ方は、Windows ではプロセスの実行ファイルの完全なパスを比べる（自分のプロセスは除く）。インストーラーが待つ理由
 /// （同じ exe のファイルを別のプロセスが使っている）と同じ物差しで、別の場所に入れた版（ポータブル版など）の起動は数えない。
@@ -407,5 +411,32 @@ mod tests {
             assert!(dir.ends_with("Pigmentra/updates") || dir.ends_with(r"Pigmentra\updates"));
             assert!(dir.is_absolute());
         }
+    }
+
+    #[test]
+    fn macos_keeps_no_staging_folder_because_it_downloads_nothing() {
+        // Windows ではドライブが無い道は絶対の道にならないので、`C:` を付けて絶対の道にする
+        let abs = |path: &str| {
+            PathBuf::from(if cfg!(windows) {
+                format!("C:{path}")
+            } else {
+                path.to_owned()
+            })
+        };
+        let home = |key: &str| (key == "HOME").then(|| abs("/Users/u"));
+        assert_eq!(staging_for("macos", home), None);
+        // ほかの OS は今までどおり（Linux は XDG か ~/.cache）
+        assert_eq!(
+            staging_for("linux", home),
+            Some(abs("/Users/u/.cache/Pigmentra/updates"))
+        );
+        let xdg = |key: &str| (key == "XDG_CACHE_HOME").then(|| abs("/var/cache/u"));
+        assert_eq!(
+            staging_for("linux", xdg),
+            Some(abs("/var/cache/u/Pigmentra/updates"))
+        );
+        // 相対の環境変数は使わない
+        let relative = |key: &str| (key == "XDG_CACHE_HOME").then(|| PathBuf::from("cache"));
+        assert_eq!(staging_for("linux", relative), None);
     }
 }

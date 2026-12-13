@@ -1,4 +1,4 @@
-//! 面の計算の速さ（前半は tools/csharp-golden/run.sh surface-bench の C# と同じ中身）。
+//! 面の計算の速さ。
 //!   cargo run --release -p pigmentra-core --example surface_bench [回数]
 //! 立方体を 76 × 76 に分けて膨らませた球（69,312 三角形。Unity 版で測った実のアバターの 69,535 三角形に近い数）で、組み立て（溶接・隣り合わせ・
 //! BVH）、乱数のレイ 2 万本の 1 本あたり、2048² の面の上のダブ（半径 0.05・0.15、遮蔽のレイは並列）。どれも回数の中央値。
@@ -120,6 +120,7 @@ fn main() {
         pitch: 10.0,
         distance: 2.0,
         model_radius: 0.5,
+        ..Default::default()
     }
     .view(1280.0, 800.0);
     for radius in [0.05f32, 0.15, 0.3] {
@@ -135,6 +136,7 @@ fn main() {
         pitch: 0.0,
         distance: 1.6,
         model_radius: 0.6,
+        ..Default::default()
     }
     .view(1280.0, 800.0);
     for radius in [0.05f32, 0.15] {
@@ -240,7 +242,7 @@ fn compare(g: &Arc<SurfaceGeometry>, view: &CameraView, name: &str, radius: f32,
     );
 }
 
-/// 細かく折り返す蛇腹（40 層・つながった 1 つのメッシュ、76,800 三角形）。
+/// 細かく折り返す蛇腹（40 レイヤー・つながった 1 つのメッシュ、76,800 三角形）。
 fn crowded() -> Vec<SurfaceTriangle> {
     let mut t = Vec::new();
     let folds = 40;

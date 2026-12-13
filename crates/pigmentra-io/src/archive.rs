@@ -400,7 +400,10 @@ fn complete(f: &Files, level: u32, prefix: &str) -> Result<()> {
     )
 }
 /// .pgt に要る正本のエントリ（根か、形式 3 からはどれかのセットの下の `document.utpaint`）があるか。
-pub(crate) fn complete_pgt<'a>(mut names: impl Iterator<Item = &'a String>, level: u32) -> Result<()> {
+pub(crate) fn complete_pgt<'a>(
+    mut names: impl Iterator<Item = &'a String>,
+    level: u32,
+) -> Result<()> {
     check(
         names.any(|n| {
             n == "document.utpaint"
@@ -578,9 +581,7 @@ mod tests {
         for i in 0..1000 {
             a.files.insert(format!("x{i}"), Arc::from([0]));
         }
-        assert!(
-            Archive::build(a.files, 3, "application/x-pigmentra", "PIGMENTRA-PGT-").is_err()
-        );
+        assert!(Archive::build(a.files, 3, "application/x-pigmentra", "PIGMENTRA-PGT-").is_err());
     }
     #[test]
     fn local_header_and_truncated_zip_are_refused() {
@@ -610,7 +611,7 @@ mod tests {
         assert!(error.to_string().contains("予算"));
     }
 
-    // ───────────── 壊れた・偽った ZIP を作る道具と、書いた ZIP を読む道具 ─────────────
+    // ───────────── 壊れた・偽った ZIP を作るツールと、書いた ZIP を読むツール ─────────────
 
     /// 試験の間、このスレッドが 1 回で求めた確保の最大の大きさを測る。宣言の大きさだけで先に確保しないことの確認に使う。
     mod alloc_probe {
@@ -1091,7 +1092,7 @@ mod tests {
         assert_eq!(
             crc32_bitwise(b"123456789"),
             0xcbf4_3926,
-            "試験の CRC-32 が標準の確認値と合う"
+            "テストの CRC-32 が標準の確認値と合う"
         );
         let mut files = full_sample();
         files.insert("noise.bin".into(), noise(777, 3));
@@ -1608,11 +1609,8 @@ mod tests {
             if listed {
                 let mut lines = file_lines(&files);
                 lines.push(line(&name, &data));
-                z.entries[1] = Entry::deflated(
-                    MANIFEST,
-                    &manifest_bytes("PIGMENTRA-PGT-3", &lines),
-                    false,
-                );
+                z.entries[1] =
+                    Entry::deflated(MANIFEST, &manifest_bytes("PIGMENTRA-PGT-3", &lines), false);
             }
             let error = refusal(&z.build());
             assert!(
@@ -1862,10 +1860,11 @@ mod tests {
                         let same = read.level == old.level
                             && read.read_manifest() == Some(&old.manifest[..])
                             && read.files.len() == old.files.len()
-                            && read
-                                .files
-                                .iter()
-                                .all(|(k, v)| old.files.get(k).is_some_and(|o| v.in_memory() == Some(&o[..])));
+                            && read.files.iter().all(|(k, v)| {
+                                old.files
+                                    .get(k)
+                                    .is_some_and(|o| v.in_memory() == Some(&o[..]))
+                            });
                         if !same {
                             problems.push(format!("{}: 新しい読み手が違う中身で受理", what()));
                         }
@@ -1911,7 +1910,10 @@ mod tests {
             .map(|(k, v)| (k, crate::Blob::from(v)))
             .collect();
         let zip = t.scoped(|| crate::Package::build(files, 3).unwrap().to_bytes().unwrap());
-        assert!(zip.windows(4).any(|w| w == b"PK\x06\x06"), "zip64 の終端がある");
+        assert!(
+            zip.windows(4).any(|w| w == b"PK\x06\x06"),
+            "zip64 の終端がある"
+        );
         let limits = crate::Limits::default();
         let original = crate::Package::read_bytes(&zip, &limits).unwrap();
         assert_eq!(original.manifest_version(), 4);
@@ -1933,7 +1935,10 @@ mod tests {
                             let same = read.read_manifest() == original.read_manifest()
                                 && read.files.len() == original.files.len()
                                 && read.files.iter().all(|(k, v)| {
-                                    original.files.get(k).is_some_and(|o| v.in_memory() == o.in_memory())
+                                    original
+                                        .files
+                                        .get(k)
+                                        .is_some_and(|o| v.in_memory() == o.in_memory())
                                 });
                             if !same {
                                 problems.push(format!("{}: 違う中身で受理", what()));
@@ -1952,7 +1957,12 @@ mod tests {
                 judge4(&bad, &|| format!("offset {i} ^ {mask:#x}"));
             }
         }
-        let patterns: [&[u8]; 4] = [&[0xff, 0xff, 0xff, 0xff], &[0, 0, 0, 0], &[0xff; 8], &[0; 8]];
+        let patterns: [&[u8]; 4] = [
+            &[0xff, 0xff, 0xff, 0xff],
+            &[0, 0, 0, 0],
+            &[0xff; 8],
+            &[0; 8],
+        ];
         for pattern in patterns {
             for i in 0..=zip.len() - pattern.len() {
                 let mut bad = zip.clone();
@@ -1973,7 +1983,10 @@ mod tests {
             judge4(&zip[..n], &|| format!("切れた {n}"));
         }
         // 網羅が読み手を通っている（ほとんどを断り、時刻の欄などの無害な変更は受ける）
-        assert!(refused > 10_000 && accepted > 10, "断った {refused}、受けた {accepted}");
+        assert!(
+            refused > 10_000 && accepted > 10,
+            "断った {refused}、受けた {accepted}"
+        );
         assert_no_problems(&problems, started);
     }
     /// 全バイト位置の網羅（上の 3 本）が対象にする ZIP の大きさ。「小さな ZIP」の主張を測った範囲に結びつけ、

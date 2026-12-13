@@ -2,47 +2,55 @@
 //!
 //! - **読み込み**（新しいテクスチャセットか、今のセットの文書として）: **写しとしての取り込み**。別のスレッドで、ファイルを流して読み
 //!   （`psd::import_copy`。原本のバイト列は持たない）、core の文書にする。グループ（入れ子・通過/分離）・塗りつぶし（単色）・調整・マスク・
-//!   クリッピングは core の層になり、層のロック（lspf）は core の層のロックとして入る。合成に効かない情報は持たず、評価できない効果などは層の
-//!   画素のまま取り込み、**無視・落とす・変わるものは、取り込む前に確かめの窓へ層の名前と機能の名前で並べる**（0 件なら窓を出さない。「取り込む」を
-//!   押すまで何も入れない）。取り込めない（PSB・RGB8 以外・予算を超える・壊れている）ものだけ、何も変えずに理由を結果の窓で見せる。層の数・
-//!   画素の上限は設定の「レイヤーのメモリ」の予算（`load_source_bytes`）から決まる。層 ID は PSD のものを持つが、欠落・重複には新しい ID を振る
+//!   クリッピングは core のレイヤーになり、レイヤーのロック（lspf）は core のレイヤーのロックとして入る。合成に効かない情報は持たず、評価できない効果などはレイヤーの
+//!   画素のまま取り込み、**無視・落とす・変わるものは、取り込む前に確認のウィンドウへレイヤーの名前と機能の名前で並べる**（0 件ならウィンドウを出さない。「取り込む」を
+//!   押すまで何も入れない）。取り込めない（PSB・RGB8 以外・予算を超える・壊れている）ものだけ、何も変えずに理由を結果のウィンドウで見せる。レイヤーの数・
+//!   画素の上限は設定の「レイヤーのメモリ」の予算（`load_source_bytes`）から決まる。レイヤー ID は PSD のものを持つが、欠落・重複には新しい ID を振る
 //!   （名前では結び付けない）。PSD の原本は書き換えない（取り込んだファイルへ書き出すときは置き換える前に確かめ、書き出しはいつも新しい PSD）。
 //!   今のセットの文書を替える読み込みは、確かめを終えて入れるときに描いている最中か、読んでいる間に文書が変わっていれば入れない
 //!   （描きかけのストロークを取り残さず、描いたものを黙って捨てない）。
-//! - **書き出し**（今の文書）: チャンネルごとに 1 つの PSD を書く（窓で方式とチャンネルを選ぶ。既定は Color だけを「焼き込んで書く」）。
-//!   ラスター・グループ・単色の塗りつぶし・調整・クリッピング・マスク（有効/無効・濃度）・層のロックは PSD の形で書き、PSD に形の無いもの
+//! - **書き出し**（今の文書）: チャンネルごとに 1 つの PSD を書く（ウィンドウで方式とチャンネルを選ぶ。既定は Color だけを「焼き込んで書く」）。
+//!   ラスター・グループ・単色の塗りつぶし・調整・クリッピング・マスク（有効/無効・濃度）・レイヤーのロックは PSD の形で書き、PSD に形の無いもの
 //!   （フィルター・Generator・画像・パス・反転したマスク・半透明の塗りつぶし・クリッピングされたグループなど）は、評価した画素にして書く・
-//!   刻みへ丸める・落とすのどれかにして、書く前の確かめの窓に層の名前つきで全部並べる（利用者が「書く」を押すまで何も書かない。黙って捨てない）。
+//!   刻みへ丸める・落とすのどれかにして、書く前の確認のウィンドウにレイヤーの名前つきで全部並べる（利用者が「書く」を押すまで何も書かない。黙って捨てない）。
 //!   文書は 1 バイトも変えない（効果は文書に残る。書き出しは写し）。始めるときに文書の写し（履歴の無い、タイルを共有する写し）を取り、
-//!   計画・焼き込み・書き込みは別のスレッドで行う: 計画（何を焼くか）→ 確かめ → 層を 1 枚ずつ評価して RLE で圧縮し、一時ファイルへ流して書く →
-//!   一時ファイルを流して読み戻して確かめる（`psd::verify_stream`）→ 最後に置き換え。メモリには層 1 枚ぶんだけを持つので、実物の大きさ（4096²・
-//!   数十層）の文書を書ける。キャンバス・層の記録の数の上限は設定の「レイヤーのメモリ」の予算（`load_source_bytes`。取り込みと同じ）から決まり、
-//!   PSD の 2 GiB は圧縮したあとの大きさで書きながら見る。超えたら層の名前つきの理由（`Overrun`）で断り、一時ファイルは残さない。
+//!   計画・焼き込み・書き込みは別のスレッドで行う: 計画（何を焼くか）→ 確かめ → レイヤーを 1 枚ずつ評価して RLE で圧縮し、一時ファイルへ流して書く →
+//!   一時ファイルを流して読み戻して確かめる（`psd::verify_stream`）→ 最後に置き換え。メモリにはレイヤー 1 枚ぶんだけを持つので、実物の大きさ（4096²・
+//!   数十レイヤー）の文書を書ける。キャンバス・レイヤーの記録の数の上限は設定の「レイヤーのメモリ」の予算（`load_source_bytes`。取り込みと同じ）から決まり、
+//!   PSD の 2 GiB は圧縮したあとの大きさで書きながら見る。超えたらレイヤーの名前つきの理由（`Overrun`）で断り、一時ファイルは残さない。
 //!   取り込んだ PSD と同じファイル・複数のチャンネルで名前が重なるファイルは、置き換える前に確かめる。
 
-use std::cell::Cell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::Instant;
 
-use egui::Vec2;
 use pigmentra_core::{Channel, Document};
 use pigmentra_io::psd::{
-    self, Compression, CopyOptions, CopyOutcome, CopyRefusal, ExportControl, ExportError, ExportMode,
+    self, CopyOptions, CopyOutcome, CopyRefusal, ExportControl, ExportError, ExportMode,
     ExportNote, ExportOptions, ExportPlan, ImportNote, Overrun,
 };
 
+use crate::features::{Feature, PollStage};
+use crate::jobs::CloseJob;
+use crate::jobs::{JobCard, JobSpec, Polled, Worker};
 use crate::lang::Lang;
+use crate::notice::{Kind as NoticeKind, Source};
 use crate::psd_export::blocker_text;
 use crate::sets::{guid_string, unique_name, MaterialRef};
-use crate::state::{AppState, DialogRequest};
+use crate::state::{Action, AppState, DialogRequest};
+use crate::userfiles::same_file;
 
 /// 取り込み・書き出しの計画・書き込みのスレッドのスタック。グループの入れ子（文書は `MAX_GROUP_DEPTH` 段まで。取り込みは統合画像と
 /// 照らすために合成し、書き出しは計画で再帰する）の再帰に足りる大きさ（合成の実測は `MAX_GROUP_DEPTH` の説明: 64 段は Linux で 320KB。
 /// 計画・書き込みの再帰は測っていない。8MiB は標準の 2MiB より大きく取った余裕）。
 const PSD_THREAD_STACK: usize = 8 * 1024 * 1024;
+
+/// PSD の仕事のスレッドの作り方（名前と、大きなスタック）。
+fn psd_thread(name: &str) -> std::thread::Builder {
+    std::thread::Builder::new()
+        .name(name.into())
+        .stack_size(PSD_THREAD_STACK)
+}
 
 /// 読み込んだ PSD の行き先。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,19 +64,19 @@ pub enum PsdTarget {
 /// PSD の操作（`Action::Psd`）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum PsdAction {
-    /// 読み込む PSD を選ぶ窓を頼む。
+    /// 読み込む PSD を選ぶウィンドウを頼む。
     ImportDialog(PsdTarget),
     /// PSD を読み込む（別のスレッド）。
     Import { path: PathBuf, target: PsdTarget },
-    /// 書き出しの設定の窓（方式・チャンネル）を開く。
+    /// 書き出しの設定のウィンドウ（方式・チャンネル）を開く。
     ExportDialog,
-    /// 設定の窓で方式を選ぶ。
+    /// 設定のウィンドウで方式を選ぶ。
     SetExportMode(ExportMode),
-    /// 設定の窓でチャンネルを入れる・外す（最後の 1 つは外せない）。
+    /// 設定のウィンドウでチャンネルを入れる・外す（最後の 1 つは外せない）。
     ToggleExportChannel(Channel),
-    /// 設定の窓の「やめる」。
+    /// 設定のウィンドウの「やめる」。
     CancelExportOptions,
-    /// 設定の窓の「書き出し…」: 書き出す先を選ぶ窓を頼む（窓は閉じる）。
+    /// 設定のウィンドウの「書き出し…」: 書き出す先を選ぶウィンドウを頼む（ウィンドウは閉じる）。
     ChooseExportFile,
     /// 今の文書を、選んだ設定で PSD に書き出す（先のファイルが決まった）。複数のチャンネルでは `<名前>_<チャンネル>.psd` を並べて書く。
     Export(PathBuf),
@@ -86,11 +94,11 @@ pub enum PsdAction {
     CancelWrite,
     /// 読み書きの取消。
     Cancel,
-    /// 結果の窓を閉じる。
+    /// 結果のウィンドウを閉じる。
     DismissReport,
 }
 
-/// 結果の窓の 1 行。
+/// 結果のウィンドウの 1 行。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     /// 注意（読み込めない理由・見え方が変わる所）か、お知らせか。
@@ -109,14 +117,14 @@ impl Line {
     }
 }
 
-/// 読み書きの結果（窓に出す）。
+/// 読み書きの結果（ウィンドウに出す）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Report {
     pub importing: bool,
     pub file: String,
     /// 読み込めた・書けた。
     pub ok: bool,
-    /// 窓の見出しの下の 1 行（名前・状態・短い理由）。
+    /// ウィンドウの見出しの下の 1 行（名前・状態・短い理由）。
     pub summary: String,
     pub lines: Vec<Line>,
 }
@@ -147,7 +155,7 @@ enum Failure {
     Export(pigmentra_io::Error),
     /// 書いた PSD を読み戻して確かめたが、読めなかった（壊れている・取り込みで落とすものがある・長さが合わない）。
     Unreadable(pigmentra_io::Error),
-    /// 予算・形式の上限（キャンバス・層の数・画素の合計・ファイルの 2 GiB）で書けない。層の名前つき。
+    /// 予算・形式の上限（キャンバス・レイヤーの数・画素の合計・ファイルの 2 GiB）で書けない。レイヤーの名前つき。
     Overrun(Overrun),
     /// 置き換えの途中で失敗した。先の `done` 個は置き換わっている。
     PartlyReplaced { done: usize, cause: std::io::Error },
@@ -156,42 +164,31 @@ enum Failure {
 }
 
 impl Failure {
-    fn message(ja: impl Into<String>, en: impl Into<String>) -> Self {
+    /// 言語ごとの文（呼ぶ側が言語ごとに .ftl の文から作る）。
+    fn keyed(text: impl Fn(Lang) -> String) -> Self {
         Self::Message {
-            ja: ja.into(),
-            en: en.into(),
+            ja: text(Lang::Ja),
+            en: text(Lang::En),
         }
     }
 
-    /// 窓と状態の帯に出す理由。`importing` は取消のとき「何も書いていません」を付けるかの違いだけ。
+    /// ウィンドウと状態の帯に出す理由。`importing` は取消のとき「何も書いていません」を付けるかの違いだけ。
     fn text(&self, lang: Lang, importing: bool) -> String {
         match self {
-            Self::Canceled if importing => lang.pick("取り消しました", "Cancelled").into(),
-            Self::Canceled => lang
-                .pick(
-                    "取り消しました（何も書いていません）",
-                    "Cancelled (nothing was written)",
-                )
-                .into(),
-            Self::Stopped => lang
-                .pick("PSD の処理が止まりました", "The PSD job stopped")
-                .into(),
+            Self::Canceled if importing => lang.t("psd-cancelled").into(),
+            Self::Canceled => lang.t("psd-cancelled-nothing-was-written").into(),
+            Self::Stopped => lang.t("psd-the-psd-job-stopped").into(),
             Self::File(e) => lang.file_error(e),
             Self::Export(e) => lang.io_error(e),
-            Self::Unreadable(e) => lang.pick(
-                format!("書く PSD を読み戻せません: {}", lang.io_error(e)),
-                format!("Cannot read back the PSD to write: {}", lang.io_error(e)),
-            ),
+            Self::Unreadable(e) => {
+                lang.with_reason(lang.t("psd-cannot-read-back-the-psd"), lang.io_error(e))
+            }
             Self::Overrun(over) => overrun_text(lang, over),
             Self::PartlyReplaced { done, cause } => {
                 let cause = lang.file_error(cause);
-                lang.pick(
-                    format!(
-                        "置き換えの途中で失敗しました（先の {done} 個は置き換わっています）: {cause}"
-                    ),
-                    format!(
-                        "Failed partway through replacing ({done} earlier file(s) already replaced): {cause}"
-                    ),
+                lang.f(
+                    "psd-failed-partway-through-replacing-earlier",
+                    &[("cause", &cause), ("done", &done)],
                 )
             }
             Self::Message { ja, en } => lang.pick(ja.clone(), en.clone()),
@@ -207,67 +204,46 @@ impl Failure {
     }
 }
 
-/// 予算・形式の上限で書けない理由（層の名前つき。取り込みの断りと同じ言い回し）。
+/// 予算・形式の上限で書けない理由（レイヤーの名前つき。取り込みの断りと同じ言い回し）。
 fn overrun_text(lang: Lang, over: &Overrun) -> String {
     match over {
-        Overrun::Canvas { width, height } => lang.pick(
-            format!("キャンバスが大きすぎます（{width}×{height}）"),
-            format!("Canvas too large ({width}×{height})"),
+        Overrun::Canvas { width, height } => lang.f(
+            "psd-canvas-too-large",
+            &[("width", &width), ("height", &height)],
         ),
         Overrun::Side {
             width,
             height,
             limit,
-        } => lang.pick(
-            format!("キャンバスの辺が長すぎます（{width}×{height}・1 辺 {limit} まで）"),
-            format!("Canvas side too long ({width}×{height}; up to {limit} per side)"),
+        } => lang.f(
+            "psd-canvas-side-too-long-up",
+            &[("width", &width), ("height", &height), ("limit", &limit)],
         ),
-        Overrun::Layers { count, limit } => lang.pick(
-            format!("レイヤーが多すぎます（{count} 件・上限 {limit} 件）"),
-            format!("Too many layers ({count}; limit {limit})"),
+        Overrun::Layers { count, limit } => lang.f(
+            "psd-too-many-layers-limit",
+            &[("value", &count), ("limit", &limit)],
         ),
-        Overrun::Memory { layer } if layer.is_empty() => lang.pick(
-            "画素の予算を超えました".into(),
-            "Pixel budget exceeded".into(),
-        ),
-        Overrun::Memory { layer } => lang.pick(
-            format!("「{layer}」でレイヤーのメモリの予算を超えました"),
-            format!("Layer memory budget exceeded at \"{layer}\""),
-        ),
-        Overrun::Extra => lang.pick(
-            "レイヤーの付加情報が予算を超えました".into(),
-            "Layer extra data exceeds the budget".into(),
-        ),
-        Overrun::FileSize { layer } if layer.is_empty() => lang.pick(
-            "PSD が 2 GiB を超えます".into(),
-            "The PSD would exceed 2 GiB".into(),
-        ),
-        Overrun::FileSize { layer } => lang.pick(
-            format!("「{layer}」を書くと PSD が 2 GiB を超えます"),
-            format!("Writing \"{layer}\" would make the PSD exceed 2 GiB"),
-        ),
+        Overrun::Memory { layer } if layer.is_empty() => lang.t("psd-pixel-budget-exceeded").into(),
+        Overrun::Memory { layer } => {
+            lang.f("psd-layer-memory-budget-exceeded-at", &[("layer", &layer)])
+        }
+        Overrun::Extra => lang.t("psd-layer-extra-data-exceeds-the").into(),
+        Overrun::FileSize { layer } if layer.is_empty() => {
+            lang.t("psd-the-psd-would-exceed-2").into()
+        }
+        Overrun::FileSize { layer } => {
+            lang.f("psd-writing-would-make-the-psd", &[("layer", &layer)])
+        }
     }
 }
 
 /// 上限の理由のツールチップ: 予算で断ったものは設定で上げられること、PSD の 2 GiB・辺 30000 は形式の上限であること。
 fn overrun_tooltip(lang: Lang, over: &Overrun) -> &'static str {
     match over {
-        Overrun::FileSize { .. } => lang.pick(
-            "PSD は 1 ファイル 2 GiB までです",
-            "A PSD file is limited to 2 GiB",
-        ),
-        Overrun::Side { .. } if !over.raised_by_budget() => lang.pick(
-            "PSD は 1 辺 30000 までです",
-            "A PSD side is limited to 30000 pixels",
-        ),
-        Overrun::Layers { .. } => lang.pick(
-            "上限は設定の「レイヤーのメモリ」から決まります（グループは区切りの記録も数えます）。上げると書き出せることがあります",
-            "The limit follows Layer memory in Settings (each group also takes a divider record). Raising it may let this export succeed",
-        ),
-        _ => lang.pick(
-            "上限は設定の「レイヤーのメモリ」から決まります。上げると書き出せることがあります",
-            "The limit follows Layer memory in Settings. Raising it may let this export succeed",
-        ),
+        Overrun::FileSize { .. } => lang.t("psd-a-psd-file-is-limited-tip"),
+        Overrun::Side { .. } if !over.raised_by_budget() => lang.t("psd-a-psd-side-is-limited-tip"),
+        Overrun::Layers { .. } => lang.t("psd-the-limit-follows-layer-memory-tip"),
+        _ => lang.t("psd-the-limit-follows-layer-memory-2-tip"),
     }
 }
 
@@ -280,13 +256,12 @@ enum Kind {
 struct Job {
     kind: Kind,
     file: String,
-    cancel: Arc<AtomicBool>,
-    rx: Receiver<Result<Output, Failure>>,
+    worker: Worker<Result<Output, Failure>>,
     /// 今のセットの文書を替える読み込みが始まったときの、セットの uid・文書の ID・版（読んでいる間に変わっていたら入れない）。
     guard: Option<(u32, u128, u64)>,
 }
 
-/// 書き出しの設定（窓で選ぶ）。
+/// 書き出しの設定（ウィンドウで選ぶ）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExportSettings {
     /// 方式。
@@ -320,9 +295,9 @@ pub struct Run {
     snapshot: Arc<Document>,
     targets: Vec<(Channel, PathBuf)>,
     plans: Vec<ExportPlan>,
-    /// 選んだファイルの名前（札・窓の見出しの下）。
+    /// 選んだファイルの名前（札・ウィンドウの見出しの下）。
     file: String,
-    /// 書き出しに許す層の画素のバイト数（設定の「レイヤーのメモリ」。始めたときの値）。
+    /// 書き出しに許すレイヤーの画素のバイト数（設定の「レイヤーのメモリ」。始めたときの値）。
     budget: u64,
 }
 
@@ -356,23 +331,18 @@ impl NotesConfirm {
 #[derive(Default)]
 pub struct PsdState {
     pub report: Option<Report>,
-    pub report_offset: Vec2,
     /// 取り込んだ PSD の場所（同じファイルへ書き出すときに確かめる）。
     imported: Vec<PathBuf>,
     /// 置き換えるかの確かめ。
     pub confirm: Option<Replace>,
-    pub confirm_offset: Vec2,
     /// 取り込みの確かめ（無視・落とす・変わるもの）の待ち。読んだ文書をここに持ち、「取り込む」で入れる。
     pub import_check: Option<crate::psd_import::ImportCheck>,
-    pub import_window: crate::psd_import::CheckWindow,
-    /// 書き出しの設定と、その窓。
+    /// 書き出しの設定と、そのウィンドウ。
     pub export: ExportSettings,
     pub options_open: bool,
-    pub options_offset: Vec2,
     pub options_scroll: f32,
     /// 書く前の確かめ（焼く・丸める・落とす）の待ち。
     pub notes_confirm: Option<NotesConfirm>,
-    pub notes_offset: Vec2,
     job: Option<Job>,
     /// 試験用: 次の仕事を、取消が来るまで始めずに止めておく（始めるときに下ろす）。
     #[doc(hidden)]
@@ -395,15 +365,60 @@ impl PsdState {
         self.job.is_some()
     }
 
+    /// ほかの道（Live Link の元の絵）で取り込んだ PSD の場所を覚える（同じファイルへ書き出すときに確かめる）。走っている取り込みは
+    /// 失敗・取消で最後の 1 つを外すので、先頭に入れる。
+    pub(crate) fn remember_imported(&mut self, path: PathBuf) {
+        self.imported.insert(0, path);
+    }
+
     pub fn progress(&self) -> Option<Progress> {
         let job = self.job.as_ref()?;
         Some(Progress {
             importing: matches!(job.kind, Kind::Import(_)),
             file: job.file.clone(),
-            canceling: job.cancel.load(Ordering::Relaxed),
+            canceling: job.worker.is_canceled(),
         })
     }
 }
+
+/// PSD の取り込み・書き出し（札・閉じる前の確かめ・止める）。置き換え・設定・書く前・取り込みの確認のウィンドウは、キーの割り当てを止める。
+pub(crate) const JOB: JobSpec = JobSpec {
+    repaint: true,
+    card: Some(|app, lang| {
+        let p = app.psd.progress()?;
+        Some(JobCard {
+            text: format!(
+                "{} — {}",
+                if p.importing {
+                    lang.t("psd-reading-psd")
+                } else {
+                    lang.t("psd-writing-psd")
+                },
+                p.file
+            ),
+            fraction: None,
+            cancel: Some(Action::Psd(PsdAction::Cancel)),
+            canceling: p.canceling,
+        })
+    }),
+    close: Some(|app| {
+        let progress = app.psd.progress()?;
+        Some(if progress.importing {
+            CloseJob::PsdImport
+        } else {
+            CloseJob::PsdExport
+        })
+    }),
+    cancel: Some(|app| app.apply(Action::Psd(PsdAction::Cancel))),
+    poll_while_stopping: Some(AppState::poll_psd),
+    modal: Some(|app| {
+        app.psd.confirm.is_some()
+            || app.psd.options_open
+            || app.psd.notes_confirm.is_some()
+            || app.psd.import_check.is_some()
+    }),
+    ..JobSpec::new("psd", |app| app.psd.is_busy())
+};
 
 fn file_name(path: &Path) -> String {
     path.file_name()
@@ -425,13 +440,6 @@ fn set_name_from(file: &str) -> String {
         "PSD".into()
     } else {
         stem.trim().to_owned()
-    }
-}
-
-fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
     }
 }
 
@@ -492,19 +500,19 @@ fn export_channels(doc: &Document, settings: &ExportSettings) -> Vec<Channel> {
     channels
 }
 
-/// 書き出す先を選ぶ窓に出す初めのファイル名（1 つのチャンネルが Color 以外なら末尾にチャンネルの名前）。
+/// 書き出す先を選ぶウィンドウに出す初めのファイル名（1 つのチャンネルが Color 以外なら末尾にチャンネルの名前）。
 pub fn default_export_name(state: &AppState) -> String {
     let stem = crate::export::stem(state);
-    let base = if state.sets.len() > 1 {
-        format!("{stem}_{}", state.sets.current().name)
+    let base = if state.session.sets.len() > 1 {
+        format!("{stem}_{}", state.session.sets.current().name)
     } else {
         stem
     };
-    match export_channels(&state.doc, &state.psd.export).as_slice() {
+    match export_channels(&state.session.doc, &state.psd.export).as_slice() {
         [only] if *only != Channel::Color => {
             format!(
                 "{base}_{}.psd",
-                crate::export::channel_suffix(&state.doc, *only)
+                crate::export::channel_suffix(&state.session.doc, *only)
             )
         }
         _ => format!("{base}.psd"),
@@ -515,11 +523,8 @@ impl AppState {
     pub fn psd_apply(&mut self, action: PsdAction) {
         let lang = self.lang;
         let stroking = self.is_stroking();
-        let refuse = |s: &mut AppState| {
-            s.message = lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into()
-        };
+        let refuse =
+            |s: &mut AppState| s.refuse(Source::Psd, crate::lang::refusals::during_stroke(lang));
         match action {
             PsdAction::ImportDialog(target) => {
                 if stroking {
@@ -527,14 +532,14 @@ impl AppState {
                 }
                 if target == PsdTarget::CurrentSet {
                     if let Some(reason) = self.read_only_reason() {
-                        self.message = format!(
-                            "{}: {reason}",
-                            lang.pick("読むだけのテクスチャセットです", "Read-only texture set")
+                        self.refuse(
+                            Source::Psd,
+                            crate::lang::refusals::read_only_set(lang, reason),
                         );
                         return;
                     }
                 }
-                self.dialog_request = Some(DialogRequest::PsdImport(target));
+                self.outbox.dialog_request = Some(DialogRequest::PsdImport(target));
             }
             PsdAction::Import { path, target } => {
                 if stroking {
@@ -547,14 +552,14 @@ impl AppState {
                     return refuse(self);
                 }
                 if let Some(reason) = self.read_only_reason() {
-                    self.message = format!(
-                        "{}: {reason}",
-                        lang.pick("読むだけのテクスチャセットです", "Read-only texture set")
+                    self.refuse(
+                        Source::Psd,
+                        crate::lang::refusals::read_only_set(lang, reason),
                     );
                     return;
                 }
                 // 文書にあるチャンネルだけを残す（消したユーザーチャンネルを選んだままにしない）
-                self.psd.export.channels = export_channels(&self.doc, &self.psd.export);
+                self.psd.export.channels = export_channels(&self.session.doc, &self.psd.export);
                 self.psd.options_scroll = 0.0;
                 self.psd.options_open = true;
             }
@@ -577,7 +582,7 @@ impl AppState {
                     return refuse(self);
                 }
                 self.psd.options_open = false;
-                self.dialog_request = Some(DialogRequest::PsdExport);
+                self.outbox.dialog_request = Some(DialogRequest::PsdExport);
             }
             PsdAction::Export(path) => {
                 if stroking {
@@ -600,9 +605,7 @@ impl AppState {
             PsdAction::CancelImport => {
                 if self.psd.import_check.take().is_some() {
                     self.psd.imported.pop();
-                    self.message = lang
-                        .pick("PSD の取り込みをやめました。", "PSD import canceled.")
-                        .into();
+                    self.info(Source::Psd, lang.t("psd-psd-import-canceled"));
                 }
             }
             PsdAction::ConfirmReplace => {
@@ -612,9 +615,7 @@ impl AppState {
             }
             PsdAction::CancelConfirm => {
                 if self.psd.confirm.take().is_some() {
-                    self.message = lang
-                        .pick("PSD の書き出しをやめました。", "PSD export canceled.")
-                        .into();
+                    self.info(Source::Psd, lang.t("psd-psd-export-canceled"));
                 }
             }
             PsdAction::ConfirmWrite => {
@@ -624,17 +625,13 @@ impl AppState {
             }
             PsdAction::CancelWrite => {
                 if self.psd.notes_confirm.take().is_some() {
-                    self.message = lang
-                        .pick("PSD の書き出しをやめました。", "PSD export canceled.")
-                        .into();
+                    self.info(Source::Psd, lang.t("psd-psd-export-canceled"));
                 }
             }
             PsdAction::Cancel => {
                 if let Some(job) = &self.psd.job {
-                    job.cancel.store(true, Ordering::Relaxed);
-                    self.message = lang
-                        .pick("PSD の処理を取り消しています…", "Canceling the PSD job…")
-                        .into();
+                    job.worker.cancel();
+                    self.info(Source::Psd, lang.t("psd-canceling-the-psd-job"));
                 }
             }
             PsdAction::DismissReport => self.psd.report = None,
@@ -644,86 +641,86 @@ impl AppState {
     fn start_psd_import(&mut self, path: &Path, target: PsdTarget) {
         let lang = self.lang;
         if self.psd.job.is_some() || self.psd.import_check.is_some() {
-            self.message = lang
-                .pick("PSD を処理中です。", "A PSD job is running.")
-                .into();
+            self.refuse(Source::Psd, lang.t("psd-a-psd-job-is-running"));
             return;
         }
         if target == PsdTarget::CurrentSet {
             if let Some(reason) = self.read_only_reason() {
-                self.message = format!(
-                    "{}: {reason}",
-                    lang.pick("読むだけのテクスチャセットです", "Read-only texture set")
+                self.refuse(
+                    Source::Psd,
+                    crate::lang::refusals::read_only_set(lang, reason),
                 );
                 return;
             }
         }
         // 新しいセットとして足す PSD は、セットの数の上限に当たっているなら、読み始める前に断る
-        if target == PsdTarget::NewSet && self.sets.len() >= crate::newproject::MAX_SETS {
-            self.message = crate::newproject::limit_error(lang);
+        if target == PsdTarget::NewSet && self.session.sets.len() >= crate::newproject::MAX_SETS {
+            self.refuse(Source::Psd, crate::lang::refusals::set_limit(lang));
             return;
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = channel();
-        let (flag, path_owned) = (cancel.clone(), path.to_path_buf());
+        let path_owned = path.to_path_buf();
         let park = std::mem::take(&mut self.psd.park_next);
-        // 層の数・画素の上限は、設定の「レイヤーのメモリ」の予算から決める（.pgt を開くときと同じ）
+        // レイヤーの数・画素の上限は、設定の「レイヤーのメモリ」の予算から決める（.pgt を開くときと同じ）
         let budget = self.load_source_bytes();
-        let spawned = std::thread::Builder::new()
-            .name("pigmentra-psd-import".into())
-            .stack_size(PSD_THREAD_STACK)
-            .spawn(move || {
+        let spawned = Worker::spawn_on(
+            psd_thread("pigmentra-psd-import"),
+            Arc::default(),
+            move |tx, flag| {
                 if park {
-                    crate::windows::park_until_canceled(&flag);
+                    crate::windows::park_until_canceled(flag.flag());
                 }
-                let _ = tx.send(import_worker(&path_owned, budget, &flag));
-            });
-        if let Err(e) = spawned {
-            self.message = e.to_string();
-            return;
-        }
-        let file = file_name(path);
-        self.message = lang.pick(
-            format!("PSD を読み込み中: {file}"),
-            format!("Reading PSD: {file}"),
+                let _ = tx.send(import_worker(&path_owned, budget, flag.flag()));
+            },
         );
-        let guard = (target == PsdTarget::CurrentSet)
-            .then(|| (self.sets.current().uid, self.doc.id(), self.doc.revision()));
+        let worker = match spawned {
+            Ok(w) => w,
+            Err(e) => {
+                self.fail(
+                    Source::Psd,
+                    lang.with_reason(lang.t("psd-cannot-read-the-psd"), lang.thread_error(&e)),
+                );
+                return;
+            }
+        };
+        let file = file_name(path);
+        self.info(Source::Psd, lang.f("psd-reading-psd-2", &[("file", &file)]));
+        let guard = (target == PsdTarget::CurrentSet).then(|| {
+            (
+                self.session.sets.current().uid,
+                self.session.doc.id(),
+                self.session.doc.revision(),
+            )
+        });
         self.psd.job = Some(Job {
             kind: Kind::Import(target),
             file,
-            cancel,
-            rx,
+            worker,
             guard,
         });
         // 取り込んだ場所を覚える（同じファイルへ書き出すときに確かめる）
         self.psd.imported.push(path.to_path_buf());
     }
 
-    /// 書き出せない理由を窓（結果の窓）に並べ、何も書かない。
-    fn refuse_psd_export(&mut self, file: &str, why: Vec<String>) {
+    /// 書き出せない理由をウィンドウ（結果のウィンドウ）に並べ、何も書かない。
+    /// `kind` は知らせの種類（読むだけのセットは断り、名前の重なり・予算・書けない場所は失敗）。
+    fn refuse_psd_export(&mut self, kind: NoticeKind, file: &str, why: Vec<String>) {
         let lines = why.into_iter().map(|text| Line::new(true, text)).collect();
-        self.refuse_psd_export_lines(file, lines)
+        self.refuse_psd_export_lines(kind, file, lines)
     }
 
     /// `refuse_psd_export` の、行にツールチップ（設定で上げられること）が付くもの。
-    fn refuse_psd_export_lines(&mut self, file: &str, lines: Vec<Line>) {
+    fn refuse_psd_export_lines(&mut self, kind: NoticeKind, file: &str, lines: Vec<Line>) {
         let lang = self.lang;
-        self.message = format!(
-            "{}: {}",
-            lang.pick("PSD に書き出せません", "Cannot export PSD"),
-            lines.first().map(|l| l.text.clone()).unwrap_or_default()
+        let text = lang.with_reason(
+            lang.t("psd-cannot-export-psd"),
+            lines.first().map(|l| l.text.clone()).unwrap_or_default(),
         );
+        self.notify(kind, Source::Psd, text);
         self.psd.report = Some(Report {
             importing: false,
             file: file.to_owned(),
             ok: false,
-            summary: lang
-                .pick(
-                    "書き出せません。何も書いていません",
-                    "Cannot export. Nothing was written",
-                )
-                .into(),
+            summary: lang.t("psd-cannot-export-nothing-was-written").into(),
             lines,
         });
     }
@@ -731,49 +728,44 @@ impl AppState {
     fn start_psd_export(&mut self, path: &Path, confirmed: bool) {
         let lang = self.lang;
         if self.psd.job.is_some() {
-            self.message = lang
-                .pick("PSD を処理中です。", "A PSD job is running.")
-                .into();
+            self.refuse(Source::Psd, lang.t("psd-a-psd-job-is-running"));
             return;
         }
         let file = file_name(path);
         if let Some(reason) = self.read_only_reason() {
-            let why = vec![lang.pick(
-                format!("読むだけのテクスチャセットです: {reason}"),
-                format!("Read-only texture set: {reason}"),
-            )];
-            return self.refuse_psd_export(&file, why);
+            let why = vec![crate::lang::refusals::read_only_set(lang, reason)];
+            return self.refuse_psd_export(NoticeKind::Refusal, &file, why);
         }
-        let channels = export_channels(&self.doc, &self.psd.export);
+        let channels = export_channels(&self.session.doc, &self.psd.export);
         let mode = self.psd.export.mode;
-        let targets = match export_targets(&self.doc, path, &channels) {
+        let targets = match export_targets(&self.session.doc, path, &channels) {
             Ok(t) => t,
             Err(name) => {
-                let why = vec![lang.pick(
-                    format!("チャンネルのファイル名が重なります: {name}"),
-                    format!("Channel file names clash: {name}"),
+                let why = vec![lang.f(
+                    "psd-the-channel-file-name-clashes",
+                    &[("name", &lang.quote(&name))],
                 )];
-                return self.refuse_psd_export(&file, why);
+                return self.refuse_psd_export(NoticeKind::Error, &file, why);
             }
         };
-        // 文書そのものが書き出せるか（画布・層の数の予算。設定の「レイヤーのメモリ」から決まる）を、何も作らずに断る
+        // 文書そのものが書き出せるか（キャンバス・レイヤーの数の予算。設定の「レイヤーのメモリ」から決まる）を、何も作らずに断る
         let budget = self.load_source_bytes();
         let ctl = ExportControl {
             source_budget: Some(budget),
             ..ExportControl::default()
         };
         for (channel, _) in &targets {
-            if let Err(e) = psd::check_exportable(&self.doc, *channel, &ctl) {
+            if let Err(e) = psd::check_exportable(&self.session.doc, *channel, &ctl) {
                 let failure = export_failure(e);
                 let line = Line {
                     warning: true,
                     text: failure.text(lang, false),
                     tooltip: failure.tooltip(lang),
                 };
-                return self.refuse_psd_export_lines(&file, vec![line]);
+                return self.refuse_psd_export_lines(NoticeKind::Error, &file, vec![line]);
             }
         }
-        // 置き換えるファイル: 取り込んだ PSD と、複数のチャンネルで書き分けた名前のうちもうあるもの（選ぶ窓が確かめたのは選んだ名前だけ）
+        // 置き換えるファイル: 取り込んだ PSD と、複数のチャンネルで書き分けた名前のうちもうあるもの（選ぶウィンドウが確かめたのは選んだ名前だけ）
         if !confirmed {
             let imported: Vec<&(Channel, PathBuf)> = targets
                 .iter()
@@ -797,38 +789,47 @@ impl AppState {
             }
         }
         // 文書の写し（履歴の無い、タイルを共有する写し。文書は変えず、描き続けてよい）
-        let snapshot = match self.doc.capture_snapshot() {
+        let snapshot = match self.session.doc.capture_snapshot() {
             Ok(d) => Arc::new(d),
-            Err(e) => return self.refuse_psd_export(&file, vec![lang.core_error(&e)]),
+            Err(e) => {
+                return self.refuse_psd_export(NoticeKind::Error, &file, vec![lang.core_error(&e)])
+            }
         };
         self.psd.notes_confirm = None;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = channel();
-        let flag = cancel.clone();
         let park = std::mem::take(&mut self.psd.park_next);
         let name = file.clone();
-        let spawned = std::thread::Builder::new()
-            .name("pigmentra-psd-plan".into())
-            .stack_size(PSD_THREAD_STACK)
-            .spawn(move || {
+        let spawned = Worker::spawn_on(
+            psd_thread("pigmentra-psd-plan"),
+            Arc::default(),
+            move |tx, flag| {
                 if park {
-                    crate::windows::park_until_canceled(&flag);
+                    crate::windows::park_until_canceled(flag.flag());
                 }
-                let _ = tx.send(plan_worker(snapshot, mode, targets, name, budget, &flag));
-            });
-        if let Err(e) = spawned {
-            self.message = e.to_string();
-            return;
-        }
-        self.message = lang.pick(
-            format!("PSD に書き出し中: {file}"),
-            format!("Writing PSD: {file}"),
+                let _ = tx.send(plan_worker(
+                    snapshot,
+                    mode,
+                    targets,
+                    name,
+                    budget,
+                    flag.flag(),
+                ));
+            },
         );
+        let worker = match spawned {
+            Ok(w) => w,
+            Err(e) => {
+                self.fail(
+                    Source::Psd,
+                    lang.with_reason(lang.t("psd-cannot-export-psd"), lang.thread_error(&e)),
+                );
+                return;
+            }
+        };
+        self.info(Source::Psd, lang.f("psd-writing-psd-2", &[("file", &file)]));
         self.psd.job = Some(Job {
             kind: Kind::Export,
             file,
-            cancel,
-            rx,
+            worker,
             guard: None,
         });
     }
@@ -837,32 +838,32 @@ impl AppState {
     fn start_psd_write(&mut self, run: Run) {
         let lang = self.lang;
         let file = run.file.clone();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = channel();
-        let flag = cancel.clone();
         let park = std::mem::take(&mut self.psd.park_write);
-        let spawned = std::thread::Builder::new()
-            .name("pigmentra-psd-export".into())
-            .stack_size(PSD_THREAD_STACK)
-            .spawn(move || {
+        let spawned = Worker::spawn_on(
+            psd_thread("pigmentra-psd-export"),
+            Arc::default(),
+            move |tx, flag| {
                 if park {
-                    crate::windows::park_until_canceled(&flag);
+                    crate::windows::park_until_canceled(flag.flag());
                 }
-                let _ = tx.send(write_worker(run, &flag));
-            });
-        if let Err(e) = spawned {
-            self.message = e.to_string();
-            return;
-        }
-        self.message = lang.pick(
-            format!("PSD に書き出し中: {file}"),
-            format!("Writing PSD: {file}"),
+                let _ = tx.send(write_worker(run, flag.flag()));
+            },
         );
+        let worker = match spawned {
+            Ok(w) => w,
+            Err(e) => {
+                self.fail(
+                    Source::Psd,
+                    lang.with_reason(lang.t("psd-cannot-export-psd"), lang.thread_error(&e)),
+                );
+                return;
+            }
+        };
+        self.info(Source::Psd, lang.f("psd-writing-psd-2", &[("file", &file)]));
         self.psd.job = Some(Job {
             kind: Kind::Export,
             file,
-            cancel,
-            rx,
+            worker,
             guard: None,
         });
     }
@@ -883,7 +884,7 @@ impl AppState {
             .collect();
         if !why.is_empty() {
             let file = run.file.clone();
-            return self.refuse_psd_export(&file, why);
+            return self.refuse_psd_export(NoticeKind::Error, &file, why);
         }
         if run.plans.iter().all(|p| p.notes.is_empty()) {
             self.start_psd_write(run);
@@ -898,10 +899,10 @@ impl AppState {
         let Some(job) = &self.psd.job else {
             return;
         };
-        let result = match job.rx.try_recv() {
-            Ok(r) => r,
-            Err(TryRecvError::Empty) => return,
-            Err(TryRecvError::Disconnected) => Err(Failure::Stopped),
+        let result = match job.worker.poll() {
+            Polled::Message(r) => r,
+            Polled::Empty => return,
+            Polled::Lost => Err(Failure::Stopped),
         };
         let job = self.psd.job.take().expect("上で見た");
         let importing = matches!(job.kind, Kind::Import(_));
@@ -914,32 +915,20 @@ impl AppState {
                 }
                 let canceled = matches!(e, Failure::Canceled);
                 let text = e.text(lang, importing);
-                self.message = if canceled {
-                    text.clone()
+                if canceled {
+                    self.info(Source::Psd, text);
+                } else if importing {
+                    let message = lang.with_reason(lang.t("psd-cannot-read-the-psd"), text);
+                    self.fail(Source::Psd, message);
                 } else {
-                    lang.pick(
-                        format!(
-                            "PSD を{}できません: {text}",
-                            if importing {
-                                "読み込み"
-                            } else {
-                                "書き出し"
-                            }
-                        ),
-                        format!(
-                            "Cannot {} the PSD: {text}",
-                            if importing { "read" } else { "write" }
-                        ),
-                    )
-                };
-                // 書き出せなかった理由（予算の超過・書けない場所など）は結果の窓にも出す。取消は利用者の操作なので出さない
-                if !importing && !canceled {
+                    // 書き出せなかった理由（予算の超過・書けない場所など）は結果のウィンドウにも出す（知らせは `refuse_psd_export_lines` の 1 回）。
+                    // 取消は利用者の操作なので出さない
                     let line = Line {
                         warning: true,
                         text,
                         tooltip: e.tooltip(lang),
                     };
-                    self.refuse_psd_export_lines(&job.file, vec![line]);
+                    self.refuse_psd_export_lines(NoticeKind::Error, &job.file, vec![line]);
                 }
                 return;
             }
@@ -947,37 +936,35 @@ impl AppState {
         match (output, job.kind) {
             (Output::Refused(why), _) => {
                 self.psd.imported.pop();
-                let reason = crate::psd_import::refusal_text(lang, &why);
-                self.message = lang.pick(
-                    format!("PSD を読み込めません: {reason}"),
-                    format!("Cannot import the PSD: {reason}"),
+                let reason = crate::lang::psd_copy_refusal(lang, &why);
+                self.fail(
+                    Source::Psd,
+                    lang.with_reason(lang.t("psd-cannot-import-the-psd"), &reason),
                 );
                 self.psd.report = Some(Report {
                     importing: true,
                     file: job.file,
                     ok: false,
-                    summary: lang
-                        .pick(
-                            "読み込めません。ファイルは変えていません",
-                            "Cannot import. The file was not modified",
-                        )
-                        .into(),
+                    summary: lang.t("psd-cannot-import-the-file-was").into(),
                     lines: vec![Line {
                         warning: true,
                         text: reason,
-                        tooltip: crate::psd_import::refusal_tooltip(lang, &why),
+                        tooltip: crate::lang::psd_copy_refusal_tooltip(lang, &why),
                     }],
                 });
             }
             (Output::Imported { doc, notes }, Kind::Import(target)) => {
-                // 無視だけ（見え方にも内容にも効かない）なら確かめずに取り込む。落とす・変わるものがあれば確かめの窓
-                if notes.iter().all(|n| n.action == pigmentra_io::psd::ImportAction::Ignored) {
+                // 無視だけ（見え方にも内容にも効かない）なら確かめずに取り込む。落とす・変わるものがあれば確認のウィンドウ
+                if notes
+                    .iter()
+                    .all(|n| n.action == pigmentra_io::psd::ImportAction::Ignored)
+                {
                     self.install_checked(*doc, &job.file, target, job.guard);
                 } else {
                     // 無視・落とす・変わるものがある: 利用者が確かめるまで、何も入れない
-                    self.message = lang.pick(
-                        format!("PSD を読みました: {}（取り込みの確かめ待ち）", job.file),
-                        format!("Read {} (waiting for the import check)", job.file),
+                    self.info(
+                        Source::Psd,
+                        lang.f("psd-read-waiting-for-the-import", &[("file", &job.file)]),
                     );
                     self.psd.import_check = Some(crate::psd_import::ImportCheck {
                         doc,
@@ -990,27 +977,23 @@ impl AppState {
             }
             (Output::Planned(run), Kind::Export) => self.finish_psd_plan(*run),
             (Output::Exported { files }, Kind::Export) => {
-                self.message = match files.as_slice() {
-                    [(path, bytes)] => lang.pick(
-                        format!(
-                            "PSD に書き出しました: {}（{} バイト）。",
-                            path.display(),
-                            bytes
+                self.info(
+                    Source::Psd,
+                    match files.as_slice() {
+                        [(path, bytes)] => lang.f(
+                            "psd-wrote-psd-bytes",
+                            &[("path", &path.display()), ("bytes", &bytes)],
                         ),
-                        format!("Wrote PSD: {} ({} bytes).", path.display(), bytes),
-                    ),
-                    many => {
-                        let dir = many[0]
-                            .0
-                            .parent()
-                            .map(|d| d.display().to_string())
-                            .unwrap_or_default();
-                        lang.pick(
-                            format!("PSD を {} 個書き出しました: {dir}", many.len()),
-                            format!("Wrote {} PSDs: {dir}", many.len()),
-                        )
-                    }
-                };
+                        many => {
+                            let dir = many[0]
+                                .0
+                                .parent()
+                                .map(|d| d.display().to_string())
+                                .unwrap_or_default();
+                            lang.f("psd-wrote-psds", &[("many", &many.len()), ("dir", &dir)])
+                        }
+                    },
+                );
             }
             _ => {}
         }
@@ -1029,41 +1012,42 @@ impl AppState {
         if let Some((uid, id, revision)) = guard {
             if self.is_stroking() {
                 self.psd.imported.pop();
-                self.message = lang.pick(
-                    format!("描いている間に読み終わったので、{file} は入れませんでした。"),
-                    format!("{file} finished reading while drawing, so it was not imported."),
+                self.warn(
+                    Source::Psd,
+                    lang.f("psd-finished-reading-while-drawing-so", &[("file", &file)]),
                 );
                 return;
             }
-            if self.sets.current().uid != uid
-                || self.doc.id() != id
-                || self.doc.revision() != revision
+            if self.session.sets.current().uid != uid
+                || self.session.doc.id() != id
+                || self.session.doc.revision() != revision
             {
                 self.psd.imported.pop();
-                self.message = lang.pick(
-                    format!("読み込んでいる間に文書が変わったので、{file} は入れませんでした。"),
-                    format!("The document changed while reading, so {file} was not imported."),
+                self.warn(
+                    Source::Psd,
+                    lang.f("psd-the-project-changed-while-reading", &[("file", &file)]),
                 );
                 return;
             }
         }
         // 読んでいる間にセットが増えて上限に当たったら、入れない（読み始める前の確かめと同じ理由）
-        if target == PsdTarget::NewSet && self.sets.len() >= crate::newproject::MAX_SETS {
+        if target == PsdTarget::NewSet && self.session.sets.len() >= crate::newproject::MAX_SETS {
             self.psd.imported.pop();
-            self.message = crate::newproject::limit_error(lang);
+            self.warn(Source::Psd, crate::lang::refusals::set_limit(lang));
             return;
         }
         let layers = doc.layers().len();
         let switched = self.install_psd(doc, target, file);
-        self.message = lang.pick(
-            format!("PSD を読み込みました: {file}（レイヤー {layers}）。PSD 自体は書き換えません。"),
-            format!("Imported {file} ({layers} layers). The PSD itself is never rewritten."),
+        let mut text = lang.f(
+            "psd-imported-layers-the-psd-itself",
+            &[("file", &file), ("layers", &layers)],
         );
-        if !switched {
-            self.message += lang.pick(
-                " 描いている間なので、切り替えていません。",
-                " Not switched to it while drawing.",
-            );
+        if switched {
+            self.info(Source::Psd, text);
+        } else {
+            // 入れたが、描いている間なので足したセットへは切り替えていない（気をつけること）
+            text += lang.t("psd-not-switched-to-it-while");
+            self.warn(Source::Psd, text);
         }
     }
 
@@ -1075,17 +1059,18 @@ impl AppState {
                 let stem = set_name_from(file);
                 let name = unique_name(
                     &stem,
-                    self.sets
+                    self.session
+                        .sets
                         .iter()
                         .map(|s| s.name.as_str())
                         .collect::<Vec<_>>()
                         .into_iter(),
                 );
-                let index = self.sets.push(
+                let index = self.session.sets.push(
                     guid_string(doc.id()),
                     name.clone(),
                     false,
-                    MaterialRef::Material { name, asset: None },
+                    vec![MaterialRef::Material { name, asset: None }],
                     None,
                     doc,
                 );
@@ -1093,64 +1078,37 @@ impl AppState {
                 switched = self.switch_set(index).is_ok();
             }
             PsdTarget::CurrentSet => {
-                self.doc = doc;
-                self.document_replaced();
-                self.selected_layer = None;
-                self.layer_scroll = 0.0;
-                self.renaming = None;
-                self.layer_drag = None;
-                self.popup = None;
-                // 前の文書の座標で打った多角形の点・量を聞く窓は、新しい文書へ持ち越さない
-                self.sel_doc_changed();
-                self.ensure_selection();
-                if let Some(set) = self.sets.get_mut(self.sets.current_index()) {
+                if let Some(set) = self.session.sets.get_mut(self.session.sets.current_index()) {
                     set.saved = None;
                 }
-                self.sync_view3d();
+                // 大きさが変わりうるので、表示は既定に戻す
+                self.install_document(doc, crate::sets::Keep::reset());
             }
         }
-        self.modified = true;
+        self.session.mark_modified();
         switched
     }
 
     /// 試験用: PSD の仕事が終わるまで待って受ける（待ちの上限は 120 秒）。
     #[doc(hidden)]
     pub fn wait_psd(&mut self) {
-        let start = Instant::now();
-        while self.psd.job.is_some() {
-            self.poll_psd();
-            if self.psd.job.is_none() {
-                break;
-            }
-            assert!(
-                start.elapsed().as_secs() < 120,
-                "PSD の処理が終わらない（ハング検出上限）"
-            );
-            std::thread::sleep(std::time::Duration::from_millis(2));
-        }
+        crate::jobs::wait_until_idle(
+            self,
+            "PSD の処理が終わらない（ハング検出上限）",
+            |s| s.psd.job.is_some(),
+            Self::poll_psd,
+        );
     }
 }
 
 /// 別のスレッドの読み込み: ファイルを流して読み（原本は持たない）、core の文書にする。取り込めなければ理由を `Refused` で返す（何も変えない）。
-/// `budget` は、この文書の層の画素に許すバイト数（設定の「レイヤーのメモリ」）。層の数・画布・層の画素の上限はここから決まる。
+/// `budget` は、この文書のレイヤーの画素に許すバイト数（設定の「レイヤーのメモリ」）。レイヤーの数・キャンバス・レイヤーの画素の上限はここから決まる。
 fn import_worker(path: &Path, budget: u64, cancel: &AtomicBool) -> Result<Output, Failure> {
-    let file = std::fs::File::open(path).map_err(Failure::File)?;
-    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
-    let outcome = psd::import_copy(
-        &mut reader,
-        &CopyOptions {
-            source_budget: budget,
-            cancel: Some(cancel),
-        },
-    )
-    .map_err(|e| match e {
-        pigmentra_io::Error::Io(io) => Failure::File(io),
-        e if is_cancel(&e) => Failure::Canceled,
-        e => Failure::Export(e),
+    let outcome = read_copy(path, budget, cancel).map_err(|e| match e {
+        ReadCopyError::File(io) => Failure::File(io),
+        ReadCopyError::Canceled => Failure::Canceled,
+        ReadCopyError::Other(e) => Failure::Export(e),
     })?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(Failure::Canceled);
-    }
     Ok(match outcome {
         CopyOutcome::Refused(why) => Output::Refused(why),
         CopyOutcome::Imported(imported) => {
@@ -1163,8 +1121,65 @@ fn import_worker(path: &Path, budget: u64, cancel: &AtomicBool) -> Result<Output
     })
 }
 
+/// [`read_copy`] が読めなかった理由。
+#[derive(Debug)]
+pub(crate) enum ReadCopyError {
+    /// ファイルを開けない・読めない。
+    File(std::io::Error),
+    /// 取消の旗が立った。
+    Canceled,
+    /// 上のどれでもない（core の誤りなど）。
+    Other(pigmentra_io::Error),
+}
+
+/// PSD のファイルを流して読み、写しとして core の文書にする（取り込みの道。Live Link の元の絵もここを通り、同じ文書と知らせになる）。
+/// 原本は開いて読むだけで、書き換えない。`budget` は、この文書のレイヤーの画素に許すバイト数。
+pub(crate) fn read_copy(
+    path: &Path,
+    budget: u64,
+    cancel: &AtomicBool,
+) -> Result<CopyOutcome, ReadCopyError> {
+    let file = std::fs::File::open(path).map_err(ReadCopyError::File)?;
+    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
+    let outcome = psd::import_copy(
+        &mut reader,
+        &CopyOptions {
+            source_budget: budget,
+            cancel: Some(cancel),
+        },
+    )
+    .map_err(|e| match e {
+        pigmentra_io::Error::Io(io) => ReadCopyError::File(io),
+        e if is_cancel(&e) => ReadCopyError::Canceled,
+        e => ReadCopyError::Other(e),
+    })?;
+    if cancel.load(Ordering::Relaxed) {
+        return Err(ReadCopyError::Canceled);
+    }
+    Ok(outcome)
+}
+
+/// [`read_copy`] を、取り込みの仕事と同じスタックの大きさのスレッドで読む（ほかの裏の仕事のスレッドから呼ぶ。統合画像と照らす合成の
+/// グループの入れ子の再帰に、取り込みの仕事と同じだけの余裕を持たせる）。読み終えるまで待つ。
+pub(crate) fn read_copy_on_psd_stack(
+    path: &Path,
+    budget: u64,
+    cancel: &AtomicBool,
+) -> Result<CopyOutcome, ReadCopyError> {
+    std::thread::scope(|scope| {
+        psd_thread("pigmentra-psd-import")
+            .spawn_scoped(scope, || read_copy(path, budget, cancel))
+            .map_err(|e| ReadCopyError::Other(pigmentra_io::Error::Io(e)))?
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
 fn is_cancel(e: &pigmentra_io::Error) -> bool {
-    matches!(e, pigmentra_io::Error::Core(pigmentra_core::CoreError::Cancelled))
+    matches!(
+        e,
+        pigmentra_io::Error::Core(pigmentra_core::CoreError::Cancelled)
+    )
 }
 
 fn export_error(e: pigmentra_io::Error) -> Failure {
@@ -1175,7 +1190,7 @@ fn export_error(e: pigmentra_io::Error) -> Failure {
     }
 }
 
-/// 書き出しの失敗: 予算・形式の上限は種類を保ち（層の名前つきの文とツールチップを作る）、ほかは取消かその文。
+/// 書き出しの失敗: 予算・形式の上限は種類を保ち（レイヤーの名前つきの文とツールチップを作る）、ほかは取消かその文。
 fn export_failure(e: ExportError) -> Failure {
     match e {
         ExportError::Overrun(over) => Failure::Overrun(over),
@@ -1219,78 +1234,56 @@ fn plan_worker(
     })))
 }
 
-/// 別のスレッドの書き出し: チャンネルごとに、PSD を一時ファイルへ層を 1 枚ずつ流して書き（焼く・圧縮する。メモリには層 1 枚ぶんだけ）、流して読み戻して
-/// 確かめ、全部が済んでから最後に置き換える。途中の失敗・取消では一時ファイルを消し、元のファイルは変えない。
+/// 別のスレッドの書き出し: チャンネルごとに、PSD を一時ファイルへレイヤーを 1 枚ずつ流して書き（焼く・圧縮する。メモリにはレイヤー 1 枚ぶんだけ）、流して読み戻して
+/// 確かめ（`pigmentra_io::psd::stage_verified`）、全部が済んでから最後に置き換える。途中の失敗・取消では一時ファイルを消し、元のファイルは変えない。
 fn write_worker(run: Run, cancel: &AtomicBool) -> Result<Output, Failure> {
     let ctl = ExportControl {
         cancel: Some(cancel),
         source_budget: Some(run.budget),
         ..ExportControl::default()
     };
-    let mut staged: Vec<Staged> = Vec::with_capacity(run.targets.len());
-    let result = (|| -> Result<(), Failure> {
-        for ((_, path), plan) in run.targets.iter().zip(&run.plans) {
-            let written = Cell::new(None);
-            staged.push(stage(
-                path,
-                |out| {
-                    let w = plan
-                        .write_psd(&run.snapshot, &ctl, out, Compression::Rle)
-                        .map_err(export_failure)?;
-                    written.set(Some(w));
-                    Ok(())
-                },
-                |temp| verify_written(temp, written.get(), cancel),
-            )?);
-            if cancel.load(Ordering::Relaxed) {
-                return Err(Failure::Canceled);
-            }
+    // 一時ファイルは持ち主（`psd::Staged`）が消す（途中で抜けても）
+    let mut staged: Vec<psd::Staged> = Vec::with_capacity(run.targets.len());
+    for ((_, path), plan) in run.targets.iter().zip(&run.plans) {
+        staged.push(
+            psd::stage_verified(path, plan, &run.snapshot, &ctl)
+                .map_err(|e| write_failure(path, e))?,
+        );
+        if cancel.load(Ordering::Relaxed) {
+            return Err(Failure::Canceled);
         }
-        Ok(())
-    })();
-    if let Err(e) = result {
-        // 一時ファイルは持ち主（`Temp`）が消す
-        drop(staged);
-        return Err(e);
     }
-    let files: Vec<(PathBuf, usize)> = staged.iter().map(|s| (s.path.clone(), s.len)).collect();
+    let files: Vec<(PathBuf, usize)> = staged
+        .iter()
+        .map(|s| (s.path().to_path_buf(), s.len() as usize))
+        .collect();
     commit(staged)?;
     Ok(Output::Exported { files })
 }
 
-/// 書いた PSD を読み戻して確かめる。まず、最後まで流して読み戻す（`psd::verify_stream`。全層・マスク・統合画像の全行を復号し、長さと層の数が書いたものと合う。
-/// 壊れている理由はここで言える）。つぎに、書いたバイト列と一致するか（書きながら数えた CRC-32 と長さ。構造を壊さない画素のビット化けも見つける）。
-/// 読めない・書いたものと違う PSD は置き換えない。
-fn verify_written(
-    path: &Path,
-    written: Option<psd::Written>,
-    cancel: &AtomicBool,
-) -> Result<(), Failure> {
-    use std::io::Seek;
-    let mismatch = || {
-        Failure::message(
-            "書いたファイルの読み戻しが一致しません",
-            "The written file does not read back identically",
-        )
-    };
-    let file = std::fs::File::open(path).map_err(Failure::File)?;
-    let mut reader = std::io::BufReader::with_capacity(256 * 1024, file);
-    let verified = psd::verify_stream(&mut reader, Some(cancel)).map_err(|e| {
-        if is_cancel(&e) {
-            Failure::Canceled
-        } else {
-            Failure::Unreadable(e)
+/// 検証つきの書き出しの失敗を、画面の理由にする。読み戻しの失敗は、壊れている（読めない）か、ファイルの読み込みの失敗か取消か。
+fn write_failure(path: &Path, e: psd::WriteError) -> Failure {
+    use psd::WriteError as W;
+    match e {
+        W::NotAFile if path.file_name().is_none() => {
+            Failure::keyed(|l| l.t("psd-the-file-has-no-name").into())
         }
-    })?;
-    let written = written
-        .filter(|w| w.bytes == verified.bytes && w.layers == verified.layers)
-        .ok_or_else(mismatch)?;
-    let mut file = reader.into_inner();
-    file.seek(std::io::SeekFrom::Start(0)).map_err(Failure::File)?;
-    if written.checksum.matches(&mut file, Some(cancel)).map_err(read_failure)? {
-        Ok(())
-    } else {
-        Err(mismatch())
+        W::NotAFile => Failure::keyed(|l| {
+            l.f(
+                "psd-is-not-a-regular-file",
+                &[("path", &l.quote(&path.display().to_string()))],
+            )
+        }),
+        W::CreateTemp { source, .. } | W::Sync { source, .. } | W::Rewind { source, .. } => {
+            Failure::File(source)
+        }
+        W::Write(e) => export_failure(e),
+        W::ReadBack(e) if is_cancel(&e) => Failure::Canceled,
+        W::ReadBack(e) => Failure::Unreadable(e),
+        W::Compare(e) => read_failure(e),
+        W::Mismatch => Failure::keyed(|l| l.t("psd-the-written-file-does-not").into()),
+        W::Commit(e) => Failure::File(e),
+        W::Exists => Failure::File(std::io::ErrorKind::AlreadyExists.into()),
     }
 }
 
@@ -1303,115 +1296,70 @@ fn read_failure(e: pigmentra_io::Error) -> Failure {
     }
 }
 
-/// 一時ファイル。持っている間は、失敗・取消・panic の巻き戻しでも消える（書き先のフォルダに巨大な書きかけを残さない）。置き換えが済んだら `release` で手放す。
-struct Temp(Option<PathBuf>);
+/// 機能の表の行（毎フレーム、PSD の仕事の終わりを受ける）。
+pub(crate) const FEATURE: Feature = Feature {
+    poll: Some((PollStage::BeforeDroppedPsds, AppState::poll_psd)),
+    ..Feature::new("psd")
+};
 
-impl Temp {
-    fn path(&self) -> &Path {
-        self.0.as_deref().expect("手放していない一時ファイル")
-    }
-
-    /// 置き換えが済んで、もう一時ファイルは無い（消さない）。
-    fn release(&mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for Temp {
-    fn drop(&mut self) {
-        if let Some(path) = self.0.take() {
-            let _ = std::fs::remove_file(path);
-        }
-    }
-}
-
-/// 一時ファイルへ書いて確かめた、まだ置き換えていないファイル（捨てると一時ファイルも消える）。
-struct Staged {
-    path: PathBuf,
-    temp: Temp,
-    len: usize,
-}
-
-/// 同じフォルダの一時ファイルへ `fill` で書き（1 MiB の緩衝つき。ファイルの終わりまで書いて同期する）、`check` で確かめる（途中で失敗・取消・panic したら
-/// 一時ファイルを消す）。通常のファイル以外の先は断る。
+/// 同じフォルダの一時ファイルへ `fill` で書き、`check` で確かめる（試験用: PSD でない中身で、一時ファイルの後始末と置き換えを確かめる）。
+#[cfg(test)]
 fn stage(
     path: &Path,
-    fill: impl FnOnce(&mut std::io::BufWriter<std::fs::File>) -> Result<(), Failure>,
+    fill: impl FnOnce(&mut std::io::BufWriter<&mut std::fs::File>) -> Result<(), Failure>,
     check: impl FnOnce(&Path) -> Result<(), Failure>,
-) -> Result<Staged, Failure> {
-    use std::io::Write;
-    let dir = path
-        .parent()
-        .filter(|d| !d.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    let name = path
-        .file_name()
-        .ok_or_else(|| Failure::message("ファイル名がありません", "The file has no name"))?
-        .to_string_lossy();
-    if let Ok(meta) = std::fs::symlink_metadata(path) {
-        if !meta.is_file() {
-            return Err(Failure::message(
-                format!("通常のファイルではありません: {}", path.display()),
-                format!("Not a regular file: {}", path.display()),
-            ));
-        }
-    }
-    let temp_path = dir.join(format!(".{name}.{}.tmp~", std::process::id()));
-    // 作れなかったとき（同じ名前が既にあるとき）は、自分のファイルではないので消さない。作れたら、ここから先は持ち主（`Temp`）が消す
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&temp_path)
-        .map_err(Failure::File)?;
-    let temp = Temp(Some(temp_path));
-    let len = (|| -> Result<u64, Failure> {
-        let mut out = std::io::BufWriter::with_capacity(1 << 20, file);
-        fill(&mut out)?;
-        out.flush().map_err(Failure::File)?;
-        let file = out.into_inner().map_err(|e| Failure::File(e.into_error()))?;
-        file.sync_all().map_err(Failure::File)?;
-        drop(file);
-        check(temp.path())?;
-        Ok(std::fs::metadata(temp.path()).map_err(Failure::File)?.len())
-    })()?;
-    Ok(Staged {
-        path: path.to_path_buf(),
-        temp,
-        len: len as usize,
-    })
+) -> Result<psd::Staged, Failure> {
+    psd::stage_with(
+        path,
+        fill,
+        |temp, _| check(temp),
+        |e| write_failure(path, e),
+    )
+}
+
+/// 書いた PSD を読み戻して確かめる（試験用: 書いた長さ・レイヤーの数・CRC を与えて、確かめの断り方を見る。`None` は書いた記録が無い）。
+#[cfg(test)]
+fn verify_written(
+    path: &Path,
+    written: Option<psd::Written>,
+    cancel: &AtomicBool,
+) -> Result<(), Failure> {
+    let written = written.ok_or_else(|| write_failure(path, psd::WriteError::Mismatch))?;
+    let mut file = std::fs::File::open(path).map_err(Failure::File)?;
+    psd::check_written(path, &mut file, written, Some(cancel)).map_err(|e| write_failure(path, e))
 }
 
 /// 同じ中身の書き出しを試験で使う: バイト列を書いて、読み戻して一致を確かめる。
 #[cfg(test)]
-fn stage_bytes(path: &Path, bytes: &[u8]) -> Result<Staged, Failure> {
+fn stage_bytes(path: &Path, bytes: &[u8]) -> Result<psd::Staged, Failure> {
     use std::io::Write;
     stage(
         path,
         |out| out.write_all(bytes).map_err(Failure::File),
         |temp| {
             if std::fs::read(temp).map_err(Failure::File)? != bytes {
-                return Err(Failure::message(
-                    "書いたファイルの読み戻しが一致しません",
-                    "The written file does not read back identically",
-                ));
+                return Err(Failure::keyed(|l| {
+                    l.t("psd-the-written-file-does-not").into()
+                }));
             }
             Ok(())
         },
     )
 }
 
-/// 最後に 1 回ずつ置き換える。途中で失敗したら、残りの一時ファイルを消し（捨てた `Staged` が消す）、済んだ分は置き換わっていると知らせる。
-fn commit(staged: Vec<Staged>) -> Result<(), Failure> {
-    for (done, mut s) in staged.into_iter().enumerate() {
-        match std::fs::rename(s.temp.path(), &s.path) {
-            Ok(()) => s.temp.release(),
-            Err(e) => {
-                return Err(if done == 0 {
-                    Failure::File(e)
-                } else {
-                    Failure::PartlyReplaced { done, cause: e }
-                });
-            }
+/// 最後に 1 回ずつ置き換える。途中で失敗したら、残りの一時ファイルを消し（捨てた `psd::Staged` が消す）、済んだ分は置き換わっていると知らせる。
+fn commit(staged: Vec<psd::Staged>) -> Result<(), Failure> {
+    for (done, s) in staged.into_iter().enumerate() {
+        if let Err(e) = s.commit(psd::Commit::Replace) {
+            let cause = match e {
+                psd::WriteError::Commit(e) => e,
+                other => std::io::Error::other(other.to_string()),
+            };
+            return Err(if done == 0 {
+                Failure::File(cause)
+            } else {
+                Failure::PartlyReplaced { done, cause }
+            });
         }
     }
     Ok(())
@@ -1427,9 +1375,9 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
 mod tests {
     use super::*;
     use crate::state::Action;
-    use pigmentra_io::psd::{CompatibilityMode, Limits};
-    use std::sync::atomic::AtomicU32;
     use pigmentra_core::{Channel, LayerId, TileCoord};
+    use pigmentra_io::psd::{CompatibilityMode, Compression, Limits};
+    use std::sync::atomic::AtomicU32;
 
     /// 試験用の一時フォルダ（終わると消す）。
     struct Dir(PathBuf);
@@ -1482,20 +1430,21 @@ mod tests {
     /// 2 枚のレイヤー（赤の下地・半透明の青）を持つ 64 × 64 の状態。
     fn painted() -> AppState {
         let mut s = AppState::new(64, 64);
-        let first = s.selected_layer.unwrap();
-        paint(&mut s.doc, first, 64, 64, [255, 0, 0, 255]);
+        let first = s.session.selected_layer.unwrap();
+        paint(&mut s.session.doc, first, 64, 64, [255, 0, 0, 255]);
         s.apply(Action::NewLayer);
-        let second = s.selected_layer.unwrap();
-        paint(&mut s.doc, second, 32, 32, [0, 0, 255, 255]);
+        let second = s.session.selected_layer.unwrap();
+        paint(&mut s.session.doc, second, 32, 32, [0, 0, 255, 255]);
         // PSD は不透明度を 1/255 の刻みで持つので、その刻みの値にしておく
-        s.doc
+        s.session
+            .doc
             .set_layer_opacity(second, 128.0 / 255.0, false)
             .unwrap();
         s
     }
 
     fn composite(s: &AppState) -> Vec<u8> {
-        s.doc.composite(s.doc.bounds()).unwrap()
+        s.session.doc.composite(s.session.doc.bounds()).unwrap()
     }
 
     #[test]
@@ -1511,22 +1460,26 @@ mod tests {
         let before = composite(&a);
 
         let mut b = AppState::new(32, 32);
-        b.modified = false;
+        b.session.clear_modified();
         b.apply(Action::Psd(PsdAction::Import {
             path: path.clone(),
             target: PsdTarget::NewSet,
         }));
         assert!(b.psd.is_busy());
-        assert_eq!(b.sets.len(), 1, "読み終わるまでセットは増えない");
+        assert_eq!(b.session.sets.len(), 1, "読み終わるまでセットは増えない");
         b.wait_psd();
-        assert_eq!(b.sets.len(), 2);
-        assert_eq!(b.sets.current().name, "Body", "セットの名前はファイル名");
-        assert_eq!(b.sets.current_index(), 1, "足したセットへ替える");
-        assert_eq!((b.doc.width(), b.doc.height()), (64, 64));
-        assert_eq!(b.doc.layers().len(), 2);
+        assert_eq!(b.session.sets.len(), 2);
+        assert_eq!(
+            b.session.sets.current().name,
+            "Body",
+            "セットの名前はファイル名"
+        );
+        assert_eq!(b.session.sets.current_index(), 1, "追加したセットへ替える");
+        assert_eq!((b.session.doc.width(), b.session.doc.height()), (64, 64));
+        assert_eq!(b.session.doc.layers().len(), 2);
         assert!(composite(&b) == before, "合成は同じ");
-        assert!(b.modified);
-        assert!(!b.doc.can_undo(), "読み込みは Undo の段に入らない");
+        assert!(b.session.is_modified());
+        assert!(!b.session.doc.can_undo(), "読み込みは Undo の段に入らない");
         assert!(b.message.contains("PSD を読み込みました"), "{}", b.message);
         // 同じ名前なら番号を付ける
         b.apply(Action::Psd(PsdAction::Import {
@@ -1534,22 +1487,26 @@ mod tests {
             target: PsdTarget::NewSet,
         }));
         b.wait_psd();
-        assert_eq!(b.sets.current().name, "Body 2");
+        assert_eq!(b.session.sets.current().name, "Body 2");
         // 元の（描いていなかった）セットはそのまま
         assert_eq!((b.set_doc(0).width(), b.set_doc(0).layers().len()), (32, 1));
     }
 
-    /// 層のロックは、書き出す PSD の lspf を通って、取り込んだ文書の層に戻る（断らず、黙って外しもしない）。
+    /// レイヤーのロックは、書き出す PSD の lspf を通って、取り込んだ文書のレイヤーに戻る（断らず、黙って外しもしない）。
     #[test]
     fn locks_come_back_through_a_psd_export_and_import() {
         use pigmentra_core::LayerLocks;
         let dir = Dir::new("locks");
         let mut a = painted();
-        let layers: Vec<LayerId> = a.doc.layers().iter().map(|l| l.id()).collect();
-        a.doc
+        let layers: Vec<LayerId> = a.session.doc.layers().iter().map(|l| l.id()).collect();
+        a.session
+            .doc
             .set_layer_locks(layers[0], LayerLocks::TRANSPARENCY | LayerLocks::POSITION)
             .unwrap();
-        a.doc.set_layer_locks(layers[1], LayerLocks::ALL).unwrap();
+        a.session
+            .doc
+            .set_layer_locks(layers[1], LayerLocks::ALL)
+            .unwrap();
         let path = dir.0.join("Locked.psd");
         a.apply(Action::Psd(PsdAction::Export(path.clone())));
         a.wait_psd();
@@ -1561,18 +1518,21 @@ mod tests {
         }));
         b.wait_psd();
         assert!(b.message.contains("PSD を読み込みました"), "{}", b.message);
-        assert_eq!(b.doc.layers().len(), 2);
-        let [low, top] = [b.doc.layers()[0].id(), b.doc.layers()[1].id()];
+        assert_eq!(b.session.doc.layers().len(), 2);
+        let [low, top] = [
+            b.session.doc.layers()[0].id(),
+            b.session.doc.layers()[1].id(),
+        ];
         assert_eq!(
-            b.doc.layer(low).unwrap().locks(),
+            b.session.doc.layer(low).unwrap().locks(),
             LayerLocks::TRANSPARENCY | LayerLocks::POSITION
         );
         assert_eq!(
-            b.doc.effective_locks(top).unwrap(),
+            b.session.doc.effective_locks(top).unwrap(),
             LayerLocks::from_bits(15).unwrap(),
             "すべては個別を含んで効く"
         );
-        assert!(!b.doc.can_undo(), "読み込みは Undo の段に入らない");
+        assert!(!b.session.doc.can_undo(), "読み込みは Undo の段に入らない");
         assert!(composite(&b) == composite(&a), "ロックは合成を変えない");
     }
 
@@ -1586,22 +1546,28 @@ mod tests {
         let expected = composite(&a);
 
         let mut b = AppState::new(32, 32);
-        let old_id = b.doc.id();
+        let old_id = b.session.doc.id();
         b.apply(Action::Psd(PsdAction::Import {
             path,
             target: PsdTarget::CurrentSet,
         }));
         b.wait_psd();
-        assert_eq!(b.sets.len(), 1, "セットは増えない");
-        assert_ne!(b.doc.id(), old_id);
-        assert_eq!((b.doc.width(), b.doc.layers().len()), (64, 2));
+        assert_eq!(b.session.sets.len(), 1, "セットは増えない");
+        assert_ne!(b.session.doc.id(), old_id);
+        assert_eq!(
+            (b.session.doc.width(), b.session.doc.layers().len()),
+            (64, 2)
+        );
         assert!(composite(&b) == expected, "合成は同じ");
-        assert!(b.selected_layer.is_some_and(|id| b.doc.layer(id).is_some()));
-        assert!(b.modified);
+        assert!(b
+            .session
+            .selected_layer
+            .is_some_and(|id| b.session.doc.layer(id).is_some()));
+        assert!(b.session.is_modified());
         // 読むだけのセットには入れない
-        b.sets.get_mut(0).unwrap().read_only = Some("試験".into());
+        b.session.sets.get_mut(0).unwrap().read_only = Some("テスト".into());
         b.apply(Action::Psd(PsdAction::ImportDialog(PsdTarget::CurrentSet)));
-        assert_eq!(b.dialog_request, None);
+        assert_eq!(b.outbox.dialog_request, None);
         assert!(b.message.contains("読むだけ"), "{}", b.message);
     }
 
@@ -1614,16 +1580,20 @@ mod tests {
         a.wait_psd();
         // 読んでいる間に描いた（レイヤーを足した）: 入れずに知らせる
         let mut b = AppState::new(32, 32);
-        let id = b.doc.id();
+        let id = b.session.doc.id();
         b.apply(Action::Psd(PsdAction::Import {
             path: path.clone(),
             target: PsdTarget::CurrentSet,
         }));
         b.apply(Action::NewLayer);
         b.wait_psd();
-        assert_eq!(b.doc.id(), id, "文書は替えない");
-        assert_eq!(b.doc.layers().len(), 2, "描いたものは残る");
-        assert!(b.message.contains("文書が変わった"), "{}", b.message);
+        assert_eq!(b.session.doc.id(), id, "文書は替えない");
+        assert_eq!(b.session.doc.layers().len(), 2, "描いたものは残る");
+        assert!(
+            b.message.contains("プロジェクトが変わった"),
+            "{}",
+            b.message
+        );
         assert!(b.psd.report.is_none());
         // 読んでいる間にテクスチャセットが替わった（別のプロジェクトを開いた）ときも入れない
         let mut c = AppState::new(32, 32);
@@ -1633,8 +1603,16 @@ mod tests {
         }));
         crate::project::new_into(&mut c);
         c.wait_psd();
-        assert_eq!(c.doc.width(), 2048, "新しいプロジェクトの文書のまま");
-        assert!(c.message.contains("文書が変わった"), "{}", c.message);
+        assert_eq!(
+            c.session.doc.width(),
+            2048,
+            "新しいプロジェクトの文書のまま"
+        );
+        assert!(
+            c.message.contains("プロジェクトが変わった"),
+            "{}",
+            c.message
+        );
         // 新しいセットとして足す読み込みは、読んでいる間に描いても足せる
         let mut d = AppState::new(32, 32);
         d.apply(Action::Psd(PsdAction::Import {
@@ -1643,7 +1621,7 @@ mod tests {
         }));
         d.apply(Action::NewLayer);
         d.wait_psd();
-        assert_eq!(d.sets.len(), 2);
+        assert_eq!(d.session.sets.len(), 2);
     }
 
     #[test]
@@ -1676,27 +1654,27 @@ mod tests {
         );
     }
 
-    /// 書き出しはメニューで設定の窓を開き、「書き出し…」で書き出す先を選ぶ窓を頼む（読み込みは先のファイルを選ぶだけ）。
+    /// 書き出しはメニューで設定のウィンドウを開き、「書き出し…」で書き出す先を選ぶウィンドウを頼む（読み込みは先のファイルを選ぶだけ）。
     #[test]
     fn the_menu_opens_the_export_settings_and_only_import_asks_for_the_file_at_once() {
         let mut s = AppState::new(32, 32);
         s.apply(Action::Psd(PsdAction::ImportDialog(PsdTarget::NewSet)));
         assert_eq!(
-            s.dialog_request,
+            s.outbox.dialog_request,
             Some(DialogRequest::PsdImport(PsdTarget::NewSet))
         );
-        s.dialog_request = None;
+        s.outbox.dialog_request = None;
         s.apply(Action::Psd(PsdAction::ExportDialog));
         assert!(s.psd.options_open);
-        assert_eq!(s.dialog_request, None);
+        assert_eq!(s.outbox.dialog_request, None);
         s.apply(Action::Psd(PsdAction::ChooseExportFile));
         assert!(!s.psd.options_open);
-        assert_eq!(s.dialog_request, Some(DialogRequest::PsdExport));
+        assert_eq!(s.outbox.dialog_request, Some(DialogRequest::PsdExport));
         // やめる
-        s.dialog_request = None;
+        s.outbox.dialog_request = None;
         s.apply(Action::Psd(PsdAction::ExportDialog));
         s.apply(Action::Psd(PsdAction::CancelExportOptions));
-        assert!(!s.psd.options_open && s.dialog_request.is_none());
+        assert!(!s.psd.options_open && s.outbox.dialog_request.is_none());
     }
 
     #[test]
@@ -1704,7 +1682,7 @@ mod tests {
         let dir = Dir::new("refuse");
         let good = {
             let s = painted();
-            let projected = psd::Document::from_core(&s.doc).unwrap();
+            let projected = psd::Document::from_core(&s.session.doc).unwrap();
             psd::write(&projected, &Limits::default()).unwrap()
         };
         // PSB（版 2）・16 bit・壊れたファイルは取り込めない
@@ -1717,7 +1695,11 @@ mod tests {
         std::fs::write(dir.0.join("broken.psd"), b"8BPS-not-a-psd").unwrap();
 
         let mut s = AppState::new(32, 32);
-        let before = (s.sets.len(), s.doc.id(), s.modified);
+        let before = (
+            s.session.sets.len(),
+            s.session.doc.id(),
+            s.session.is_modified(),
+        );
         for (file, expect_text) in [
             ("big.psb.psd", "PSB"),
             ("deep.psd", "8 bit"),
@@ -1729,11 +1711,19 @@ mod tests {
             }));
             s.wait_psd();
             assert_eq!(
-                (s.sets.len(), s.doc.id(), s.modified),
+                (
+                    s.session.sets.len(),
+                    s.session.doc.id(),
+                    s.session.is_modified()
+                ),
                 before,
                 "{file}: 何も変えない"
             );
-            assert!(s.message.contains("読み込めません"), "{file}: {}", s.message);
+            assert!(
+                s.message.contains("読み込めません"),
+                "{file}: {}",
+                s.message
+            );
             let report = s.psd.report.take().expect(file);
             assert!(!report.ok && report.importing, "{file}");
             assert!(
@@ -1742,7 +1732,10 @@ mod tests {
                 report.lines
             );
             assert!(report.lines[0].warning);
-            assert!(s.psd.import_check.is_none(), "{file}: 確かめの窓は出さない");
+            assert!(
+                s.psd.import_check.is_none(),
+                "{file}: 確認のウィンドウは出さない"
+            );
         }
         // 英語の文言
         s.lang = Lang::En;
@@ -1753,7 +1746,7 @@ mod tests {
         s.wait_psd();
         assert_eq!(
             s.message,
-            "Cannot import the PSD: Only RGB 8-bit PSDs can be imported (RGB, 16-bit)"
+            "Cannot import the PSD (Only RGB 8-bit PSDs can be imported (RGB, 16-bit))."
         );
         // 読めないファイル
         s.apply(Action::Psd(PsdAction::Import {
@@ -1762,10 +1755,10 @@ mod tests {
         }));
         s.wait_psd();
         assert!(s.message.starts_with("Cannot read"), "{}", s.message);
-        assert_eq!(s.sets.len(), 1);
+        assert_eq!(s.session.sets.len(), 1);
     }
 
-    /// 層 ID を持たない 2 層の PSD（原本を保つ読みは編集できない内容として断る。写しとしては、新しい ID を振って取り込める）。
+    /// レイヤー ID を持たない 2 レイヤーの PSD（原本を保つ読みは編集できない内容として断る。写しとしては、新しい ID を振って取り込める）。
     fn without_layer_ids() -> Vec<u8> {
         let layer = |id: i32, name: &str, rgba: [u8; 4]| psd::Layer {
             id,
@@ -1785,7 +1778,7 @@ mod tests {
             composite_rgba: None,
         };
         let mut bytes = psd::write(&doc, &Limits::default()).unwrap();
-        // 書き手は層 ID を必ず書くので、lyid のタグを同じ長さの別のタグ（レイヤー名の元）に書き換えて、ID の無い PSD にする
+        // 書き手はレイヤー ID を必ず書くので、lyid のタグを同じ長さの別のタグ（レイヤー名の元）に書き換えて、ID の無い PSD にする
         let mut at = 0;
         while let Some(i) = bytes[at..].windows(4).position(|w| w == b"lyid") {
             bytes[at + i..at + i + 4].copy_from_slice(b"lnsr");
@@ -1794,16 +1787,19 @@ mod tests {
         bytes
     }
 
-    /// `without_layer_ids` に、確かめの要るもの（変わる）を 1 つ足した PSD: 下の層の合成モードを、取り込めない「ディゾルブ」にする
-    /// （取り込みでは通常になる。層 ID の振り直しとレイヤーのメタデータは無視なので、それだけでは確かめの窓を出さない）。
+    /// `without_layer_ids` に、確かめの要るもの（変わる）を 1 つ足した PSD: 下のレイヤーの合成モードを、取り込めない「ディゾルブ」にする
+    /// （取り込みでは通常になる。レイヤー ID の振り直しとレイヤーのメタデータは無視なので、それだけでは確認のウィンドウを出さない）。
     fn needing_a_check() -> Vec<u8> {
         let mut bytes = without_layer_ids();
-        let i = bytes.windows(8).position(|w| w == b"8BIMnorm").expect("層の記録の合成モード");
+        let i = bytes
+            .windows(8)
+            .position(|w| w == b"8BIMnorm")
+            .expect("レイヤーの記録の合成モード");
         bytes[i + 4..i + 8].copy_from_slice(b"diss");
         bytes
     }
 
-    /// 無視だけ（層 ID の振り直し・知らないメタデータ）の PSD は、確かめずにそのまま入る。
+    /// 無視だけ（レイヤー ID の振り直し・知らないメタデータ）の PSD は、確かめずにそのまま入る。
     #[test]
     fn a_psd_with_only_ignored_information_is_imported_without_the_check() {
         let dir = Dir::new("ignored-only");
@@ -1815,9 +1811,9 @@ mod tests {
             target: PsdTarget::NewSet,
         }));
         s.wait_psd();
-        assert!(s.psd.import_check.is_none(), "確かめの窓を出さない");
-        assert_eq!(s.sets.len(), 2);
-        let names: Vec<&str> = s.doc.layers().iter().map(|l| l.name()).collect();
+        assert!(s.psd.import_check.is_none(), "確認のウィンドウを出さない");
+        assert_eq!(s.session.sets.len(), 2);
+        let names: Vec<&str> = s.session.doc.layers().iter().map(|l| l.name()).collect();
         assert_eq!(names, ["下", "上"]);
     }
 
@@ -1833,26 +1829,44 @@ mod tests {
         );
         std::fs::write(&path, &bytes).unwrap();
         let mut s = AppState::new(32, 32);
-        let before = (s.sets.len(), s.doc.id(), s.modified);
+        let before = (
+            s.session.sets.len(),
+            s.session.doc.id(),
+            s.session.is_modified(),
+        );
         s.apply(Action::Psd(PsdAction::Import {
             path: path.clone(),
             target: PsdTarget::NewSet,
         }));
         s.wait_psd();
-        assert_eq!((s.sets.len(), s.doc.id(), s.modified), before, "確かめるまで入れない");
-        let check = s.psd.import_check.as_ref().expect("確かめの窓");
+        assert_eq!(
+            (
+                s.session.sets.len(),
+                s.session.doc.id(),
+                s.session.is_modified()
+            ),
+            before,
+            "確かめるまで入れない"
+        );
+        let check = s.psd.import_check.as_ref().expect("確認のウィンドウ");
         assert_eq!(check.file(), "Ids.psd");
         let ids = check
             .notes()
             .iter()
             .find(|n| n.feature == pigmentra_io::psd::ImportFeature::LayerIds)
-            .expect("層 ID");
+            .expect("レイヤー ID");
         assert_eq!(ids.layers, ["下", "上"], "取り込みの順（下から上）");
-        assert_eq!(check.notes().len(), 3, "層 ID・メタデータ（無視）と合成モード（変わる）: {:?}", check.notes());
+        assert_eq!(
+            check.notes().len(),
+            3,
+            "レイヤー ID・メタデータ（無視）と合成モード（変わる）: {:?}",
+            check.notes()
+        );
         assert!(check
             .notes()
             .iter()
-            .any(|n| n.feature == pigmentra_io::psd::ImportFeature::BlendMode && n.action == pigmentra_io::psd::ImportAction::Changed));
+            .any(|n| n.feature == pigmentra_io::psd::ImportFeature::BlendMode
+                && n.action == pigmentra_io::psd::ImportAction::Changed));
         assert!(s.message.contains("確かめ待ち"), "{}", s.message);
         // 確かめている間は、ほかの取り込みを始めない
         s.apply(Action::Psd(PsdAction::Import {
@@ -1863,7 +1877,14 @@ mod tests {
         // やめる: 何も変えず、取り込んだ場所も覚えない
         s.apply(Action::Psd(PsdAction::CancelImport));
         assert!(s.psd.import_check.is_none());
-        assert_eq!((s.sets.len(), s.doc.id(), s.modified), before);
+        assert_eq!(
+            (
+                s.session.sets.len(),
+                s.session.doc.id(),
+                s.session.is_modified()
+            ),
+            before
+        );
         assert!(s.psd.imported.is_empty());
         assert!(s.message.contains("やめました"), "{}", s.message);
         // もう一度読んで、取り込む
@@ -1874,25 +1895,31 @@ mod tests {
         s.wait_psd();
         s.apply(Action::Psd(PsdAction::ConfirmImport));
         assert!(s.psd.import_check.is_none());
-        assert_eq!(s.sets.len(), 2);
-        assert_eq!(s.sets.current().name, "Ids");
-        let names: Vec<&str> = s.doc.layers().iter().map(|l| l.name()).collect();
+        assert_eq!(s.session.sets.len(), 2);
+        assert_eq!(s.session.sets.current().name, "Ids");
+        let names: Vec<&str> = s.session.doc.layers().iter().map(|l| l.name()).collect();
         assert_eq!(names, ["下", "上"]);
-        let ids: Vec<u128> = s.doc.layers().iter().map(|l| l.id().0 >> 96).collect();
+        let ids: Vec<u128> = s
+            .session
+            .doc
+            .layers()
+            .iter()
+            .map(|l| l.id().0 >> 96)
+            .collect();
         assert!(ids.iter().all(|i| *i > 0) && ids[0] != ids[1], "{ids:?}");
         assert!(s.message.contains("PSD を読み込みました"), "{}", s.message);
-        assert!(!s.doc.can_undo(), "読み込みは Undo の段に入らない");
+        assert!(!s.session.doc.can_undo(), "読み込みは Undo の段に入らない");
         // 今のセットへの取り込みも、確かめ → 取り込むで文書が替わる
         s.apply(Action::Psd(PsdAction::Import {
             path,
             target: PsdTarget::CurrentSet,
         }));
         s.wait_psd();
-        let old = s.doc.id();
+        let old = s.session.doc.id();
         assert!(s.psd.import_check.is_some());
         s.apply(Action::Psd(PsdAction::ConfirmImport));
-        assert_ne!(s.doc.id(), old);
-        assert_eq!(s.doc.layers().len(), 2);
+        assert_ne!(s.session.doc.id(), old);
+        assert_eq!(s.session.doc.layers().len(), 2);
     }
 
     /// 確かめを待つ間に文書が変わったら、今のセットへの取り込みは入れない（描いたものを黙って捨てない）。
@@ -1908,16 +1935,20 @@ mod tests {
         }));
         s.wait_psd();
         assert!(s.psd.import_check.is_some());
-        let drawn = s.selected_layer.unwrap();
-        paint(&mut s.doc, drawn, 8, 8, [1, 2, 3, 255]);
-        let id = s.doc.id();
+        let drawn = s.session.selected_layer.unwrap();
+        paint(&mut s.session.doc, drawn, 8, 8, [1, 2, 3, 255]);
+        let id = s.session.doc.id();
         s.apply(Action::Psd(PsdAction::ConfirmImport));
-        assert_eq!(s.doc.id(), id, "文書は替わらない");
-        assert!(s.message.contains("文書が変わった"), "{}", s.message);
+        assert_eq!(s.session.doc.id(), id, "文書は替わらない");
+        assert!(
+            s.message.contains("プロジェクトが変わった"),
+            "{}",
+            s.message
+        );
         assert!(s.psd.import_check.is_none());
     }
 
-    /// 取り消した読み込みは確かめの窓を出さず、何も入れない。
+    /// 取り消した読み込みは確認のウィンドウを出さず、何も入れない。
     #[test]
     fn canceling_a_read_before_the_check_leaves_no_check_window() {
         let dir = Dir::new("check-cancel");
@@ -1933,7 +1964,7 @@ mod tests {
         s.apply(Action::Psd(PsdAction::Cancel));
         s.wait_psd();
         assert!(s.psd.import_check.is_none());
-        assert_eq!(s.sets.len(), 1);
+        assert_eq!(s.session.sets.len(), 1);
         assert!(s.message.contains("取り消しました"), "{}", s.message);
         assert!(s.psd.imported.is_empty());
     }
@@ -1942,8 +1973,8 @@ mod tests {
     #[test]
     fn pixels_outside_the_canvas_are_cut_and_told_as_dropped() {
         let dir = Dir::new("outside");
-        let mut wide = psd::Document::from_core(&painted().doc).unwrap();
-        // 一番下の層（画布いっぱいの赤）を右へずらして、画布の外へ画素を出す
+        let mut wide = psd::Document::from_core(&painted().session.doc).unwrap();
+        // 一番下のレイヤー（キャンバスいっぱいの赤）を右へずらして、キャンバスの外へ画素を出す
         wide.layers.last_mut().unwrap().left = 20;
         wide.composite_rgba = None;
         std::fs::write(
@@ -1957,7 +1988,7 @@ mod tests {
             target: PsdTarget::NewSet,
         }));
         s.wait_psd();
-        let check = s.psd.import_check.as_ref().expect("確かめの窓");
+        let check = s.psd.import_check.as_ref().expect("確認のウィンドウ");
         let note = check
             .notes()
             .iter()
@@ -1965,12 +1996,12 @@ mod tests {
             .expect("キャンバス外の画素");
         assert_eq!(note.action, pigmentra_io::psd::ImportAction::Dropped);
         s.apply(Action::Psd(PsdAction::ConfirmImport));
-        assert_eq!(s.sets.len(), 2);
+        assert_eq!(s.session.sets.len(), 2);
     }
 
-    /// 書き出しの確かめの窓の注記（機能と結果）を、チャンネルごとに日本語で。
+    /// 書き出しの確認のウィンドウの注記（機能と結果）を、チャンネルごとに日本語で。
     fn lines(s: &AppState) -> Vec<(String, String, String)> {
-        let confirm = s.psd.notes_confirm.as_ref().expect("確かめの窓");
+        let confirm = s.psd.notes_confirm.as_ref().expect("確認のウィンドウ");
         confirm
             .sections()
             .into_iter()
@@ -1982,7 +2013,7 @@ mod tests {
             .collect()
     }
 
-    /// PSD に形の無いもの（反転したマスク・クリッピングされたグループ・半透明の塗りつぶし）は、書く前に層の名前つきで確かめ、「書く」までは
+    /// PSD に形の無いもの（反転したマスク・クリッピングされたグループ・半透明の塗りつぶし）は、書く前にレイヤーの名前つきで確かめ、「書く」までは
     /// 何も書かない。書いたあとの取り込みは、書き出したチャンネルの今の合成と同じ。
     #[test]
     fn export_asks_before_baking_what_a_psd_cannot_hold_and_writes_nothing_until_then() {
@@ -1990,22 +2021,22 @@ mod tests {
         let path = dir.0.join("out.psd");
         let mut s = painted();
         // 反転したマスク（PSD に非破壊の反転が無い）。マスクそのものは書ける
-        let layer = s.selected_layer.unwrap();
+        let layer = s.session.selected_layer.unwrap();
         s.apply(Action::M2(crate::m2::Edit::AddMask(layer)));
-        s.doc.set_mask_pixel(layer, 4, 4, 200).unwrap();
+        s.session.doc.set_mask_pixel(layer, 4, 4, 200).unwrap();
         s.apply(Action::Psd(PsdAction::Export(path.clone())));
         s.wait_psd();
         assert!(s.psd.notes_confirm.is_none(), "マスクは書ける");
         assert!(path.exists());
         std::fs::remove_file(&path).unwrap();
-        s.doc.set_layer_mask_inverted(layer, true).unwrap();
-        let (revision, undo) = (s.doc.revision(), s.doc.undo_count());
+        s.session.doc.set_layer_mask_inverted(layer, true).unwrap();
+        let (revision, undo) = (s.session.doc.revision(), s.session.doc.undo_count());
         s.apply(Action::Psd(PsdAction::Export(path.clone())));
         assert!(s.psd.is_busy(), "計画は別のスレッド");
         s.wait_psd();
         assert!(!s.psd.is_busy());
         assert!(dir.files().is_empty(), "確かめるまで何も書かない");
-        let name = s.doc.layer(layer).unwrap().name().to_owned();
+        let name = s.session.doc.layer(layer).unwrap().name().to_owned();
         assert_eq!(
             lines(&s),
             [(
@@ -2044,20 +2075,37 @@ mod tests {
         }));
         t.wait_psd();
         assert_eq!(composite(&t), expected);
-        let imported = t.doc.layers().iter().find(|l| l.mask().is_some()).unwrap();
+        let imported = t
+            .session
+            .doc
+            .layers()
+            .iter()
+            .find(|l| l.mask().is_some())
+            .unwrap();
         assert!(!imported.mask().unwrap().inverted(), "反転は画素になった");
         // 文書は変わらない（反転も残る。書き出しは写し）
-        assert_eq!((s.doc.revision(), s.doc.undo_count()), (revision, undo));
-        assert!(s.doc.layer(layer).unwrap().mask().unwrap().inverted());
+        assert_eq!(
+            (s.session.doc.revision(), s.session.doc.undo_count()),
+            (revision, undo)
+        );
+        assert!(s
+            .session
+            .doc
+            .layer(layer)
+            .unwrap()
+            .mask()
+            .unwrap()
+            .inverted());
 
         // クリッピングされたグループ・半透明の塗りつぶし
         let mut u = painted();
         u.apply(Action::M2(crate::m2::Edit::NewGroup));
-        let group = u.selected_layer.unwrap();
-        u.doc.set_layer_clipping(group, true).unwrap();
+        let group = u.session.selected_layer.unwrap();
+        u.session.doc.set_layer_clipping(group, true).unwrap();
         u.apply(Action::M2(crate::m2::Edit::NewFill));
-        let fill = u.selected_layer.unwrap();
-        u.doc
+        let fill = u.session.selected_layer.unwrap();
+        u.session
+            .doc
             .set_fill_value(
                 fill,
                 Channel::Color,
@@ -2068,14 +2116,15 @@ mod tests {
         u.apply(Action::Psd(PsdAction::Export(dir.0.join("u.psd"))));
         u.wait_psd();
         let kinds: Vec<String> = lines(&u).into_iter().map(|l| l.1).collect();
-        assert_eq!(kinds, ["半透明の塗りつぶし", "クリッピングされたグループ"]);
+        // 単色は選んでいたグループのすぐ下に作るので、グループが先に並ぶ
+        assert_eq!(kinds, ["クリッピングされたグループ", "半透明の塗りつぶし"]);
         u.lang = Lang::En;
         let kinds: Vec<String> = lines(&u).into_iter().map(|l| l.1).collect();
-        assert_eq!(kinds, ["Translucent fill", "Clipped group"]);
+        assert_eq!(kinds, ["Clipped group", "Translucent fill"]);
         assert!(!dir.0.join("u.psd").exists());
         // 読むだけのセットは書かない
         let mut v = painted();
-        v.sets.get_mut(0).unwrap().read_only = Some("試験".into());
+        v.session.sets.get_mut(0).unwrap().read_only = Some("テスト".into());
         v.apply(Action::Psd(PsdAction::Export(dir.0.join("v.psd"))));
         assert!(!v.psd.is_busy());
         assert!(v.psd.report.as_ref().unwrap().lines[0]
@@ -2084,27 +2133,28 @@ mod tests {
         assert!(!dir.0.join("v.psd").exists());
     }
 
-    /// グループ・塗りつぶし・調整・マスクは PSD に書けて、取り込み直すと同じ層になる（画面の操作で作った文書で、書き出して取り込む）。
+    /// グループ・塗りつぶし・調整・マスクは PSD に書けて、取り込み直すと同じレイヤーになる（画面の操作で作った文書で、書き出して取り込む）。
     #[test]
     fn groups_fills_adjustments_and_masks_export_and_come_back_as_the_same_layers() {
         let dir = Dir::new("m2-round-trip");
         let path = dir.0.join("m2.psd");
         let mut s = painted();
-        let base = s.selected_layer.unwrap();
+        let base = s.session.selected_layer.unwrap();
         s.apply(Action::M2(crate::m2::Edit::AddMask(base)));
-        s.doc.set_mask_pixel(base, 3, 3, 200).unwrap();
+        s.session.doc.set_mask_pixel(base, 3, 3, 200).unwrap();
         s.apply(Action::M2(crate::m2::Edit::NewFill));
         s.apply(Action::M2(crate::m2::Edit::NewAdjustment(
             crate::m2::AdjustmentKind::Invert,
         )));
         s.apply(Action::M2(crate::m2::Edit::NewGroup));
         let expected: Vec<_> = s
+            .session
             .doc
             .layers()
             .iter()
             .map(|l| (l.name().to_string(), l.kind(), l.mask().is_some()))
             .collect();
-        let composite = s.doc.composite(s.doc.bounds()).unwrap();
+        let composite = s.session.doc.composite(s.session.doc.bounds()).unwrap();
         s.apply(Action::Psd(PsdAction::Export(path.clone())));
         s.wait_psd();
         assert!(s.psd.notes_confirm.is_none(), "焼くものは無い");
@@ -2121,31 +2171,38 @@ mod tests {
         }));
         t.wait_psd();
         let got: Vec<_> = t
+            .session
             .doc
             .layers()
             .iter()
             .map(|l| (l.name().to_string(), l.kind(), l.mask().is_some()))
             .collect();
         assert_eq!(got, expected);
-        assert_eq!(t.doc.composite(t.doc.bounds()).unwrap(), composite);
+        assert_eq!(
+            t.session.doc.composite(t.session.doc.bounds()).unwrap(),
+            composite
+        );
     }
 
-    /// 厳密な `from_core` は PSD に形が無い中身を黙って落とさず、機能ごとの理由で断る（焼き込みの書き出しは別）。層のロックは PSD に書けるので断らない。
+    /// 厳密な `from_core` は PSD に形が無い中身を黙って落とさず、機能ごとの理由で断る（焼き込みの書き出しは別）。レイヤーのロックは PSD に書けるので断らない。
     /// Color の PSD は Color の合成を書き、ほかのチャンネルの合成の違いは断る理由にならない。
     #[test]
     fn from_core_refuses_what_it_cannot_write_as_it_is_and_writes_the_locks() {
         use pigmentra_core::{BlendMode, ChannelBlend, LayerLocks};
         let mut s = painted();
-        let layer = s.selected_layer.unwrap();
+        let layer = s.session.selected_layer.unwrap();
         s.apply(Action::M2(crate::m2::Edit::AddMask(layer)));
-        s.doc.set_layer_mask_inverted(layer, true).unwrap();
-        let err = psd::Document::from_core(&s.doc).unwrap_err().to_string();
+        s.session.doc.set_layer_mask_inverted(layer, true).unwrap();
+        let err = psd::Document::from_core(&s.session.doc)
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("反転"), "{err}");
-        assert_eq!(psd::export_blockers(&s.doc).len(), 1);
-        // Color と違う、ほかのチャンネルの合成（Color の合成は PSD の層の合成として書け、ほかのチャンネルはそのチャンネルの PSD の値になる）
+        assert_eq!(psd::export_blockers(&s.session.doc).len(), 1);
+        // Color と違う、ほかのチャンネルの合成（Color の合成は PSD のレイヤーの合成として書け、ほかのチャンネルはそのチャンネルの PSD の値になる）
         let mut t = painted();
-        let layer = t.selected_layer.unwrap();
-        t.doc
+        let layer = t.session.selected_layer.unwrap();
+        t.session
+            .doc
             .set_channel_blend(
                 layer,
                 Channel::Color,
@@ -2153,7 +2210,8 @@ mod tests {
                 false,
             )
             .unwrap();
-        t.doc
+        t.session
+            .doc
             .set_channel_blend(
                 layer,
                 Channel::Roughness,
@@ -2161,14 +2219,17 @@ mod tests {
                 false,
             )
             .unwrap();
-        assert!(psd::Document::from_core(&t.doc).is_ok());
-        assert!(psd::export_blockers(&t.doc).is_empty());
-        // 層のロック: from_core は lspf のビットで書く
+        assert!(psd::Document::from_core(&t.session.doc).is_ok());
+        assert!(psd::export_blockers(&t.session.doc).is_empty());
+        // レイヤーのロック: from_core は lspf のビットで書く
         let mut v = painted();
-        let layer = v.selected_layer.unwrap();
-        v.doc.set_layer_locks(layer, LayerLocks::PIXELS).unwrap();
-        assert!(psd::export_blockers(&v.doc).is_empty());
-        let projected = psd::Document::from_core(&v.doc).expect("ロックは書ける");
+        let layer = v.session.selected_layer.unwrap();
+        v.session
+            .doc
+            .set_layer_locks(layer, LayerLocks::PIXELS)
+            .unwrap();
+        assert!(psd::export_blockers(&v.session.doc).is_empty());
+        let projected = psd::Document::from_core(&v.session.doc).expect("ロックは書ける");
         assert!(projected.layers.iter().any(|l| l.locks == 2));
     }
 
@@ -2188,8 +2249,8 @@ mod tests {
         }));
         s.wait_psd();
         // 絵を変えて、取り込んだファイルへ書き出す: 確かめる（まだ書かない）
-        let layer = s.selected_layer.unwrap();
-        paint(&mut s.doc, layer, 8, 8, [0, 255, 0, 255]);
+        let layer = s.session.selected_layer.unwrap();
+        paint(&mut s.session.doc, layer, 8, 8, [0, 255, 0, 255]);
         s.apply(Action::Psd(PsdAction::Export(path.clone())));
         assert!(!s.psd.is_busy());
         let replace = s.psd.confirm.as_ref().expect("確かめ");
@@ -2232,7 +2293,7 @@ mod tests {
             "{err:?}"
         );
         assert!(
-            err.text(Lang::En, false).contains("Not a regular file"),
+            err.text(Lang::En, false).contains("is not a regular file"),
             "{err:?}"
         );
         // 先のフォルダが無ければ書けず、元のファイルは変わらない
@@ -2242,15 +2303,15 @@ mod tests {
         assert_eq!(dir.files(), ["a.psd", "folder.psd"]);
     }
 
-    /// 何にもクリッピングされないグループ（兄弟の一番下）のクリッピングの印は、外して書く。確かめの窓に、層の名前つきで「落とす」と出る。
+    /// 何にもクリッピングされないグループ（兄弟の一番下）のクリッピングの印は、外して書く。確認のウィンドウに、レイヤーの名前つきで「落とす」と出る。
     #[test]
     fn a_clipping_mark_that_clips_nothing_is_listed_as_dropped_and_not_written() {
         let dir = Dir::new("idle-mark");
         let path = dir.0.join("out.psd");
         let mut s = painted();
-        let all: Vec<LayerId> = s.doc.layers().iter().map(|l| l.id()).collect();
-        let group = s.doc.group_layers(&all, "組").unwrap();
-        s.doc.set_layer_clipping(group, true).unwrap();
+        let all: Vec<LayerId> = s.session.doc.layers().iter().map(|l| l.id()).collect();
+        let group = s.session.doc.group_layers(&all, "組").unwrap();
+        s.session.doc.set_layer_clipping(group, true).unwrap();
         s.apply(Action::Psd(PsdAction::Export(path.clone())));
         s.wait_psd();
         assert!(dir.files().is_empty(), "確かめるまで何も書かない");
@@ -2286,13 +2347,16 @@ mod tests {
             target: PsdTarget::CurrentSet,
         }));
         t.wait_psd();
-        assert!(t.doc.layers().iter().all(|l| !l.clipping()), "印は書かない");
+        assert!(
+            t.session.doc.layers().iter().all(|l| !l.clipping()),
+            "印は書かない"
+        );
         assert_eq!(composite(&t), composite(&s), "見た目は同じ");
         // 文書の印は残る（書き出しは写し）
-        assert!(s.doc.layer(group).unwrap().clipping());
+        assert!(s.session.doc.layer(group).unwrap().clipping());
     }
 
-    /// 刻みの間のトーンカーブは最寄りの刻みへ丸め、グラデーションマップの値のカーブは停止点へ展開する。確かめの窓の注記に、層の名前つきで丸めた値
+    /// 刻みの間のトーンカーブは最寄りの刻みへ丸め、グラデーションマップの値のカーブは停止点へ展開する。確認のウィンドウの注記に、レイヤーの名前つきで丸めた値
     /// （多いときは先頭の数個とほか何個）・停止点の数・合成の最大の差が日英で出て、書いたあとの取り込みは注記の差の範囲に収まる。
     #[test]
     fn color_adjustments_between_steps_are_listed_with_their_values_and_differences() {
@@ -2308,7 +2372,8 @@ mod tests {
                 .to_vec(),
         )
         .unwrap();
-        s.doc
+        s.session
+            .doc
             .add_adjustment_layer(
                 "曲線",
                 AdjustmentSettings::tone_curve(
@@ -2338,7 +2403,8 @@ mod tests {
             ),
         )
         .unwrap();
-        s.doc
+        s.session
+            .doc
             .add_adjustment_layer(
                 "マップ",
                 AdjustmentSettings::gradient_map(GradientMap::new(ramp, false)),
@@ -2350,7 +2416,7 @@ mod tests {
         s.wait_psd();
         assert!(dir.files().is_empty(), "確かめるまで何も書かない");
         let ja = lines(&s);
-        // 注記は上の層から
+        // 注記は上のレイヤーから
         let [(map, map_what, map_how), (tone, tone_what, tone_how)] = ja.as_slice() else {
             panic!("{ja:?}")
         };
@@ -2360,7 +2426,9 @@ mod tests {
             "{tone_what}"
         );
         assert!(
-            map_what.contains("カーブ → 停止点 色") && !map_what.contains("混色") && map_what.ends_with("不透明度 2"),
+            map_what.contains("カーブ → 停止点 色")
+                && !map_what.contains("混色")
+                && map_what.ends_with("不透明度 2"),
             "{map_what}"
         );
         assert!(tone_how.starts_with("最大差 ") && map_how.starts_with("最大差 "));
@@ -2371,7 +2439,11 @@ mod tests {
             "{}",
             en[1].1
         );
-        assert!(en[0].1.contains("Curve → stops: ") && !en[0].1.contains("ixing") && en[0].2.starts_with("Max diff "));
+        assert!(
+            en[0].1.contains("Curve → stops: ")
+                && !en[0].1.contains("ixing")
+                && en[0].2.starts_with("Max diff ")
+        );
         for (_, what, how) in &en {
             for text in [what, how] {
                 assert!(
@@ -2416,13 +2488,13 @@ mod tests {
         let [a, b, c] = ["a", "b", "c"].map(|n| dir.0.join(format!("{n}.psd")));
         std::fs::write(&a, b"old-a").unwrap();
         std::fs::write(&b, b"old-b").unwrap();
-        let staged: Vec<Staged> = [&a, &b, &c]
+        let staged: Vec<psd::Staged> = [&a, &b, &c]
             .iter()
             .map(|p| stage_bytes(p, b"new").unwrap())
             .collect();
         assert_eq!(dir.files().len(), 5, "元の 2 つと一時ファイル 3 つ");
         // 2 つ目の一時ファイルを無くして、その置き換えを失敗させる
-        std::fs::remove_file(staged[1].temp.path()).unwrap();
+        std::fs::remove_file(staged[1].temp_path()).unwrap();
         let err = commit(staged).unwrap_err();
         assert!(
             matches!(err, Failure::PartlyReplaced { done: 1, .. }),
@@ -2454,8 +2526,11 @@ mod tests {
         let dir = Dir::new("first");
         let [a, b] = ["a", "b"].map(|n| dir.0.join(format!("{n}.psd")));
         std::fs::write(&a, b"old-a").unwrap();
-        let staged: Vec<Staged> = [&a, &b].iter().map(|p| stage_bytes(p, b"new").unwrap()).collect();
-        std::fs::remove_file(staged[0].temp.path()).unwrap();
+        let staged: Vec<psd::Staged> = [&a, &b]
+            .iter()
+            .map(|p| stage_bytes(p, b"new").unwrap())
+            .collect();
+        std::fs::remove_file(staged[0].temp_path()).unwrap();
         let err = commit(staged).unwrap_err();
         assert!(matches!(err, Failure::File(_)), "{err:?}");
         assert_eq!(std::fs::read(&a).unwrap(), b"old-a");
@@ -2475,7 +2550,9 @@ mod tests {
             &path,
             |out| {
                 out.write_all(&vec![7u8; 3 << 20]).map_err(Failure::File)?;
-                Err(Failure::Overrun(Overrun::FileSize { layer: "下絵".into() }))
+                Err(Failure::Overrun(Overrun::FileSize {
+                    layer: "下絵".into(),
+                }))
             },
             |_| Ok(()),
         )
@@ -2485,7 +2562,10 @@ mod tests {
         assert_eq!(dir.files(), ["keep.psd"]);
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         // 書き終えてから、確かめで失敗する（確かめの途中の取消も同じ）
-        for failure in [Failure::Canceled, Failure::message("読み戻せません", "Cannot read back")] {
+        for failure in [
+            Failure::Canceled,
+            Failure::keyed(|_| "Cannot read back".into()),
+        ] {
             let mut failure = Some(failure);
             let err = stage(
                 &path,
@@ -2497,13 +2577,21 @@ mod tests {
             )
             .map(|_| ())
             .unwrap_err();
-            assert!(matches!(err, Failure::Canceled | Failure::Message { .. }), "{err:?}");
+            assert!(
+                matches!(err, Failure::Canceled | Failure::Message { .. }),
+                "{err:?}"
+            );
             assert_eq!(dir.files(), ["keep.psd"]);
             assert_eq!(std::fs::read(&path).unwrap(), b"old");
         }
         // 通れば、置き換えるまでは元のファイルのまま
-        let staged = stage(&path, |out| out.write_all(b"new").map_err(Failure::File), |_| Ok(())).unwrap();
-        assert_eq!(staged.len, 3);
+        let staged = stage(
+            &path,
+            |out| out.write_all(b"new").map_err(Failure::File),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert_eq!(staged.len(), 3);
         assert_eq!(std::fs::read(&path).unwrap(), b"old");
         commit(vec![staged]).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
@@ -2520,13 +2608,17 @@ mod tests {
         std::fs::write(&b, b"old").unwrap();
         let result = catch_unwind(AssertUnwindSafe(|| {
             let mut staged = vec![stage_bytes(&a, b"new").unwrap()];
-            assert_eq!(dir.files().len(), 3, "元のファイルと、確かめ済みの一時ファイル 1 つ");
+            assert_eq!(
+                dir.files().len(),
+                3,
+                "元のファイルと、確かめ済みの一時ファイル 1 つ"
+            );
             staged.push(
                 stage(
                     &b,
                     |out| {
                         out.write_all(&vec![1u8; 3 << 20]).map_err(Failure::File)?;
-                        panic!("層の評価の途中の panic");
+                        panic!("レイヤーの評価の途中の panic");
                     },
                     |_| Ok(()),
                 )
@@ -2534,20 +2626,35 @@ mod tests {
             );
         }));
         assert!(result.is_err());
-        assert_eq!(dir.files(), ["b.psd"], "一時ファイルは全部消え、元のファイルはそのまま");
+        assert_eq!(
+            dir.files(),
+            ["b.psd"],
+            "一時ファイルは全部消え、元のファイルはそのまま"
+        );
         assert_eq!(std::fs::read(&b).unwrap(), b"old");
         // 確かめの途中の panic も同じ
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let _ = stage(&b, |out| out.write_all(b"new").map_err(Failure::File), |_| panic!("確かめの途中の panic"));
+            let _ = stage(
+                &b,
+                |out| out.write_all(b"new").map_err(Failure::File),
+                |_| panic!("確かめの途中の panic"),
+            );
         }));
         assert!(result.is_err());
         assert_eq!(dir.files(), ["b.psd"]);
-        // 同じ名前が既にあって一時ファイルを作れなかったときは、自分のものではないので消さない
-        let name = format!(".b.psd.{}.tmp~", std::process::id());
-        std::fs::write(dir.0.join(&name), b"not ours").unwrap();
-        let err = stage(&b, |out| out.write_all(b"new").map_err(Failure::File), |_| Ok(())).map(|_| ()).unwrap_err();
-        assert!(matches!(err, Failure::File(_)), "{err:?}");
-        assert_eq!(std::fs::read(dir.0.join(&name)).unwrap(), b"not ours");
+        // ほかのプロセスの一時ファイル（同じ形の名前）は自分のものではないので、書いても失敗しても消さない（自分の一時ファイルは
+        // プロセスの番号と通し番号で重ならない）
+        let name = ".b.psd.1-0.pending~";
+        std::fs::write(dir.0.join(name), b"not ours").unwrap();
+        let err = stage(
+            &b,
+            |out| out.write_all(b"new").map_err(Failure::File),
+            |_| Err(Failure::Canceled),
+        )
+        .map(|_| ())
+        .unwrap_err();
+        assert!(matches!(err, Failure::Canceled), "{err:?}");
+        assert_eq!(std::fs::read(dir.0.join(name)).unwrap(), b"not ours");
     }
 
     /// 書いている途中（先頭を書いた直後）の取消は、一時ファイルを残さず、元のファイルのまま。書き出しの道（`write_psd` を一時ファイルへ）で。
@@ -2576,15 +2683,28 @@ mod tests {
         std::fs::write(&path, b"old").unwrap();
         let s = painted();
         let cancel = AtomicBool::new(false);
-        let ctl = ExportControl { cancel: Some(&cancel), ..ExportControl::default() };
-        let plan = psd::plan_export(&s.doc, &ExportOptions::new(Channel::Color, ExportMode::Bake), &ctl).unwrap();
+        let ctl = ExportControl {
+            cancel: Some(&cancel),
+            ..ExportControl::default()
+        };
+        let plan = psd::plan_export(
+            &s.session.doc,
+            &ExportOptions::new(Channel::Color, ExportMode::Bake),
+            &ctl,
+        )
+        .unwrap();
         let err = stage(
             &path,
             |out| {
                 assert!(dir.files().len() == 2, "書いている間は一時ファイルがある");
-                plan.write_psd(&s.doc, &ctl, &mut Trip(out, &cancel), Compression::Rle)
-                    .map(|_| ())
-                    .map_err(export_failure)
+                plan.write_psd(
+                    &s.session.doc,
+                    &ctl,
+                    &mut Trip(out, &cancel),
+                    Compression::Rle,
+                )
+                .map(|_| ())
+                .map_err(export_failure)
             },
             |_| panic!("取消のあとは確かめない"),
         )
@@ -2602,7 +2722,7 @@ mod tests {
         let s = painted();
         let ctl = ExportControl::default();
         let plan = psd::plan_export(
-            &s.doc,
+            &s.session.doc,
             &ExportOptions::new(Channel::Color, ExportMode::Bake),
             &ctl,
         )
@@ -2610,7 +2730,7 @@ mod tests {
         let path = dir.0.join("v.psd");
         let mut file = std::fs::File::create(&path).unwrap();
         let written = plan
-            .write_psd(&s.doc, &ctl, &mut file, Compression::Rle)
+            .write_psd(&s.session.doc, &ctl, &mut file, Compression::Rle)
             .unwrap();
         drop(file);
         let calm = AtomicBool::new(false);
@@ -2619,11 +2739,17 @@ mod tests {
         let raised = AtomicBool::new(true);
         let err = verify_written(&path, Some(written), &raised).unwrap_err();
         assert!(matches!(err, Failure::Canceled), "{err:?}");
-        // 書いた長さ・層の数と合わなければ、読み戻しが一致しない
+        // 書いた長さ・レイヤーの数と合わなければ、読み戻しが一致しない
         for wrong in [
             None,
-            Some(psd::Written { layers: written.layers + 1, ..written }),
-            Some(psd::Written { bytes: written.bytes + 1, ..written }),
+            Some(psd::Written {
+                layers: written.layers + 1,
+                ..written
+            }),
+            Some(psd::Written {
+                bytes: written.bytes + 1,
+                ..written
+            }),
         ] {
             let err = verify_written(&path, wrong, &calm).unwrap_err();
             assert!(matches!(err, Failure::Message { .. }), "{err:?}");
@@ -2634,8 +2760,13 @@ mod tests {
         *flipped.last_mut().unwrap() ^= 1;
         let p = dir.0.join("flipped.psd");
         std::fs::write(&p, &flipped).unwrap();
-        psd::verify_stream(&mut std::fs::File::open(&p).map(std::io::BufReader::new).unwrap(), None)
-            .expect("構造は壊れていないので、復号だけでは見つからない");
+        psd::verify_stream(
+            &mut std::fs::File::open(&p)
+                .map(std::io::BufReader::new)
+                .unwrap(),
+            None,
+        )
+        .expect("構造は壊れていないので、復号だけでは見つからない");
         let err = verify_written(&p, Some(written), &calm).unwrap_err();
         assert!(matches!(err, Failure::Message { .. }), "{err:?}");
         assert!(err.text(Lang::Ja, false).contains("読み戻しが一致しません"));
@@ -2651,7 +2782,10 @@ mod tests {
             let (ja, en) = (err.text(Lang::Ja, false), err.text(Lang::En, false));
             assert!(ja.starts_with("書く PSD を読み戻せません"), "{ja}");
             assert!(en.starts_with("Cannot read back the PSD to write"), "{en}");
-            assert!(!en.chars().any(|c| c > '\u{2000}'), "英語に日本語の診断を出さない: {en}");
+            assert!(
+                !en.chars().any(|c| c > '\u{2000}'),
+                "英語に日本語の診断を出さない: {en}"
+            );
         }
     }
 
@@ -2688,36 +2822,71 @@ mod tests {
             .contains("アクセスが拒否されました"));
     }
 
-    /// 予算・形式の上限は、種類から日英の文（層の名前つき）とツールチップを作る。予算で断るものは設定で上げられることを、PSD の 2 GiB は形式の上限であることを言う。
+    /// 予算・形式の上限は、種類から日英の文（レイヤーの名前つき）とツールチップを作る。予算で断るものは設定で上げられることを、PSD の 2 GiB は形式の上限であることを言う。
     #[test]
     fn overruns_are_worded_in_both_languages_with_the_layer_name_and_a_tooltip() {
         let overruns = [
-            Overrun::Canvas { width: 9000, height: 8000 },
-            Overrun::Side { width: 32768, height: 16, limit: 30000 },
-            Overrun::Side { width: 9000, height: 100, limit: 8192 },
-            Overrun::Layers { count: 300, limit: 256 },
-            Overrun::Memory { layer: "Sketch".into() },
+            Overrun::Canvas {
+                width: 9000,
+                height: 8000,
+            },
+            Overrun::Side {
+                width: 32768,
+                height: 16,
+                limit: 30000,
+            },
+            Overrun::Side {
+                width: 9000,
+                height: 100,
+                limit: 8192,
+            },
+            Overrun::Layers {
+                count: 300,
+                limit: 256,
+            },
+            Overrun::Memory {
+                layer: "Sketch".into(),
+            },
             Overrun::Extra,
-            Overrun::FileSize { layer: "Paint".into() },
+            Overrun::FileSize {
+                layer: "Paint".into(),
+            },
         ];
-        let has_japanese = |t: &str| t.chars().any(|c| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'));
+        let has_japanese = |t: &str| {
+            t.chars()
+                .any(|c| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}'))
+        };
         for over in &overruns {
             let failure = Failure::Overrun(over.clone());
             let (ja, en) = (failure.text(Lang::Ja, false), failure.text(Lang::En, false));
             assert!(has_japanese(&ja) && !has_japanese(&en), "{ja} / {en}");
-            let (tj, te) = (failure.tooltip(Lang::Ja).unwrap(), failure.tooltip(Lang::En).unwrap());
+            let (tj, te) = (
+                failure.tooltip(Lang::Ja).unwrap(),
+                failure.tooltip(Lang::En).unwrap(),
+            );
             assert!(has_japanese(&tj) && !has_japanese(&te), "{tj} / {te}");
             if over.raised_by_budget() {
-                assert!(tj.contains("レイヤーのメモリ") && te.contains("Layer memory"), "{tj} / {te}");
+                assert!(
+                    tj.contains("レイヤーのメモリ") && te.contains("Layer memory"),
+                    "{tj} / {te}"
+                );
                 assert!(te.ends_with("succeed"), "英語の文が終わっている: {te}");
             } else if matches!(over, Overrun::Side { .. }) {
-                assert!(tj.contains("30000") && te.contains("30000"), "辺の上限は予算を上げても書けない: {tj} / {te}");
-                assert!(!tj.contains("レイヤーのメモリ") && !te.contains("Layer memory"), "{tj} / {te}");
+                assert!(
+                    tj.contains("30000") && te.contains("30000"),
+                    "辺の上限は予算を上げても書けない: {tj} / {te}"
+                );
+                assert!(
+                    !tj.contains("レイヤーのメモリ") && !te.contains("Layer memory"),
+                    "{tj} / {te}"
+                );
             } else {
                 assert!(tj.contains("2 GiB") && te.contains("2 GiB"), "{tj} / {te}");
             }
         }
-        let named = Failure::Overrun(Overrun::Memory { layer: "法線".into() });
+        let named = Failure::Overrun(Overrun::Memory {
+            layer: "法線".into(),
+        });
         assert!(named.text(Lang::Ja, false).contains("「法線」"));
         assert!(named.text(Lang::En, false).contains("\"法線\""));
         assert!(Failure::Canceled.tooltip(Lang::Ja).is_none());
@@ -2732,9 +2901,9 @@ mod tests {
         a.wait_psd();
         assert!(big.exists());
         let mut s = AppState::new(32, 32);
-        let layer = s.selected_layer.unwrap();
+        let layer = s.session.selected_layer.unwrap();
         let brush = s.stroke_settings(false);
-        let stroke = s.doc.begin_stroke(layer, &brush).unwrap();
+        let stroke = s.session.doc.begin_stroke(layer, &brush).unwrap();
         s.apply(Action::Psd(PsdAction::Import {
             path: big.clone(),
             target: PsdTarget::NewSet,
@@ -2744,8 +2913,8 @@ mod tests {
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("never.psd"))));
         assert!(!s.psd.is_busy());
         s.apply(Action::Psd(PsdAction::ExportDialog));
-        assert_eq!(s.dialog_request, None);
-        s.doc.end_stroke(stroke).unwrap();
+        assert_eq!(s.outbox.dialog_request, None);
+        s.session.doc.end_stroke(stroke).unwrap();
         assert_eq!(dir.files(), ["big.psd"]);
         // 描き終えれば始められる
         s.apply(Action::Psd(PsdAction::Import {
@@ -2754,7 +2923,7 @@ mod tests {
         }));
         assert!(s.psd.is_busy());
         s.wait_psd();
-        assert_eq!(s.sets.len(), 2);
+        assert_eq!(s.session.sets.len(), 2);
     }
 
     #[test]
@@ -2768,7 +2937,11 @@ mod tests {
         // 読み込み（新しいセット・今のセット）: 取消が来るまで始めない仕事で、取消が効いたことを必ず確かめる
         for target in [PsdTarget::NewSet, PsdTarget::CurrentSet] {
             let mut s = AppState::new(32, 32);
-            let before = (s.sets.len(), s.doc.id(), s.modified);
+            let before = (
+                s.session.sets.len(),
+                s.session.doc.id(),
+                s.session.is_modified(),
+            );
             s.psd.park_next = true;
             s.apply(Action::Psd(PsdAction::Import {
                 path: path.clone(),
@@ -2779,7 +2952,15 @@ mod tests {
             assert!(s.psd.progress().unwrap().canceling);
             s.wait_psd();
             assert!(s.message.contains("取り消しました"), "{}", s.message);
-            assert_eq!((s.sets.len(), s.doc.id(), s.modified), before, "{target:?}");
+            assert_eq!(
+                (
+                    s.session.sets.len(),
+                    s.session.doc.id(),
+                    s.session.is_modified()
+                ),
+                before,
+                "{target:?}"
+            );
             assert!(s.psd.report.is_none());
             // 取り消した読み込みは覚えない（同じファイルへ書き出すとき確かめない）
             s.apply(Action::Psd(PsdAction::Export(path.clone())));
@@ -2809,27 +2990,30 @@ mod tests {
         a.wait_psd();
         // 今のセットの文書を替える読み込み: 読んでいる間に描き始めて、まだ離していない
         let mut b = AppState::new(32, 32);
-        let id = b.doc.id();
-        b.modified = false;
+        let id = b.session.doc.id();
+        b.session.clear_modified();
         b.apply(Action::Psd(PsdAction::Import {
             path: path.clone(),
             target: PsdTarget::CurrentSet,
         }));
         assert!(b.psd.is_busy());
-        let layer = b.selected_layer.unwrap();
+        let layer = b.session.selected_layer.unwrap();
         let brush = b.stroke_settings(false);
-        let stroke = b.doc.begin_stroke(layer, &brush).unwrap();
+        let stroke = b.session.doc.begin_stroke(layer, &brush).unwrap();
         b.wait_psd();
-        assert_eq!(b.doc.id(), id, "文書は替えない");
+        assert_eq!(b.session.doc.id(), id, "文書は替えない");
         assert!(
             b.is_stroking(),
             "描きかけのストロークは取り残さず、そのまま"
         );
-        assert!(!b.modified);
+        assert!(!b.session.is_modified());
         assert!(b.message.contains("描いている間"), "{}", b.message);
         assert!(b.psd.report.is_none());
-        b.doc.end_stroke(stroke).unwrap();
-        assert_eq!((b.doc.width(), b.doc.layers().len()), (32, 1));
+        b.session.doc.end_stroke(stroke).unwrap();
+        assert_eq!(
+            (b.session.doc.width(), b.session.doc.layers().len()),
+            (32, 1)
+        );
         // 取り込めなかったので、同じファイルへ書き出すとき確かめない（取り込んだ記録を残さない）
         b.apply(Action::Psd(PsdAction::Export(path.clone())));
         assert!(b.psd.confirm.is_none());
@@ -2841,7 +3025,7 @@ mod tests {
         }));
         b.wait_psd();
         assert_eq!(
-            (b.doc.width(), b.doc.layers().len()),
+            (b.session.doc.width(), b.session.doc.layers().len()),
             (32, 1),
             "書き出した 1 レイヤーの文書"
         );
@@ -2852,39 +3036,44 @@ mod tests {
             path: path.clone(),
             target: PsdTarget::CurrentSet,
         }));
-        let layer = c.selected_layer.unwrap();
+        let layer = c.session.selected_layer.unwrap();
         let brush = c.stroke_settings(false);
-        let stroke = c.doc.begin_stroke(layer, &brush).unwrap();
+        let stroke = c.session.doc.begin_stroke(layer, &brush).unwrap();
         c.wait_psd();
         assert!(c.message.contains("while drawing"), "{}", c.message);
-        c.doc.end_stroke(stroke).unwrap();
+        c.session.doc.end_stroke(stroke).unwrap();
         // 新しいセットとして足す読み込みは足すが、描いている間は切り替えない
         let mut d = AppState::new(32, 32);
         d.apply(Action::Psd(PsdAction::Import {
             path,
             target: PsdTarget::NewSet,
         }));
-        let layer = d.selected_layer.unwrap();
+        let layer = d.session.selected_layer.unwrap();
         let brush = d.stroke_settings(false);
-        let stroke = d.doc.begin_stroke(layer, &brush).unwrap();
+        let stroke = d.session.doc.begin_stroke(layer, &brush).unwrap();
         d.wait_psd();
-        assert_eq!(d.sets.len(), 2);
-        assert_eq!(d.sets.current_index(), 0, "描いている間は切り替えない");
+        assert_eq!(d.session.sets.len(), 2);
+        assert_eq!(
+            d.session.sets.current_index(),
+            0,
+            "描いている間は切り替えない"
+        );
         assert!(d.is_stroking());
         assert!(d.message.contains("切り替えていません"), "{}", d.message);
-        d.doc.end_stroke(stroke).unwrap();
+        d.session.doc.end_stroke(stroke).unwrap();
     }
 
     /// Roughness にも描いた 64 × 64 の状態（2 枚のレイヤー）。
     fn painted_in_two_channels() -> AppState {
         let mut s = painted();
-        let layers: Vec<LayerId> = s.doc.layers().iter().map(|l| l.id()).collect();
+        let layers: Vec<LayerId> = s.session.doc.layers().iter().map(|l| l.id()).collect();
         for (i, id) in layers.iter().enumerate() {
-            s.doc
+            s.session
+                .doc
                 .set_channel_enabled(*id, Channel::Roughness, true)
                 .unwrap();
             paint_channel(
-                &mut s.doc,
+                &mut s.session.doc,
                 *id,
                 Channel::Roughness,
                 48,
@@ -2925,12 +3114,13 @@ mod tests {
         let dir = Dir::new("channels");
         let mut s = painted_in_two_channels();
         let rough = s
+            .session
             .doc
-            .composite_channel(Channel::Roughness, s.doc.bounds())
+            .composite_channel(Channel::Roughness, s.session.doc.bounds())
             .unwrap();
         let color = composite(&s);
         s.psd.export.channels = vec![Channel::Color, Channel::Roughness, Channel::Height];
-        let before = pigmentra_io::NativeDocument::from_core(&s.doc)
+        let before = pigmentra_io::NativeDocument::from_core(&s.session.doc)
             .unwrap()
             .to_bytes();
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("Body.psd"))));
@@ -2951,7 +3141,7 @@ mod tests {
             assert_eq!(&composite(&t), expected, "{name}");
         }
         assert_eq!(
-            pigmentra_io::NativeDocument::from_core(&s.doc)
+            pigmentra_io::NativeDocument::from_core(&s.session.doc)
                 .unwrap()
                 .to_bytes(),
             before,
@@ -2960,8 +3150,8 @@ mod tests {
         // もうあるファイル: 確かめる（複数のチャンネルは、選んだ名前でなく書き分けた名前を書く）
         let original = std::fs::read(dir.0.join("Body_Roughness.psd")).unwrap();
         paint_channel(
-            &mut s.doc,
-            s.selected_layer.unwrap(),
+            &mut s.session.doc,
+            s.session.selected_layer.unwrap(),
             Channel::Roughness,
             8,
             8,
@@ -3002,8 +3192,8 @@ mod tests {
             color_space: pigmentra_core::ColorSpace::Linear,
             default: pigmentra_core::Rgba8::new(0, 0, 0, 255),
         };
-        let a = s.doc.add_channel(info("Same")).unwrap();
-        let b = s.doc.add_channel(info("same")).unwrap();
+        let a = s.session.doc.add_channel(info("Same")).unwrap();
+        let b = s.session.doc.add_channel(info("same")).unwrap();
         s.psd.export.channels = vec![a, b];
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("clash.psd"))));
         assert!(!s.psd.is_busy());
@@ -3011,7 +3201,7 @@ mod tests {
         assert_eq!(dir.files().len(), 4);
     }
 
-    /// 設定の窓の操作: 最後の 1 つのチャンネルは外せず、消えたチャンネルは次に開くときに外れる。複数チャンネルの確かめは、チャンネルごとに並ぶ。
+    /// 設定のウィンドウの操作: 最後の 1 つのチャンネルは外せず、消えたチャンネルは次に開くときに外れる。複数チャンネルの確かめは、チャンネルごとに並ぶ。
     #[test]
     fn the_export_settings_keep_one_channel_and_the_notes_are_listed_per_channel() {
         let dir = Dir::new("settings");
@@ -3037,7 +3227,7 @@ mod tests {
         s.apply(Action::Psd(PsdAction::SetExportMode(ExportMode::Flat)));
         assert_eq!(s.psd.export.mode, ExportMode::Flat);
         // 消したユーザーチャンネルは、開くときに外れる（空なら Color）
-        let user = s.doc.add_channel(pigmentra_core::ChannelInfo {
+        let user = s.session.doc.add_channel(pigmentra_core::ChannelInfo {
             name: "X".into(),
             kind: pigmentra_core::ChannelKind::Scalar,
             color_space: pigmentra_core::ColorSpace::Linear,
@@ -3045,15 +3235,15 @@ mod tests {
         });
         let user = user.unwrap();
         s.psd.export.channels = vec![user];
-        s.doc.remove_channel(user).unwrap();
+        s.session.doc.remove_channel(user).unwrap();
         s.apply(Action::Psd(PsdAction::ExportDialog));
         assert_eq!(s.psd.export.channels, [Channel::Color]);
-        // 平らに 1 枚: 確かめは出ず、1 枚の層の PSD
+        // 平らに 1 枚: 確かめは出ず、1 枚のレイヤーの PSD
         s.psd.options_open = false;
         s.psd.export.channels = vec![Channel::Color, Channel::Roughness];
-        let layer = s.selected_layer.unwrap();
+        let layer = s.session.selected_layer.unwrap();
         s.apply(Action::M2(crate::m2::Edit::AddMask(layer)));
-        s.doc.set_layer_mask_inverted(layer, true).unwrap();
+        s.session.doc.set_layer_mask_inverted(layer, true).unwrap();
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("flat.psd"))));
         s.wait_psd();
         assert!(s.psd.notes_confirm.is_none());
@@ -3063,7 +3253,7 @@ mod tests {
             target: PsdTarget::CurrentSet,
         }));
         t.wait_psd();
-        assert_eq!(t.doc.layers().len(), 1);
+        assert_eq!(t.session.doc.layers().len(), 1);
         // 焼き込み: 反転したマスクが 2 つのチャンネルの確かめに並ぶ
         s.apply(Action::Psd(PsdAction::SetExportMode(ExportMode::Bake)));
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("both.psd"))));
@@ -3088,9 +3278,9 @@ mod tests {
         let path = dir.0.join("w.psd");
         std::fs::write(&path, b"old").unwrap();
         let mut s = painted();
-        let layer = s.selected_layer.unwrap();
+        let layer = s.session.selected_layer.unwrap();
         s.apply(Action::M2(crate::m2::Edit::AddMask(layer)));
-        s.doc.set_layer_mask_inverted(layer, true).unwrap();
+        s.session.doc.set_layer_mask_inverted(layer, true).unwrap();
         s.apply(Action::Psd(PsdAction::Export(path.clone())));
         s.wait_psd();
         assert!(s.psd.notes_confirm.is_some());
@@ -3105,17 +3295,21 @@ mod tests {
         assert_eq!(dir.files(), ["w.psd"]);
     }
 
-    /// 焼いた層の画素の合計が、以前の固定の上限（128 MiB）を超えても書ける。層は 1 枚ずつ流して書き、RLE で圧縮するので、メモリには層 1 枚ぶんだけで、
-    /// ファイルは小さい。書いたファイルを読み込み直すと、層の数も合成も同じ。
+    /// 焼いたレイヤーの画素の合計が、以前の固定の上限（128 MiB）を超えても書ける。レイヤーは 1 枚ずつ流して書き、RLE で圧縮するので、メモリにはレイヤー 1 枚ぶんだけで、
+    /// ファイルは小さい。書いたファイルを読み込み直すと、レイヤーの数も合成も同じ。
     #[test]
     fn baked_layers_beyond_the_old_fixed_budget_are_written_streamed_and_compressed() {
         let dir = Dir::new("bake-budget");
         let mut s = AppState::new(4096, 4096);
         for n in 0..3 {
-            s.doc
+            s.session
+                .doc
                 .add_fill_layer(
                     &format!("ガラス{n}"),
-                    &[(Channel::Color, pigmentra_core::Rgba8::new(1 + n as u8, 2, 3, 100))],
+                    &[(
+                        Channel::Color,
+                        pigmentra_core::Rgba8::new(1 + n as u8, 2, 3, 100),
+                    )],
                     None,
                 )
                 .unwrap();
@@ -3127,46 +3321,55 @@ mod tests {
             s.psd.notes_confirm.as_ref().unwrap().sections()[0].1.len(),
             3
         );
-        let layers = s.doc.layers().len();
+        let layers = s.session.doc.layers().len();
         s.apply(Action::Psd(PsdAction::ConfirmWrite));
         s.wait_psd();
         assert!(s.message.contains("PSD に書き出しました"), "{}", s.message);
         assert!(s.psd.report.is_none());
         assert_eq!(dir.files(), ["big.psd"], "一時ファイルは残らない");
-        // 全面の 4096² の層 3 枚 + 統合画像は無圧縮なら 256 MiB。RLE で小さくなっている
+        // 全面の 4096² のレイヤー 3 枚 + 統合画像は無圧縮なら 256 MiB。RLE で小さくなっている
         let size = std::fs::metadata(&path).unwrap().len();
         assert!(size < 8 * 1024 * 1024, "{size}");
-        // 読み込み直すと、層の数も合成も同じ
+        // 読み込み直すと、レイヤーの数も合成も同じ
         let mut back = AppState::new(32, 32);
         back.apply(Action::Psd(PsdAction::Import {
             path,
             target: PsdTarget::NewSet,
         }));
         back.wait_psd();
-        assert_eq!(back.sets.len(), 2, "{}", back.message);
-        assert_eq!(back.doc.layers().len(), layers);
+        assert_eq!(back.session.sets.len(), 2, "{}", back.message);
+        assert_eq!(back.session.doc.layers().len(), layers);
         let rect = pigmentra_core::Rect::new(0, 0, 4096, 8);
         assert_eq!(
-            back.doc.composite(rect).unwrap(),
-            s.doc.composite(rect).unwrap()
+            back.session.doc.composite(rect).unwrap(),
+            s.session.doc.composite(rect).unwrap()
         );
     }
 
-    /// 層の記録（グループは区切りも数える）が設定の予算から決まる上限を超えるときは、計画のあとの確かめでなく書き始めてから分かる。理由を結果の窓に出し
+    /// レイヤーの記録（グループは区切りも数える）が設定の予算から決まる上限を超えるときは、計画のあとの確かめでなく書き始めてから分かる。理由を結果のウィンドウに出し
     /// （日英・設定で上げられることはツールチップで）、何も書かず、一時ファイルも残さない。
     #[test]
-    fn layer_records_over_the_budget_are_refused_with_the_reason_and_the_hint_and_nothing_is_left() {
+    fn layer_records_over_the_budget_are_refused_with_the_reason_and_the_hint_and_nothing_is_left()
+    {
         let dir = Dir::new("records");
         let mut s = AppState::new(16, 16);
-        // 設定の予算 256 MiB の層の記録は 256 件まで。初めの層 1 枚とグループ 130 個は、区切りの記録も数えて 261 件になる
+        // 設定の予算 256 MiB のレイヤーの記録は 256 件まで。初めのレイヤー 1 枚とグループ 130 個は、区切りの記録も数えて 261 件になる
         s.prefs.settings.source_budget = crate::settings::Budget::Mib(256);
         for n in 0..130 {
-            s.doc.add_group(&format!("グループ{n}"), None).unwrap();
+            s.session
+                .doc
+                .add_group(&format!("グループ{n}"), None)
+                .unwrap();
         }
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("g.psd"))));
         s.wait_psd();
-        assert!(s.message.contains("レイヤーが多すぎます（261 件・上限 256 件）"), "{}", s.message);
-        let report = s.psd.report.take().expect("理由の窓");
+        assert!(
+            s.message
+                .contains("レイヤーが多すぎます（261 件・上限 256 件）"),
+            "{}",
+            s.message
+        );
+        let report = s.psd.report.take().expect("理由のウィンドウ");
         assert!(!report.ok && !report.importing);
         assert!(report.lines[0].warning);
         assert!(
@@ -3177,13 +3380,25 @@ mod tests {
             "{:?}",
             report.lines[0].tooltip
         );
-        assert!(dir.files().is_empty(), "書いていない・一時ファイルも無い: {:?}", dir.files());
+        assert!(
+            dir.files().is_empty(),
+            "書いていない・一時ファイルも無い: {:?}",
+            dir.files()
+        );
         s.lang = Lang::En;
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("g.psd"))));
         s.wait_psd();
-        assert!(s.message.contains("Too many layers (261; limit 256)"), "{}", s.message);
+        assert!(
+            s.message.contains("Too many layers (261; limit 256)"),
+            "{}",
+            s.message
+        );
         let report = s.psd.report.take().unwrap();
-        assert!(report.lines[0].tooltip.as_deref().unwrap().contains("Layer memory"));
+        assert!(report.lines[0]
+            .tooltip
+            .as_deref()
+            .unwrap()
+            .contains("Layer memory"));
         assert!(dir.files().is_empty());
         // 予算を上げれば書ける
         s.prefs.settings.source_budget = crate::settings::Budget::Mib(512);
@@ -3192,19 +3407,21 @@ mod tests {
         assert_eq!(dir.files(), ["g.psd"], "{}", s.message);
     }
 
-    /// 書けないもの（Normal の DirectX 向きのレベル補正）は、確かめの窓でなく理由の窓に出し、何も書かない。複数チャンネルでは、チャンネルの名前つき。
+    /// 書けないもの（Normal の DirectX 向きのレベル補正）は、確認のウィンドウでなく理由のウィンドウに出し、何も書かない。複数チャンネルでは、チャンネルの名前つき。
     #[test]
     fn what_cannot_be_baked_is_refused_with_the_channel_and_nothing_is_written() {
         use pigmentra_core::{AdjustmentSettings, NormalSettings, NormalYDirection};
         let dir = Dir::new("hard");
         let mut s = painted();
-        s.doc
+        s.session
+            .doc
             .set_normal_settings(
                 NormalSettings::default().with_file_direction(NormalYDirection::DirectX),
                 false,
             )
             .unwrap();
-        s.doc
+        s.session
+            .doc
             .add_adjustment_layer(
                 "レベル",
                 AdjustmentSettings::levels(20.0 / 255.0, 230.0 / 255.0, 1.37, 0.0, 1.0).unwrap(),
@@ -3216,7 +3433,7 @@ mod tests {
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("n.psd"))));
         s.wait_psd();
         assert!(s.psd.notes_confirm.is_none());
-        let report = s.psd.report.take().expect("理由の窓");
+        let report = s.psd.report.take().expect("理由のウィンドウ");
         assert!(!report.ok);
         assert!(
             report.lines[0].text.contains("ノーマル") && report.lines[0].text.contains("レベル"),
@@ -3227,7 +3444,7 @@ mod tests {
         s.lang = Lang::En;
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("n.psd"))));
         s.wait_psd();
-        let report = s.psd.report.take().expect("理由の窓");
+        let report = s.psd.report.take().expect("理由のウィンドウ");
         assert!(
             report.lines[0].text.starts_with("Normal: "),
             "{:?}",
@@ -3235,7 +3452,7 @@ mod tests {
         );
     }
 
-    /// 書けない場所（フォルダが無い・通常のファイルでない先）は、理由を結果の窓に出して何も変えない。複数のチャンネルの途中で書けなくても、
+    /// 書けない場所（フォルダが無い・通常のファイルでない先）は、理由を結果のウィンドウに出して何も変えない。複数のチャンネルの途中で書けなくても、
     /// 先に書いた分は置き換えず、一時ファイルも残さない。
     #[test]
     fn a_place_that_cannot_be_written_says_why_and_replaces_no_file() {
@@ -3246,7 +3463,7 @@ mod tests {
         )));
         s.wait_psd();
         assert!(s.message.contains("書き出せません"), "{}", s.message);
-        let report = s.psd.report.take().expect("理由の窓");
+        let report = s.psd.report.take().expect("理由のウィンドウ");
         assert!(!report.ok && !report.importing && report.lines[0].warning);
         assert!(dir.files().is_empty());
         // 2 つ目の先がフォルダ: 1 つ目も置き換えない
@@ -3256,7 +3473,7 @@ mod tests {
         s.apply(Action::Psd(PsdAction::Export(dir.0.join("Body.psd"))));
         s.apply(Action::Psd(PsdAction::ConfirmReplace));
         s.wait_psd();
-        let report = s.psd.report.take().expect("理由の窓");
+        let report = s.psd.report.take().expect("理由のウィンドウ");
         assert!(
             report.lines[0]
                 .text
@@ -3269,12 +3486,17 @@ mod tests {
     }
 
     #[test]
-    fn a_canvas_over_a_limit_is_refused_with_the_reason_and_the_hint_where_the_budget_helps_and_changes_nothing() {
+    fn a_canvas_over_a_limit_is_refused_with_the_reason_and_the_hint_where_the_budget_helps_and_changes_nothing(
+    ) {
         let dir = Dir::new("budget");
         let mut s = AppState::new(32, 32);
-        // 層の画素の予算（設定の「レイヤーのメモリ」）を下げる。読み込みは 256 MiB を下回らない
+        // レイヤーの画素の予算（設定の「レイヤーのメモリ」）を下げる。読み込みは 256 MiB を下回らない
         s.prefs.settings.source_budget = crate::settings::Budget::Mib(16);
-        let before = (s.sets.len(), s.doc.id(), s.modified);
+        let before = (
+            s.session.sets.len(),
+            s.session.doc.id(),
+            s.session.is_modified(),
+        );
         // ファイルの大きさだけでは断らない（原本を保たないので、保持の上限は掛けない）。PSD でなければ、その理由で断る
         let huge = dir.0.join("huge.psd");
         let limit = Limits::default().max_source_bytes as u64;
@@ -3291,7 +3513,7 @@ mod tests {
         assert!(s.psd.report.take().is_some_and(|r| !r.ok));
         // 読み込みのキャンバスが .pgt の辺の上限を超える（幅・高さを書き換えたファイル）
         let mut wide = {
-            let projected = psd::Document::from_core(&painted().doc).unwrap();
+            let projected = psd::Document::from_core(&painted().session.doc).unwrap();
             psd::write(&projected, &Limits::default()).unwrap()
         };
         wide[14..18].copy_from_slice(&9000u32.to_be_bytes());
@@ -3302,14 +3524,33 @@ mod tests {
             target: PsdTarget::CurrentSet,
         }));
         s.wait_psd();
-        assert!(s.message.contains("キャンバスが大きすぎます"), "{}", s.message);
-        let report = s.psd.report.take().expect("理由の窓");
+        assert!(
+            s.message.contains("キャンバスが大きすぎます"),
+            "{}",
+            s.message
+        );
+        let report = s.psd.report.take().expect("理由のウィンドウ");
         assert!(!report.ok && report.importing);
         assert!(report.lines[0].warning && report.lines[0].text.contains("9000×9000"));
         // 辺が .pgt の上限（8192）を超える: 設定の予算を上げても取り込めないので、予算の案内は出さない
-        assert!(report.lines[0].text.contains("8192"), "{}", report.lines[0].text);
-        assert!(report.lines[0].tooltip.is_none(), "{:?}", report.lines[0].tooltip);
-        assert_eq!((s.sets.len(), s.doc.id(), s.modified), before);
+        assert!(
+            report.lines[0].text.contains("8192"),
+            "{}",
+            report.lines[0].text
+        );
+        assert!(
+            report.lines[0].tooltip.is_none(),
+            "{:?}",
+            report.lines[0].tooltip
+        );
+        assert_eq!(
+            (
+                s.session.sets.len(),
+                s.session.doc.id(),
+                s.session.is_modified()
+            ),
+            before
+        );
         // 英語
         s.lang = Lang::En;
         s.apply(Action::Psd(PsdAction::Import {
@@ -3319,15 +3560,23 @@ mod tests {
         s.wait_psd();
         assert!(s.message.contains("Canvas too large"), "{}", s.message);
         let report = s.psd.report.take().unwrap();
-        assert!(report.lines[0].text.contains("limit 8192"), "{}", report.lines[0].text);
+        assert!(
+            report.lines[0].text.contains("limit 8192"),
+            "{}",
+            report.lines[0].text
+        );
         assert!(report.lines[0].tooltip.is_none());
         // 書き出しのキャンバス（設定の予算 256 MiB に入らない 9000²）: 何も作らず、一時ファイルも作らない。理由は日英で、設定で上げられることはツールチップで
         let mut big = AppState::new(9000, 9000);
         big.prefs.settings.source_budget = crate::settings::Budget::Mib(256);
         big.apply(Action::Psd(PsdAction::Export(dir.0.join("big.psd"))));
         assert!(!big.psd.is_busy());
-        assert!(big.message.contains("キャンバスが大きすぎます"), "{}", big.message);
-        let report = big.psd.report.take().expect("理由の窓");
+        assert!(
+            big.message.contains("キャンバスが大きすぎます"),
+            "{}",
+            big.message
+        );
+        let report = big.psd.report.take().expect("理由のウィンドウ");
         assert!(!report.ok && !report.importing);
         assert!(report.lines[0].warning && report.lines[0].text.contains("9000×9000"));
         assert!(
@@ -3342,7 +3591,27 @@ mod tests {
         big.apply(Action::Psd(PsdAction::Export(dir.0.join("big.psd"))));
         assert!(big.message.contains("Canvas too large"), "{}", big.message);
         let report = big.psd.report.take().unwrap();
-        assert!(report.lines[0].tooltip.as_deref().unwrap().contains("Layer memory"));
+        assert!(report.lines[0]
+            .tooltip
+            .as_deref()
+            .unwrap()
+            .contains("Layer memory"));
         assert_eq!(dir.files(), ["huge.psd", "wide.psd"], "書いていない");
+    }
+
+    /// PSD を今のセットへ入れると、前の文書を指す画面の途中の状態を戻し、表示も既定に戻す（大きさが変わりうる）。
+    #[test]
+    fn importing_into_the_current_set_settles_the_ui_and_resets_the_view() {
+        use crate::sets::install_testing::{assert_settled, stir, zoom};
+        let mut s = AppState::new(32, 32);
+        zoom(&mut s);
+        stir(&mut s);
+        let (doc, _) = crate::state::blank_document(64, 64);
+        assert!(s.install_psd(doc, PsdTarget::CurrentSet, "a.psd"));
+        assert_settled(&s, "PSD を今のセットへ");
+        assert_eq!(s.view, crate::canvas::view::ViewState::default());
+        assert_eq!(s.ui.layer_scroll, 0.0);
+        assert!(s.session.selected_layer.is_some());
+        assert!(s.session.is_modified());
     }
 }

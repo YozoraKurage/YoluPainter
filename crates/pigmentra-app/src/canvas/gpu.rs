@@ -2,25 +2,25 @@
 //!
 //! - 合成は eframe と同じ wgpu の装置で行い、表示のテクスチャを egui のネイティブのテクスチャとして見せる（読み戻しも上げ直しも
 //!   しない）。テクスチャは乗算済みで、行は core と同じ下から上（CPU の表示と同じ向き）。乗算済みへの変換の式は CPU の表示
-//!   （`Color32::from_rgba_unmultiplied`）と同じ整数の式だが、合成の画素は GPU が f32、CPU が f64 の丸めなので、窓の絵で最大 1、
+//!   （`Color32::from_rgba_unmultiplied`）と同じ整数の式だが、合成の画素は GPU が f32、CPU が f64 の丸めなので、ウィンドウの絵で最大 1、
 //!   多段の文書で 2 以内の差が出得る（表示だけの差）。
 //! - GPU が合成できる文書: ラスター・塗りつぶし・マスク・クリッピング・26 の合成モード・チャンネルごとの合成・通過でも独立でも
-//!   グループ（不透明度・マスク・クリッピング）・調整の層（全種類）・法線の種類のチャンネル・効果（フィルター・Generator・塗りつぶしの
+//!   グループ（不透明度・マスク・クリッピング）・調整レイヤー（全種類）・法線の種類のチャンネル・効果（フィルター・Generator・塗りつぶしの
 //!   グラデーションと投影・マスクのフィルター）のある文書。効果の出力は CPU（core）が評価して、タイルとして GPU へ上げる
 //!   （効果の計算そのものは CPU のまま）。
 //! - 見せるだけの写しで、保存・書き出し・3D ビューの値は core の正本（CPU）から作る。この道は正本を読むだけで書かない。
 //! - 使えないときは理由を覚えて CPU の表示へ落ちる（[`Fallback`]）。理由が文書の中身（グループの入れ子が深すぎるなど）なら
-//!   文書が変わったときに、装置や予算の失敗なら文書・チャンネル・層の数が変わったときにだけ、GPU を試し直す。毎フレームは試さない。
+//!   文書が変わったときに、装置や予算の失敗なら文書・チャンネル・レイヤーの数が変わったときにだけ、GPU を試し直す。毎フレームは試さない。
 //!   文書を別のものに替えたとき（同じ文書 ID でも）は、[`GpuCanvas::invalidate`] で前の文書の常駐と失敗の記憶を捨てて作り直す。
 //! - 予算（[`RESIDENT_BUDGET`]）は表示のテクスチャ・入力の GPU のコピーと同量の CPU のコピー・作業域（命令の並びと調整の表を含む）の
-//!   合計。描いたタイル（効果のある層は持ち得るタイルの上限）を全部常駐させて予算を超える文書は CPU へ落ちる（追い出しながら
-//!   合成すると、層の不透明度などの全面の変更のたびに全タイルを上げ直して、CPU より何倍も遅いため）。予算の境で行き来しないよう、
+//!   合計。描いたタイル（効果のあるレイヤーは持ち得るタイルの上限）を全部常駐させて予算を超える文書は CPU へ落ちる（追い出しながら
+//!   合成すると、レイヤーの不透明度などの全面の変更のたびに全タイルを上げ直して、CPU より何倍も遅いため）。予算の境で行き来しないよう、
 //!   戻るのは予算の 8 割に収まってから。デバイスの上限を超える大きさは、GPU を試して失敗した理由を覚えて CPU へ落ちる。
 
 use eframe::egui_wgpu::{self, wgpu};
 use pigmentra_gpu::{
-    resident_requirements, GpuPainter, Options, ResidentCompositor, ResidentOptions, Unsupported,
-    UpdateStats,
+    device_can_composite, resident_requirements, GpuPainter, Options, ResidentCompositor,
+    ResidentOptions, Unsupported, UpdateStats,
 };
 
 use crate::engine::{Channel, Document};
@@ -79,10 +79,14 @@ pub enum Fallback {
     NoDevice,
     /// ソフトウェアのアダプター（`Auto` のとき）。
     SoftwareAdapter,
+    /// 装置が合成に要る上限（compute・storage）を持たない（WebGL2 の上限で作った OpenGL の装置など）。
+    DeviceLimits,
     /// この文書の中身を GPU で合成できない（グループの入れ子が深すぎる・文書にないチャンネル）。
     Unsupported(Unsupported),
     /// 描いたタイルを全部常駐させると GPU のメモリの予算を超える（文書が小さくなれば戻る）。
     OverBudget,
+    /// 見せているレイヤーセットが、そのチャンネルの最終の結果に出ていない（GPU の合成は最終の結果の計画だけを作る）。
+    LayerSet,
     /// GPU の初期化・実行の失敗（デバイスの上限の超過を含む）。
     Failed(Failure),
 }
@@ -116,14 +120,9 @@ impl Failure {
     /// 種類の短い文。
     pub fn describe(&self, lang: Lang) -> String {
         match self.kind {
-            FailureKind::TextureLimit => lang.pick(
-                "文書の大きさが GPU のテクスチャの上限を超えます",
-                "Document is larger than the GPU texture limit",
-            ),
-            FailureKind::Init => {
-                lang.pick("GPU の初期化に失敗しました", "GPU initialization failed")
-            }
-            FailureKind::Run => lang.pick("GPU での合成に失敗しました", "GPU compositing failed"),
+            FailureKind::TextureLimit => lang.t("canvas-canvas-is-larger-than-the"),
+            FailureKind::Init => lang.t("canvas-gpu-initialization-failed"),
+            FailureKind::Run => lang.t("canvas-gpu-compositing-failed"),
         }
         .into()
     }
@@ -133,27 +132,16 @@ impl Fallback {
     /// 理由の短い文（ツールチップなどに使える。画面にはまだ出さない）。
     pub fn describe(&self, lang: Lang) -> String {
         match self {
-            Fallback::Policy => lang
-                .pick("設定で GPU を使わない", "GPU turned off in the settings")
-                .into(),
-            Fallback::NoDevice => lang.pick("GPU の装置がありません", "No GPU device").into(),
-            Fallback::SoftwareAdapter => lang
-                .pick("ソフトウェアの GPU です", "Software GPU adapter")
-                .into(),
+            Fallback::Policy => lang.t("canvas-gpu-turned-off-in-the").into(),
+            Fallback::NoDevice => lang.t("canvas-no-gpu-found").into(),
+            Fallback::SoftwareAdapter => lang.t("canvas-software-gpu-adapter").into(),
+            Fallback::DeviceLimits => lang.t("canvas-the-gpu-lacks-the-needed").into(),
             Fallback::Unsupported(u) => match u {
-                Unsupported::UnknownChannel => lang
-                    .pick("文書にないチャンネルです", "Unknown channel")
-                    .into(),
-                Unsupported::GroupDepth => lang
-                    .pick(
-                        "グループの入れ子が深すぎて GPU で合成できません",
-                        "Groups are nested too deeply to composite on the GPU",
-                    )
-                    .into(),
+                Unsupported::UnknownChannel => lang.t("canvas-unknown-channel").into(),
+                Unsupported::GroupDepth => lang.t("canvas-groups-are-nested-too-deeply").into(),
             },
-            Fallback::OverBudget => lang
-                .pick("GPU のメモリの予算を超えます", "Over the GPU memory budget")
-                .into(),
+            Fallback::OverBudget => lang.t("canvas-over-the-gpu-memory-budget").into(),
+            Fallback::LayerSet => lang.t("canvas-layer-set-not-in-the-output").into(),
             Fallback::Failed(failure) => failure.describe(lang),
         }
     }
@@ -168,7 +156,7 @@ pub struct Synced {
     pub rebuilt: bool,
 }
 
-/// GPU の失敗を覚える鍵: 同じ文書・大きさ・チャンネル・層の数では試し直さない。
+/// GPU の失敗を覚える鍵: 同じ文書・大きさ・チャンネル・レイヤーの数では試し直さない。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct FailureKey {
     doc: u128,
@@ -214,7 +202,7 @@ pub struct GpuCanvas {
     /// 装置や常駐の初期化に失敗した理由（どの文書でも試し直さない）。
     permanent: Option<Failure>,
     failed: Option<(FailureKey, Failure)>,
-    /// 層の並びと必要な量の確認の結果（文書の版が同じなら確かめ直さない）。
+    /// レイヤーの並びと必要な量の確認の結果（文書の版が同じなら確かめ直さない）。
     checked: Option<((u128, u64, Channel), Checked)>,
     /// 予算を超えて CPU へ落ちている文書とチャンネル（予算の 8 割に収まるまで戻らない）。
     over_budget: Option<(u128, Channel)>,
@@ -283,7 +271,7 @@ impl GpuCanvas {
         self.over_budget = None;
     }
 
-    /// GPU で合成しない理由（GPU で合成できるなら None）。層の並びと過去の失敗だけを見る軽い確認で、GPU には触れない。
+    /// GPU で合成しない理由（GPU で合成できるなら None）。レイヤーの並びと過去の失敗だけを見る軽い確認で、GPU には触れない。
     pub fn decide(
         &mut self,
         policy: CanvasBackend,
@@ -303,6 +291,10 @@ impl GpuCanvas {
             if *key == FailureKey::of(doc, channel) {
                 return Some(Fallback::Failed(failure.clone()));
             }
+        }
+        // 装置が合成のシェーダーを動かせない（予算の見積もりも作れず、予算を超えると見えてしまう）
+        if !device_can_composite(&rs.device.limits()) {
+            return Some(Fallback::DeviceLimits);
         }
         let key = (doc.id(), doc.revision(), channel);
         let checked = match self.checked {
@@ -397,7 +389,7 @@ impl GpuCanvas {
                 }
             }
         }
-        // 文書も補間も前のフレームのままなら、何もしない（毎フレームの層の並びの確認も省く）
+        // 文書も補間も前のフレームのままなら、何もしない（毎フレームのレイヤーの並びの確認も省く）
         if self.bound == Some(key)
             && self.synced_revision == Some(doc.revision())
             && self
@@ -431,7 +423,7 @@ impl GpuCanvas {
         })
     }
 
-    /// 失敗を覚えて GPU の資源を手放す（同じ文書・大きさ・チャンネル・層の数では試し直さない）。種類は、文書の大きさが装置の
+    /// 失敗を覚えて GPU の資源を手放す（同じ文書・大きさ・チャンネル・レイヤーの数では試し直さない）。種類は、文書の大きさが装置の
     /// テクスチャの上限を超えるか（超えるなら `TextureLimit`）で決め、pigmentra-gpu の文は `detail` に持つだけにする。
     fn fail(
         &mut self,
@@ -565,6 +557,7 @@ mod tests {
             Fallback::Policy,
             Fallback::NoDevice,
             Fallback::SoftwareAdapter,
+            Fallback::DeviceLimits,
             Fallback::Unsupported(Unsupported::UnknownChannel),
             Fallback::Unsupported(Unsupported::GroupDepth),
             Fallback::OverBudget,
@@ -601,7 +594,10 @@ mod tests {
             &limits,
         )
         .unwrap_err();
-        assert!(has_japanese(&e.to_string()), "pigmentra-gpu の文は日本語: {e}");
+        assert!(
+            has_japanese(&e.to_string()),
+            "pigmentra-gpu の文は日本語: {e}"
+        );
         let kind = GpuCanvas::failure_kind(&wide, limits.max_texture_dimension_2d);
         assert_eq!(kind, FailureKind::TextureLimit);
         let failure = Failure::new(kind, e.to_string());

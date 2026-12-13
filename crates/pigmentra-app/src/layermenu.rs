@@ -1,10 +1,11 @@
-//! レイヤーを足すメニューの部品（メニューバーの「レイヤー」・レイヤーの右クリック・レイヤーの一覧の空白の右クリック・
-//! レイヤーのパネルの下の帯のボタンが同じものを使う）: 「新規レイヤー」「新規塗りつぶしレイヤー ▸」「新規調整レイヤー ▸」。
+//! レイヤーを足すメニューの部品（メニューバーの「レイヤー」・レイヤーの右クリック・レイヤーの一覧の空白の右クリックが同じものを使う。
+//! レイヤーのパネルの下の帯のボタンは、新規レイヤー・塗りつぶし・調整だけ）: 「新規レイヤー」「新規塗りつぶしレイヤー ▸」「新規調整レイヤー ▸」
+//! 「新規パスレイヤー」。
 //!
-//! 塗りつぶしの種類は単色・ワールドスペースのグラデーション・画像・デカール。グラデーションは形（ボックス・球・平面）の一覧をもう 1 段の
-//! 入れ子に開き、選んだ形で新しい塗りつぶしの層を作る（名前は塗りつぶしの欄の「形」と同じ）。画像とデカールは棚の画像の一覧（その下に
-//! 「ファイルから取り込む…」）を同じく入れ子に開き、選んだ画像で新しい塗りつぶしの層を作る（デカールは投影を Decal に）。選ばずに閉じれば
-//! 何も作らず、Undo の段も増えない。層の作成と画像・投影の設定は 1 回の Undo。新しい保存の形は無い（既存の塗りつぶしの層の画像・投影・グラデーション）。
+//! 塗りつぶしの種類は単色・グラデーションデカール・画像・デカール。グラデーションは形（ボックス・球・平面）の一覧をもう 1 段の
+//! 入れ子に開き、選んだ形で新しい塗りつぶしレイヤーを作る（名前は塗りつぶしの欄の「形」と同じ）。画像とデカールは棚の画像の一覧（その下に
+//! 「ファイルから取り込む…」）を同じく入れ子に開き、選んだ画像で新しい塗りつぶしレイヤーを作る（デカールは投影を Decal に）。選ばずに閉じれば
+//! 何も作らず、Undo の段も増えない。レイヤーの作成と画像・投影の設定は 1 回の Undo。新しい保存の形は無い（既存の塗りつぶしレイヤーの画像・投影・グラデーション）。
 
 use std::path::PathBuf;
 
@@ -15,42 +16,49 @@ use pigmentra_core::{Channel, ChannelKind, ImageId, LayerKind};
 use crate::fillfx::{default_fallback, inputs, placement, FillOp};
 use crate::fx::names;
 use crate::m2::{AdjustmentKind, Edit};
-use crate::matpaint::refusal_text;
+use crate::notice::Source;
 use crate::state::{Action, AppState, DialogRequest};
 use crate::ui::menu::Entry;
 
-/// 新しい塗りつぶしの層を作る操作（メニューの項目）。
+/// 新しい塗りつぶしレイヤーを作る操作（メニューの項目）。
 #[derive(Clone, Debug, PartialEq)]
 pub enum Op {
-    /// 棚の画像で、投影が `mode`（UV・デカールなど）の塗りつぶしの層を作る。
+    /// 棚の画像で、投影が `mode`（UV・デカールなど）の塗りつぶしレイヤーを作る。
     FillImage {
         image: ImageId,
         mode: ProjectionMode,
     },
-    /// PNG を選ぶ窓を開く（選んだら棚へ取り込み、その画像で `FillImage` と同じ層を作る。選ばずに閉じたら何もしない）。
+    /// PNG を選ぶウィンドウを開く（選んだら棚へ取り込み、その画像で `FillImage` と同じレイヤーを作る。選ばずに閉じたら何もしない）。
     FillImageDialog(ProjectionMode),
-    /// 選んだ PNG を棚へ取り込み、その画像で塗りつぶしの層を作る（窓の結果）。
+    /// 選んだ PNG を棚へ取り込み、その画像で塗りつぶしレイヤーを作る（ウィンドウの結果）。
     FillImageFile { path: PathBuf, mode: ProjectionMode },
-    /// ワールドスペースのグラデーション（モデルの外形に合わせた、その形の置き場）の塗りつぶしの層を作り、3D ビューで形を編集できるようにする。
+    /// グラデーションデカール（モデルの外形に合わせた、その形の置き場）の塗りつぶしレイヤーを作り、3D ビューで形を編集できるようにする。
     FillGradient(Shape),
+    /// 点の無い 1 本のパスを持つパスレイヤーを、選んでいるレイヤーのすぐ上に作り、パスのツールへ替える（最初の点は、パスのツールで置く）。
+    PathLayer,
 }
 
-/// 「新規レイヤー」「新規塗りつぶしレイヤー ▸」「新規調整レイヤー ▸」。
+/// 「新規レイヤー」「新規塗りつぶしレイヤー ▸」「新規調整レイヤー ▸」「新規パスレイヤー」。
 pub fn creation_entries(app: &AppState) -> Vec<Entry<Action>> {
     let lang = app.lang;
     let free = !app.is_stroking();
     vec![
-        Entry::item(lang.pick("新規レイヤー", "New Layer"), Action::NewLayer)
-            .shortcut("Ctrl+Shift+N")
-            .enabled(free),
+        Entry::item(
+            crate::commands::label_of("layer.new", lang),
+            Action::NewLayer,
+        )
+        .command_key("layer.new")
+        .enabled(free),
+        Entry::submenu(lang.t("layermenu-new-fill-layer"), fill_entries(app)),
         Entry::submenu(
-            lang.pick("新規塗りつぶしレイヤー", "New Fill Layer"),
-            fill_entries(app),
-        ),
-        Entry::submenu(
-            lang.pick("新規調整レイヤー", "New Adjustment Layer"),
+            lang.t("layermenu-new-adjustment-layer"),
             adjustment_entries(app),
         ),
+        Entry::item(
+            lang.t("layermenu-new-path-layer"),
+            Action::LayerMenu(Op::PathLayer),
+        )
+        .enabled(free),
     ]
 }
 
@@ -63,35 +71,29 @@ pub fn adjustment_entries(app: &AppState) -> Vec<Entry<Action>> {
         .collect()
 }
 
-/// 塗りつぶしの種類: 単色・ワールドスペースのグラデーション ▸・画像 ▸・デカール ▸。
+/// 塗りつぶしの種類: 単色・グラデーションデカール ▸・画像 ▸・デカール ▸。
 pub fn fill_entries(app: &AppState) -> Vec<Entry<Action>> {
     let lang = app.lang;
     let free = !app.is_stroking();
     vec![
-        Entry::item(lang.pick("単色", "Solid Color"), Action::M2(Edit::NewFill)).enabled(free),
+        Entry::item(lang.t("layermenu-solid-color"), Action::M2(Edit::NewFill)).enabled(free),
+        Entry::submenu(lang.t("layermenu-gradient-decal"), gradient_entries(app))
+            .tooltip(lang.t("layermenu-paints-values-over-a-box-tip"))
+            .enabled(free),
         Entry::submenu(
-            lang.pick("ワールドスペースのグラデーション", "World Space Gradient"),
-            gradient_entries(app),
-        )
-        .tooltip(lang.pick(
-            "3D ビューの箱・球・平面の範囲で、値を塗り分ける",
-            "Paints values over a box, sphere or plane in the 3D view",
-        ))
-        .enabled(free),
-        Entry::submenu(
-            lang.pick("画像", "Image"),
+            lang.t("layermenu-image"),
             image_entries(app, ProjectionMode::Uv),
         )
         .enabled(free),
         Entry::submenu(
-            lang.pick("デカール", "Decal"),
+            lang.t("layermenu-decal"),
             image_entries(app, ProjectionMode::Decal),
         )
         .enabled(free),
     ]
 }
 
-/// ワールドスペースのグラデーションの形の一覧（選ぶと、その形の塗りつぶしの層を作る）。名前と順は塗りつぶしの欄の「形」と同じ。
+/// グラデーションデカールの形の一覧（選ぶと、その形の塗りつぶしレイヤーを作る）。名前と順は塗りつぶしの欄の「形」と同じ。
 fn gradient_entries(app: &AppState) -> Vec<Entry<Action>> {
     let lang = app.lang;
     let free = !app.is_stroking();
@@ -108,7 +110,7 @@ fn gradient_entries(app: &AppState) -> Vec<Entry<Action>> {
         .collect()
 }
 
-/// 棚の画像の一覧（選ぶと、その画像と投影 `mode` の塗りつぶしの層を作る）と、「ファイルから取り込む…」。
+/// 棚の画像の一覧（選ぶと、その画像と投影 `mode` の塗りつぶしレイヤーを作る）と、「ファイルから取り込む…」。
 fn image_entries(app: &AppState, mode: ProjectionMode) -> Vec<Entry<Action>> {
     let lang = app.lang;
     let free = !app.is_stroking();
@@ -133,7 +135,7 @@ fn image_entries(app: &AppState, mode: ProjectionMode) -> Vec<Entry<Action>> {
         v.push(Entry::Separator);
     }
     let mut import = Entry::item(
-        lang.pick("ファイルから取り込む…", "Import from File…"),
+        lang.t("layermenu-import-from-file"),
         Action::LayerMenu(Op::FillImageDialog(mode)),
     )
     .enabled(free && app.shelf.unavailable.is_none());
@@ -145,22 +147,22 @@ fn image_entries(app: &AppState, mode: ProjectionMode) -> Vec<Entry<Action>> {
 }
 
 impl AppState {
-    /// 新しい塗りつぶしの層を作る操作を当てる。断られたら何も変えず、理由を状態の帯へ。
+    /// 新しい塗りつぶしレイヤーを作る操作を当てる。断られたら何も変えず、理由を状態の帯へ。
     pub fn layer_menu_apply(&mut self, op: Op) {
         match op {
             Op::FillImage { image, mode } => self.new_image_fill(image, mode),
             Op::FillImageDialog(mode) => {
                 if !self.shelf_refuse_while_saving() {
-                    self.dialog_request = Some(DialogRequest::NewFillImage(mode));
+                    self.outbox.dialog_request = Some(DialogRequest::NewFillImage(mode));
                 }
             }
             Op::FillImageFile { path, mode } => {
                 // 描いている間は、棚へも取り込まない（断るなら何も変えない）
                 if self.is_stroking() {
-                    self.message = self
-                        .lang
-                        .pick("描いている間はできません。", "Not while drawing.")
-                        .into();
+                    self.refuse(
+                        Source::FillLayer,
+                        crate::lang::refusals::during_stroke(self.lang),
+                    );
                     return;
                 }
                 // 取り込みは「画像を差す」欄のファイル取り込みと同じ道（棚を変える操作は、保存の最中は断る）。成功すると棚の選択が
@@ -178,10 +180,11 @@ impl AppState {
                 }
             }
             Op::FillGradient(shape) => self.new_gradient_fill(shape),
+            Op::PathLayer => self.new_path_layer(),
         }
     }
 
-    /// 選んでいる層の上に、塗りつぶしの層を 1 回の Undo で足す（`fill` が層を作ってから中身を入れる）。作れたら選んで、マスクを描く状態をやめる。
+    /// 選んでいるレイヤーの上に、塗りつぶしレイヤーを 1 回の Undo で足す（`fill` がレイヤーを作ってから中身を入れる）。作れたら選んで、マスクを描く状態をやめる。
     fn add_fill_layer_with(
         &mut self,
         name: &str,
@@ -193,45 +196,48 @@ impl AppState {
     ) -> Option<pigmentra_core::LayerId> {
         let channel = self.m2.paint_channel;
         let kind = self
+            .session
             .doc
             .channel_info(channel)
             .map_or(ChannelKind::Color, |c| c.kind);
-        let above = self
-            .selected_layer
-            .filter(|id| self.doc.layer(*id).is_some());
         // 値は、画像・グラデーションが使えないときに出る既定の値（デカールを置くときと同じ）
         let value = default_fallback(kind);
-        match self.doc.batch(|d| {
+        match self.add_in_current_set_as(pigmentra_core::HistoryKind::Batch, |d, above| {
             let id = d.add_fill_layer(name, &[(channel, value)], above)?;
             fill(d, id, channel)?;
             Ok(id)
         }) {
             Ok(id) => {
                 // 断られて巻き戻したときは変更番号だけが進むので、変更の印は作れたときだけ付ける
-                self.modified = true;
+                self.session.mark_modified();
                 self.select_new(id);
                 Some(id)
             }
             Err(e) => {
-                self.message = refusal_text(self.lang, &e);
+                self.notify(
+                    crate::notice::Kind::of_core(&e),
+                    Source::FillLayer,
+                    self.lang.core_error(&e),
+                );
                 None
             }
         }
     }
 
-    /// 棚の画像と投影 `mode` で、新しい塗りつぶしの層を作る。画像を使えない（棚に無い・読めない・予算）ときは何も作らず理由を出す。
+    /// 棚の画像と投影 `mode` で、新しい塗りつぶしレイヤーを作る。画像を使えない（棚に無い・読めない・予算）ときは何も作らず理由を出す。
     fn new_image_fill(&mut self, image: ImageId, mode: ProjectionMode) {
         let lang = self.lang;
         if self.is_stroking() {
-            self.message = lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(
+                Source::FillLayer,
+                crate::lang::refusals::during_stroke(lang),
+            );
             return;
         }
         let (name, size) = match self.take_shelf_image(image) {
             Ok(taken) => taken,
             Err(why) => {
-                self.message = why;
+                self.fail(Source::FillLayer, why);
                 return;
             }
         };
@@ -243,7 +249,7 @@ impl AppState {
             self.fitted_placement_for(mode, Some(size))
         };
         let projection = placement::new_projection(mode, fitted);
-        self.doc.end_coalescing();
+        self.session.doc.end_coalescing();
         let created = self.add_fill_layer_with(&name, |d, id, channel| {
             d.set_fill_image(id, channel, Some(image))?;
             d.set_fill_projection(id, projection, false)
@@ -254,41 +260,46 @@ impl AppState {
                 if mode != ProjectionMode::Uv {
                     self.fillfx.handles_hidden = false;
                 }
-                self.message = if mode == ProjectionMode::Decal {
+                if mode == ProjectionMode::Decal {
                     match self.decal_problem(id) {
-                        None => format!(
-                            "{}: {name}",
-                            lang.pick("デカールを置きました", "Decal placed")
+                        None => self.info(
+                            Source::FillLayer,
+                            format!("{}: {name}", lang.t("layermenu-decal-placed")),
                         ),
-                        Some(why) => lang.pick(
-                            format!("デカールを置きました。まだ出ません: {name}（{why}）"),
-                            format!("Decal placed, not shown yet: {name} ({why})"),
+                        // 置いたが、まだ出ない（理由つき）: 気をつけること
+                        Some(why) => self.warn(
+                            Source::FillLayer,
+                            lang.f(
+                                "layermenu-decal-placed-is-not-shown",
+                                &[("name", &lang.quote(&name)), ("why", &why)],
+                            ),
                         ),
                     }
                 } else {
-                    format!(
-                        "{}: {name}",
-                        lang.pick("画像の塗りつぶしを足しました", "Image fill added")
-                    )
-                };
+                    self.info(
+                        Source::FillLayer,
+                        format!("{}: {name}", lang.t("layermenu-image-fill-added")),
+                    );
+                }
             }
-            // 作れなかった画像は手放す（どの層も指さない画像を、予算に残さない）
+            // 作れなかった画像は手放す（どのレイヤーも指さない画像を、予算に残さない）
             None => self.release_shelf_image(image),
         }
     }
 
-    /// ワールドスペースのグラデーションの新しい塗りつぶしの層（モデルの外形に合わせた、`shape` の置き場）を作り、3D ビューでその形を編集できるようにする。
+    /// グラデーションデカールの新しい塗りつぶしレイヤー（モデルの外形に合わせた、`shape` の置き場）を作り、3D ビューでその形を編集できるようにする。
     fn new_gradient_fill(&mut self, shape: Shape) {
         let lang = self.lang;
         if self.is_stroking() {
-            self.message = lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(
+                Source::FillLayer,
+                crate::lang::refusals::during_stroke(lang),
+            );
             return;
         }
         let name = self.new_layer_name(LayerKind::Fill);
         let settings = placement::new_shape_gradient_of(shape, self.model_bounds().as_ref());
-        self.doc.end_coalescing();
+        self.session.doc.end_coalescing();
         let created = self.add_fill_layer_with(&name, |d, id, channel| {
             d.set_fill_gradient(id, channel, Some(settings), false)
         });
@@ -296,12 +307,9 @@ impl AppState {
             let channel = self.m2.paint_channel;
             self.fillfx.edit_gradient = Some((id, channel));
             self.fillfx.handles_hidden = false;
-            self.message = format!(
-                "{}: {name}",
-                lang.pick(
-                    "ワールドスペースのグラデーションを足しました",
-                    "World space gradient added"
-                )
+            self.info(
+                Source::FillLayer,
+                format!("{}: {name}", lang.t("layermenu-gradient-decal-added")),
             );
         }
     }

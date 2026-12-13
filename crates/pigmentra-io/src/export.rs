@@ -373,7 +373,7 @@ fn write_images_inner(
                 rgba.len()
             )));
         }
-        let png = crate::composite_png::encode(&rgba, f.width, f.height)
+        let png = crate::composite_png::encode_export(&rgba, f.width, f.height)
             .map_err(|e| ExportError::InvalidImage(format!("{}: {e}", f.name)))?;
         fs::create_dir_all(dir).map_err(|e| io("フォルダを作れない", dir, e))?;
         let nonce = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -627,7 +627,7 @@ fn write_template_inner(
     if let Some(p) = set.padding {
         if p.coverage.len() as u64 != doc.width() as u64 * doc.height() as u64 {
             return Err(ExportError::Calc(CalcError::InvalidArgument(
-                "覆いは文書と同じ大きさ（幅 × 高さ）",
+                "覆いはキャンバスと同じ大きさ（幅 × 高さ）",
             )));
         }
     }
@@ -658,9 +658,9 @@ fn write_template_inner(
 #[allow(clippy::chunks_exact_to_as_chunks)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicBool;
     use pigmentra_core::export::ExportScalar;
     use pigmentra_core::{Channel, TileCoord};
+    use std::sync::atomic::AtomicBool;
 
     // ───────── 名前 ─────────
 
@@ -762,7 +762,7 @@ mod tests {
             for tx in 0..doc.width().div_ceil(ts as u32) {
                 let mut bytes: Vec<u8> = (0..ts * ts * 4).map(|_| lcg(&mut state)).collect();
                 for (i, px) in bytes.chunks_exact_mut(4).enumerate() {
-                    // 画布の外の余白は 0
+                    // キャンバスの外の余白は 0
                     if tx as usize * ts + i % ts >= doc.width() as usize
                         || ty as usize * ts + i / ts >= doc.height() as usize
                     {

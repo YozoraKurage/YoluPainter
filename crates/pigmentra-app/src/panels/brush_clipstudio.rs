@@ -1,6 +1,6 @@
-//! 取り込みの窓の「CLIP STUDIO から」: 見つけた `.sut` の一覧（選ぶ印・筆先の見本・名前）、下の帯にフォルダを手で選ぶ・探し直す・
+//! 取り込みのウィンドウの「CLIP STUDIO から」: 見つけた `.sut` の一覧（選ぶ印・筆先の見本・名前）、下の帯にフォルダを手で選ぶ・探し直す・
 //! 全部選ぶ・取り込む。文字は名前・状態・短い理由だけで、説明はツールチップ（探したフォルダ・ファイル名・読めなかった理由）。
-//! 窓は下の部品へ入力を渡さない（モーダル）。探す・中身を覗く仕事は別のスレッド（`brushes::clipstudio`）。
+//! ウィンドウは下の部品へ入力を渡さない（モーダル）。探す・中身を覗く仕事は別のスレッド（`brushes::clipstudio`）。
 
 use egui::{
     pos2, vec2, Color32, Id, Key, Rect, Sense, TextureOptions, UiBuilder, Vec2, WidgetInfo,
@@ -10,7 +10,8 @@ use pigmentra_io::brushes::clipstudio::Missing;
 
 use crate::brushes::clipstudio::{Listing, Row, RowState};
 use crate::brushes::BrushAction;
-use crate::state::{Action, AppState};
+use crate::lang::Count;
+use crate::state::{ui_store, Action, AppState, UiSlot};
 use crate::ui::scroll::Scroll;
 use crate::ui::theme as t;
 use crate::ui::widgets::{self as w, Align};
@@ -22,7 +23,7 @@ const MAX_ROWS: usize = 7;
 const FOOTER: f32 = 48.0;
 const THUMB: f32 = 36.0;
 
-/// 窓の名前（`windows::window_rect` で矩形を引く）。
+/// ウィンドウの名前（`windows::window_rect` で矩形を引く）。
 pub const NAME: &str = "brush-clipstudio";
 
 fn id() -> Id {
@@ -64,11 +65,15 @@ fn thumbnail(ctx: &egui::Context, row: &mut Row) {
         .flat_map(|a| [t::TEXT.r(), t::TEXT.g(), t::TEXT.b(), *a])
         .collect();
     let image = egui::ColorImage::from_rgba_unmultiplied([side, side], &rgba);
-    row.texture = Some(ctx.load_texture(
+    let slot = UiSlot::new();
+    let _ = ui_store::load_texture(
+        ctx,
+        &slot,
         format!("csp-tip-{}", row.path.display()),
         image,
         TextureOptions::LINEAR,
-    ));
+    );
+    row.texture = Some(slot);
 }
 
 /// 状態の 1 行（短い名前・状態・理由だけ）と、注意の色にするか。
@@ -76,7 +81,7 @@ fn summary(app: &AppState) -> (String, bool, Option<String>) {
     let lang = app.lang;
     let csp = &app.brushes.csp;
     let Some(listing) = &csp.listing else {
-        return (lang.pick("探しています", "Searching").into(), false, None);
+        return (lang.t("panels-searching").into(), false, None);
     };
     let folders = listing
         .searched
@@ -87,42 +92,29 @@ fn summary(app: &AppState) -> (String, bool, Option<String>) {
     let tip = (!folders.is_empty()).then_some(folders);
     if let Some(missing) = listing.missing {
         let text = match missing {
-            Missing::NoFolder => lang.pick(
-                "サブツールのフォルダが見つかりません",
-                "Sub tool folder not found",
-            ),
-            Missing::Unreadable => {
-                lang.pick("フォルダを開けません", "Cannot open the folder")
-            }
-            Missing::NoFiles => lang.pick("サブツールがありません", "No sub tools"),
+            Missing::NoFolder => lang.t("panels-sub-tool-folder-not-found"),
+            Missing::Unreadable => lang.t("panels-cannot-open-the-folder"),
+            Missing::NoFiles => lang.t("panels-no-sub-tools"),
         };
         return (text.into(), true, tip);
     }
     let n = listing.rows.len();
-    let mut text = lang.pick(
-        format!("サブツール {n} 個"),
-        format!("{n} sub tool{}", if n == 1 { "" } else { "s" }),
-    );
+    let mut text = lang.f("panels-n-sub-tools", &[("n", &Count(n))]);
     if csp.is_busy() {
-        text.push_str(lang.pick(" — 読み込み中", " — loading"));
+        text.push_str(lang.t("panels-loading"));
     } else if listing.truncated {
-        text.push_str(lang.pick(" — 一部のみ", " — partial"));
+        text.push_str(lang.t("panels-partial"));
     }
     (text, false, tip)
 }
 
-/// 窓を描く（開いていなければ何もしない）。
+/// ウィンドウを描く（開いていなければ何もしない）。
 pub fn show(ctx: &egui::Context, app: &mut AppState) {
     if !app.brushes.csp.open {
         return;
     }
     let lang = app.lang;
-    let rows = app
-        .brushes
-        .csp
-        .listing
-        .as_ref()
-        .map_or(0, |l| l.rows.len());
+    let rows = app.brushes.csp.listing.as_ref().map_or(0, |l| l.rows.len());
     let visible = rows.clamp(1, MAX_ROWS);
     let height = window::HEADER_HEIGHT + 30.0 + visible as f32 * ROW_HEIGHT + 10.0 + FOOTER;
     // 見える行の見本の絵を作る（見えない行は作らない。一覧が長くても絵は 8 枚ほど）
@@ -133,16 +125,16 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
         }
     }
     let (summary_text, warning, summary_tip) = summary(app);
-    let title = lang.pick("CLIP STUDIO から", "From CLIP STUDIO");
+    let title = lang.t("panels-from-clip-studio");
     let spec = Spec {
         title,
         icon: Some("folder_open"),
         size: vec2(WIDTH, height),
         modal: true,
-        close_label: lang.pick("閉じる", "Close"),
+        close_label: lang.t("panels-close"),
     };
     let mut actions: Vec<BrushAction> = Vec::new();
-    let mut offset: Vec2 = app.brushes.csp.offset;
+    let mut offset: Vec2 = app.ui.brushes_csp_offset;
     let mut scroll = app.brushes.csp.scroll;
     let window_id = id();
     let state = &*app;
@@ -177,7 +169,15 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
             vec2(body.width(), visible as f32 * ROW_HEIGHT),
         );
         if let Some(listing) = &csp.listing {
-            draw_list(ui, list, listing, window_id, &mut scroll, &mut actions, state);
+            draw_list(
+                ui,
+                list,
+                listing,
+                window_id,
+                &mut scroll,
+                &mut actions,
+                state,
+            );
         }
         // 下の帯
         let footer = Rect::from_min_max(pos2(body.left(), body.bottom() - FOOTER), body.max);
@@ -185,7 +185,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
         w::hline(&p, footer.left(), footer.right(), footer.top(), t::BORDER);
         draw_footer(ui, footer, window_id, state, &mut actions);
     });
-    app.brushes.csp.offset = offset;
+    app.ui.brushes_csp_offset = offset;
     app.brushes.csp.scroll = scroll;
     for action in actions {
         app.apply(Action::Brush(action));
@@ -227,9 +227,13 @@ fn draw_list(
             vec2(THUMB, THUMB),
         );
         w::fill(&cp, thumb, t::CONTROL_BG);
-        if let Some(texture) = &row.texture {
+        if let Some(texture) = row
+            .texture
+            .as_ref()
+            .and_then(|s| ui_store::texture_id(ui.ctx(), s))
+        {
             cp.image(
-                texture.id(),
+                texture,
                 thumb,
                 Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
                 Color32::WHITE,
@@ -252,8 +256,14 @@ fn draw_list(
                     pos2(r.right(), r.bottom()),
                 );
                 let shown = w::fit(&cp, &title, text_rect.width(), t::LABEL);
-                w::text(&cp, text_rect, &shown, t::LABEL.with_color(t::WARNING), Align::Left);
-                let reason = crate::brushes::import::describe_error(lang, error);
+                w::text(
+                    &cp,
+                    text_rect,
+                    &shown,
+                    t::LABEL.with_color(t::WARNING),
+                    Align::Left,
+                );
+                let reason = crate::lang::brush_import_error(lang, error);
                 let response = child.interact(r, window_id.with(("row", i)), Sense::hover());
                 response.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &title));
                 let _ = response.on_hover_text(format!("{hint}\n{reason}"));
@@ -329,9 +339,9 @@ fn draw_footer(
     };
     // 右から: 取り込む・全部選ぶ（外す）
     let import_label = if selected > 0 {
-        lang.pick(format!("取り込む（{selected}）"), format!("Import ({selected})"))
+        lang.f("panels-import-tip", &[("selected", &selected)])
     } else {
-        lang.pick("取り込む", "Import").to_owned()
+        lang.t("panels-import-2-tip").to_owned()
     };
     let import_width = w::text_width(&p, &import_label, t::LABEL) + 28.0;
     let mut x = footer.right() - 14.0 - import_width;
@@ -342,10 +352,7 @@ fn draw_footer(
         "import",
         true,
         selected > 0 && !importing,
-        lang.pick(
-            "選んだサブツールを取り込む",
-            "Import the selected sub tools",
-        ),
+        lang.t("panels-import-the-selected-sub-tools-tip"),
     )
     .0
     {
@@ -353,9 +360,9 @@ fn draw_footer(
     }
     let all = ready > 0 && selected == ready;
     let all_label = if all {
-        lang.pick("選びを外す", "Clear")
+        lang.t("panels-clear-tip")
     } else {
-        lang.pick("すべて選ぶ", "Select All")
+        lang.t("panels-select-all-tip")
     };
     let all_width = w::text_width(&p, all_label, t::LABEL) + 28.0;
     x -= 8.0 + all_width;
@@ -366,7 +373,7 @@ fn draw_footer(
         "all",
         false,
         ready > 0,
-        lang.pick("読めたサブツールを全部選ぶ・外す", "Select or clear every readable sub tool"),
+        lang.t("panels-select-or-clear-every-readable-tip"),
     )
     .0
     {
@@ -377,14 +384,11 @@ fn draw_footer(
     let (picked, width) = button(
         ui,
         x,
-        lang.pick("フォルダ…", "Folder…"),
+        lang.t("panels-folder-tip"),
         "folder",
         false,
         true,
-        lang.pick(
-            "CLIP STUDIO のサブツールのフォルダを選ぶ",
-            "Choose the CLIP STUDIO sub tool folder",
-        ),
+        lang.t("panels-choose-the-clip-studio-sub-tip"),
     );
     if picked {
         actions.push(BrushAction::ClipStudioPickFolder);
@@ -393,11 +397,11 @@ fn draw_footer(
     if button(
         ui,
         x,
-        lang.pick("探し直す", "Rescan"),
+        lang.t("panels-rescan-tip"),
         "rescan",
         false,
         true,
-        lang.pick("今の場所を探し直す", "Search the same place again"),
+        lang.t("panels-search-the-same-place-again-tip"),
     )
     .0
     {

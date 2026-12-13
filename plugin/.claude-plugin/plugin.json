@@ -1,0 +1,14 @@
+{
+  "name": "pigmentra",
+  "displayName": "Pigmentra",
+  "version": "0.1.0",
+  "description": "Work on the project open in Pigmentra: read and edit layers, masks and effects, preview channels, export and save. Connects to the running app on this PC (Settings: Accept external commands).",
+  "author": {
+    "name": "Puetsua",
+    "url": "https://github.com/puetsua/Pigmentra"
+  },
+  "homepage": "https://github.com/puetsua/Pigmentra/blob/main/docs/en/MCP.md",
+  "repository": "https://github.com/puetsua/Pigmentra",
+  "license": "MIT",
+  "keywords": ["texture", "painting", "3d", "mcp"]
+}

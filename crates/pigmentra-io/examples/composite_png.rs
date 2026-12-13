@@ -1,6 +1,6 @@
 //! cargo run -p pigmentra-io --example composite_png -- input.pgt output.png
-use std::{fs, io::Write};
 use pigmentra_io::{composite_png, Error, Project, Result};
+use std::{fs, io::Write};
 fn main() -> Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.len() != 2 {

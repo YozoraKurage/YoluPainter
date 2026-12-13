@@ -12,6 +12,7 @@ use super::overlay::Tint;
 use super::pen;
 use crate::canvas::view::CanvasView;
 use crate::engine::SelectionMask;
+use crate::notice::Source;
 use crate::state::{AppState, StrokeSource};
 
 /// 赤い重ね（満量の画素の濃さ）。
@@ -28,23 +29,24 @@ impl AppState {
             return;
         }
         if self.is_stroking() {
-            self.message = self
-                .lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(
+                Source::Selection,
+                crate::lang::refusals::during_stroke(self.lang),
+            );
             return;
         }
         self.sel.quick = want;
         if !want {
             self.sel.quick_overlay.clear();
         }
-        self.message = if want {
-            self.lang.pick("クイックマスク", "Quick Mask").into()
-        } else {
-            self.lang
-                .pick("クイックマスクを終えました。", "Quick Mask off.")
-                .into()
-        };
+        self.info(
+            Source::Selection,
+            if want {
+                self.lang.t("selection-quick-mask")
+            } else {
+                self.lang.t("selection-quick-mask-off")
+            },
+        );
     }
 }
 
@@ -53,7 +55,15 @@ pub fn begin(app: &mut AppState, source: StrokeSource, eraser: bool) -> Option<b
     if !app.sel.quick {
         return None;
     }
-    let erase = eraser || app.tool.erases();
+    // ほかのビューで選択ペンのストロークが動いている間は始めない（被覆を上書きしない）
+    if app.sel.pen.is_some() {
+        app.refuse(
+            Source::Selection,
+            crate::lang::refusals::during_stroke(app.lang),
+        );
+        return Some(false);
+    }
+    let erase = eraser || app.tool.erases() || app.m2.erase_mode;
     if !pen::begin(app, source, erase, true) {
         return Some(false);
     }
@@ -89,9 +99,15 @@ pub fn paint(painter: &Painter, view: &CanvasView, app: &mut AppState) {
     let live = app.sel.pen.as_ref().filter(|a| a.quick);
     let mask = live
         .and_then(|a| a.stroke.preview().cloned())
-        .or_else(|| app.doc.selection().cloned())
-        .unwrap_or_else(|| SelectionMask::none(&app.doc));
-    let hint = live.map(|a| a.stroke.synced_tiles().to_vec());
+        .or_else(|| app.session.doc.selection().cloned())
+        .unwrap_or_else(|| SelectionMask::none(&app.session.doc));
+    // 変わったタイルは、ここで受け取って空にする（3D ビューも `sync` を呼ぶので、先に呼んだほうの分も溜まっている）
+    let hint = app
+        .sel
+        .pen
+        .as_mut()
+        .filter(|a| a.quick)
+        .and_then(|a| a.stroke.take_synced());
     app.sel
         .quick_overlay
         .paint(painter, view, &mask, TINT, hint.as_deref(), "quick-mask");

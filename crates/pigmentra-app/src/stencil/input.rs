@@ -1,13 +1,15 @@
-//! ステンシルのキーとドラッグ（Unity 版と同じ）: T を押しているあいだ、2D のキャンバスか 3D のビューでのドラッグが置き場を動かす
+//! ステンシルのキーとドラッグ（Unity 版と同じ）: Y を押しているあいだ、2D のキャンバスか 3D のビューでのドラッグが置き場を動かす
 //! （左 = 回す（Shift で 15° 刻み）、中か Ctrl+左 = 動かす、右か Alt+左 = 大きさ）。N を押しているあいだはステンシルを使わない。
-//! ドラッグの最中の Esc は始めの置き場に戻す。T を離してもドラッグはボタンを離すまで続く。フォーカスを失ったら、押していた印を捨て、
+//! ドラッグの最中の Esc は始めの置き場に戻す。Y を離してもドラッグはボタンを離すまで続く。フォーカスを失ったら、押していた印を捨て、
 //! ドラッグは今の置き場で終える（離したのを受け取れないので）。ストロークの最中・ポップアップが開いているあいだは始めない。ドラッグの最中は、
 //! ほかのボタンを押しても何も始めない（ストローク・パン・3D のカメラ）。
 
-use egui::{Event, Key, PointerButton, Pos2, Rect};
+use egui::{Event, Key, Pos2, Rect};
 
 use super::frame::{MAX_SIZE, MIN_SIZE, ROTATE_STEP};
 use crate::canvas::view::normalize_angle;
+use crate::notice::Source;
+use crate::state::key::{Modifiers, PointerButton};
 use crate::state::AppState;
 
 /// 回す角度を測らない、ステンシルの中心からの距離（画面の点）。
@@ -141,11 +143,11 @@ impl super::StencilState {
 /// だけ（Ctrl+N は新しいプロジェクト、Ctrl+Shift+N は新しいレイヤー）。押し始めたあとは、離すまで続く（Ctrl を足しても外れない）。
 pub fn update_keys(ctx: &egui::Context, app: &mut AppState) {
     let typing = ctx.egui_wants_keyboard_input();
-    let blocked = app.popup.is_some() || app.popup_was_open;
+    let blocked = app.ui.popup.is_some() || app.ui.popup_was_open;
     let (t, n, modifiers, focus_lost) = ctx.input(|i| {
         (
-            i.key_down(crate::keymap::STENCIL_MOVE),
-            i.key_down(crate::keymap::STENCIL_BYPASS),
+            crate::keymap::hold_down(i, "stencil.transform_hold"),
+            crate::keymap::hold_down(i, "stencil.bypass_hold"),
             i.modifiers,
             i.events
                 .iter()
@@ -156,9 +158,12 @@ pub fn update_keys(ctx: &egui::Context, app: &mut AppState) {
         app.stencil.release_input();
         return;
     }
+    // 編集・ポーズのモードでは描かないので、Y・N を押しても効かない（ペイントのモードの行。`keymap::Scope::Paint`）
+    let paints = app.mode.paints();
     let st = &mut app.stencil;
-    st.key_held = t && (st.key_held || !typing && !blocked && !modifiers.command && !modifiers.alt);
-    st.ignore_held = n && (st.ignore_held || !typing && !blocked && !modifiers.any());
+    st.key_held =
+        paints && t && (st.key_held || !typing && !blocked && !modifiers.command && !modifiers.alt);
+    st.ignore_held = paints && n && (st.ignore_held || !typing && !blocked && !modifiers.any());
 }
 
 /// 1 つの入力イベントを見る（rect は押した表示域（2D のキャンバスか 3D の中身）、over はこの点がその表示域の一番上にあるか）。
@@ -168,12 +173,18 @@ pub fn handle_event(
     event: &Event,
     rect: Rect,
     over: bool,
-    shift: bool,
+    modifiers: &Modifiers,
 ) -> bool {
     if let Some(drag) = app.stencil.drag {
         return match event {
             Event::PointerMoved(p) => {
-                app.stencil.update_drag(*p, shift);
+                // 回す間の刻み（組み合わせの表の、始めたあとに効く修飾。既定は Shift）
+                let snap = crate::keymap::modifier_held(
+                    "stencil",
+                    crate::keymap::Operation::SnapStencilRotation,
+                    modifiers,
+                );
+                app.stencil.update_drag(*p, snap);
                 true
             }
             // ドラッグの最中は、ほかのボタンを押しても何も始めない（ストロークも、キャンバスのパンも、3D の回しも）。離すほうは、ドラッグの
@@ -184,7 +195,7 @@ pub fn handle_event(
                 pressed: false,
                 ..
             } => {
-                if *button == drag.button {
+                if PointerButton::from(*button) == drag.button {
                     app.stencil.end_drag(false);
                     true
                 } else {
@@ -215,33 +226,31 @@ pub fn handle_event(
     else {
         return false;
     };
+    let (button, modifiers) = (PointerButton::from(*button), Modifiers::from(*modifiers));
     if !app.stencil.key_held
         || app.is_stroking()
-        || app.popup.is_some()
-        || app.popup_was_open
+        || app.ui.popup.is_some()
+        || app.ui.popup_was_open
         || !over
     {
         return false;
     }
-    // 押し方で決まるドラッグの種類は `keymap::GESTURES`（T を押しながら）
-    let kind = match crate::keymap::gesture("stencil", *button, modifiers, true) {
+    // 押し方で決まるドラッグの種類は `keymap::GESTURES`（Y を押しながら）
+    let kind = match crate::keymap::gesture("stencil", button, &modifiers, true) {
         Some(crate::keymap::Operation::MoveStencil) => DragKind::Move,
         Some(crate::keymap::Operation::ScaleStencil) => DragKind::Scale,
         Some(crate::keymap::Operation::RotateStencil) => DragKind::Rotate,
         _ => return false,
     };
     if app.stencil.image.is_none() {
-        app.message = app
-            .lang
-            .pick("ステンシルの画像がありません。", "No stencil image.")
-            .into();
+        app.refuse(Source::Stencil, app.lang.t("stencil-no-stencil-image"));
         return true;
     }
-    app.stencil.begin_drag(kind, *button, rect, *pos);
+    app.stencil.begin_drag(kind, button, rect, *pos);
     true
 }
 
-/// ボタンを離したのを取りこぼしたとき（窓の外で離したなど）に、押していなければドラッグを終える（イベントを全部見た後で）。
+/// ボタンを離したのを取りこぼしたとき（ウィンドウの外で離したなど）に、押していなければドラッグを終える（イベントを全部見た後で）。
 pub fn settle(app: &mut AppState, any_button_down: bool) {
     if app.stencil.drag.is_some() && !any_button_down {
         app.stencil.end_drag(false);

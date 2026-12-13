@@ -156,7 +156,10 @@ pub fn write_fbx(dir: &Path, file: &str, text: &str) -> PathBuf {
 
 /// 試験ごとの一時のフォルダ（試験の名前とプロセスで一意）。
 pub fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pigmentra-newproject-{name}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "pigmentra-newproject-{name}-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     crate::common::tmp::clean_up_after_test(&dir);
     std::fs::create_dir_all(&dir).unwrap();

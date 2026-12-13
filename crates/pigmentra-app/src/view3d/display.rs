@@ -11,7 +11,9 @@ use pigmentra_core::Channel;
 
 use super::brdf::Curve;
 use super::environment::SkyColors;
+use super::{ViewId, ViewState};
 use crate::lang::Lang;
+use crate::notice::Source;
 use crate::state::{Action, AppState};
 use crate::ui::menu::Entry;
 
@@ -48,9 +50,9 @@ impl EnvKind {
 
     pub fn label(self, lang: Lang) -> &'static str {
         match self {
-            EnvKind::None => lang.pick("なし", "None"),
-            EnvKind::Sky => lang.pick("空", "Sky"),
-            EnvKind::Studio => lang.pick("スタジオ", "Studio"),
+            EnvKind::None => lang.t("view3d-none"),
+            EnvKind::Sky => lang.t("view3d-sky"),
+            EnvKind::Studio => lang.t("view3d-studio"),
         }
     }
 }
@@ -92,7 +94,13 @@ impl Default for PostFx {
 
 /// 機材が対応する数（`supported`。昇順）のうち、選んだ数 `want` 以下でいちばん大きいもの（無ければ 1）。
 pub fn clamp_samples(want: u32, supported: &[u32]) -> u32 {
-    supported.iter().copied().filter(|n| *n <= want).max().unwrap_or(1).max(1)
+    supported
+        .iter()
+        .copied()
+        .filter(|n| *n <= want)
+        .max()
+        .unwrap_or(1)
+        .max(1)
 }
 
 /// 設定のパネルの 3 つの面。
@@ -108,13 +116,17 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 3] = [SettingsTab::Display, SettingsTab::Quality, SettingsTab::Navigation];
+    pub const ALL: [SettingsTab; 3] = [
+        SettingsTab::Display,
+        SettingsTab::Quality,
+        SettingsTab::Navigation,
+    ];
 
     pub fn label(self, lang: Lang) -> &'static str {
         match self {
-            SettingsTab::Display => lang.pick("表示", "Display"),
-            SettingsTab::Quality => lang.pick("画質", "Quality"),
-            SettingsTab::Navigation => lang.pick("視点", "Navigation"),
+            SettingsTab::Display => lang.t("view3d-display"),
+            SettingsTab::Quality => lang.t("view3d-quality"),
+            SettingsTab::Navigation => lang.t("view3d-navigation"),
         }
     }
 }
@@ -227,6 +239,14 @@ impl Display {
         Vec3::new(y.sin() * p.cos(), p.sin(), y.cos() * p.cos())
     }
 
+    /// マテリアル表示の主な光（リニアの放射輝度）。Unity のビルトインのレンダーパイプラインのディレクショナルライトの `_LightColor0` と
+    /// 同じ値: 色 × 強さを、ライトの強さをリニアで掛けない既定の設定（`GraphicsSettings.lightsUseLinearIntensity` が偽）どおり
+    /// GammaToLinearSpace でリニアへ（1 を超える値は pow 2.2）。白・強さ 1 で 1 になり、Unity の場面の白・強さ 1 のライトと同じ明るさ。
+    pub fn direct_light(&self) -> [f32; 3] {
+        self.light_color
+            .map(|c| super::brdf::unity_gamma_to_linear(c * self.light_intensity))
+    }
+
     /// 光なしの表示か（チャンネルだけ・メッシュマップだけ。光・環境・影・トーンマッピングを使わない）。
     pub fn is_unlit(&self) -> bool {
         matches!(self.shading, Shading::Channel(_) | Shading::MeshMap(_))
@@ -303,7 +323,7 @@ impl Display {
             }
         };
         match op {
-            Op::Shading(s) => self.shading = s,
+            Op::Shading(s) | Op::ShadingOf(_, s) => self.shading = s,
             Op::Env(k) => self.env = k,
             Op::EnvIntensity(v) => self.env_intensity = finite(v, 0.0, 8.0, 1.0),
             Op::EnvRotation(v) => self.env_rotation = finite(v, -180.0, 180.0, 0.0),
@@ -318,14 +338,20 @@ impl Display {
             Op::LightIntensity(v) => self.light_intensity = finite(v, 0.0, 4.0, 1.0),
             // 選べる数でなければ、それ以下でいちばん大きい選べる数（0 は 1 = 切）
             Op::Antialias(n) => {
-                self.post.antialias = SAMPLE_CHOICES.into_iter().filter(|c| *c <= n).max().unwrap_or(1);
+                self.post.antialias = SAMPLE_CHOICES
+                    .into_iter()
+                    .filter(|c| *c <= n)
+                    .max()
+                    .unwrap_or(1);
             }
             Op::Bloom(b) => self.post.bloom = b,
             Op::BloomStrength(v) => {
-                self.post.bloom_strength = finite(v, 0.0, BLOOM_STRENGTH_MAX, DEFAULT_BLOOM_STRENGTH)
+                self.post.bloom_strength =
+                    finite(v, 0.0, BLOOM_STRENGTH_MAX, DEFAULT_BLOOM_STRENGTH)
             }
             Op::BloomThreshold(v) => {
-                self.post.bloom_threshold = finite(v, 0.0, BLOOM_THRESHOLD_MAX, DEFAULT_BLOOM_THRESHOLD)
+                self.post.bloom_threshold =
+                    finite(v, 0.0, BLOOM_THRESHOLD_MAX, DEFAULT_BLOOM_THRESHOLD)
             }
             Op::ResetLighting => {
                 let d = Display::default();
@@ -363,7 +389,10 @@ impl Display {
 /// 表示の切り替え（`Action::View3d`）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Op {
+    /// 今のビューの表示の種類。
     Shading(Shading),
+    /// このビューの表示の種類（ビューの左上のドロップダウンのメニュー。メニューを開いたビューへ当てる）。
+    ShadingOf(super::ViewId, Shading),
     Env(EnvKind),
     EnvIntensity(f32),
     EnvRotation(f32),
@@ -390,8 +419,8 @@ pub enum Op {
 /// トーンマッピングの曲線の名前。
 pub fn tone_label(lang: Lang, curve: Curve) -> &'static str {
     match curve {
-        Curve::None => lang.pick("なし", "None"),
-        Curve::Neutral => lang.pick("ニュートラル", "Neutral"),
+        Curve::None => lang.t("view3d-none"),
+        Curve::Neutral => lang.t("view3d-neutral"),
         Curve::Aces => "ACES",
     }
 }
@@ -399,15 +428,12 @@ pub fn tone_label(lang: Lang, curve: Curve) -> &'static str {
 /// 何を見せるかの名前（見出しのドロップダウンに出す）。
 pub fn shading_label(app: &AppState, shading: Shading) -> String {
     match shading {
-        Shading::Material => app
-            .lang
-            .pick("マテリアル (PBR)", "Material (PBR)")
-            .to_owned(),
-        Shading::Neutral => app.lang.pick("中立", "Neutral").to_owned(),
-        Shading::Channel(c) => crate::m2::channel_name(app.lang, &app.doc, c),
+        Shading::Material => app.lang.t("view3d-material-pbr").to_owned(),
+        Shading::Neutral => app.lang.t("view3d-neutral-2").to_owned(),
+        Shading::Channel(c) => crate::m2::channel_name(app.lang, &app.session.doc, c),
         Shading::MeshMap(k) => format!(
             "{}: {}",
-            app.lang.pick("メッシュマップ", "Mesh Map"),
+            app.lang.t("view3d-mesh-map"),
             crate::bake::kind_label(app.lang, k)
         ),
     }
@@ -423,50 +449,59 @@ pub const CHANNELS: [Channel; 6] = [
     Channel::Height,
 ];
 
-/// 表示のドロップダウンの項目（Unity 版と同じ並び: マテリアル・中立・チャンネルだけ・メッシュマップ）。
+/// 表示のドロップダウンの項目（Unity 版と同じ並び: マテリアル・中立・チャンネルだけ・メッシュマップ）。メニューを開いたビュー
+/// （`View3dState::shading_menu`）の表示の種類に印を付け、選んだ種類をそのビューへ当てる。チャンネルだけは標準の 6 つの後に、今のセットの
+/// ユーザーチャンネル。メッシュマップは、どれかのセットで焼いてあるものだけ選べる。
 pub fn entries(app: &AppState) -> Vec<Entry<Action>> {
     let lang = app.lang;
-    let current = app.view3d.display.shading;
+    let view = app.view3d.shading_menu;
+    let current = app
+        .view3d
+        .view_of(view)
+        .map_or(app.view3d.view.display.shading, |v| v.display.shading);
+    let item = |shading: Shading, label: String| {
+        Entry::item(label, Action::View3d(Op::ShadingOf(view, shading))).radio(current == shading)
+    };
     let mut v = vec![
-        Entry::item(
-            shading_label(app, Shading::Material),
-            Action::View3d(Op::Shading(Shading::Material)),
-        )
-        .radio(current == Shading::Material),
-        Entry::item(
-            shading_label(app, Shading::Neutral),
-            Action::View3d(Op::Shading(Shading::Neutral)),
-        )
-        .radio(current == Shading::Neutral),
+        item(Shading::Material, shading_label(app, Shading::Material)),
+        item(Shading::Neutral, shading_label(app, Shading::Neutral)),
         Entry::Separator,
-        Entry::Heading(lang.pick("チャンネルだけ", "Channel Only").to_owned()),
+        Entry::Heading(lang.t("view3d-channel-only").to_owned()),
     ];
-    for c in CHANNELS {
-        v.push(
-            Entry::item(
-                shading_label(app, Shading::Channel(c)),
-                Action::View3d(Op::Shading(Shading::Channel(c))),
-            )
-            .radio(current == Shading::Channel(c)),
-        );
+    for c in CHANNELS.into_iter().chain(user_channels(&app.session.doc)) {
+        v.push(item(
+            Shading::Channel(c),
+            shading_label(app, Shading::Channel(c)),
+        ));
     }
     v.push(Entry::Separator);
-    // メッシュマップ: 今のテクスチャセットで焼いてあるものだけ選べる
-    v.push(Entry::Heading(
-        lang.pick("メッシュマップだけ", "Mesh Map Only").to_owned(),
-    ));
-    let maps = &app.sets.current().mesh_maps;
+    v.push(Entry::Heading(lang.t("view3d-mesh-map-only").to_owned()));
     for kind in MeshMapKind::ALL {
         v.push(
-            Entry::item(
-                crate::bake::kind_label(lang, kind),
-                Action::View3d(Op::Shading(Shading::MeshMap(kind))),
+            item(
+                Shading::MeshMap(kind),
+                crate::bake::kind_label(lang, kind).to_owned(),
             )
-            .radio(current == Shading::MeshMap(kind))
-            .enabled(maps.get(kind).is_some()),
+            .enabled(super::views::mesh_map_available(app, kind)),
         );
     }
     v
+}
+
+/// 文書のユーザーチャンネル（番号の順）。
+pub fn user_channels(doc: &pigmentra_core::Document) -> impl Iterator<Item = Channel> + '_ {
+    (Channel::STANDARD_COUNT..Channel::MAX)
+        .filter_map(Channel::from_index)
+        .filter(|c| doc.channel_info(*c).is_some())
+}
+
+/// タブの見出しに出す、表示の種類の短い名前（マテリアルは「(PBR)」を付けない。メッシュマップは種類の名前だけ）。
+pub fn shading_short_label(app: &AppState, shading: Shading) -> String {
+    match shading {
+        Shading::Material => app.lang.t("view3d-material-short").to_owned(),
+        Shading::MeshMap(k) => crate::bake::kind_label(app.lang, k).to_owned(),
+        other => shading_label(app, other),
+    }
 }
 
 /// 設定のパネルの面の切り替えを描き、視点の面を開いているか（開いていれば内容もここで描いた）を返す。`settings_tabs` の、視点だけを見る形。
@@ -496,32 +531,41 @@ pub fn settings_tabs(
             cell,
             ("view3d.settings.tab", tab as u8),
             tab.label(lang),
-            app.view3d.display.tab == tab,
+            app.view3d.view.display.tab == tab,
             true,
             None,
             None,
         )
         .clicked()
         {
-            app.view3d.display.tab = tab;
-            app.view3d.display.post_dragging = false;
+            app.view3d.view.display.tab = tab;
+            app.view3d.view.display.post_dragging = false;
         }
     }
-    if app.view3d.display.tab != SettingsTab::Navigation {
-        return app.view3d.display.tab;
+    if app.view3d.view.display.tab != SettingsTab::Navigation {
+        return app.view3d.view.display.tab;
     }
     let r = rows.row(22.0, 4.0);
     w::text(
         ui.painter(),
         r,
-        lang.pick("回転の中心", "Orbit center"),
+        lang.t("view3d-orbit-center"),
         t::LABEL_BOLD,
         w::Align::Left,
     );
     for center in OrbitCenter::ALL {
         let r = rows.row(26.0, 4.0);
-        if w::button(ui, r, ("view3d.orbit", center as u8), center.label(lang),
-            app.prefs.settings.navigation.orbit == center, true, Some(center.tip(lang)), None).clicked()
+        if w::button(
+            ui,
+            r,
+            ("view3d.orbit", center as u8),
+            center.label(lang),
+            app.prefs.settings.navigation.orbit == center,
+            true,
+            None,
+            None,
+        )
+        .clicked()
         {
             app.prefs.settings.navigation.orbit = center;
         }
@@ -531,7 +575,7 @@ pub fn settings_tabs(
     w::text(
         ui.painter(),
         r,
-        lang.pick("ズームの中心", "Zoom center"),
+        lang.t("view3d-zoom-center"),
         t::LABEL_BOLD,
         w::Align::Left,
     );
@@ -544,7 +588,7 @@ pub fn settings_tabs(
             center.label(lang),
             app.prefs.settings.navigation.zoom == center,
             true,
-            Some(center.tip(lang)),
+            None,
             None,
         )
         .clicked()
@@ -558,12 +602,13 @@ pub fn settings_tabs(
         ui,
         r,
         "view3d.frame_selected",
-        lang.pick("選んだ所に合わせる", "Frame Selected"),
+        lang.t("view3d-frame-selected"),
         false,
         !app.is_stroking() && navigation::selected_bounds(&app.view3d).is_some(),
-        Some(lang.pick(
-            "今のテクスチャセットの面を画面に収めます（3D ビュー上で .）。",
-            "Fit the active texture set in view (. over the 3D View).",
+        Some(&crate::shortcuts::named_with_keys(
+            lang,
+            lang.t("view3d-frame-selected-tip"),
+            &[crate::shortcuts::key_in("view3d.frame_selected", app.mode)],
         )),
         Some("target"),
     )
@@ -572,6 +617,85 @@ pub fn settings_tabs(
         navigation::frame_selected(app, view);
     }
     SettingsTab::Navigation
+}
+
+/// 表示の切り替え（`Action::View3d`）を当てる。ユーザーチャンネルを「チャンネルだけ」で見せるときは、3D に持つユーザーチャンネルの配列に
+/// 入るか（`user_channel_room`）を先に確かめ、入らなければ断る（表示は替えない）。
+pub fn apply_display(app: &mut AppState, op: Op) {
+    let target = match op {
+        Op::Shading(s) => Some((app.view3d.active_view(), s)),
+        Op::ShadingOf(id, s) => Some((id, s)),
+        _ => None,
+    };
+    if let Some((id, Shading::Channel(c))) = target {
+        if !c.is_standard() {
+            if let Err(reason) = user_channel_room(app, id, c) {
+                let lang = app.lang;
+                let what = lang.f(
+                    "view3d-cannot-show-channel",
+                    &[(
+                        "name",
+                        &lang.quote(&crate::m2::channel_name(lang, &app.session.doc, c)),
+                    )],
+                );
+                app.refuse(Source::View3d, lang.with_reason(what, reason));
+                return;
+            }
+        }
+    }
+    app.view3d.apply_display(op);
+}
+
+/// ユーザーチャンネル `c`（今のセットの文書の番号）を、ビュー `id` の「チャンネルだけ」で見せられるか: 全部のビューで同時に見せるユーザー
+/// チャンネルが [`look_gpu::SHOWN_USERS`] 個まで、今のセットの配列（lilToon のスロットが読むものと合わせて）が
+/// [`user_layers::MAX_LAYERS`] 個まで、その配列が元の大きさで 3D のユーザーチャンネルの予算（[`user_layers::USER_BUDGET_BYTES`]）に
+/// 入ること。入らなければ理由。
+pub fn user_channel_room(
+    app: &AppState,
+    id: ViewId,
+    c: pigmentra_core::Channel,
+) -> Result<(), String> {
+    use super::{look_gpu, user_layers};
+    let lang = app.lang;
+    let doc = &app.session.doc;
+    let Some(info) = doc.channel_info(c) else {
+        return Err(lang.t("view3d-the-channel-is-not-in").to_owned());
+    };
+    // ほかのビューが見ている名前（このビューの今の表示は替わるので数えない）
+    let mut names: Vec<String> = Vec::new();
+    let mut views: Vec<&ViewState> = app.view3d.views().filter(|v| v.id != id).collect();
+    views.sort_by_key(|v| v.id);
+    for v in views {
+        if let Shading::Channel(u) = v.display.shading {
+            if let Some(i) = doc.channel_info(u).filter(|_| !u.is_standard()) {
+                if !names.contains(&i.name) {
+                    names.push(i.name.clone());
+                }
+            }
+        }
+    }
+    if !names.contains(&info.name) {
+        if names.len() >= look_gpu::SHOWN_USERS {
+            return Err(lang.f(
+                "view3d-up-to-user-channels-at-once",
+                &[("count", &look_gpu::SHOWN_USERS)],
+            ));
+        }
+        names.push(info.name.clone());
+    }
+    let users = look_gpu::array_users(doc, doc.drawn_look(), &names);
+    if !users.contains(&c) {
+        return Err(lang.f(
+            "view3d-up-to-user-channels-in-3d",
+            &[("count", &user_layers::MAX_LAYERS)],
+        ));
+    }
+    if user_layers::full_bytes([doc.width(), doc.height()], users.len())
+        > user_layers::USER_BUDGET_BYTES
+    {
+        return Err(lang.t("view3d-user-channels-exceed-budget").to_owned());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -585,12 +709,20 @@ mod tests {
         // 前（+Z）の斜め上: Unity 版の既定の向きを Z で折り返した向き
         let mirrored = Vec3::new(-0.3, 0.65, 0.7).normalize();
         assert!((to_light - mirrored).length() < 1e-5, "{to_light:?}");
-        assert!(to_light.z > 0.5 && to_light.y > 0.5, "前と上から: {to_light:?}");
+        assert!(
+            to_light.z > 0.5 && to_light.y > 0.5,
+            "前と上から: {to_light:?}"
+        );
         // 高さと横へのずれは、前の既定（背中側の斜め上）と同じ
         let old = Vec3::new(-0.3, 0.65, -0.7).normalize();
         assert!((to_light.y - old.y).abs() < 1e-6 && (to_light.x - old.x).abs() < 1e-6);
         // 度の値: 方位 −23°・高さ 40.5° 前後
-        assert!((d.light_yaw + 23.2).abs() < 0.2 && (d.light_pitch - 40.5).abs() < 0.2, "{} {}", d.light_yaw, d.light_pitch);
+        assert!(
+            (d.light_yaw + 23.2).abs() < 0.2 && (d.light_pitch - 40.5).abs() < 0.2,
+            "{} {}",
+            d.light_yaw,
+            d.light_pitch
+        );
     }
 
     #[test]
@@ -618,12 +750,21 @@ mod tests {
     fn bloom_needs_a_lit_view_and_a_strength_and_joins_the_hdr_path() {
         let mut d = Display::default();
         d.apply(Op::Bloom(true));
-        assert!(d.uses_bloom() && d.uses_hdr_path() && !d.uses_tone_map(), "ブルームだけでも HDR の道を通る");
+        assert!(
+            d.uses_bloom() && d.uses_hdr_path() && !d.uses_tone_map(),
+            "ブルームだけでも HDR の道を通る"
+        );
         d.apply(Op::BloomStrength(0.0));
-        assert!(!d.uses_bloom() && !d.uses_hdr_path(), "強さ 0 は何も足さない");
+        assert!(
+            !d.uses_bloom() && !d.uses_hdr_path(),
+            "強さ 0 は何も足さない"
+        );
         d.apply(Op::BloomStrength(1.0));
         d.apply(Op::Shading(Shading::Channel(Channel::Emission)));
-        assert!(!d.uses_bloom(), "チャンネルだけの表示は光なし: ブルームを足さない");
+        assert!(
+            !d.uses_bloom(),
+            "チャンネルだけの表示は光なし: ブルームを足さない"
+        );
         d.apply(Op::Shading(Shading::MeshMap(MeshMapKind::ALL[0])));
         assert!(!d.uses_bloom());
         d.apply(Op::Shading(Shading::Neutral));
@@ -633,7 +774,18 @@ mod tests {
     #[test]
     fn antialias_takes_only_the_listed_counts_and_clamps_to_the_device() {
         let mut d = Display::default();
-        for (given, want) in [(1, 1), (2, 2), (4, 4), (8, 8), (0, 1), (3, 2), (5, 4), (7, 4), (16, 8), (u32::MAX, 8)] {
+        for (given, want) in [
+            (1, 1),
+            (2, 2),
+            (4, 4),
+            (8, 8),
+            (0, 1),
+            (3, 2),
+            (5, 4),
+            (7, 4),
+            (16, 8),
+            (u32::MAX, 8),
+        ] {
             d.apply(Op::Antialias(given));
             assert_eq!(d.post.antialias, want, "{given}");
         }
@@ -706,7 +858,12 @@ mod tests {
         d.apply(Op::EnvRotation(30.0));
         assert_ne!(d.key_bits(), key);
         // 仕上げの 4 つの値も絵を変える
-        for op in [Op::Antialias(2), Op::Bloom(true), Op::BloomStrength(1.5), Op::BloomThreshold(2.0)] {
+        for op in [
+            Op::Antialias(2),
+            Op::Bloom(true),
+            Op::BloomStrength(1.5),
+            Op::BloomThreshold(2.0),
+        ] {
             let mut e = Display::default();
             e.apply(op);
             assert_ne!(e.key_bits(), key, "{op:?}");
@@ -727,8 +884,14 @@ mod tests {
         d.apply(Op::BloomThreshold(2.5));
         d.apply(Op::Antialias(2));
         d.apply(Op::ResetLighting);
-        assert!(!d.post.bloom && d.post.bloom_threshold == DEFAULT_BLOOM_THRESHOLD, "ブルームは見た目なので戻る");
-        assert_eq!(d.post.antialias, 2, "アンチエイリアスは画質の選びなので戻さない");
+        assert!(
+            !d.post.bloom && d.post.bloom_threshold == DEFAULT_BLOOM_THRESHOLD,
+            "ブルームは見た目なので戻る"
+        );
+        assert_eq!(
+            d.post.antialias, 2,
+            "アンチエイリアスは画質の選びなので戻さない"
+        );
         assert_eq!(d.shading, Shading::Neutral);
         assert_eq!(d.env, EnvKind::Sky);
         assert_eq!(d.tone_map, Curve::None);

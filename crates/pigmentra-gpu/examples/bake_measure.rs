@@ -14,12 +14,12 @@
 mod meshes;
 
 use meshes::{cube, input_with_normals, skewed};
-use std::time::Instant;
 use pigmentra_core::mesh_maps::{
     bake, BakedMeshMap, MeshBakeBudget, MeshBakeInput, MeshBakeResult, MeshBakeSettings,
     MeshMapKind,
 };
 use pigmentra_gpu::{BakeGpu, GpuBakeMethod, GpuBakeOptions};
+use std::time::Instant;
 
 struct Args {
     triangles: usize,

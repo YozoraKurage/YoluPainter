@@ -2,7 +2,7 @@
 //!
 //! 守ること:
 //! - 聞かずに通信しない。起動時の確かめは、初回の問い（`window`）で「はい」を選んだあとだけ。手で確かめる（ヘルプのメニュー）は、押したときだけ。
-//! - 公開鍵は組み込んだ物だけを信じる（`PIGMENTRA_UPDATE_PUBLIC_KEY`）。組み込んでいないビルドは、更新の項目も窓も出さない。
+//! - 公開鍵は組み込んだ物だけを信じる（`PIGMENTRA_UPDATE_PUBLIC_KEY`）。組み込んでいないビルドは、更新の項目もウィンドウも出さない。
 //! - 試験版は、設定「試験版を使う」を入れたときだけ、stable の更新情報に加えて試験版の置き場（`BETA_UPDATER_URL`）を見て、新しい方を勧める。
 //!   切のときは stable だけ（stable が載せない試験版は受けない）。版を下げる更新はしないので、試験版を入れていた人が設定を切っても、
 //!   次の stable が今の版より新しくなるまで何も勧めない。どちらの置き場も同じ鍵・同じ検証（`pigmentra_update::UpdateClient::check_channels`）。
@@ -11,12 +11,13 @@
 //! - 新しい版が見つかっても、利用者が押すまでダウンロードしない。落としたファイルは、署名つきの更新情報の SHA-256・大きさで確かめた
 //!   ものだけを置き、走らせる直前にもう一度確かめる。
 //! - 描いている最中は入れない。保存していない変更があるときは、保存してから入れるか聞く。
-//! - 同じ実行ファイルの別の起動（別の窓）が動いているときは入れない。インストーラーは動いている exe を書き換えられず、閉じた窓だけが戻らないので、
-//!   始める前に断る。落としたインストーラーは残し、別の窓を閉じてからもう一度押せばすぐ入る。
+//! - 同じ実行ファイルの別の起動（別のウィンドウ）が動いているときは入れない。インストーラーは動いている exe を書き換えられず、閉じたウィンドウだけが戻らないので、
+//!   始める前に断る。落としたインストーラーは残し、別のウィンドウを閉じてからもう一度押せばすぐ入る。
 //! - インストールした Windows は、インストーラーを無音で走らせてアプリを閉じ、インストーラーが終わったらアプリを起こし直す。
-//!   それ以外（Linux・zip で展開した Windows）は、その版のリリースのページを開くだけ（自分で入れ替えない）。
+//!   それ以外（Linux・macOS・zip で展開した Windows）は、その版のリリースのページを開くだけ（自分で入れ替えない）。macOS は試作の配布物で、
+//!   新しい版を知らせるだけ（落とさず、置き場も使わない）。
 //!
-//! 通信・ダウンロードは別のスレッドで、取消ができる（`Link`）。状態は `UpdateState`、操作は `UpdateAction`（メニュー・窓から）。
+//! 通信・ダウンロードは別のスレッドで、取消ができる（`Link`）。状態は `UpdateState`、操作は `UpdateAction`（メニュー・ウィンドウから）。
 
 pub mod config;
 pub mod http;
@@ -29,13 +30,17 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 
-use egui::Vec2;
 use pigmentra_update::{
     merge_channels, release_page, sha256, Asset, AvailableUpdate, Error, Transport, UpdateClient,
-    Version, BETA_UPDATER_URL, LINUX_ARCHIVE, UPDATER_URL, WINDOWS_ARCHIVE, WINDOWS_INSTALLER,
+    Version, BETA_UPDATER_URL, LINUX_ARCHIVE, LINUX_ARM_ARCHIVE, MACOS_ARCHIVE, UPDATER_URL,
+    WINDOWS_ARCHIVE, WINDOWS_INSTALLER,
 };
 
+use crate::features::{Feature, PollStage};
+use crate::jobs::CloseJob;
+use crate::jobs::{JobCard, JobSpec};
 use crate::lang::Lang;
+use crate::notice::Source;
 use crate::state::AppState;
 pub use config::Preference;
 use http::{HttpTransport, Link};
@@ -49,7 +54,7 @@ pub enum Mode {
     Page,
 }
 
-/// 更新の操作（メニュー・窓から）。
+/// 更新の操作（メニュー・ウィンドウから）。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UpdateAction {
     /// 初回の問い「起動時に更新を確かめる」への答え。
@@ -60,13 +65,13 @@ pub enum UpdateAction {
     SetBeta(bool),
     /// 手で確かめる。
     Check,
-    /// 見つかった版へ更新する（Installer はダウンロードを始める。落とし済みなら準備の窓を出す。Page はリリースのページを開く）。
+    /// 見つかった版へ更新する（Installer はダウンロードを始める。落とし済みなら準備のウィンドウを出す。Page はリリースのページを開く）。
     Install,
     /// ダウンロードを取り消す。
     Cancel,
-    /// 準備の窓: 更新して再起動する。`save` なら、先に保存する。
+    /// 準備のウィンドウ: 更新して再起動する。`save` なら、先に保存する。
     Run { save: bool },
-    /// 準備の窓: あとで。
+    /// 準備のウィンドウ: あとで。
     Later,
 }
 
@@ -155,6 +160,32 @@ pub struct Progress {
     pub canceling: bool,
 }
 
+/// 更新の確かめとダウンロード（ダウンロードだけが札と閉じる前の確かめに出る。起動時の確かめは利用者が待っていない）。更新のウィンドウは、
+/// キーの割り当てを止める。
+pub(crate) const JOB: JobSpec = JobSpec {
+    repaint: true,
+    card: Some(|app, lang| {
+        let p = app.services.update.progress()?;
+        Some(JobCard {
+            text: format!("{} — {}", lang.t("update-downloading-update"), p.version),
+            fraction: Some(p.fraction),
+            cancel: Some(crate::state::Action::Update(UpdateAction::Cancel)),
+            canceling: p.canceling,
+        })
+    }),
+    close: Some(|app| {
+        app.services
+            .update
+            .progress()
+            .is_some()
+            .then_some(CloseJob::UpdateDownload)
+    }),
+    cancel: Some(|app| app.apply(crate::state::Action::Update(UpdateAction::Cancel))),
+    poll_while_stopping: Some(AppState::poll_update),
+    modal: Some(|app| app.services.update.window_open()),
+    ..JobSpec::new("update", |app| app.services.update.is_busy())
+};
+
 pub struct UpdateState {
     key: Option<[u8; 32]>,
     current: Version,
@@ -167,7 +198,6 @@ pub struct UpdateState {
     config: Option<PathBuf>,
     /// 初回の問いを出している。
     asking: bool,
-    pub(crate) ask_offset: Vec2,
     transport: Factory,
     staging: Option<PathBuf>,
     launcher: Launcher,
@@ -176,12 +206,11 @@ pub struct UpdateState {
     job: Option<Job>,
     offer: Option<Offer>,
     ready: Option<Ready>,
-    /// 準備の窓を出したい（描いている最中は、描き終わるまで待つ）。
+    /// 準備のウィンドウを出したい（描いている最中は、描き終わるまで待つ）。
     ready_wanted: bool,
     ready_open: bool,
-    /// 別の起動が動いていて、更新を始められなかった（準備の窓が理由を出す。押し直すか「あとで」で消える）。
+    /// 別の起動が動いていて、更新を始められなかった（準備のウィンドウが理由を出す。押し直すか「あとで」で消える）。
     pub(crate) ready_blocked: bool,
-    pub(crate) ready_offset: Vec2,
     /// 保存してから入れる、の保存の結果待ち。
     after_save: bool,
     /// 更新のために終わる（終了の確かめを聞き直さない）。
@@ -190,16 +219,28 @@ pub struct UpdateState {
 
 /// この OS・この入れ方の更新の対象（更新情報の鍵）と入れ方。
 fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
-    if cfg!(all(windows, target_arch = "x86_64")) {
-        if installed_copy {
-            (Some(WINDOWS_INSTALLER), Mode::Installer)
-        } else {
-            (Some(WINDOWS_ARCHIVE), Mode::Page)
+    target_for(std::env::consts::OS, std::env::consts::ARCH, installed_copy)
+}
+
+/// `platform_target` の中身（OS・CPU の名前は `std::env::consts` と同じ。試験は、動かしていない OS の答えも確かめる）。
+///
+/// Linux は、x86_64 と ARM（aarch64）で別の鍵を使い、入れ方は `Page` だけ（ARM は試作）。
+///
+/// macOS は、Intel でも Apple Silicon でも同じ universal の配布物（試作の zip）の鍵を使い、入れ方は `Page` だけ。アプリは落として入れ替えず、
+/// 新しい版を知らせて、その版のリリースのページを開く（署名は ad-hoc だけで、アプリが自分を入れ替えるのは安全でないため）。
+fn target_for(os: &str, arch: &str, installed_copy: bool) -> (Option<&'static str>, Mode) {
+    match (os, arch) {
+        ("windows", "x86_64") => {
+            if installed_copy {
+                (Some(WINDOWS_INSTALLER), Mode::Installer)
+            } else {
+                (Some(WINDOWS_ARCHIVE), Mode::Page)
+            }
         }
-    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-        (Some(LINUX_ARCHIVE), Mode::Page)
-    } else {
-        (None, Mode::Page)
+        ("linux", "x86_64") => (Some(LINUX_ARCHIVE), Mode::Page),
+        ("linux", "aarch64") => (Some(LINUX_ARM_ARCHIVE), Mode::Page),
+        ("macos", "aarch64" | "x86_64") => (Some(MACOS_ARCHIVE), Mode::Page),
+        _ => (None, Mode::Page),
     }
 }
 
@@ -212,14 +253,14 @@ impl UpdateState {
         let (target, mode) = platform_target(installed);
         UpdateState {
             key: pigmentra_update::embedded_public_key().ok(),
-            current: Version::parse(env!("CARGO_PKG_VERSION")).expect("cargo の版は SemVer"),
+            current: Version::parse(env!("CARGO_PKG_VERSION"))
+                .expect("cargo のバージョンは SemVer"),
             target,
             mode,
             preference: Preference::Unset,
             beta: false,
             config: None,
             asking: false,
-            ask_offset: Vec2::ZERO,
             transport: Arc::new(|link| Box::new(HttpTransport::new(link))),
             staging: launch::staging_dir(),
             launcher: Arc::new(launch::run_installer),
@@ -231,13 +272,12 @@ impl UpdateState {
             ready_wanted: false,
             ready_open: false,
             ready_blocked: false,
-            ready_offset: Vec2::ZERO,
             after_save: false,
             quitting: false,
         }
     }
 
-    /// 更新の項目・窓を出すビルドか（公開鍵が組み込まれ、この OS で更新できる）。
+    /// 更新の項目・ウィンドウを出すビルドか（公開鍵が組み込まれ、この OS で更新できる）。
     pub fn enabled(&self) -> bool {
         self.key.is_some() && self.target.is_some()
     }
@@ -276,12 +316,12 @@ impl UpdateState {
         self.ready_open
     }
 
-    /// 別の起動が動いているので、更新を始められなかった（準備の窓が理由を出している）。
+    /// 別の起動が動いているので、更新を始められなかった（準備のウィンドウが理由を出している）。
     pub fn is_blocked(&self) -> bool {
         self.ready_blocked
     }
 
-    /// 更新の窓（初回の問い・準備）が開いている（キーの割り当てを止める）。
+    /// 更新のウィンドウ（初回の問い・準備）が開いている（キーの割り当てを止める）。
     pub fn window_open(&self) -> bool {
         self.asking || self.ready_open
     }
@@ -327,7 +367,7 @@ impl UpdateState {
         mode: Mode,
     ) {
         self.key = key;
-        self.current = Version::parse(current).expect("試験の版");
+        self.current = Version::parse(current).expect("テストのバージョン");
         self.target = target;
         self.mode = mode;
     }
@@ -350,31 +390,18 @@ impl UpdateState {
         self.other_instance = other_instance;
     }
 
-    /// 試験用: 見つかった版を直接入れる（通信を通さずに窓・メニューを見る）。
-    #[doc(hidden)]
-    pub fn set_offer_for_test(&mut self, update: AvailableUpdate) {
-        self.offer = Some(Offer {
-            version: update.version().clone(),
-            update,
-        });
-    }
-
     /// ヘルプのメニューの「更新」の項目の名前。
     pub fn install_label(&self, lang: Lang) -> Option<String> {
         let offer = self.offer.as_ref()?;
         let version = &offer.version;
         Some(match (self.progress(), self.mode) {
-            (Some(_), _) => lang.pick(
-                format!("Pigmentra {version} をダウンロード中"),
-                format!("Downloading Pigmentra {version}"),
-            ),
-            (None, Mode::Installer) => lang.pick(
-                format!("Pigmentra {version} に更新"),
-                format!("Update to Pigmentra {version}"),
-            ),
-            (None, Mode::Page) => lang.pick(
-                format!("Pigmentra {version} のリリースを開く"),
-                format!("Open the Pigmentra {version} release"),
+            (Some(_), _) => lang.f("update-downloading-pigmentra", &[("version", &version)]),
+            (None, Mode::Installer) => {
+                lang.f("update-update-to-pigmentra", &[("version", &version)])
+            }
+            (None, Mode::Page) => lang.f(
+                "update-open-the-pigmentra-release",
+                &[("version", &version)],
             ),
         })
     }
@@ -470,30 +497,23 @@ fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
     for entry in std::fs::read_dir(dir)?.flatten() {
         let old = entry.file_name().to_string_lossy().into_owned();
-        if old.starts_with("pigmentra-") && (old.ends_with(".exe") || old.ends_with(".part")) {
+        // 書きかけは今の一時ファイル（`.{名前}.{pid}-{番号}.pending~`）と、前の版の `.part`
+        let target = pigmentra_io::atomic::leftover_target(&old).unwrap_or(&old);
+        if target.starts_with("pigmentra-")
+            && (target.ends_with(".exe") || target.ends_with(".part"))
+        {
             let _ = std::fs::remove_file(entry.path());
         }
     }
     let path = dir.join(name);
-    let part = dir.join(format!("{name}.part"));
-    let written = (|| {
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part)?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&part, &path)
-    })();
-    if written.is_err() {
-        let _ = std::fs::remove_file(&part);
-    }
-    written.map(|()| path)
+    pigmentra_io::atomic::replace_with(&path, &Default::default(), |file| file.write_all(bytes))?;
+    Ok(path)
 }
 
-/// 置き場のファイル名（`pigmentra-<版>-<対象の鍵>.exe`、書きかけは末尾に `.part`）から版を取る。
+/// 置き場のファイル名（`pigmentra-<版>-<対象の鍵>.exe`、書きかけは一時ファイル `.{名前}.{pid}-{番号}.pending~` か、前の版の
+/// 末尾の `.part`）から版を取る。
 fn staged_version(file: &str) -> Option<Version> {
+    let file = pigmentra_io::atomic::leftover_target(file).unwrap_or(file);
     let rest = file.strip_prefix("pigmentra-")?;
     let rest = rest.strip_suffix(".part").unwrap_or(rest);
     let rest = rest.strip_suffix(".exe")?;
@@ -533,58 +553,42 @@ fn staged_file_is_intact(ready: &Ready) -> bool {
     bytes.len() as u64 == ready.asset.size && sha256(&bytes) == ready.asset.sha256
 }
 
-/// 別の起動が動いていて、更新を始められない理由（状態の知らせと準備の窓が同じ文を出す）。
+/// 別の起動が動いていて、更新を始められない理由（状態の知らせと準備のウィンドウが同じ文を出す）。
 pub(crate) fn blocked_text(lang: Lang) -> &'static str {
-    lang.pick(
-        "ほかの Pigmentra が開いています",
-        "Another Pigmentra is running",
-    )
+    lang.t("update-another-pigmentra-is-running")
 }
 
-fn failure_text(lang: Lang, what: &'static str, failure: Failure) -> String {
-    // what: "check" か "download"
-    let head = match what {
-        "check" => lang.pick("更新を確かめられません", "Cannot check for updates"),
-        _ => lang.pick("更新をダウンロードできません", "Cannot download the update"),
-    };
-    let reason = match failure {
-        Failure::Network => lang.pick("通信できません", "connection failed"),
-        Failure::Verify => lang.pick("検証を通りません", "verification failed"),
-        Failure::NoAsset => lang.pick("この環境向けの配布物がありません", "no download for this system"),
-        Failure::Disk => lang.pick("ファイルを保存できません", "cannot save the file"),
-        Failure::Stopped => lang.pick("処理が止まりました", "the job stopped"),
-        Failure::Canceled => {
-            return lang
-                .pick("ダウンロードを取り消しました。", "Download canceled.")
-                .into()
-        }
-    };
-    format!("{head}: {reason}")
+/// 失敗の知らせの種類（取り消しは済んだ知らせ、ほかは失敗）。
+fn failure_kind(failure: &Failure) -> crate::notice::Kind {
+    match failure {
+        Failure::Canceled => crate::notice::Kind::Info,
+        _ => crate::notice::Kind::Error,
+    }
 }
 
 impl AppState {
-    /// 起動時に 1 度（実際の窓だけ。試験は呼ばない）: 初めてなら問いを出し、「確かめる」を選んでいれば確かめる。
+    /// 起動時に 1 度（実際のウィンドウだけ。試験は呼ばない）: 初めてなら問いを出し、「確かめる」を選んでいれば確かめる。
     pub fn update_startup(&mut self) {
-        if !self.update.enabled() {
+        if !self.services.update.enabled() {
             return;
         }
-        if let Some(dir) = &self.update.staging {
-            clear_staged(dir, &self.update.current);
+        if let Some(dir) = &self.services.update.staging {
+            clear_staged(dir, &self.services.update.current);
         }
-        match self.update.preference {
-            Preference::Unset => self.update.asking = true,
+        match self.services.update.preference {
+            Preference::Unset => self.services.update.asking = true,
             Preference::On => self.update_start_check(false),
             Preference::Off => {}
         }
     }
 
     pub(crate) fn update_apply(&mut self, action: UpdateAction) {
-        if !self.update.enabled() {
+        if !self.services.update.enabled() {
             return;
         }
         match action {
             UpdateAction::Answer(on) => {
-                self.update.asking = false;
+                self.services.update.asking = false;
                 self.update_set_preference(on);
                 if on {
                     self.update_start_check(false);
@@ -595,41 +599,47 @@ impl AppState {
             UpdateAction::Check => self.update_start_check(true),
             UpdateAction::Install => self.update_install(),
             UpdateAction::Cancel => {
-                if let Some(job) = &self.update.job {
+                if let Some(job) = &self.services.update.job {
                     job.link.cancel.store(true, Ordering::Relaxed);
                 }
             }
             UpdateAction::Run { save } => self.update_run(save),
             UpdateAction::Later => {
-                self.update.ready_open = false;
-                self.update.ready_wanted = false;
-                self.update.ready_blocked = false;
+                self.services.update.ready_open = false;
+                self.services.update.ready_wanted = false;
+                self.services.update.ready_blocked = false;
             }
         }
     }
 
     fn update_set_preference(&mut self, on: bool) {
-        self.update.preference = if on { Preference::On } else { Preference::Off };
+        self.services.update.preference = if on { Preference::On } else { Preference::Off };
         self.update_save_config();
     }
 
     /// 試験版の設定を替える。切にしたときは、見つけていた試験版の提案・落とし済みや落としている最中の試験版を残さない
     /// （切にしたら stable だけを勧める）。入にしても、その場では通信しない（次の確かめから効く）。
     fn update_set_beta(&mut self, on: bool) {
-        self.update.beta = on;
+        self.services.update.beta = on;
         if !on {
             let pre = |version: &Version| !version.pre.is_empty();
-            if self.update.offer.as_ref().is_some_and(|o| pre(&o.version)) {
-                self.update.offer = None;
+            if self
+                .services
+                .update
+                .offer
+                .as_ref()
+                .is_some_and(|o| pre(&o.version))
+            {
+                self.services.update.offer = None;
             }
-            if let Some(ready) = self.update.ready.take_if(|r| pre(&r.version)) {
+            if let Some(ready) = self.services.update.ready.take_if(|r| pre(&r.version)) {
                 // 置き場のインストーラーも消す（今の版より新しいファイルは、起動時の片付けでも消えない）。
                 let _ = std::fs::remove_file(&ready.path);
-                self.update.ready_wanted = false;
-                self.update.ready_open = false;
-                self.update.ready_blocked = false;
+                self.services.update.ready_wanted = false;
+                self.services.update.ready_open = false;
+                self.services.update.ready_blocked = false;
             }
-            if let Some(job) = &self.update.job {
+            if let Some(job) = &self.services.update.job {
                 if matches!(&job.kind, Kind::Download { version, .. } if pre(version)) {
                     job.link.cancel.store(true, Ordering::Relaxed);
                 }
@@ -641,44 +651,40 @@ impl AppState {
     /// 更新の設定（起動時の確かめ・試験版）を `update.conf` へ保存する。保存できなくても、この回の選択は効く。
     fn update_save_config(&mut self) {
         let stored = config::Stored {
-            check: self.update.preference,
-            beta: self.update.beta,
+            check: self.services.update.preference,
+            beta: self.services.update.beta,
         };
-        if let Some(path) = &self.update.config {
+        if let Some(path) = &self.services.update.config {
             if config::save(path, &stored).is_err() {
-                self.message = self
-                    .lang
-                    .pick(
-                        "更新の設定を保存できません。",
-                        "Cannot save the update setting.",
-                    )
-                    .into();
+                self.fail(
+                    Source::Update,
+                    self.lang.t("update-cannot-save-the-update-setting"),
+                );
             }
         }
     }
 
     fn update_start_check(&mut self, manual: bool) {
         let lang = self.lang;
-        if self.update.job.is_some() {
+        if self.services.update.job.is_some() {
             if manual {
-                self.message = lang
-                    .pick("更新を処理中です。", "An update job is running.")
-                    .into();
+                self.refuse(Source::Update, lang.t("update-an-update-job-is-running"));
             }
             return;
         }
-        let (Some(key), Some(target)) = (self.update.key, self.update.target) else {
+        let (Some(key), Some(target)) = (self.services.update.key, self.services.update.target)
+        else {
             return;
         };
         let link = Link::default();
         let worker = Worker {
-            factory: self.update.transport.clone(),
+            factory: self.services.update.transport.clone(),
             link: link.clone(),
             key,
             failed: Arc::new(AtomicBool::new(false)),
         };
-        let current = self.update.current.clone();
-        let beta = self.update.beta;
+        let current = self.services.update.current.clone();
+        let beta = self.services.update.beta;
         let (tx, rx) = channel();
         let spawned = std::thread::Builder::new()
             .name("pigmentra-update-check".into())
@@ -686,15 +692,16 @@ impl AppState {
                 let _ = tx.send(Outcome::Checked(worker.check(&current, target, beta)));
             });
         if let Err(e) = spawned {
-            self.message = e.to_string();
+            self.fail(
+                Source::Update,
+                crate::lang::update_start_failure(lang, "check", &e),
+            );
             return;
         }
         if manual {
-            self.message = lang
-                .pick("更新を確かめています…", "Checking for updates…")
-                .into();
+            self.info(Source::Update, lang.t("update-checking-for-updates"));
         }
-        self.update.job = Some(Job {
+        self.services.update.job = Some(Job {
             kind: Kind::Check { manual },
             link,
             rx,
@@ -704,55 +711,54 @@ impl AppState {
     fn update_install(&mut self) {
         let lang = self.lang;
         if self.is_stroking() {
-            self.message = lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(Source::Update, crate::lang::refusals::during_stroke(lang));
             return;
         }
-        let Some(offer) = self.update.offer.clone() else {
+        let Some(offer) = self.services.update.offer.clone() else {
             return;
         };
-        match self.update.mode {
+        match self.services.update.mode {
             Mode::Page => {
                 let url = release_page(&offer.version);
-                self.message = match (self.update.opener)(&url) {
-                    Ok(()) => lang.pick(
-                        format!(
-                            "Pigmentra {} のリリースのページを開きました。",
-                            offer.version
+                match (self.services.update.opener)(&url) {
+                    Ok(()) => self.info(
+                        Source::Update,
+                        lang.f(
+                            "update-opened-the-pigmentra-release-page",
+                            &[("version", &offer.version)],
                         ),
-                        format!("Opened the Pigmentra {} release page.", offer.version),
                     ),
-                    Err(_) => lang.pick(
-                        format!("ページを開けません: {url}"),
-                        format!("Cannot open the page: {url}"),
+                    Err(_) => self.fail(
+                        Source::Update,
+                        lang.f("update-cannot-open-the-page", &[("url", &lang.quote(&url))]),
                     ),
-                };
+                }
             }
             Mode::Installer => {
-                // 落とし済みで、まだ変わっていなければ、落とし直さずに準備の窓へ。
-                if let Some(ready) = &self.update.ready {
+                // 落とし済みで、まだ変わっていなければ、落とし直さずに準備のウィンドウへ。
+                if let Some(ready) = &self.services.update.ready {
                     if ready.version == offer.version && staged_file_is_intact(ready) {
-                        self.update.ready_wanted = true;
+                        self.services.update.ready_wanted = true;
                         return;
                     }
                 }
-                self.update.ready = None;
-                self.update.ready_blocked = false;
-                if self.update.job.is_some() {
+                self.services.update.ready = None;
+                self.services.update.ready_blocked = false;
+                if self.services.update.job.is_some() {
                     return;
                 }
-                let (Some(key), Some(_)) = (self.update.key, self.update.target) else {
+                let (Some(key), Some(_)) = (self.services.update.key, self.services.update.target)
+                else {
                     return;
                 };
                 let link = Link::default();
                 let worker = Worker {
-                    factory: self.update.transport.clone(),
+                    factory: self.services.update.transport.clone(),
                     link: link.clone(),
                     key,
                     failed: Arc::new(AtomicBool::new(false)),
                 };
-                let staging = self.update.staging.clone();
+                let staging = self.services.update.staging.clone();
                 let total = offer.update.asset().size;
                 let version = offer.version.clone();
                 let (tx, rx) = channel();
@@ -764,14 +770,17 @@ impl AppState {
                         ));
                     });
                 if let Err(e) = spawned {
-                    self.message = e.to_string();
+                    self.fail(
+                        Source::Update,
+                        crate::lang::update_start_failure(lang, "download", &e),
+                    );
                     return;
                 }
-                self.message = lang.pick(
-                    format!("Pigmentra {version} をダウンロード中…"),
-                    format!("Downloading Pigmentra {version}…"),
+                self.info(
+                    Source::Update,
+                    lang.f("update-downloading-pigmentra-2", &[("version", &version)]),
                 );
-                self.update.job = Some(Job {
+                self.services.update.job = Some(Job {
                     kind: Kind::Download { version, total },
                     link,
                     rx,
@@ -780,10 +789,10 @@ impl AppState {
         }
     }
 
-    /// 毎フレームの初め: 終わった通信・ダウンロードを受ける。準備の窓は、描いている最中は開かない。
+    /// 毎フレームの初め: 終わった通信・ダウンロードを受ける。準備のウィンドウは、描いている最中は開かない。
     pub fn poll_update(&mut self) {
         let lang = self.lang;
-        if let Some(job) = &self.update.job {
+        if let Some(job) = &self.services.update.job {
             let outcome = match job.rx.try_recv() {
                 Ok(outcome) => Some(outcome),
                 Err(TryRecvError::Empty) => None,
@@ -793,32 +802,37 @@ impl AppState {
                 }),
             };
             if let Some(outcome) = outcome {
-                let job = self.update.job.take().expect("上で見た");
+                let job = self.services.update.job.take().expect("上で見た");
                 let manual = matches!(job.kind, Kind::Check { manual: true });
                 match outcome {
                     // 試験版も見る確かめの途中で設定を切ったときは、試験版の結果だけを捨てて stable の結果で答える（切にしたら stable だけ）。
-                    Outcome::Checked(checked) => match checked.settle(self.update.beta) {
+                    Outcome::Checked(checked) => match checked.settle(self.services.update.beta) {
                         Ok(Some(update)) => {
                             let version = update.version().clone();
                             if manual {
-                                self.message = lang.pick(
-                                    format!("Pigmentra {version} があります。"),
-                                    format!("Pigmentra {version} is available."),
+                                self.info(
+                                    Source::Update,
+                                    lang.f(
+                                        "update-pigmentra-is-available",
+                                        &[("version", &version)],
+                                    ),
                                 );
                             }
-                            self.update.offer = Some(Offer { version, update });
+                            self.services.update.offer = Some(Offer { version, update });
                         }
                         Ok(None) => {
                             if manual {
-                                self.message = lang
-                                    .pick("Pigmentra は最新です。", "Pigmentra is up to date.")
-                                    .into();
+                                self.info(Source::Update, lang.t("update-pigmentra-is-up-to-date"));
                             }
                         }
                         // 起動時の確かめの失敗は、利用者が頼んだことではないので知らせない。
                         Err(failure) => {
                             if manual {
-                                self.message = failure_text(lang, "check", failure);
+                                self.notify(
+                                    failure_kind(&failure),
+                                    Source::Update,
+                                    crate::lang::update_failure(lang, "check", failure),
+                                );
                             }
                         }
                     },
@@ -826,144 +840,156 @@ impl AppState {
                         // 転送が済んだあとの確かめ・書き込みの間に、取り消された・試験版の設定が切になったものは受けない
                         // （置いたファイルも消す。取消は転送の途中でしか見ないので、ここで見る）。
                         if job.link.is_canceled()
-                            || (!self.update.beta && !ready.version.pre.is_empty())
+                            || (!self.services.update.beta && !ready.version.pre.is_empty())
                         {
                             let _ = std::fs::remove_file(&ready.path);
-                            self.message = failure_text(lang, "download", Failure::Canceled);
+                            self.info(
+                                Source::Update,
+                                crate::lang::update_failure(lang, "download", Failure::Canceled),
+                            );
                         } else {
-                            self.update.ready = Some(ready);
-                            self.update.ready_wanted = true;
+                            self.services.update.ready = Some(ready);
+                            self.services.update.ready_wanted = true;
                         }
                     }
                     Outcome::Downloaded(Err(failure)) => {
-                        self.message = failure_text(lang, "download", failure);
+                        self.notify(
+                            failure_kind(&failure),
+                            Source::Update,
+                            crate::lang::update_failure(lang, "download", failure),
+                        );
                     }
                 }
             }
         }
-        if self.update.ready_wanted && self.update.ready.is_some() && !self.is_stroking() {
-            self.update.ready_wanted = false;
-            self.update.ready_open = true;
+        if self.services.update.ready_wanted
+            && self.services.update.ready.is_some()
+            && !self.is_stroking()
+        {
+            self.services.update.ready_wanted = false;
+            self.services.update.ready_open = true;
         }
     }
 
     fn update_run(&mut self, save: bool) {
         let lang = self.lang;
         if self.is_stroking() {
-            self.message = lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(Source::Update, crate::lang::refusals::during_stroke(lang));
             return;
         }
-        if self.update.ready.is_none() {
+        if self.services.update.ready.is_none() {
             return;
         }
         // 保存の途中は入れ替えない（保存の頼みは「変更あり」を下ろすので、いま入れ替えると、保存が失敗して変更が残っても、更新のために
-        // 終わる流れは確認なしで閉じてしまう）。更新の窓と落としたインストーラーは残し、保存が終わってからやり直せる
+        // 終わる流れは確認なしで閉じてしまう）。更新のウィンドウと落としたインストーラーは残し、保存が終わってからやり直せる
         if self.is_saving() {
-            self.message = format!(
-                "{}: {}",
-                lang.pick("更新できません", "Cannot update"),
-                crate::project::busy_reason(lang)
+            self.refuse(
+                Source::Update,
+                lang.with_reason(
+                    lang.t("update-cannot-update"),
+                    crate::lang::refusals::saving(lang),
+                ),
             );
             return;
         }
-        // 保存する前に断る（更新が始まらないのに、保存の窓を出さない）。落としたインストーラーは残す。
+        // 保存する前に断る（更新が始まらないのに、保存のウィンドウを出さない）。落としたインストーラーは残す。
         if self.update_blocked_by_another_instance() {
             return;
         }
-        if save && self.modified {
-            // 保存の結果（成功の文・失敗の理由）は保存の側が message に書く。空にしておけば、保存先の窓を取り消した
+        if save && self.session.is_modified() {
+            // 保存の結果（成功の文・失敗の理由）は保存の側が message に書く。空にしておけば、保存先のウィンドウを取り消した
             // （message が空のまま）のと、保存が失敗した（理由が書かれている）のを、`update_finish_save` が見分けられる。
             self.clear_message();
             self.apply(crate::state::Action::SaveProject);
-            self.update.after_save = true;
+            self.services.update.after_save = true;
             self.update_finish_save();
         } else {
             self.update_launch();
         }
     }
 
-    /// 保存の結果を受けて入れる（フレームの終わりにも呼ぶ。保存先を選ぶ窓が開いている間は待つ）。保存されていなければ入れない。
-    /// 保存が失敗していれば、その理由（保存の側が書いた message）を残す。短い文を出すのは、保存先の窓を取り消したときだけ。
+    /// 保存の結果を受けて入れる（フレームの終わりにも呼ぶ。保存先を選ぶウィンドウが開いている間は待つ）。保存されていなければ入れない。
+    /// 保存が失敗していれば、その理由（保存の側が書いた message）を残す。短い文を出すのは、保存先のウィンドウを取り消したときだけ。
     pub fn update_finish_save(&mut self) {
         // 保存の仕事が動いているあいだも待つ（裏のスレッドの保存が終わってから、その結果を見て入れる）
-        if !self.update.after_save || self.dialog_request.is_some() || self.is_saving() {
+        if !self.services.update.after_save
+            || self.outbox.dialog_request.is_some()
+            || self.is_saving()
+        {
             return;
         }
-        self.update.after_save = false;
-        if self.modified {
+        self.services.update.after_save = false;
+        if self.session.is_modified() {
             if self.message.is_empty() {
-                self.message = self
-                    .lang
-                    .pick(
-                        "保存しなかったので、更新しません。",
-                        "Not updating: the project was not saved.",
-                    )
-                    .into();
+                self.refuse(
+                    Source::Update,
+                    self.lang.t("update-not-updating-because-the-project"),
+                );
             }
             return;
         }
         self.update_launch();
     }
 
-    /// 同じ実行ファイルの別の起動が動いていれば、理由を出して true（落としたインストーラーは残し、準備の窓も開いたまま。
-    /// 別の窓を閉じてからもう一度押せばすぐ入る）。動いていなければ、理由の表示を消して false。
+    /// 同じ実行ファイルの別の起動が動いていれば、理由を出して true（落としたインストーラーは残し、準備のウィンドウも開いたまま。
+    /// 別のウィンドウを閉じてからもう一度押せばすぐ入る）。動いていなければ、理由の表示を消して false。
     fn update_blocked_by_another_instance(&mut self) -> bool {
-        let blocked = (self.update.other_instance)();
-        self.update.ready_blocked = blocked;
+        let blocked = (self.services.update.other_instance)();
+        self.services.update.ready_blocked = blocked;
         if blocked {
-            self.message = blocked_text(self.lang).into();
+            self.refuse(Source::Update, blocked_text(self.lang));
         }
         blocked
     }
 
     fn update_launch(&mut self) {
         let lang = self.lang;
-        let Some(ready) = self.update.ready.clone() else {
+        let Some(ready) = self.services.update.ready.clone() else {
             return;
         };
         // 入れ替えは、保存が終わって「変更あり」の印が確かなときだけ（ここへ来る道はどれも保存の途中を断るが、走らせる直前にも確かめる）
         if self.is_saving() {
             return;
         }
-        // 保存の窓を待つ間に別の窓が開いたかもしれないので、走らせる直前にもう一度確かめる。
+        // 保存のウィンドウを待つ間に別のウィンドウが開いたかもしれないので、走らせる直前にもう一度確かめる。
         if self.update_blocked_by_another_instance() {
             return;
         }
         if !staged_file_is_intact(&ready) {
             let _ = std::fs::remove_file(&ready.path);
-            self.update.ready = None;
-            self.update.ready_open = false;
-            self.message = lang
-                .pick(
-                    "ダウンロードしたファイルが変わっています。更新しません。",
-                    "The downloaded file has changed. Not updating.",
-                )
-                .into();
+            self.services.update.ready = None;
+            self.services.update.ready_open = false;
+            self.fail(
+                Source::Update,
+                lang.t("update-the-downloaded-file-has-changed"),
+            );
             return;
         }
-        match (self.update.launcher)(&ready.path) {
+        match (self.services.update.launcher)(&ready.path) {
             Ok(()) => {
-                self.message = lang.pick(
-                    format!("Pigmentra {} に更新します。", ready.version),
-                    format!("Updating to Pigmentra {}.", ready.version),
+                self.info(
+                    Source::Update,
+                    lang.f(
+                        "update-updating-to-pigmentra",
+                        &[("version", &ready.version)],
+                    ),
                 );
-                self.update.ready_open = false;
-                self.update.quitting = true;
+                self.services.update.ready_open = false;
+                self.services.update.quitting = true;
                 self.quit = true;
             }
             Err(_) => {
-                self.message = lang
-                    .pick(
-                        "インストーラーを起動できません。",
-                        "Cannot start the installer.",
-                    )
-                    .into();
+                self.fail(Source::Update, lang.t("update-cannot-start-the-installer"));
             }
         }
     }
 }
+
+/// 機能の表の行（毎フレーム、更新の確かめ・ダウンロードの終わりを受ける。準備のウィンドウは、描いている最中は開かない）。
+pub(crate) const FEATURE: Feature = Feature {
+    poll: Some((PollStage::BeforeTextColor, AppState::poll_update)),
+    ..Feature::new("update")
+};
 
 #[cfg(test)]
 mod tests {
@@ -1121,12 +1147,64 @@ mod tests {
             // Linux は、インストールの有無にかかわらず、ページを開くだけ。
             assert_eq!((zip, mode), (Some(LINUX_ARCHIVE), Mode::Page));
             assert_eq!((setup, setup_mode), (Some(LINUX_ARCHIVE), Mode::Page));
+        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+            assert_eq!((zip, mode), (Some(LINUX_ARM_ARCHIVE), Mode::Page));
+            assert_eq!((setup, setup_mode), (Some(LINUX_ARM_ARCHIVE), Mode::Page));
+        } else if cfg!(target_os = "macos") {
+            assert_eq!((zip, mode), (Some(MACOS_ARCHIVE), Mode::Page));
+            assert_eq!((setup, setup_mode), (Some(MACOS_ARCHIVE), Mode::Page));
+        }
+    }
+
+    #[test]
+    fn macos_only_announces_the_new_version_and_never_installs_itself() {
+        // Intel でも Apple Silicon でも、入れ方にかかわらず、同じ universal の配布物の鍵でページを開くだけ。
+        for arch in ["aarch64", "x86_64"] {
+            for installed in [false, true] {
+                assert_eq!(
+                    target_for("macos", arch, installed),
+                    (Some(MACOS_ARCHIVE), Mode::Page),
+                    "{arch} {installed}"
+                );
+            }
+        }
+        // 入れ替える（インストーラーを走らせる）のは、インストーラーで入れた Windows だけ。
+        for os in ["windows", "linux", "macos", "freebsd"] {
+            for arch in ["x86_64", "aarch64", "x86"] {
+                for installed in [false, true] {
+                    let (_, mode) = target_for(os, arch, installed);
+                    assert_eq!(
+                        mode == Mode::Installer,
+                        (os, arch, installed) == ("windows", "x86_64", true),
+                        "{os} {arch} {installed}"
+                    );
+                }
+            }
+        }
+        // 対象の配布物を持たない OS・CPU は、更新の項目を出さない（今までどおり）。
+        assert_eq!(target_for("macos", "powerpc", false).0, None);
+        assert_eq!(target_for("windows", "aarch64", false).0, None);
+        assert_eq!(target_for("linux", "x86", false).0, None);
+    }
+
+    #[test]
+    fn linux_has_a_key_per_cpu_and_only_opens_the_page() {
+        // 動かしていない CPU の答えも確かめる。ARM は試作の配布物の鍵（x86_64 の鍵で代用しない）
+        for installed in [false, true] {
+            assert_eq!(
+                target_for("linux", "x86_64", installed),
+                (Some(LINUX_ARCHIVE), Mode::Page)
+            );
+            assert_eq!(
+                target_for("linux", "aarch64", installed),
+                (Some(LINUX_ARM_ARCHIVE), Mode::Page)
+            );
         }
     }
 
     #[test]
     fn failure_texts_name_what_failed_in_both_languages() {
-        for lang in Lang::ALL {
+        for lang in [Lang::Ja, Lang::En] {
             for failure in [
                 Failure::Network,
                 Failure::Verify,
@@ -1135,26 +1213,34 @@ mod tests {
                 Failure::Stopped,
             ] {
                 for what in ["check", "download"] {
-                    let text = failure_text(lang, what, failure);
-                    assert!(text.contains(": "), "{text}");
+                    let text = crate::lang::update_failure(lang, what, failure);
+                    // 何が（なぜ）の 1 つの文（コロンでつながない）
+                    assert!(
+                        !text.contains(": ") && text.ends_with(lang.pick("）。", ").")),
+                        "{text}"
+                    );
                 }
             }
         }
-        assert!(failure_text(Lang::En, "check", Failure::Network)
-            .starts_with("Cannot check for updates"));
-        assert!(failure_text(Lang::Ja, "download", Failure::Verify)
-            .starts_with("更新をダウンロードできません"));
+        assert!(
+            crate::lang::update_failure(Lang::En, "check", Failure::Network)
+                .starts_with("Cannot check for updates")
+        );
+        assert!(
+            crate::lang::update_failure(Lang::Ja, "download", Failure::Verify)
+                .starts_with("更新をダウンロードできません")
+        );
         // 更新情報に対象の配布物が無いのは、検証の失敗とは別の理由で言う
         assert_eq!(
-            failure_text(Lang::Ja, "check", Failure::NoAsset),
-            "更新を確かめられません: この環境向けの配布物がありません"
+            crate::lang::update_failure(Lang::Ja, "check", Failure::NoAsset),
+            "更新を確かめられません（この環境向けの配布物がありません）。"
         );
         assert_eq!(
-            failure_text(Lang::En, "check", Failure::NoAsset),
-            "Cannot check for updates: no download for this system"
+            crate::lang::update_failure(Lang::En, "check", Failure::NoAsset),
+            "Cannot check for updates (no download for this system)."
         );
         assert_eq!(
-            failure_text(Lang::En, "download", Failure::Canceled),
+            crate::lang::update_failure(Lang::En, "download", Failure::Canceled),
             "Download canceled."
         );
     }

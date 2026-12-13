@@ -2,13 +2,13 @@
 //! 領域の編集（塗りつぶし・グラデーション・マテリアルの塗り・マスクの塗り）が、スレッド数 1・2・3・既定のどれでも同じバイトで、
 //! 取消・予算の拒否では画素・確保量・履歴・版が元のまま。合成そのものは document.rs（`compositing_does_not_depend_on_the_thread_count`）、
 //! 1 本のストロークは同（`big_dabs_give_the_same_bytes_with_any_thread_count`）、ロック下の塗りと 1・4 スレッドの C# との一致は
-//! material_golden.rs が見る。層の操作のうち、変形（任意の角度・拡大縮小・反転・90° 回転・選択範囲の持ち上げ・マスクと全チャンネル）と
+//! material_golden.rs が見る。レイヤーの操作のうち、変形（任意の角度・拡大縮小・反転・90° 回転・選択範囲の持ち上げ・マスクと全チャンネル）と
 //! 結合のスレッド数は末尾の試験が見る（変形の取消・予算の拒否は元のバイトのまま）。サイズ変更は docops.rs・resize.rs に任せる。
 //! 結果は画素のバイトを SHA-256 に、確保量・タイルの数・変更の記録・履歴のバイト数・ストロークの統計を添えて比べる。
+//! 束に入れず直下の 1 本: ワーカーの閾値（`pigmentra_core::brush::set_parallel_dab_pixels`。プロセスで 1 つ）を最初の試験で 1 にして戻さない。束のほかの試験のダブの経路を変える。
 
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
-use sha2::{Digest, Sha256};
 use pigmentra_core::glam::DVec2;
 use pigmentra_core::material::{ChannelPaint, GradientSettings};
 use pigmentra_core::selection::DEFAULT_WORKING_BUDGET_BYTES as BUDGET;
@@ -16,6 +16,7 @@ use pigmentra_core::{
     builtin_tip, Brush, BrushEffect, BrushSample, BrushSettings, Channel, CoreError, Document,
     DualBrush, DualBrushMode, LayerId, PaperTexture, Rgba8, SelectionMask, Surface, TileCoord,
 };
+use sha2::{Digest, Sha256};
 
 /// 0 は rayon の既定の数（全プロセッサ）。
 const DEGREES: [usize; 4] = [1, 2, 3, 0];
@@ -100,7 +101,7 @@ impl Rnd {
         }
     }
 }
-/// share の割合のタイルへ乱数の画素を置く（透明でも RGB を持つ画素を含める。画布の外は 0）。
+/// share の割合のタイルへ乱数の画素を置く（透明でも RGB を持つ画素を含める。キャンバスの外は 0）。
 #[allow(clippy::too_many_arguments)]
 fn import(
     d: &mut Document,
@@ -136,7 +137,7 @@ fn import(
         }
     }
 }
-/// 600×360・タイル 64。不透明な背景と、画素が既にある層（一部のタイルは一様、一部は全画素）。selection ならぼかした楕円の選択範囲。
+/// 600×360・タイル 64。不透明な背景と、画素が既にあるレイヤー（一部のタイルは一様、一部は全画素）。selection ならぼかした楕円の選択範囲。
 fn canvas(selection: bool) -> (Document, LayerId) {
     let mut d = Document::with_tile_size(600, 360, 64).unwrap();
     let mut rnd = Rnd(0x9E37_79B9_7F4A_7C15);
@@ -190,12 +191,17 @@ fn big_brushes() -> Vec<(&'static str, Brush)> {
         ("round", Brush::from(base(70.0, 0.6, 0.1))),
         (
             "soft",
-            Brush::from(BrushSettings {
-                flow: 0.3,
-                opacity: 0.8,
-                pressure_flow: true,
-                ..base(90.0, 0.0, 0.05)
-            }),
+            Brush::simple(
+                BrushSettings {
+                    flow: 0.3,
+                    opacity: 0.8,
+                    ..base(90.0, 0.0, 0.05)
+                },
+                pigmentra_core::PressureSwitches {
+                    flow: true,
+                    ..pigmentra_core::PressureSwitches::default()
+                },
+            ),
         ),
     ];
     let mut tip = Brush::from(base(75.0, 0.8, 0.1));
@@ -237,6 +243,21 @@ fn big_brushes() -> Vec<(&'static str, Brush)> {
             ..base(80.0, 0.5, 0.1)
         }),
     ));
+    // リボン（複数の筆先を線の長さに沿って写す）と連続吹き付け（時刻のダブ。入力は 1/100 秒ごとで、遅い所に足される）
+    let mut ribbon = Brush::from(base(60.0, 1.0, 0.1));
+    ribbon.tip.ribbon = true;
+    ribbon.tip.images = vec![
+        builtin_tip("charcoal").unwrap(),
+        builtin_tip("grain").unwrap(),
+    ];
+    ribbon.tip.selection = pigmentra_core::TipSelection::Sequential;
+    out.push(("ribbon", ribbon));
+    let mut continuous = Brush::from(BrushSettings {
+        flow: 0.3,
+        ..base(70.0, 0.5, 0.4)
+    });
+    continuous.tip.continuous = true;
+    out.push(("continuous", continuous));
     out
 }
 
@@ -271,6 +292,48 @@ fn large_dabs_of_every_kind_give_the_same_stroke_with_any_number_of_threads() {
             };
             same_for_every_degree(&format!("{name} {selection}"), run);
         }
+    }
+}
+
+/// 補正の拡張（後補正の描き直し・はらい・手ぶれ補正の速度による調整）の大きなダブのストロークも、選択範囲の有無にかかわらず、どのスレッド数でも
+/// 同じバイトで、Undo は描く前のバイト。
+#[test]
+fn corrected_large_dab_strokes_are_the_same_with_any_number_of_threads() {
+    let mut brush = Brush::simple(
+        BrushSettings {
+            radius: 60.0,
+            hardness: 0.6,
+            spacing: 0.1,
+            color: Rgba8::new(200, 60, 30, 255),
+            ..BrushSettings::default()
+        },
+        pigmentra_core::PressureSwitches::default(),
+    );
+    brush.assist.post = pigmentra_core::PostCorrection {
+        on: true,
+        strength: 40.0,
+        ..pigmentra_core::PostCorrection::default()
+    };
+    brush.assist.sweep = 0.5;
+    brush.assist.stabilizer = 8.0;
+    brush.assist.stabilizer_speed = Some(pigmentra_core::StabilizerSpeed::WeakenWhenFast);
+    for selection in [false, true] {
+        let run = || {
+            let (mut d, l) = canvas(selection);
+            let before = color_hash(&d, l);
+            let mut s = d.begin_brush_stroke(l, &brush).unwrap();
+            for p in path(40.0, 170.0, 520.0, 60) {
+                s.add_sample(&mut d, p).unwrap();
+            }
+            let live = color_hash(&d, l);
+            assert!(d.end_stroke(s).unwrap().changed);
+            let after = color_hash(&d, l);
+            assert_ne!(after, live, "描き直している");
+            assert!(d.undo().unwrap());
+            assert_eq!(color_hash(&d, l), before, "Undo は描く前のバイト");
+            (live, after, d.history_bytes())
+        };
+        same_for_every_degree(&format!("補正 {selection}"), run);
     }
 }
 
@@ -465,7 +528,7 @@ fn region_edits_are_the_same_with_any_number_of_threads() {
     assert_eq!(stages.len(), 6); // 元・塗り 4 段・全部を戻したあと
 }
 
-/// 層に全チャンネルを持たせるマテリアルの塗りつぶし・グラデーションも、どのスレッド数でも全チャンネルが同じバイト。
+/// レイヤーに全チャンネルを持たせるマテリアルの塗りつぶし・グラデーションも、どのスレッド数でも全チャンネルが同じバイト。
 #[test]
 fn material_region_edits_are_the_same_with_any_number_of_threads() {
     let material = |seed: u8| -> Vec<ChannelPaint> {
@@ -675,7 +738,9 @@ fn large_effect_dabs_on_every_channel_and_a_mask_are_the_same_with_any_number_of
             let before = all(&d);
             let material: Vec<_> = Channel::ALL
                 .iter()
-                .map(|c| pigmentra_core::material::ChannelPaint::new(*c, Rgba8::new(255, 0, 0, 255)))
+                .map(|c| {
+                    pigmentra_core::material::ChannelPaint::new(*c, Rgba8::new(255, 0, 0, 255))
+                })
                 .collect();
             let mut parallel = 0;
             let mut s = d.begin_material_brush_stroke(l, &material, &brush).unwrap();
@@ -716,11 +781,11 @@ fn large_effect_dabs_on_every_channel_and_a_mask_are_the_same_with_any_number_of
     }
 }
 
-// ───────── 層の操作（変形・結合）: 画面の移動・変形の道具と結合が頼る ─────────
+// ───────── レイヤーの操作（変形・結合）: 画面の移動・変形のツールと結合が頼る ─────────
 
 use pigmentra_core::{Affine2D, LayerLocks, Resampling};
 
-/// 600×360 の canvas に、Height も持ち、マスクのある層を足したもの。層は下から bg・paint・heights（Color と Height・マスク）。
+/// 600×360 の canvas に、Height も持ち、マスクのあるレイヤーを足したもの。レイヤーは下から bg・paint・heights（Color と Height・マスク）。
 fn operation_canvas(selection: bool) -> (Document, LayerId, LayerId) {
     let (mut d, paint) = canvas(selection);
     let mut rnd = Rnd(0xD1B5_4A32_D192_ED03);
@@ -741,7 +806,10 @@ fn operation_fingerprint(d: &Document, ids: &[LayerId]) -> String {
         for c in [Channel::Color, Channel::Height] {
             parts.push(l.surface(c).map_or("-".to_owned(), surface_hash));
         }
-        parts.push(l.mask().map_or("-".to_owned(), |m| surface_hash(m.surface())));
+        parts.push(
+            l.mask()
+                .map_or("-".to_owned(), |m| surface_hash(m.surface())),
+        );
     }
     parts.push(format!(
         "sel={}",
@@ -769,15 +837,51 @@ fn transforms() -> Vec<(&'static str, Affine2D, Resampling)> {
         Affine2D::from_parts(pivot, mv, deg, sc).unwrap()
     };
     vec![
-        ("整数の移動", Affine2D::translation(37.0, -21.0), Resampling::Bilinear),
-        ("小数の移動", Affine2D::translation(10.5, 3.25), Resampling::Bilinear),
-        ("任意の角度", parts((300.0, 180.0), (0.0, 0.0), 23.5, (1.0, 1.0)), Resampling::Bilinear),
-        ("拡大", parts((120.0, 90.0), (5.0, -5.0), 0.0, (2.5, 1.75)), Resampling::Bilinear),
-        ("縮小と回転", parts((300.0, 180.0), (0.0, 0.0), -71.0, (0.4, 0.6)), Resampling::Bilinear),
-        ("左右反転", parts((300.0, 180.0), (0.0, 0.0), 0.0, (-1.0, 1.0)), Resampling::Bilinear),
-        ("90° 回転", parts((300.0, 180.0), (0.0, 0.0), 90.0, (1.0, 1.0)), Resampling::Bilinear),
-        ("ニアレストの回転", parts((300.0, 180.0), (0.0, 0.0), 33.0, (1.3, 1.3)), Resampling::Nearest),
-        ("ニアレストの縮小", parts((0.0, 0.0), (0.0, 0.0), 0.0, (0.37, 0.37)), Resampling::Nearest),
+        (
+            "整数の移動",
+            Affine2D::translation(37.0, -21.0),
+            Resampling::Bilinear,
+        ),
+        (
+            "小数の移動",
+            Affine2D::translation(10.5, 3.25),
+            Resampling::Bilinear,
+        ),
+        (
+            "任意の角度",
+            parts((300.0, 180.0), (0.0, 0.0), 23.5, (1.0, 1.0)),
+            Resampling::Bilinear,
+        ),
+        (
+            "拡大",
+            parts((120.0, 90.0), (5.0, -5.0), 0.0, (2.5, 1.75)),
+            Resampling::Bilinear,
+        ),
+        (
+            "縮小と回転",
+            parts((300.0, 180.0), (0.0, 0.0), -71.0, (0.4, 0.6)),
+            Resampling::Bilinear,
+        ),
+        (
+            "左右反転",
+            parts((300.0, 180.0), (0.0, 0.0), 0.0, (-1.0, 1.0)),
+            Resampling::Bilinear,
+        ),
+        (
+            "90° 回転",
+            parts((300.0, 180.0), (0.0, 0.0), 90.0, (1.0, 1.0)),
+            Resampling::Bilinear,
+        ),
+        (
+            "ニアレストの回転",
+            parts((300.0, 180.0), (0.0, 0.0), 33.0, (1.3, 1.3)),
+            Resampling::Nearest,
+        ),
+        (
+            "ニアレストの縮小",
+            parts((0.0, 0.0), (0.0, 0.0), 0.0, (0.37, 0.37)),
+            Resampling::Nearest,
+        ),
     ]
 }
 
@@ -790,11 +894,11 @@ fn layer_transforms_are_the_same_with_any_number_of_threads() {
                 let (mut d, paint, heights) = operation_canvas(selection);
                 let ids = [paint, heights];
                 let original = operation_fingerprint(&d, &ids);
-                // 2 つの層をまとめて 1 回で（グループなら中身ごとの経路と同じ transform_layers）
+                // 2 つのレイヤーをまとめて 1 回で（グループなら中身ごとの経路と同じ transform_layers）
                 assert!(d.transform_layers(&ids, t, resampling).unwrap(), "{name}");
                 let moved = operation_fingerprint(&d, &ids);
                 assert_ne!(moved, original, "{name}: 変形が画素を変えている");
-                // 続けて 1 つの層だけ（マスク込み）を、同じ変形で
+                // 続けて 1 つのレイヤーだけ（マスク込み）を、同じ変形で
                 d.transform_layer(heights, t, resampling, true).unwrap();
                 let twice = operation_fingerprint(&d, &ids);
                 while d.undo().unwrap() {}
@@ -823,12 +927,17 @@ fn cancelled_or_refused_transforms_leave_the_exact_pixels_with_any_number_of_thr
             // 最初の確認で取り消す・3 回目の確認で取り消す
             for stop_at in [0usize, 2] {
                 let mut calls = 0;
-                let result = d.transform_layers_cancellable(&ids, t, Resampling::Bilinear, &mut || {
-                    calls += 1;
-                    calls > stop_at
-                });
+                let result =
+                    d.transform_layers_cancellable(&ids, t, Resampling::Bilinear, &mut || {
+                        calls += 1;
+                        calls > stop_at
+                    });
                 assert_eq!(result, Err(CoreError::Cancelled), "{degree}: {stop_at}");
-                assert_eq!(operation_fingerprint(&d, &ids), before, "{degree}: {stop_at}");
+                assert_eq!(
+                    operation_fingerprint(&d, &ids),
+                    before,
+                    "{degree}: {stop_at}"
+                );
             }
             // 一操作の予算が足りない
             let budget = d.stroke_budget_bytes();
@@ -838,7 +947,11 @@ fn cancelled_or_refused_transforms_leave_the_exact_pixels_with_any_number_of_thr
                 Err(CoreError::StrokeBudgetExceeded),
                 "{degree}"
             );
-            assert_eq!(operation_fingerprint(&d, &ids), before, "{degree}: 予算の拒否");
+            assert_eq!(
+                operation_fingerprint(&d, &ids),
+                before,
+                "{degree}: 予算の拒否"
+            );
             d.set_stroke_budget_bytes(budget).unwrap();
             // ロックの拒否
             d.set_layer_locks(heights, LayerLocks::POSITION).unwrap();
@@ -847,7 +960,11 @@ fn cancelled_or_refused_transforms_leave_the_exact_pixels_with_any_number_of_thr
                 d.transform_layers(&ids, t, Resampling::Bilinear),
                 Err(CoreError::LayerLocked { .. })
             ));
-            assert_eq!(operation_fingerprint(&d, &ids), locked, "{degree}: ロックの拒否");
+            assert_eq!(
+                operation_fingerprint(&d, &ids),
+                locked,
+                "{degree}: ロックの拒否"
+            );
         });
     }
 }
@@ -869,7 +986,7 @@ fn color_difference(before: &[u8], after: &[u8]) -> (u64, u8) {
     (changed, largest)
 }
 
-/// 結合（下の層・複数の層・表示している層）は、どのスレッド数でも同じバイトで、Undo で元に戻る。
+/// 結合（下のレイヤー・複数のレイヤー・表示しているレイヤー）は、どのスレッド数でも同じバイトで、Undo で元に戻る。
 #[test]
 fn layer_merges_are_the_same_with_any_number_of_threads() {
     for kind in ["down", "layers", "visible"] {
@@ -887,13 +1004,22 @@ fn layer_merges_are_the_same_with_any_number_of_threads() {
             let after = operation_fingerprint(&d, &[merged]);
             // 結合の前後の Color の合成は、報告と同じ規則で比べて報告と合う（変わった画素の数が同じで、最大の差は報告の内。報告が
             // 正確なら 1 画素も変わらない）。報告そのものがスレッド数で変わらないことは、返す値の比べ合わせが見る
-            let (changed, largest) = color_difference(&composite, &d.composite(d.bounds()).unwrap());
+            let (changed, largest) =
+                color_difference(&composite, &d.composite(d.bounds()).unwrap());
             assert_eq!(
                 changed,
-                report.changed_by_channel.get(&Channel::Color).copied().unwrap_or(0),
+                report
+                    .changed_by_channel
+                    .get(&Channel::Color)
+                    .copied()
+                    .unwrap_or(0),
                 "{kind}: 報告の変わった画素の数"
             );
-            assert!(largest <= report.max_difference, "{kind}: {largest} / {}", report.max_difference);
+            assert!(
+                largest <= report.max_difference,
+                "{kind}: {largest} / {}",
+                report.max_difference
+            );
             if report.exact() {
                 assert_eq!(changed, 0, "{kind}");
             }
@@ -905,5 +1031,93 @@ fn layer_merges_are_the_same_with_any_number_of_threads() {
             );
             (after, report.changed_pixels, report.max_difference)
         });
+    }
+}
+
+/// 3D の面のストロークの投影の塗り（覆いの集め・候補の並べ替え）をワーカーで行う道は、直列の道と同じバイトで、どのスレッド数でも変わらない。
+/// 既定では大きなダブだけがワーカーを使うので、下限を 0（いつもワーカー）にして、小さなブラシの線でも通す。
+#[test]
+fn surface_strokes_are_the_same_whether_the_projection_gathers_on_workers_or_not() {
+    use pigmentra_core::geometry::{
+        cube_sphere, model_triangles, set_parallel_projection_candidates, CameraView, Projection,
+        SurfaceGeometry, SurfaceStroke, SurfaceStrokeOptions, DEFAULT_WELD_TOLERANCE,
+    };
+    use pigmentra_core::glam::{Quat, Vec2, Vec3};
+    use std::sync::Arc;
+    let geometry = Arc::new(
+        SurfaceGeometry::new(
+            model_triangles(&[cube_sphere(18, 0.5)]).unwrap(),
+            1,
+            DEFAULT_WELD_TOLERANCE,
+        )
+        .unwrap(),
+    );
+    // 回転なしの正投影のカメラ（三角関数を通らない）
+    let view = CameraView {
+        position: Vec3::new(0.0, 0.0, -3.0),
+        rotation: Quat::IDENTITY,
+        forward: Vec3::Z,
+        near: 0.1,
+        far: 100.0,
+        width: 640.0,
+        height: 480.0,
+        projection: Projection::Orthographic { height: 1.2 },
+    };
+    let stroke_hash = |threshold: usize, degree: usize| -> String {
+        let previous = set_parallel_projection_candidates(threshold);
+        let hash = with_degree(degree, || {
+            let mut doc = Document::new(256, 256).unwrap();
+            let layer = doc.add_layer("a").unwrap();
+            let mut brush = Brush::simple(
+                BrushSettings {
+                    radius: 14.0,
+                    hardness: 0.8,
+                    color: Rgba8::new(200, 60, 30, 255),
+                    ..BrushSettings::default()
+                },
+                pigmentra_core::PressureSwitches::NONE,
+            );
+            brush.seed = 7;
+            let mut stroke = doc.begin_brush_stroke(layer, &brush).unwrap();
+            let c = Vec2::new(320.0, 240.0);
+            let mut s = SurfaceStroke::begin_with_options(
+                &mut doc,
+                &mut stroke,
+                geometry.clone(),
+                view,
+                &brush.base,
+                Some(&pigmentra_core::geometry::MaterialSet::one(0)),
+                c + Vec2::new(-150.0, -30.0),
+                1.0,
+                SurfaceStrokeOptions::default(),
+            )
+            .unwrap();
+            for p in [
+                Vec2::new(150.0, -60.0),
+                Vec2::new(-140.0, 20.0),
+                Vec2::new(140.0, 90.0),
+            ] {
+                s.add(&mut doc, &mut stroke, c + p, 1.0).unwrap();
+            }
+            s.finish(&mut doc, &mut stroke).unwrap();
+            assert!(s.stats.dabs > 50, "{:?}", s.stats);
+            doc.end_stroke(stroke).unwrap();
+            color_hash(&doc, layer)
+        });
+        set_parallel_projection_candidates(previous);
+        hash
+    };
+    let sequential = stroke_hash(usize::MAX, 1);
+    for degree in DEGREES {
+        assert_eq!(
+            stroke_hash(0, degree),
+            sequential,
+            "ワーカーで集めても（スレッド {degree}）同じバイト"
+        );
+        assert_eq!(
+            stroke_hash(usize::MAX, degree),
+            sequential,
+            "直列で集めても（スレッド {degree}）同じバイト"
+        );
     }
 }

@@ -54,12 +54,14 @@ impl Fixture {
         }
         s
     }
-    pub fn sampler<'a>(
+    /// `anisotropic` が false なら C# の正解と同じ入力。true なら画像とデカールの形の両方を異方性で読む（文書の既定と同じ）。
+    pub fn sampler_with<'a>(
         &'a self,
         mode: u8,
         v: usize,
         chain: &'a ImageMipChain<'a>,
         shape: &'a ImageMipChain<'a>,
+        anisotropic: bool,
     ) -> FillSampler<'a> {
         let frame = if v.is_multiple_of(2) {
             ModelFrame::default()
@@ -104,6 +106,8 @@ impl Fixture {
             bounds_min: [-1., -1., -0.5],
             bounds_max: [1., 1., 0.5],
             frame: Some(frame),
+            anisotropic,
+            shape_anisotropic: anisotropic,
             ..FillInput::default()
         })
         .unwrap()
@@ -143,7 +147,7 @@ pub fn projection(mode: u8, v: usize) -> Projection {
     }
     p
 }
-/// デカールの `apply_decal_to_value` 用の人工の値（座標だけで決まる。tools/csharp-golden/FillGolden.cs の Value と同じ式）。
+/// デカールの `apply_decal_to_value` 用の人工の値（座標だけで決まる）。
 #[allow(dead_code)] // 計測の example はこの支えを読むが、値の経路は使わない
 pub fn decal_values(w: usize, h: usize) -> Vec<u8> {
     let mut d = vec![0; w * h * 4];

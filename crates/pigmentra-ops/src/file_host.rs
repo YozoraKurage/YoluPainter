@@ -15,11 +15,11 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde_json::json;
 use pigmentra_core::{Document, EffectInputs, ImageId, ImageInput};
 use pigmentra_io::{
     composite_pngs, BackupKeep, DocumentSource, Limits, Project, SaveTarget, SetSpec, WriterInfo,
 };
+use serde_json::json;
 
 use crate::doc_ops::{inactive_texts, SetFacts};
 use crate::error::{ErrorCode, OpError};
@@ -42,7 +42,7 @@ pub fn writer() -> WriterInfo {
 pub struct FileHostConfig {
     /// .pgt を開く上限（既定の予算）。
     pub limits: Limits,
-    /// セット 1 つを core の文書にするときの、層の画素に許すバイト数。
+    /// セット 1 つを core の文書にするときの、レイヤーの画素に許すバイト数。
     pub source_budget: u64,
     /// 上書き保存で前の版（退避）をいくつ残すか。既定はすべて残す（消さない）。
     pub backups: BackupKeep,
@@ -86,7 +86,10 @@ enum State {
     /// まだ core の文書にしていない。
     Unloaded,
     /// core の文書。`saved` は開いた・保存したときの（文書の ID, 変更番号）。
-    Loaded { doc: Box<Document>, saved: (u128, u64) },
+    Loaded {
+        doc: Box<Document>,
+        saved: (u128, u64),
+    },
     /// core で扱えない中身があるので、読むだけ。
     ReadOnly(Text),
 }
@@ -106,7 +109,11 @@ impl FileHost {
         Self::with_config(policy, FileHostConfig::default())
     }
     pub fn with_config(policy: PathPolicy, config: FileHostConfig) -> Self {
-        FileHost { policy, config, open: None }
+        FileHost {
+            policy,
+            config,
+            open: None,
+        }
     }
     /// .pgt を開いたホスト（作業のフォルダは今のフォルダ）。
     pub fn open_file(path: impl AsRef<Path>) -> Result<Self, OpError> {
@@ -121,7 +128,9 @@ impl FileHost {
     }
     /// 保存していない変更があるか。
     pub fn has_unsaved_changes(&self) -> bool {
-        self.open.as_ref().is_some_and(|o| o.sets.iter().any(Slot::unsaved))
+        self.open
+            .as_ref()
+            .is_some_and(|o| o.sets.iter().any(Slot::unsaved))
     }
     /// セットの文書を、変えずに読む（試験・呼び手の確認用）。読むだけのセットは断る。
     pub fn with_document<R>(
@@ -190,12 +199,19 @@ impl Opened {
                 } else {
                     State::ReadOnly(unsupported_text(&issues))
                 };
-                Slot { id: set.id.clone(), name: set.name.clone(), state }
+                Slot {
+                    id: set.id.clone(),
+                    name: set.name.clone(),
+                    state,
+                }
             })
             .collect();
         Opened {
             path: path.to_path_buf(),
-            stem: path.file_stem().map_or_else(|| "Texture".to_owned(), |s| s.to_string_lossy().into_owned()),
+            stem: path.file_stem().map_or_else(
+                || "Texture".to_owned(),
+                |s| s.to_string_lossy().into_owned(),
+            ),
             target,
             current: project.current_set().to_owned(),
             project,
@@ -206,7 +222,11 @@ impl Opened {
 
     /// セットを ID か名前で引く（省略は今のセット）。
     fn resolve_set(&self, set: Option<&str>) -> Result<usize, OpError> {
-        let sets: Vec<(&str, &str)> = self.sets.iter().map(|s| (s.id.as_str(), s.name.as_str())).collect();
+        let sets: Vec<(&str, &str)> = self
+            .sets
+            .iter()
+            .map(|s| (s.id.as_str(), s.name.as_str()))
+            .collect();
         crate::refs::resolve_set(&sets, set, &self.current)
     }
 
@@ -223,25 +243,29 @@ impl Opened {
             .find(|s| s.id == id)
             .ok_or_else(|| internal("セットがファイルにありません"))?;
         // 途中の panic は、断りの理由にする（画面なしでも、読む途中で止めない）
-        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| set.document.to_core_within(Some(budget))))
-            .map_err(|_| {
-                OpError::new(
-                    ErrorCode::Internal,
-                    "文書を読む途中で止まりました",
-                    "Reading the document stopped unexpectedly",
-                )
-            })?;
+        let loaded = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            set.document.to_core_within(Some(budget))
+        }))
+        .map_err(|_| {
+            OpError::new(
+                ErrorCode::Internal,
+                "プロジェクトを読む途中で止まりました",
+                "Reading the document stopped unexpectedly",
+            )
+        })?;
         let mut doc = loaded.map_err(|e| OpError::from_io(&e))?;
         self.give_images(&mut doc);
         let saved = (doc.id(), doc.revision());
-        self.sets[index].state = State::Loaded { doc: Box::new(doc), saved };
+        self.sets[index].state = State::Loaded {
+            doc: Box::new(doc),
+            saved,
+        };
         Ok(())
     }
 
-    /// 塗りつぶしの画像が指すプロジェクトの画像を、効果の入力として文書へ渡す。モデルはここには無いので、位置を読む効果は入力のまま通す。
+    /// 塗りつぶしの画像と画像の段が指すプロジェクトの画像を、効果の入力として文書へ渡す。モデルはここには無いので、位置を読む効果は入力のまま通す。
     fn give_images(&mut self, doc: &mut Document) {
-        let wanted: HashSet<ImageId> =
-            doc.layers().iter().flat_map(|l| l.fill_images().map(|(_, id)| id)).collect();
+        let wanted: HashSet<ImageId> = doc.layers().iter().flat_map(|l| l.image_ids()).collect();
         if wanted.is_empty() {
             return;
         }
@@ -259,34 +283,52 @@ impl Opened {
     }
 }
 
-/// セットを書いた文書の版が、Unity 版（0.2.0）の開ける版より新しいときの知らせ（Rust 版だけの効果・調整を使うセットは新しい版で保存される。
-/// Unity 版は理由を言って開くのを断り、中身は消えない）。起動中のアプリのホストも、保存の返事に同じ文を使う。
+/// セットを書いた文書の版が、0.4.x までの Unity 版の開ける版より新しいときの知らせ（スタンドアロンだけの効果・調整を使うセットは新しい版で
+/// 保存される。その Unity 版は理由を言って開くのを断り、中身は消えない）。起動中のアプリのホストも、保存の返事に同じ文を使う。
 pub fn newer_version_note(set_name: &str, version: i32) -> Option<Text> {
     (version > pigmentra_io::UNITY_NATIVE_VERSION).then(|| {
         Text::new(
-            format!("テクスチャセット「{set_name}」は Rust 版だけの機能を使うため、Unity 版（0.2.0）が開けない版（{version}）で保存しました（Unity 版は理由を言って開くのを断ります。中身は消えません）"),
-            format!("Texture set \"{set_name}\" uses features only this editor has, so it was saved in document version {version}, which the Unity package 0.2.0 cannot open (it refuses the file with a reason; nothing is lost)"),
+            format!("テクスチャセット「{set_name}」はスタンドアロンだけの機能を使うため、0.4.x までの Unity ブリッジが開けないバージョン（{version}）で保存しました（その Unity ブリッジは理由を言って開くのを断ります。中身は消えません）"),
+            format!("Texture set \"{set_name}\" uses features only the standalone application has, so it was saved in document version {version}, which the Unity version up to 0.4.x cannot open (it refuses the file with a reason; nothing is lost)"),
         )
     })
 }
 
 fn unsupported_text(issues: &[String]) -> Text {
-    let shown = issues.iter().take(3).cloned().collect::<Vec<_>>().join("、");
-    let more = if issues.len() > 3 { format!(" ほか {} 件", issues.len() - 3) } else { String::new() };
+    let shown = issues
+        .iter()
+        .take(3)
+        .cloned()
+        .collect::<Vec<_>>()
+        .join("、");
+    let more = if issues.len() > 3 {
+        format!(" ほか {} 件", issues.len() - 3)
+    } else {
+        String::new()
+    };
     Text::new(
         format!("編集できない中身があります: {shown}{more}"),
-        format!("It holds content that cannot be edited yet ({} item(s))", issues.len()),
+        format!(
+            "It holds content that cannot be edited yet ({} item(s))",
+            issues.len()
+        ),
     )
 }
 
 fn note_text(note: &pigmentra_io::Note) -> Text {
     use pigmentra_io::Note as N;
     let en = match note {
-        N::ViewSlotUnreadable(_) => "The material slot in view.json could not be read; slot 0 is used".to_owned(),
+        N::ViewSlotUnreadable(_) => {
+            "The material slot in view.json could not be read; slot 0 is used".to_owned()
+        }
         N::Migrated { format } => format!("Format {format} was migrated to format 7 in memory"),
-        N::MaterialRefsMigrated { format } => format!("The material references of format {format} were migrated to format 7 in memory"),
+        N::MaterialRefsMigrated { format } => format!(
+            "The material references of format {format} were migrated to format 7 in memory"
+        ),
         N::UnknownEntryKept(name) => format!("An unknown entry is kept as it is: {name}"),
-        N::SetNotConvertible { set, .. } => format!("Texture set \"{set}\" cannot be converted for editing"),
+        N::SetNotConvertible { set, .. } => {
+            format!("Texture set \"{set}\" cannot be converted for editing")
+        }
         N::SmartResourceKept(name) => format!("The smart resource \"{name}\" is kept as a file"),
         N::BrushKept => "Brush settings and images are kept as they are".to_owned(),
     };
@@ -294,18 +336,29 @@ fn note_text(note: &pigmentra_io::Note) -> Text {
 }
 
 fn summary(project: &Project, slot: &Slot) -> SetSummary {
-    let (width, height, layers) = project
-        .sets()
-        .iter()
-        .find(|s| s.id == slot.id)
-        .map_or((0, 0, 0), |s| (s.document.width(), s.document.height(), s.document.layer_count()));
+    let (width, height, layers) =
+        project
+            .sets()
+            .iter()
+            .find(|s| s.id == slot.id)
+            .map_or((0, 0, 0), |s| {
+                (
+                    s.document.width(),
+                    s.document.height(),
+                    s.document.layer_count(),
+                )
+            });
     SetSummary {
         id: slot.id.clone(),
         name: slot.name.clone(),
         width: width.max(0) as u32,
         height: height.max(0) as u32,
         layer_count: layers as u32,
-        state: if matches!(slot.state, State::ReadOnly(_)) { SetState::ReadOnly } else { SetState::Editable },
+        state: if matches!(slot.state, State::ReadOnly(_)) {
+            SetState::ReadOnly
+        } else {
+            SetState::Editable
+        },
         reason: match &slot.state {
             State::ReadOnly(reason) => Some(reason.clone()),
             _ => None,
@@ -344,21 +397,35 @@ impl OpHost for FileHost {
         &self.policy
     }
 
+    /// .pgt には選んでいたレイヤーが入っていないので、`$selected` はいつも断る（理由を言う）。
+    fn selected_layer(&mut self, set: Option<&str>) -> Result<String, OpError> {
+        self.opened_mut()?.resolve_set(set)?;
+        Err(crate::refs::no_selection(Some((
+            ".pgt には選んでいたレイヤーが入っていません。名前か ID で指してください",
+            "a .pgt file does not store the selected layer; use a name or an id",
+        ))))
+    }
+
     fn doc_info(&mut self) -> Result<DocInfo, OpError> {
         Ok(doc_info_of(self.opened_mut()?))
     }
 
     fn open(&mut self, path: &Path, confirm: bool) -> Result<DocInfo, OpError> {
         if let Some(o) = &self.open {
-            let unsaved: Vec<String> = o.sets.iter().filter(|s| s.unsaved()).map(|s| s.name.clone()).collect();
+            let unsaved: Vec<String> = o
+                .sets
+                .iter()
+                .filter(|s| s.unsaved())
+                .map(|s| s.name.clone())
+                .collect();
             if !unsaved.is_empty() && !confirm {
                 return Err(confirm_unsaved(&unsaved));
             }
         }
         // 絶対パスで覚える（あとの保存先との同じファイルの判定が、書き方に依らないように）
         let path = std::path::absolute(path).map_err(|e| OpError::from_io(&e.into()))?;
-        let (project, target) =
-            SaveTarget::open_within(&path, &self.config.limits).map_err(|e| OpError::from_io(&e))?;
+        let (project, target) = SaveTarget::open_within(&path, &self.config.limits)
+            .map_err(|e| OpError::from_io(&e))?;
         let opened = Opened::from_project(&path, project, target);
         let info = doc_info_of(&opened);
         self.open = Some(opened);
@@ -375,12 +442,18 @@ impl OpHost for FileHost {
         let index = o.resolve_set(set)?;
         o.ensure_loaded(index, budget)?;
         let slot = &o.sets[index];
-        let (width, height, layers) = o
-            .project
-            .sets()
-            .iter()
-            .find(|s| s.id == slot.id)
-            .map_or((0, 0, 0), |s| (s.document.width(), s.document.height(), s.document.layer_count()));
+        let (width, height, layers) =
+            o.project
+                .sets()
+                .iter()
+                .find(|s| s.id == slot.id)
+                .map_or((0, 0, 0), |s| {
+                    (
+                        s.document.width(),
+                        s.document.height(),
+                        s.document.layer_count(),
+                    )
+                });
         let (doc, read_only) = match &slot.state {
             State::Loaded { doc, .. } => (Some(&**doc), None),
             State::ReadOnly(reason) => (None, Some(reason)),
@@ -414,7 +487,11 @@ impl OpHost for FileHost {
         }
         o.ensure_loaded(index, budget)?;
         let slot = &mut o.sets[index];
-        let facts = SetFacts { id: &slot.id, name: &slot.name, unsaved: true };
+        let facts = SetFacts {
+            id: &slot.id,
+            name: &slot.name,
+            unsaved: true,
+        };
         match &mut slot.state {
             State::Loaded { doc, .. } => f(facts, doc),
             _ => Err(internal("セットを読み込めていません")),
@@ -430,7 +507,9 @@ impl OpHost for FileHost {
             SaveJob::As { path, confirm } => (Some(path.as_path()), *confirm),
         };
         let requested = destination.unwrap_or(&o.path).to_path_buf();
-        let is_pgt = requested.extension().is_some_and(|e| e.eq_ignore_ascii_case("pgt"));
+        let is_pgt = requested
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("pgt"));
         if !is_pgt {
             return Err(OpError::pgt_name_required(&requested.display().to_string()));
         }
@@ -439,7 +518,9 @@ impl OpHost for FileHost {
         let target_path = if same_file { o.path.clone() } else { requested };
         let exists = std::fs::symlink_metadata(&target_path).is_ok();
         if exists && !confirm {
-            return Err(OpError::replace_confirm_required(&[target_path.display().to_string()]));
+            return Err(OpError::replace_confirm_required(&[target_path
+                .display()
+                .to_string()]));
         }
         let dirty: Vec<usize> = (0..o.sets.len()).filter(|i| o.sets[*i].unsaved()).collect();
         if same_file && dirty.is_empty() {
@@ -457,7 +538,9 @@ impl OpHost for FileHost {
         let mut target = if same_file {
             o.target.clone()
         } else if exists {
-            SaveTarget::open_within(&target_path, &limits).map(|(_, t)| t).map_err(|e| OpError::from_io(&e))?
+            SaveTarget::open_within(&target_path, &limits)
+                .map(|(_, t)| t)
+                .map_err(|e| OpError::from_io(&e))?
         } else {
             SaveTarget::create(&target_path).map_err(|e| OpError::from_io(&e))?
         };
@@ -467,7 +550,10 @@ impl OpHost for FileHost {
         let upgraded;
         let base: &Project = match upgraded_from {
             Some(_) => {
-                upgraded = o.project.upgraded(writer.clone()).map_err(|e| OpError::from_io(&e))?;
+                upgraded = o
+                    .project
+                    .upgraded(writer.clone())
+                    .map_err(|e| OpError::from_io(&e))?;
                 &upgraded
             }
             None => &o.project,
@@ -476,16 +562,18 @@ impl OpHost for FileHost {
         let mut notes = Vec::new();
         let mut written_ids = Vec::new();
         for (i, slot) in o.sets.iter().enumerate() {
-            let material = base
+            let materials = base
                 .sets()
                 .iter()
                 .find(|s| s.id == slot.id)
-                .map(|s| s.material.clone())
+                .map(|s| s.materials.clone())
                 .ok_or_else(|| internal("セットがファイルにありません"))?;
             let (document, composites) = match (&slot.state, dirty.contains(&i)) {
                 (State::Loaded { doc, .. }, true) => {
-                    let snapshot = Arc::new(doc.capture_snapshot().map_err(|e| OpError::from_core(&e))?);
-                    let source = DocumentSource::from_core(snapshot.clone()).map_err(|e| OpError::from_io(&e))?;
+                    let snapshot =
+                        Arc::new(doc.capture_snapshot().map_err(|e| OpError::from_core(&e))?);
+                    let source = DocumentSource::from_core(snapshot.clone())
+                        .map_err(|e| OpError::from_io(&e))?;
                     let pngs = composite_pngs(&snapshot).map_err(|e| OpError::from_io(&e))?;
                     let inactive = inactive_texts(doc);
                     if !inactive.is_empty() {
@@ -500,26 +588,45 @@ impl OpHost for FileHost {
                 }
                 _ => (None, Vec::new()),
             };
-            specs.push(SetSpec { id: slot.id.clone(), name: slot.name.clone(), material, document, composites });
+            specs.push(SetSpec {
+                id: slot.id.clone(),
+                name: slot.name.clone(),
+                materials,
+                document,
+                composites,
+            });
         }
         let project = base
             .with_sets(writer, &specs, &o.current)
             .map_err(|e| OpError::from_io(&e))?;
-        let report = target.save_with(&project, keep).map_err(|e| OpError::from_io(&e))?;
+        let report = target
+            .save_with(&project, keep)
+            .map_err(|e| OpError::from_io(&e))?;
         // 確定した: 開いているプロジェクトを書いたファイルへ向け、編集したセットは保存済みにする
         o.project = report.project.unwrap_or(project);
         o.target = target;
-        o.stem = target_path.file_stem().map_or_else(|| o.stem.clone(), |s| s.to_string_lossy().into_owned());
+        o.stem = target_path
+            .file_stem()
+            .map_or_else(|| o.stem.clone(), |s| s.to_string_lossy().into_owned());
         o.path = target_path;
         for slot in &mut o.sets {
             if let State::Loaded { doc, saved } = &mut slot.state {
                 *saved = (doc.id(), doc.revision());
             }
         }
-        // Unity 版（0.2.0）が開けない版で書いたセットを知らせる（Rust 版だけの効果・調整を使うと、新しい版で保存される）
+        // 0.4.x までの Unity 版が開けない版で書いたセットを知らせる（スタンドアロンだけの効果・調整を使うと、新しい版で保存される）
         for id in &written_ids {
-            let version = o.project.sets().iter().find(|s| s.id == *id).map_or(0, |s| s.document.version());
-            let name = o.sets.iter().find(|s| s.id == *id).map_or("", |s| s.name.as_str());
+            let version = o
+                .project
+                .sets()
+                .iter()
+                .find(|s| s.id == *id)
+                .map_or(0, |s| s.document.version());
+            let name = o
+                .sets
+                .iter()
+                .find(|s| s.id == *id)
+                .map_or("", |s| s.name.as_str());
             notes.extend(newer_version_note(name, version));
         }
         Ok(Reply::Saved(Saved {
@@ -545,20 +652,42 @@ mod tests {
             SetSpec {
                 id: id.into(),
                 name: name.into(),
-                material: MaterialRef::Material { name: name.into(), asset: None },
+                materials: vec![MaterialRef::Material {
+                    name: name.into(),
+                    asset: None,
+                }],
                 composites: composite_pngs(&doc).unwrap(),
                 document: Some(DocumentSource::from_core(Arc::new(doc)).unwrap()),
             }
         };
-        let (a, b) = ("11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222");
+        let (a, b) = (
+            "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+        );
         let project = Project::create(writer(), &[spec(a, "First"), spec(b, "Second")], a).unwrap();
         let path = dir.join("x.pgt");
         let target = SaveTarget::create(&path).unwrap();
         Opened::from_project(&path, project, target)
     }
 
+    /// 保存の返事の知らせは、.pgt を開く Unity のパッケージ（0.4.x まで。0.5.0 からは .pgt を開かない）が開けない版のセットだけに付き、
+    /// 日英とも読み手を「0.4.x までの Unity 版」と言う（古い 0.2.0 や「Rust 版」とは言わない）。
+    #[test]
+    fn the_newer_version_note_names_the_unity_versions_that_cannot_open_the_file() {
+        assert!(newer_version_note("Body", pigmentra_io::UNITY_NATIVE_VERSION).is_none());
+        let note = newer_version_note("Body", pigmentra_io::UNITY_NATIVE_VERSION + 1).unwrap();
+        for text in [&note.ja, &note.en] {
+            assert!(text.contains("Body") && text.contains("0.4.x"), "{text}");
+            assert!(
+                !text.contains("0.2.0") && !text.contains("Rust") && !text.contains("this editor"),
+                "{text}"
+            );
+        }
+        assert!(note.ja.contains("Unity ブリッジ") && note.en.contains("Unity version"));
+    }
+
     /// pigmentra-io は名前の重なるセットのファイルを開かせないので、名前で引いて重なることは今は無い。それでも、重なったら候補を
-    /// 層・チャンネルと同じ鍵（`candidates`）で返す。
+    /// レイヤー・チャンネルと同じ鍵（`candidates`）で返す。
     #[test]
     fn ambiguous_set_names_list_their_candidates_under_the_same_key_as_layers() {
         let dir = std::env::temp_dir();
@@ -577,25 +706,43 @@ mod tests {
             ])
         );
         // ID なら引ける
-        assert_eq!(opened.resolve_set(Some("22222222-2222-4222-8222-222222222222")).unwrap(), 1);
+        assert_eq!(
+            opened
+                .resolve_set(Some("22222222-2222-4222-8222-222222222222"))
+                .unwrap(),
+            1
+        );
     }
 
     #[test]
     fn the_same_file_is_recognized_however_the_path_is_written() {
-        let dir = std::env::temp_dir().join(format!("pigmentra-ops-samefile-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pigmentra-ops-samefile-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("sub")).unwrap();
         let file = dir.join("a.pgt");
         std::fs::write(&file, b"x").unwrap();
         std::fs::write(dir.join("b.pgt"), b"x").unwrap();
         assert!(is_same_file(&file, &file));
-        assert!(is_same_file(&dir.join("sub").join("..").join("a.pgt"), &file));
+        assert!(is_same_file(
+            &dir.join("sub").join("..").join("a.pgt"),
+            &file
+        ));
         assert!(is_same_file(&file, &dir.join(".").join("a.pgt")));
-        assert!(!is_same_file(&dir.join("b.pgt"), &file), "中身が同じでも別のファイル");
+        assert!(
+            !is_same_file(&dir.join("b.pgt"), &file),
+            "中身が同じでも別のファイル"
+        );
         assert!(!is_same_file(&dir.join("c.pgt"), &file), "まだ無いファイル");
         // まだ無いファイルどうしも、上のフォルダの書き方の違いは畳む
-        assert!(is_same_file(&dir.join("sub").join("..").join("gone.pgt"), &dir.join("gone.pgt")));
-        assert!(!is_same_file(&dir.join("sub").join("gone.pgt"), &dir.join("gone.pgt")));
+        assert!(is_same_file(
+            &dir.join("sub").join("..").join("gone.pgt"),
+            &dir.join("gone.pgt")
+        ));
+        assert!(!is_same_file(
+            &dir.join("sub").join("gone.pgt"),
+            &dir.join("gone.pgt")
+        ));
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&dir, dir.join("dirlink")).unwrap();
@@ -606,7 +753,10 @@ mod tests {
             assert!(is_same_file(&dir.join("hard.pgt"), &file));
         }
         #[cfg(windows)]
-        assert!(is_same_file(&PathBuf::from(file.to_string_lossy().to_uppercase()), &file));
+        assert!(is_same_file(
+            &PathBuf::from(file.to_string_lossy().to_uppercase()),
+            &file
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

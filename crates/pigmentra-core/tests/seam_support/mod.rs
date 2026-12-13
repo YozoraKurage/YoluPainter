@@ -1,4 +1,4 @@
-//! 効果のつなぎ目の試験の道具: 効果をひと通り持つ文書（`rig`）と 2D のパス。人工データだけ。
+//! 効果のつなぎ目の試験のツール: 効果をひと通り持つ文書（`rig`）と 2D のパス。人工データだけ。
 #![allow(dead_code)]
 use super::attach_support::*;
 use pigmentra_core::generator::{self, anchor::ReadMode, Settings};
@@ -10,14 +10,18 @@ use pigmentra_core::{
 
 pub fn path_points(shift: f64) -> CanvasPath {
     CanvasPath {
+        style: Default::default(),
         id: 0x77,
         channel: Channel::Color,
-        brush: PathBrush(BrushSettings {
-            radius: 3.0,
-            spacing: 0.17,
-            color: Rgba8::new(201, 37, 89, 219),
-            ..BrushSettings::default()
-        }),
+        brush: PathBrush(
+            BrushSettings {
+                radius: 3.0,
+                spacing: 0.17,
+                color: Rgba8::new(201, 37, 89, 219),
+                ..BrushSettings::default()
+            },
+            pigmentra_core::PressureSwitches::default(),
+        ),
         points: vec![
             CanvasPoint::new(4.5 + shift, 7.25, 0.3).unwrap(),
             CanvasPoint::new(29.5, 21.5 - shift, 0.9).unwrap(),
@@ -42,7 +46,7 @@ pub fn rendered(path: &CanvasPath) -> Vec<(Channel, pigmentra_core::Surface)> {
 }
 
 /// 効果をひと通り持つ文書: 土台に Anchor とぼかし、中に Anchor を読む Generator、上にマスクとマスクのぼかし、塗りつぶしに
-/// 画像・グラデーション、パスの層。
+/// 画像・グラデーション、パスレイヤー。
 pub struct Rig {
     pub doc: Document,
     pub base: LayerId,

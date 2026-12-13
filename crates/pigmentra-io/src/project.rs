@@ -13,10 +13,15 @@ use serde::{
 use serde_json::{Map, Value};
 use std::{collections::HashSet, fmt, io::Cursor, sync::Arc};
 
-/// 読める .pgt の形式の上限（8 は、名前を付けて残した選択範囲を使うファイルだけ。ほかのファイルは 7 のまま）。
-pub const MAX_FORMAT: i32 = 8;
+/// 読める .pgt の形式の上限（8 は名前を付けて残した選択範囲を使うファイル、9 はマテリアルを 2 つ以上持つセットのあるファイルだけ。
+/// ほかのファイルは 7 のまま）。
+pub const MAX_FORMAT: i32 = 9;
 /// 名前を付けて残した選択範囲を使うファイルの形式。
 pub const SAVED_SELECTIONS_FORMAT: i32 = 8;
+/// マテリアルを 2 つ以上持つセット（`project.json` の `sets[].materials`）のあるファイルの形式。
+pub const MULTI_MATERIAL_FORMAT: i32 = 9;
+/// 1 つのセットが持てるマテリアルの鍵の数の上限（読み手が断る数）。
+pub const MAX_SET_MATERIALS: usize = 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WriterInfo {
@@ -118,7 +123,8 @@ impl MaterialRef {
 pub struct TextureSet {
     pub id: String,
     pub name: String,
-    pub material: MaterialRef,
+    /// セットのマテリアルの鍵（1 個以上。1 個は `material`、2 個以上は中身の形式 9 の `materials` に書く）。並びはファイルの順。
+    pub materials: Vec<MaterialRef>,
     /// 正本（画素は持たず、要るときに流して読む）。
     pub document: SetDocument,
     pub selection: Option<Selection>,
@@ -128,7 +134,8 @@ pub struct TextureSet {
 pub struct SetSpec {
     pub id: String,
     pub name: String,
-    pub material: MaterialRef,
+    /// セットのマテリアルの鍵（1 個以上。空・同じ鍵の重なりは書くときに断る）。2 個以上のセットがあれば中身の形式 9 で書く。
+    pub materials: Vec<MaterialRef>,
     /// 新しい正本（メモリの正本か core の文書）。None なら元のプロジェクトの同じ ID のセットのエントリをバイト列のまま残す（新しい
     /// セットには要る）。core の文書は全体の正本をメモリに組まずに流して書く（大きければ版 26 で分ける）。
     pub document: Option<DocumentSource>,
@@ -175,7 +182,10 @@ impl std::fmt::Display for Note {
                 write!(f, "形式{format}を形式7の並びへメモリ上で移行しました")
             }
             Self::MaterialRefsMigrated { format } => {
-                write!(f, "形式{format}のマテリアル参照を形式7へメモリ上で移行しました")
+                write!(
+                    f,
+                    "形式{format}のマテリアル参照を形式7へメモリ上で移行しました"
+                )
             }
             Self::UnknownEntryKept(name) => {
                 write!(f, "未対応のエントリを原本のまま保持します: {name}")
@@ -279,7 +289,7 @@ impl Project {
     pub(crate) fn rebuild_at(&self, files: Files) -> Result<Self> {
         self.rebuild(files, self.original.level, &[])
     }
-    /// 棚を差し替えたエントリから作り直す（形式 7 へ上げた並び）。
+    /// アセットを差し替えたエントリから作り直す（形式 7 へ上げた並び）。
     pub(crate) fn rebuild_shelf(&self, files: Files) -> Result<Self> {
         self.rebuild(files, 3, &[])
     }
@@ -303,7 +313,7 @@ impl Project {
         package.remember_donors(removed.into_iter());
         Self::from_package(package, &known)
     }
-    /// 今の書き手が書く形式（7 か、名前を付けて残した選択範囲を使うファイルの 8）か。旧形式は先に `upgraded` で 7 にする。
+    /// 今の書き手が書く形式（7 か、名前を付けて残した選択範囲を使うファイルの 8・マテリアルを 2 つ以上持つセットのあるファイルの 9）か。旧形式は先に `upgraded` で 7 にする。
     pub(crate) fn is_current(&self) -> bool {
         self.info.format >= 7
     }
@@ -319,7 +329,9 @@ impl Project {
     /// プロジェクトの画像リソースを、効果の入力（`pigmentra_core::EffectInputs::with_image`）にする。画素は下の行が先（文書と同じ向き）で、
     /// `ImageInput::hash` は索引の `content` と同じ値になる。画像の ID は、正本の塗りつぶしの画像が指す ID（`pigmentra_core::ImageId`）と同じ。
     /// PNG が壊れていれば、どのリソースかを添えて断る。
-    pub fn image_inputs(&self) -> Result<Vec<(pigmentra_core::ImageId, pigmentra_core::ImageInput)>> {
+    pub fn image_inputs(
+        &self,
+    ) -> Result<Vec<(pigmentra_core::ImageId, pigmentra_core::ImageInput)>> {
         image_inputs_of(self.resources.iter(), &self.files, 0, MAX_TOTAL_BYTES)
     }
     pub fn resources(&self) -> &[Resource] {
@@ -368,7 +380,7 @@ impl Project {
         files.insert("pgt.json".into(), Blob::from(serde_json::to_vec(&info)?));
         self.rebuild(files, 3, &[])
     }
-    /// 形式7の新しいプロジェクトを作る（セットは1〜64、どれも正本が要る）。書いたものは読み直して検証する。
+    /// 形式7の新しいプロジェクトを作る（マテリアルを 2 つ以上持つセットがあれば形式 9。セットは1〜64、どれも正本が要る）。書いたものは読み直して検証する。
     pub fn create(writer: WriterInfo, sets: &[SetSpec], current: &str) -> Result<Self> {
         let w = writer_json(&writer);
         let info = serde_json::json!({"format": 7, "savedBy": w, "createdBy": w});
@@ -381,6 +393,7 @@ impl Project {
                 spec.document.is_some(),
                 format!("新しいセット「{}」に正本がありません", spec.name),
             )?;
+            check_spec_materials(spec)?;
             list.push(set_json(None, spec));
             fresh.extend(put_set_entries(&mut files, spec)?);
         }
@@ -389,6 +402,8 @@ impl Project {
             "project.json".into(),
             Blob::from(serde_json::to_vec(&project)?),
         );
+        // マテリアルを 2 つ以上持つセットがあれば 9（使わなければ 7 のまま）
+        settle_format(&mut files)?;
         Self::from_package(Package::build(files, 3)?, &fresh)
     }
     /// 形式7のセットの並び・名前・マテリアル参照・現在のセットを置き換え、正本と合成を差し替える。旧形式は先にupgradedで
@@ -449,6 +464,7 @@ impl Project {
                 previous.is_some() || spec.document.is_some(),
                 format!("新しいセット「{}」に正本がありません", spec.name),
             )?;
+            check_spec_materials(spec)?;
             list.push(set_json(previous, spec));
             fresh.extend(put_set_entries(&mut files, spec)?);
         }
@@ -476,7 +492,8 @@ impl Project {
         };
         let mut files = self.original.files.clone();
         remove_document_entries(&mut files, &prefix);
-        let (fresh, entries) = SetDocument::from_source(&DocumentSource::Native(doc.clone()), &prefix)?;
+        let (fresh, entries) =
+            SetDocument::from_source(&DocumentSource::Native(doc.clone()), &prefix)?;
         files.extend(entries);
         self.rebuild(files, self.original.level, &[fresh])
     }
@@ -505,13 +522,20 @@ impl Project {
     }
     /// セットの、名前を付けて残した選択範囲（`sets/<ID>/selections.json` と `selection-<SHA-256>.bin`。形式 8）。読めない項目は飛ばして
     /// 理由を `skipped` に返し（ファイルにはバイト列のまま残る）、読める項目だけを `items` に返す。何も無ければ空。セットが無ければ断る。
-    pub fn saved_selections(&self, set_id: &str) -> Result<crate::saved_selections::SavedSelections> {
+    pub fn saved_selections(
+        &self,
+        set_id: &str,
+    ) -> Result<crate::saved_selections::SavedSelections> {
         let set = self
             .sets
             .iter()
             .find(|s| s.id == set_id)
             .ok_or_else(|| Error::InvalidData("セットがありません".into()))?;
-        let size = (set.document.width(), set.document.height(), set.document.tile_size());
+        let size = (
+            set.document.width(),
+            set.document.height(),
+            set.document.tile_size(),
+        );
         let prefix = format!("sets/{set_id}/");
         Ok(crate::saved_selections::read(
             &|leaf| self.files.get(&format!("{prefix}{leaf}")).map(Blob::bytes),
@@ -535,13 +559,18 @@ impl Project {
             .iter()
             .find(|s| s.id == set_id)
             .ok_or_else(|| Error::InvalidData("セットがありません".into()))?;
-        let size = (set.document.width(), set.document.height(), set.document.tile_size());
+        let size = (
+            set.document.width(),
+            set.document.height(),
+            set.document.tile_size(),
+        );
         crate::saved_selections::validate(items, size)?;
         let prefix = format!("sets/{set_id}/");
         let mut files = self.original.files.clone();
         files.retain(|n, _| {
-            n.strip_prefix(&prefix)
-                .is_none_or(|leaf| leaf.contains('/') || !crate::saved_selections::is_entry_leaf(leaf))
+            n.strip_prefix(&prefix).is_none_or(|leaf| {
+                leaf.contains('/') || !crate::saved_selections::is_entry_leaf(leaf)
+            })
         });
         for (leaf, blob) in crate::saved_selections::entries(items)? {
             files.insert(format!("{prefix}{leaf}"), blob);
@@ -565,10 +594,41 @@ impl Project {
         let mut files = self.original.files.clone();
         match pose {
             Some(p) => {
-                files.insert(crate::pose::ENTRY.into(), Blob::from(crate::pose::write(p)?));
+                files.insert(
+                    crate::pose::ENTRY.into(),
+                    Blob::from(crate::pose::write(p)?),
+                );
             }
             None => {
                 files.remove(crate::pose::ENTRY);
+            }
+        }
+        self.rebuild(files, self.original.level, &[])
+    }
+    /// Live Link の相手の文書（根の `livelink.json`。状態のエントリ）のバイト列。無ければ None。形の確かめ（大きさ・オブジェクト・版）に
+    /// 合わないものはエラーを返し、エントリはバイト列のまま残る。
+    pub fn livelink(&self) -> Result<Option<Vec<u8>>> {
+        let Some(blob) = self.files.get(crate::livelink::ENTRY) else {
+            return Ok(None);
+        };
+        let bytes = blob.bytes()?.to_vec();
+        crate::livelink::validate(&bytes)?;
+        Ok(Some(bytes))
+    }
+    /// 根の `livelink.json` だけを置き換える（None はエントリを消す）。形式 7 以上だけ。形式も正本の版も変えない。
+    pub fn with_livelink(&self, bytes: Option<&[u8]>) -> Result<Self> {
+        check(
+            self.is_current(),
+            "Live Link の記録を書く前にupgradedで形式7へ移行してください",
+        )?;
+        let mut files = self.original.files.clone();
+        match bytes {
+            Some(b) => {
+                crate::livelink::validate(b)?;
+                files.insert(crate::livelink::ENTRY.into(), Blob::from(b.to_vec()));
+            }
+            None => {
+                files.remove(crate::livelink::ENTRY);
             }
         }
         self.rebuild(files, self.original.level, &[])
@@ -587,7 +647,10 @@ impl Project {
     }
     /// セットの受けた見た目（`look.json` の `received`。Live Link で Unity のマテリアルから受けた値）。無ければ None。読めないものは
     /// エラーを返し、元のエントリはバイト列のまま残る。
-    pub fn received_look(&self, set_id: &str) -> Result<Option<pigmentra_core::look::ReceivedLook>> {
+    pub fn received_look(
+        &self,
+        set_id: &str,
+    ) -> Result<Option<pigmentra_core::look::ReceivedLook>> {
         check(
             self.sets.iter().any(|s| s.id == set_id),
             "セットがありません",
@@ -723,12 +786,14 @@ impl Project {
             format!("sets/{set_id}/{entry}")
         })
     }
-    /// 形式7のセットのマテリアル参照を置き換える。旧形式は先にupgradedで明示的に移行する。
-    pub fn with_material(&self, set_id: &str, material: MaterialRef) -> Result<Self> {
+    /// 形式7のセットのマテリアル参照を置き換える（1 個以上。2 個以上なら中身の形式 9 の `materials` に書き、1 個に戻せば形式も
+    /// 下がる）。旧形式は先にupgradedで明示的に移行する。
+    pub fn with_materials(&self, set_id: &str, materials: &[MaterialRef]) -> Result<Self> {
         check(
             self.is_current(),
             "マテリアル参照を変える前にupgradedで形式7へ移行してください",
         )?;
+        check_materials(set_id, materials)?;
         let mut files = self.original.files.clone();
         let mut project = json(&required(&files, "project.json")?, 65536)?;
         let set = project["sets"]
@@ -737,15 +802,7 @@ impl Project {
             .iter_mut()
             .find(|set| set["id"].as_str() == Some(set_id))
             .ok_or_else(|| Error::InvalidData("セットがありません".into()))?;
-        // 参照の既知の鍵だけを置換し、将来の拡張項目は保持する。
-        let reference = set["material"].as_object_mut().unwrap();
-        for key in ["name", "guid", "fileId", "unassigned", "slot"] {
-            reference.remove(key);
-        }
-        let Value::Object(replacement) = material.to_json() else {
-            unreachable!()
-        };
-        reference.extend(replacement);
+        put_materials(set, materials);
         files.insert(
             "project.json".into(),
             Blob::from(serde_json::to_vec(&project)?),
@@ -889,7 +946,9 @@ impl Project {
             }
             let project=format!("{{\n  \"sets\": [\n    {{ \"id\": \"{id}\", \"name\": \"Texture Set 1\", \"materialSlot\": {slot} }}\n  ],\n  \"current\": \"{id}\"\n}}\n");
             files.insert("project.json".into(), Blob::from(project.into_bytes()));
-            notes.push(Note::Migrated { format: info.format });
+            notes.push(Note::Migrated {
+                format: info.format,
+            });
         }
         let mut root = json(&required(&files, "project.json")?, 65536)?;
         if info.format < 7 {
@@ -906,8 +965,13 @@ impl Project {
                     .ok_or_else(|| Error::InvalidData("セットがオブジェクトではありません".into()))?
                     .remove("materialSlot");
             }
-            files.insert("project.json".into(), Blob::from(serde_json::to_vec(&root)?));
-            notes.push(Note::MaterialRefsMigrated { format: info.format });
+            files.insert(
+                "project.json".into(),
+                Blob::from(serde_json::to_vec(&root)?),
+            );
+            notes.push(Note::MaterialRefsMigrated {
+                format: info.format,
+            });
         }
         let list = array(&root, "sets", 1, MAX_PROJECT_SETS)?;
         let current = id_text(&root, "current")?.to_string();
@@ -918,8 +982,8 @@ impl Project {
         for s in list {
             let id = id_text(s, "id")?.to_string();
             let name = label(s, "name")?.to_string();
-            let material = MaterialRef::read(&s["material"])?;
-            let unique_material = material.exclusive_key().is_none_or(|k| slots.insert(k));
+            let materials = read_materials(s, info.format)?;
+            let unique_material = claim_materials(&materials, &mut slots);
             check(
                 ids.insert(id.clone()) && names.insert(name.to_uppercase()) && unique_material,
                 "セットのID・名前・排他的なマテリアル参照が重複しています",
@@ -934,7 +998,7 @@ impl Project {
             sets.push(TextureSet {
                 id,
                 name,
-                material,
+                materials,
                 document,
                 selection,
             });
@@ -999,18 +1063,87 @@ fn set_json(previous: Option<&Value>, spec: &SetSpec) -> Value {
         .unwrap_or_else(|| serde_json::json!({}));
     set["id"] = Value::from(spec.id.as_str());
     set["name"] = Value::from(spec.name.as_str());
-    if !set["material"].is_object() {
-        set["material"] = serde_json::json!({});
-    }
-    let reference = set["material"].as_object_mut().unwrap();
-    for key in ["name", "guid", "fileId", "unassigned", "slot"] {
-        reference.remove(key);
-    }
-    let Value::Object(replacement) = spec.material.to_json() else {
-        unreachable!()
-    };
-    reference.extend(replacement);
+    put_materials(&mut set, &spec.materials);
     set
+}
+/// セットのオブジェクトにマテリアルの鍵を書く: 1 個は `material`（前の `material` の知らないキーは残し、既知の鍵だけを置き換える）、
+/// 2 個以上は中身の形式 9 の `materials`（`material` は書かない。並びの要素は今の鍵だけで作り直す）。使わない方のキーは消す。
+fn put_materials(set: &mut Value, materials: &[MaterialRef]) {
+    let object = set.as_object_mut().expect("セットはオブジェクト");
+    if let [material] = materials {
+        object.remove("materials");
+        if !object.get("material").is_some_and(Value::is_object) {
+            object.insert("material".into(), serde_json::json!({}));
+        }
+        let reference = object["material"].as_object_mut().unwrap();
+        for key in ["name", "guid", "fileId", "unassigned", "slot"] {
+            reference.remove(key);
+        }
+        let Value::Object(replacement) = material.to_json() else {
+            unreachable!()
+        };
+        reference.extend(replacement);
+    } else {
+        object.remove("material");
+        object.insert(
+            "materials".into(),
+            Value::Array(materials.iter().map(MaterialRef::to_json).collect()),
+        );
+    }
+}
+/// セットのマテリアルの鍵がファイルの中で重ならないか（排他の鍵はファイル全体で 1 回、名前だけの鍵も同じセットの中では 1 回）。
+/// 排他の鍵は `slots` に記録する。
+fn claim_materials(materials: &[MaterialRef], slots: &mut HashSet<String>) -> bool {
+    let mut unique = true;
+    for (i, m) in materials.iter().enumerate() {
+        unique &= m.exclusive_key().is_none_or(|k| slots.insert(k)) && !materials[..i].contains(m);
+    }
+    unique
+}
+/// セットのマテリアルの鍵（`material` か、中身の形式 9 からの `materials`）。両方ある・`materials` が 2 個より少ない・形式 8 までの
+/// ファイルの `materials` は断る（黙って片方や 1 つ目だけを読まない）。
+fn read_materials(set: &Value, format: i32) -> Result<Vec<MaterialRef>> {
+    let Some(list) = set.get("materials") else {
+        return Ok(vec![MaterialRef::read(&set["material"])?]);
+    };
+    check(
+        set.get("material").is_none(),
+        "セットに material と materials の両方があります",
+    )?;
+    check(
+        format >= MULTI_MATERIAL_FORMAT,
+        format!("materials は中身の形式 {MULTI_MATERIAL_FORMAT} からです"),
+    )?;
+    let list = list
+        .as_array()
+        .ok_or_else(|| Error::InvalidData("materials が配列ではありません".into()))?;
+    check(
+        (2..=MAX_SET_MATERIALS).contains(&list.len()),
+        "materials の個数が範囲外です（2 個から。1 個は material に書きます）",
+    )?;
+    list.iter().map(MaterialRef::read).collect()
+}
+/// 書くセットのマテリアルの鍵を確かめる（1 個以上・上限まで・同じ鍵を 2 回持たない）。セットをまたぐ排他の鍵の重なりは、書いた後の
+/// 読み直しが断る。
+fn check_spec_materials(spec: &SetSpec) -> Result<()> {
+    check_materials(&spec.name, &spec.materials)
+}
+fn check_materials(set: &str, materials: &[MaterialRef]) -> Result<()> {
+    check(
+        !materials.is_empty(),
+        format!("セット「{set}」にマテリアルの鍵がありません"),
+    )?;
+    check(
+        materials.len() <= MAX_SET_MATERIALS,
+        format!("セット「{set}」のマテリアルの鍵が多すぎます"),
+    )?;
+    check(
+        materials
+            .iter()
+            .enumerate()
+            .all(|(i, m)| !materials[..i].contains(m)),
+        format!("セット「{set}」に同じマテリアルの鍵が重なっています"),
+    )
 }
 /// セットの正本と合成を置く（正本が無ければ何もしない）。
 /// セットの正本と合成を置く（正本が無ければ何もしない）。前の正本のヘッダーと部分は全部消してから置く（古い部分を残さない）。
@@ -1101,9 +1234,9 @@ fn set_document(
     }
     SetDocument::stored(header.clone(), parts)
 }
-/// 根のエントリ（`resources/`・`sets/<ID>/` の下のほか）の名前。形式の仕様（`docs/PGT_FORMAT.md` の「エントリ」の表）と同じ一覧で、
-/// `tests/format_doc.rs` が仕様に載っているかを確かめる。エントリを足すときは、ここと仕様を同じコミットで直す。
-pub const ROOT_ENTRIES: [&str; 8] = [
+/// 根のエントリ（`resources/`・`sets/<ID>/` の下のほか）の名前。形式の仕様（`docs/PGT_FORMAT.md` の「エントリの一覧」の表）と同じ一覧で、
+/// `tests/pgt/format_doc.rs` が仕様に載っているかを確かめる。エントリを足すときは、ここと仕様を同じコミットで直す。
+pub const ROOT_ENTRIES: [&str; 9] = [
     "pgt.json",
     "project.json",
     "resources.json",
@@ -1112,8 +1245,9 @@ pub const ROOT_ENTRIES: [&str; 8] = [
     "brush.json",
     "thumbnail.png",
     "model.json",
+    crate::livelink::ENTRY,
 ];
-/// 棚の中身のエントリの形（`resources.json` の並びにあるもの。`<content>` は中身のハッシュ）。
+/// アセットの中身のエントリの形（`resources.json` の並びにあるもの。`<content>` は中身のハッシュ）。
 pub const RESOURCE_ENTRIES: [&str; 3] = [
     "resources/<content>.png",
     "resources/<content>.pgsmart",
@@ -1132,7 +1266,7 @@ pub const SET_ENTRIES: [&str; 9] = [
     "imported-original.psd",
 ];
 /// エントリの名前が、どの形のエントリか（[`ROOT_ENTRIES`]・[`RESOURCE_ENTRIES`]・[`SET_ENTRIES`] の 1 つ。知らない名前は None）。
-/// 名前の形だけを見て、並びにあるか（セットの ID・棚の中身）は見ない。
+/// 名前の形だけを見て、並びにあるか（セットの ID・アセットの中身）は見ない。
 pub fn entry_form(name: &str) -> Option<&'static str> {
     if let Some((_, leaf)) = split_set(name) {
         let form = if leaf == "document.utpaint" {
@@ -1176,8 +1310,9 @@ fn moves_into_set(n: &str) -> bool {
         || n.starts_with("composite/")
         || n.starts_with("meshmap-") && n.ends_with(".bin")
 }
-/// 形式 7 以上の `pgt.json` の形式を、使っている機能に合わせる: 名前を付けて残した選択範囲のエントリが 1 つでもあれば 8、無ければ 7
-/// （使うファイルだけが 8。旧形式は `upgraded` が 7 にする）。変わらなければ `pgt.json` のバイト列に触らない。
+/// 形式 7 以上の `pgt.json` の形式を、使っている機能に合わせる: マテリアルを 2 つ以上持つセット（`materials`）があれば 9、名前を付けて
+/// 残した選択範囲のエントリが 1 つでもあれば 8、どちらも無ければ 7（使うファイルだけが上がる。旧形式は `upgraded` が 7 にする）。変わら
+/// なければ `pgt.json` のバイト列に触らない。
 fn settle_format(files: &mut Files) -> Result<()> {
     let Some(blob) = files.get("pgt.json") else {
         return Ok(());
@@ -1189,10 +1324,22 @@ fn settle_format(files: &mut Files) -> Result<()> {
     if !(7..=i64::from(MAX_FORMAT)).contains(&format) {
         return Ok(());
     }
-    let uses = files
-        .keys()
-        .any(|n| split_set(n).is_some_and(|(_, leaf)| crate::saved_selections::is_entry_leaf(leaf)));
-    let want = if uses { i64::from(SAVED_SELECTIONS_FORMAT) } else { 7 };
+    let uses = files.keys().any(|n| {
+        split_set(n).is_some_and(|(_, leaf)| crate::saved_selections::is_entry_leaf(leaf))
+    });
+    let multi = match files.get("project.json") {
+        Some(b) => json(&b.bytes()?, 65536)?["sets"]
+            .as_array()
+            .is_some_and(|sets| sets.iter().any(|s| s.get("materials").is_some())),
+        None => false,
+    };
+    let want = if multi {
+        i64::from(MULTI_MATERIAL_FORMAT)
+    } else if uses {
+        i64::from(SAVED_SELECTIONS_FORMAT)
+    } else {
+        7
+    };
     if format != want {
         info["format"] = Value::from(want);
         files.insert("pgt.json".into(), Blob::from(serde_json::to_vec(&info)?));
@@ -1284,7 +1431,7 @@ pub(crate) fn load_resources(
         return Ok(Vec::new());
     };
     let root = json(&b?, 1024 * 1024)?;
-    // 個数の上限は予算と同じ種類の断り（壊れたファイルとは別に、棚がいっぱいだと言い分けられる）
+    // 個数の上限は予算と同じ種類の断り（壊れたファイルとは別に、アセットがいっぱいだと言い分けられる）
     let list = array(&root, "resources", 0, usize::MAX)?;
     check_budget(
         list.len() <= crate::shelf::MAX_RESOURCES,
@@ -1379,7 +1526,7 @@ pub(crate) fn load_resources(
                         number(&info, "width", 1, 8192)? == d.width() as i64
                             && number(&info, "height", 1, 8192)? == d.height() as i64
                             && number(&info, "layers", 1, 2048)? == d.layer_count() as i64,
-                        "スマートリソースの寸法・層数が一致しません",
+                        "スマートリソースの寸法・レイヤー数が一致しません",
                     )?;
                     validate_smart(&info, &d)?;
                     load_resources(&a.files, budget, depth + 1, notes)?;
@@ -1461,7 +1608,7 @@ fn add_budget(b: &mut usize, n: usize) -> Result<()> {
         .ok_or_else(|| Error::Budget("リソース予算超過です".into()))?;
     check_budget(*b <= MAX_TOTAL_BYTES, "復号リソースの768 MiB予算超過です")
 }
-/// 画像リソース（`kind == "image"` のもの）を効果の入力にする。プロジェクトと棚が同じ道を使う（読み込みの検査と同じ: 寸法・ハッシュ・予算）。
+/// 画像リソース（`kind == "image"` のもの）を効果の入力にする。プロジェクトとアセットが同じ道を使う（読み込みの検査と同じ: 寸法・ハッシュ・予算）。
 /// `used` は、すでに復号して持っている画素のバイト数（呼び出しをまたいで通算するとき。この呼び出しの分と合わせて `limit` 以下）。
 /// `limit` は復号した画素の合計に許すバイト数（`MAX_TOTAL_BYTES` を超えて広げられない）。
 pub(crate) fn image_inputs_of<'a>(
@@ -1487,7 +1634,10 @@ pub(crate) fn image_inputs_of<'a>(
             budget
                 .checked_add(w as usize * h as usize * 4)
                 .is_some_and(|total| total <= limit),
-            format!("画像「{name}」: 復号した画像の{} MiB予算超過です", limit >> 20),
+            format!(
+                "画像「{name}」: 復号した画像の{} MiB予算超過です",
+                limit >> 20
+            ),
         )?;
         let top_down = png_pixels(&bytes, w, h, &mut budget)
             .map_err(|e| Error::InvalidData(format!("画像「{name}」: {e}")))?;
@@ -1567,7 +1717,9 @@ fn validate_brush(bytes: &[u8], budget: &mut usize, notes: &mut Vec<Note>) -> Re
                 tips += 1;
             }
             let d = png::Decoder::new(Cursor::new(b.as_ref()));
-            let r = d.read_info().map_err(|e| Error::InvalidData(e.to_string()))?;
+            let r = d
+                .read_info()
+                .map_err(|e| Error::InvalidData(e.to_string()))?;
             let (w, h) = (r.info().width, r.info().height);
             check(
                 (1..=2048).contains(&w) && (1..=2048).contains(&h),
@@ -1684,7 +1836,7 @@ pub(crate) fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
                 && d.field("layers[0].has_mask") == Some(&NativeValue::Bool(true))
                 && d.field("layers[0].filters.count")
                     .is_none_or(|v| *v == NativeValue::Int(0)),
-            "スマートマスクは値を持たない塗りつぶし1層とマスクが必要です",
+            "スマートマスクは値を持たない塗りつぶし 1 レイヤーとマスクが必要です",
         )?;
     }
     let mut enabled = HashSet::new();

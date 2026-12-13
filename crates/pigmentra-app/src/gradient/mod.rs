@@ -1,19 +1,21 @@
-//! グラデーションの道具（Shift+G）: 2D のキャンバスをドラッグして、始点から終点へ、線形か放射で塗る。始点の色は描画色、終点は透明かサブの色
-//! （補間は乗算済みアルファ。core の `GradientSettings`）。選んだ層の描くチャンネル 1 つ、マテリアルで塗るときはその組の全部（終点を
-//! 現在のマテリアルにして 2 つのマテリアルの間も）、マスクを描くときはマスクに（白で見せる・黒で隠す）。どれも 1 回の Undo。ロックは core が断る。
-//! 3D ビューには使わない（形のグラデーションは塗りつぶしの層の `fillfx`）。
+//! グラデーションのツール（Shift+G）: 2D のキャンバスか 3D ビューの画面をドラッグして、始点から終点へ、線形か放射で塗る。始点の色は描画色、
+//! 終点は透明かサブの色（補間は乗算済みアルファ。core の `GradientSettings`）。選んだレイヤーの描くチャンネル 1 つ、マテリアルで塗るときはその組の
+//! 全部（終点を現在のマテリアルにして 2 つのマテリアルの間も）、マスクを描くときはマスクに（白で見せる・黒で隠す）。どれも 1 回の Undo。ロックは
+//! core が断る。2D は画素の中心の点で、3D ビュー（`view3d::draft`）は見えているテクセルが写る画面の点で色を決める（式は同じ）。
 
 pub mod canvas;
 pub mod props;
 
+use crate::engine::{LayerKind, Rgba8};
 use egui::Pos2;
 use pigmentra_core::glam::DVec2;
 use pigmentra_core::material::{ChannelPaint, GradientSettings, GradientShape};
-use pigmentra_core::{LayerKind, Rgba8};
 
+use crate::features::Feature;
+use crate::matpaint::single_value;
 use crate::matpaint::MaterialPaint;
-use crate::matpaint::{refusal_text, single_value};
-use crate::state::{to_byte, AppState, Rgba, StrokeSource};
+use crate::notice::Source;
+use crate::state::{AppState, Rgba, StrokeSource};
 
 /// 終点の色。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -32,7 +34,7 @@ pub struct EndMaterial {
     pub color: Rgba,
 }
 
-/// ドラッグの途中（画布の座標。左下が原点）。
+/// ドラッグの途中（キャンバスの座標。左下が原点）。
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GradientDrag {
     pub source: StrokeSource,
@@ -41,7 +43,7 @@ pub struct GradientDrag {
     pub start_screen: Pos2,
 }
 
-/// グラデーションの道具の設定と途中の状態。
+/// グラデーションのツールの設定と途中の状態。
 #[derive(Clone, Debug)]
 pub struct GradientState {
     pub shape: GradientShape,
@@ -80,7 +82,7 @@ pub enum GradientOp {
     Between(bool),
     /// 現在のマテリアルを終点にする。
     CaptureEnd,
-    /// 画布の座標の始点から終点へ塗る（ドラッグを離したとき。試験も同じ道）。
+    /// キャンバスの座標の始点から終点へ塗る（ドラッグを離したとき。試験も同じ道）。
     Apply {
         start: (f64, f64),
         end: (f64, f64),
@@ -94,12 +96,8 @@ impl GradientOp {
     }
 }
 
-fn rgba8(c: Rgba) -> Rgba8 {
-    Rgba8::new(to_byte(c[0]), to_byte(c[1]), to_byte(c[2]), to_byte(c[3]))
-}
-
 impl AppState {
-    /// これ以内（画布の画素）しか動かさなければ、ドラッグでなくクリックで、何も塗らない。
+    /// これ以内（キャンバスの画素）しか動かさなければ、ドラッグでなくクリックで、何も塗らない。
     pub const GRADIENT_CLICK: f64 = 1.5;
 
     /// 始点の色（描画色）と終点の色。
@@ -107,12 +105,12 @@ impl AppState {
         let from = single_value(self.color.main);
         let to = match self.gradient.end {
             End::Transparent => Rgba8::TRANSPARENT,
-            End::Sub => rgba8(self.color.sub),
+            End::Sub => Rgba8::from_unit_f32(self.color.sub),
         };
         (from, to)
     }
 
-    /// グラデーションの道具の操作を当てる。
+    /// グラデーションのツールの操作を当てる。
     pub fn gradient_apply(&mut self, op: GradientOp) {
         let lang = self.lang;
         match op {
@@ -126,12 +124,10 @@ impl AppState {
                     color: self.color.main,
                 });
                 self.gradient.between = true;
-                self.message = lang
-                    .pick(
-                        "現在のマテリアルを終点にしました",
-                        "The current material is the end",
-                    )
-                    .into();
+                self.info(
+                    Source::Gradient,
+                    lang.t("gradient-the-current-material-is-the"),
+                );
             }
             GradientOp::Apply { start, end } => self.gradient_paint(start, end),
         }
@@ -139,50 +135,77 @@ impl AppState {
 
     /// 始点から終点へ塗る（C# の `FinishToolDrag` のグラデーション）。
     fn gradient_paint(&mut self, a: (f64, f64), b: (f64, f64)) {
-        let lang = self.lang;
         if self.is_stroking() {
-            self.message = lang
-                .pick("描いている間はできません。", "Not while drawing.")
-                .into();
+            self.refuse(
+                Source::Gradient,
+                crate::lang::refusals::during_stroke(self.lang),
+            );
             return;
         }
         if (a.0 - b.0).hypot(a.1 - b.1) < Self::GRADIENT_CLICK {
             return;
         }
-        let Some(id) = self.selected_layer else {
-            self.message = lang
-                .pick("描くレイヤーがありません。", "No layer to paint on.")
-                .into();
+        let Some((id, masked)) = self.gradient_target() else {
             return;
         };
+        self.gradient_fill(
+            id,
+            masked,
+            (DVec2::new(a.0, a.1), DVec2::new(b.0, b.1)),
+            None,
+            &|x, y| Some(DVec2::new(x as f64 + 0.5, y as f64 + 0.5)),
+        );
+    }
+
+    /// グラデーションを塗るレイヤーとマスクを描くか（塗れなければ理由を知らせて None）。
+    pub(crate) fn gradient_target(&mut self) -> Option<(pigmentra_core::LayerId, bool)> {
+        let lang = self.lang;
+        let id = match crate::stroke_gate::selected(self) {
+            Ok(id) => id,
+            Err(reason) => {
+                self.refuse(Source::Gradient, reason);
+                return None;
+            }
+        };
         let masked = self.m2.edit_mask;
-        let kind = self.doc.layer(id).map(|l| l.kind());
+        let kind = self.session.doc.layer(id).map(|l| l.kind());
         if !masked && kind != Some(LayerKind::Raster) {
-            self.message = lang
-                .pick(
-                    "ペイントレイヤーかマスクだけにグラデーションを塗れます",
-                    "Only a paint layer or a mask takes a gradient",
-                )
-                .into();
-            return;
+            self.refuse(Source::Gradient, lang.t("gradient-only-a-paint-layer-or"));
+            return None;
         }
+        Some((id, masked))
+    }
+
+    /// 始点から終点（`ends`。`place` の点の空間）へ塗る。region は塗る量（無ければ選択範囲だけ）、place は画素の色を決める点（None の
+    /// 画素は変えない。2D は画素の中心、3D はテクセルが写る画面の点）。
+    pub(crate) fn gradient_fill(
+        &mut self,
+        id: pigmentra_core::LayerId,
+        masked: bool,
+        (start, end): (DVec2, DVec2),
+        region: Option<&pigmentra_core::SelectionMask>,
+        place: &(dyn Fn(u32, u32) -> Option<DVec2> + Sync),
+    ) {
+        let lang = self.lang;
         let (from, to) = self.gradient_ends();
         let mut settings = GradientSettings {
             shape: self.gradient.shape,
-            start: DVec2::new(a.0, a.1),
-            end: DVec2::new(b.0, b.1),
+            start,
+            end,
             from,
             to,
             opacity: f64::from(self.brush.opacity),
         };
         let erase = self.gradient.erase;
-        let revision = self.doc.revision();
-        self.doc.end_coalescing();
+        let revision = self.session.doc.revision();
+        self.session.doc.end_coalescing();
         let result = if masked {
             // マスクは、始点の黒（隠す量 1）から透明へ。消す（reveal）なら見せる向き
             settings.from = Rgba8::new(0, 0, 0, 255);
             settings.to = Rgba8::TRANSPARENT;
-            self.doc.gradient_mask(id, &settings, None, erase)
+            self.session
+                .doc
+                .gradient_mask_at(id, &settings, region, erase, place)
         } else if self.paints_material() {
             let channels = self.paint_channels();
             let end_paints: Option<Vec<ChannelPaint>> = if self.gradient.between {
@@ -195,41 +218,61 @@ impl AppState {
             } else {
                 None
             };
-            self.doc
-                .gradient_material(id, &channels, end_paints.as_deref(), &settings, None, erase)
+            self.session.doc.gradient_material_at(
+                id,
+                &channels,
+                end_paints.as_deref(),
+                &settings,
+                region,
+                erase,
+                place,
+            )
         } else {
             // 描くチャンネル 1 つ。無効のチャンネルは有効にして、1 回の Undo で塗る
             let channel = self.m2.paint_channel;
-            self.doc.gradient_material(
+            self.session.doc.gradient_material_at(
                 id,
                 &[ChannelPaint::new(channel, from)],
                 Some(&[ChannelPaint::new(channel, to)]),
                 &settings,
-                None,
+                region,
                 erase,
+                place,
             )
         };
         match result {
-            Ok(true) => {
-                self.message = lang
-                    .pick("グラデーションを塗りました", "Gradient applied")
-                    .into()
-            }
-            Ok(false) => {
-                self.message = lang
-                    .pick("塗る所がありません", "Nothing to paint there")
-                    .into()
-            }
-            Err(e) => self.message = refusal_text(lang, &e),
+            Ok(true) => self.info(Source::Gradient, lang.t("gradient-gradient-applied")),
+            Ok(false) => self.refuse(Source::Gradient, lang.t("gradient-nothing-to-paint-there")),
+            Err(e) => self.notify(
+                crate::notice::Kind::of_core(&e),
+                Source::Gradient,
+                lang.core_error(&e),
+            ),
         }
-        if self.doc.revision() != revision {
-            self.modified = true;
-        }
+        self.session.mark_modified_if_changed(revision);
     }
 
-    /// ドラッグの途中の形を捨てる（Esc・道具の切り替え・フォーカスを失ったとき）。何かあったか。
+    /// ドラッグの途中の形を捨てる（Esc・ツールの切り替え・フォーカスを失ったとき。2D のキャンバスと 3D ビューの両方）。何かあったか。
     pub fn gradient_cancel_drag(&mut self) -> bool {
         self.gradient.pen_down = None;
-        self.gradient.drag.take().is_some()
+        let surface = self
+            .view3d
+            .view
+            .input
+            .draft
+            .take_if(|d| d.kind == crate::view3d::draft::DraftKind::Gradient)
+            .is_some();
+        self.gradient.drag.take().is_some() || surface
     }
 }
+
+/// 機能の表の行（ツールを替えたとき・ペイントのモードを出るとき、途中のドラッグを捨てる）。
+pub(crate) const FEATURE: Feature = Feature {
+    tool_left: Some(|app| {
+        app.gradient_cancel_drag();
+    }),
+    paint_left: Some(|app| {
+        app.gradient_cancel_drag();
+    }),
+    ..Feature::new("gradient")
+};

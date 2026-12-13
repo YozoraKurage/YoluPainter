@@ -1,8 +1,8 @@
 //! アセットのパネル（Substance のシェルフ）: 置き場（このプロジェクトの棚・個人のライブラリ）を切り替えて、素材（画像・ブラシ・マテリアル・
 //! スマートマテリアル・スマートマスク）をサムネイルの格子で並べる。上に置き場の切り替え、種類の絞り込み（すべて・5 種類のアイコン）と
-//! ファイルの読み込み、名前の検索、選んだ層の保存（層・マスク。棚のとき）、下に選んだ素材の状態（置けないときは短い理由）と操作
+//! ファイルの読み込み、名前の検索、選んだレイヤーの保存（レイヤー・マスク。棚のとき）、下に選んだ素材の状態（置けないときは短い理由）と操作
 //! （置く・書き出す・ライブラリへ入れる・プロジェクトで使う・消す）。格子の素材はダブルクリック・右クリック・ドラッグでレイヤーの
-//! パネルへ置く（スマートマテリアルは落とした行の間・グループの中、スマートマスクは落とした行の層のマスク）。
+//! パネルへ置く（スマートマテリアルは落とした行の間・グループの中、スマートマスクは落とした行のレイヤーのマスク）。
 //! サムネイルと項目の情報は別のスレッドで作り（見えている項目だけ頼み、できた分から出す）、描いている間も画面を止めない。
 //! 画面には名前と状態と短い理由だけを出し、説明はツールチップに置く。
 
@@ -13,19 +13,21 @@ use egui::{
 };
 
 use crate::brushes::{sample::SampleSpec, BrushAction, BrushKey};
+use crate::dialog::places::Place;
 use crate::engine::Document;
 use crate::lang::Lang;
 use crate::library::{self, Source};
 use crate::m2::{DropTarget, Row};
+use crate::notice::Source as NoticeSource;
 use crate::panels::layers::ROW_HEIGHT;
 use crate::shelf::{self, ItemKind, PlaceTarget, ShelfDrag, ShelfOp};
-use crate::state::{Action, AppState, DialogRequest, OpenPopup, PopupKind};
+use crate::state::{Action, AppState, DialogRequest, OpenPopup, PopupKind, Waker};
 use crate::ui::menu::{context_anchor, Entry, PopupState};
 use crate::ui::scroll::Scroll;
 use crate::ui::theme as t;
 use crate::ui::widgets::{self as w, Align};
 
-pub const CELL_W: f32 = 76.0;
+pub const CELL_W: f32 = 88.0;
 pub const CELL_H: f32 = 92.0;
 pub const GAP: f32 = 6.0;
 pub const THUMB_BOX: f32 = 64.0;
@@ -66,7 +68,7 @@ fn pending_label(app: &AppState) -> Option<(&'static str, String)> {
     }
     app.library
         .writing_name()
-        .map(|name| (lang.pick("書き込み中", "Writing"), name.to_owned()))
+        .map(|name| (lang.t("panels-writing"), name.to_owned()))
 }
 
 pub fn show(ui: &mut Ui, app: &mut AppState) {
@@ -75,11 +77,11 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
     let ctx = ui.ctx().clone();
     let lang = app.lang;
     app.shelf.use_language(lang);
-    app.library.set_context(&ctx);
+    app.library.set_waker(repaint_waker(&ctx));
     let source = app.library.source;
     // 項目の情報とサムネイルは別のスレッドで作る。できた分を受け取り、見えている項目の分は格子を描くときに頼む
     match source {
-        Source::Project => app.shelf.begin_inspection_frame(&ctx),
+        Source::Project => app.shelf.begin_inspection_frame(repaint_waker(&ctx)),
         Source::Library => {
             let folder = app.library_root();
             app.library.prepare(folder);
@@ -133,7 +135,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
             refresh,
             "shelf.library.refresh",
             "sync",
-            lang.pick("一覧を読み直す", "Reload the list"),
+            lang.t("panels-reload-the-list-tip"),
             false,
             true,
             16.0,
@@ -151,7 +153,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
             reveal,
             "shelf.library.reveal",
             "folder_open",
-            lang.pick("ライブラリのフォルダを開く", "Open the library folder"),
+            lang.t("panels-open-the-library-folder-tip"),
             false,
             app.library_root().is_some(),
             16.0,
@@ -165,7 +167,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
     let row = rows.row(26.0, 4.0);
     let mut x = row.left();
     let mut filters: Vec<(Option<ItemKind>, &str, &str)> =
-        vec![(None, "grid_dots", lang.pick("すべて", "All"))];
+        vec![(None, "grid_dots", lang.t("panels-all"))];
     for kind in ItemKind::ALL {
         filters.push((Some(kind), kind.icon(), kind.name(lang)));
     }
@@ -189,7 +191,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
                 import,
                 "shelf.import",
                 "import",
-                lang.pick(".pgsmart を読み込む…", "Import .pgsmart…"),
+                lang.t("panels-import-pgsmart-tip"),
                 false,
                 app.shelf.unavailable.is_none(),
                 16.0,
@@ -205,10 +207,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
                 import,
                 "shelf.library.add",
                 "add",
-                lang.pick(
-                    "ライブラリへファイルを足す…（PNG・.pgsmart）",
-                    "Add files to the library… (PNG, .pgsmart)",
-                ),
+                lang.t("panels-add-files-to-the-library-tip"),
                 false,
                 app.library_root().is_some(),
                 16.0,
@@ -226,12 +225,12 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
         row,
         "shelf.search",
         &mut app.shelf.search,
-        lang.pick("検索", "Search"),
+        lang.t("panels-search-tip"),
     ) {
         app.shelf.scroll = 0.0;
     }
-    // 別のスレッドで走っている仕事（層の保存・ライブラリのファイルの取り込み・ライブラリへの書き込み）の名前と「やめる」。
-    // 走っていないときは、棚では選んだ層の保存
+    // 別のスレッドで走っている仕事（レイヤーの保存・ライブラリのファイルの取り込み・ライブラリへの書き込み）の名前と「やめる」。
+    // 走っていないときは、棚では選んだレイヤーの保存
     let pending = pending_label(app);
     if pending.is_some() || source == Source::Project {
         let row = rows.row(24.0, 6.0);
@@ -250,7 +249,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
                 ui,
                 cancel,
                 "shelf.save.cancel",
-                lang.pick("やめる", "Cancel"),
+                lang.t("panels-cancel"),
                 false,
                 true,
                 None,
@@ -270,7 +269,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
         pos2(r.left() + t::PADDING, top),
         pos2(r.right() - t::PADDING, (r.bottom() - FOOTER_H).max(top)),
     );
-    app.library.grid_rect = (source == Source::Library).then_some(grid);
+    app.ui.library_grid_rect = (source == Source::Library).then_some(grid);
     cards(ui, app, &ctx, grid);
     footer(
         ui,
@@ -286,25 +285,23 @@ pub fn show(ui: &mut Ui, app: &mut AppState) {
     ghost(&ctx);
 }
 
-/// 選んだ層の保存のボタン（層・マスク）。
+/// 選んだレイヤーの保存のボタン（レイヤー・マスク）。
 fn save_buttons(ui: &mut Ui, app: &mut AppState, row: Rect) {
     let lang = app.lang;
     let halves = w::Rows::split(row, 2, 6.0);
     let layer = app
+        .session
         .selected_layer
-        .and_then(|id| app.doc.layer(id).map(|l| (id, l.mask().is_some())));
+        .and_then(|id| app.session.doc.layer(id).map(|l| (id, l.mask().is_some())));
     let can_save = layer.is_some() && app.can_edit() && app.shelf.unavailable.is_none();
     if w::button(
         ui,
         halves[0],
         "shelf.save.material",
-        lang.pick("層を保存", "Save Layer"),
+        lang.t("panels-save-layer"),
         false,
         can_save,
-        Some(lang.pick(
-            "選んでいるレイヤー（グループなら中身ごと）をスマートマテリアルとして棚に入れる",
-            "Put the selected layer (with its contents, for a group) on the shelf as a smart material",
-        )),
+        Some(lang.t("panels-put-the-selected-layer-with-tip")),
         None,
     )
     .clicked()
@@ -317,13 +314,10 @@ fn save_buttons(ui: &mut Ui, app: &mut AppState, row: Rect) {
         ui,
         halves[1],
         "shelf.save.mask",
-        lang.pick("マスクを保存", "Save Mask"),
+        lang.t("panels-save-mask"),
         false,
         can_save && layer.is_some_and(|(_, has_mask)| has_mask),
-        Some(lang.pick(
-            "選んでいるレイヤーのマスクをスマートマスクとして棚に入れる",
-            "Put the selected layer's mask on the shelf as a smart mask",
-        )),
+        Some(lang.t("panels-put-the-selected-layer-s-tip")),
         None,
     )
     .clicked()
@@ -567,12 +561,12 @@ fn cards(ui: &mut Ui, app: &mut AppState, ctx: &egui::Context, grid: Rect) {
                 .shelf
                 .unavailable
                 .clone()
-                .map(|r| (lang.pick("棚を読めません", "Shelf unreadable"), r)),
+                .map(|r| (lang.t("panels-assets-unreadable"), r)),
             Source::Library => app
                 .library
                 .problem()
                 .cloned()
-                .map(|r| (lang.pick("ライブラリを読めません", "Library unreadable"), r)),
+                .map(|r| (lang.t("panels-library-unreadable"), r)),
         };
         if let Some((text, reason)) = unreadable {
             let at = Rect::from_min_size(
@@ -656,8 +650,8 @@ fn primary_action(card: &Card) -> Option<Action> {
     if let Some(key) = card.brush {
         return Some(Action::Brush(BrushAction::Select(key)));
     }
-    if card.library && matches!(card.kind, ItemKind::Brush | ItemKind::Material) {
-        // ブラシ・マテリアルのファイルは、まだ置けない種類。プロジェクトの棚へ入れる
+    if card.library && card.kind == ItemKind::Brush {
+        // ブラシのファイルは、まだ置けない種類。プロジェクトの棚へ入れる
         let rel = library::rel_of(&card.id)?;
         return Some(Action::Shelf(ShelfOp::UseFromLibrary(rel.to_owned())));
     }
@@ -701,7 +695,8 @@ fn card_cell(
         if let Some(brush) = app.brushes.lib.entry(key).map(|e| e.baseline.clone()) {
             let old = ui.clip_rect();
             ui.set_clip_rect(old.intersect(grid));
-            super::brushes::paint_sample(ui, app, thumb, &brush, spec);
+            let place = egui::Id::new(("brush.sample.asset", key));
+            super::brushes::paint_sample(ui, app, thumb, &brush, spec, place);
             ui.set_clip_rect(old);
         }
     } else {
@@ -741,7 +736,10 @@ fn card_cell(
     }
     if card.builtin {
         // 組み込みの印（左上。消せない・書き出せない元）
-        let badge = Rect::from_min_size(pos2(thumb.left() + 2.0, thumb.top() + 2.0), vec2(14.0, 14.0));
+        let badge = Rect::from_min_size(
+            pos2(thumb.left() + 2.0, thumb.top() + 2.0),
+            vec2(14.0, 14.0),
+        );
         w::rounded(painter, badge, t::PANEL_BG, 7.0);
         w::icon(painter, badge, "lock", t::TEXT_DIM, 11.0);
     }
@@ -765,7 +763,7 @@ fn card_cell(
         t::LABEL_SMALL.with_color(if selected { Color32::WHITE } else { t::TEXT }),
         Align::Center,
     );
-    if response.clicked() || response.drag_started() {
+    if response.clicked() || response.drag_started_by(egui::PointerButton::Primary) {
         select(app, card);
     }
     if response.double_clicked() {
@@ -776,14 +774,14 @@ fn card_cell(
     if response.secondary_clicked() {
         select(app, card);
         if let Some(at) = response.interact_pointer_pos() {
-            app.popup = Some(OpenPopup {
+            app.ui.popup = Some(OpenPopup {
                 kind: PopupKind::Shelf,
                 state: PopupState::new(ui.ctx(), context_anchor(at)),
             });
         }
     }
     // 利用者のブラシは、レイヤーへ置けないので、引かない
-    if response.drag_started() && card.brush.is_none() {
+    if response.drag_started_by(egui::PointerButton::Primary) && card.brush.is_none() {
         response.dnd_set_drag_payload(ShelfDrag {
             id: card.id.clone(),
             kind: card.kind,
@@ -802,13 +800,10 @@ fn card_cell(
         tip += &format!("\n{reason}");
     }
     if card.builtin {
-        tip += &format!("\n{}", lang.pick("組み込み", "Built-in"));
+        tip += &format!("\n{}", lang.t("panels-built-in"));
     }
     if card.in_project {
-        tip += &format!(
-            "\n{}",
-            lang.pick("プロジェクトにあります", "Already in the project")
-        );
+        tip += &format!("\n{}", lang.t("panels-already-in-the-project"));
     }
     let name = card.name.clone();
     response
@@ -872,18 +867,8 @@ fn project_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
     let place_enabled = id.is_some() && block.is_none() && free;
     let place_tip = match (&block, mask) {
         (Some(b), _) => b.reason(lang),
-        (None, true) => lang
-            .pick(
-                "選んでいるレイヤーのマスクをこのマスクに入れ替える（1 回の取り消し）",
-                "Replace the selected layer's mask with this one (one undo step)",
-            )
-            .to_owned(),
-        (None, false) => lang
-            .pick(
-                "選んでいるレイヤーの上に新しいレイヤーとして置く（1 回の取り消し）",
-                "Put it above the selected layer as new layers (one undo step)",
-            )
-            .to_owned(),
+        (None, true) => lang.t("panels-replace-the-selected-layer-s-tip").to_owned(),
+        (None, false) => lang.t("panels-put-it-above-the-selected-tip").to_owned(),
     };
     let icons = 3.0 * 28.0;
     let main = Rect::from_min_size(
@@ -891,9 +876,9 @@ fn project_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         vec2(buttons.width() - icons - 2.0, buttons.height()),
     );
     let label = if mask {
-        lang.pick("マスクに適用", "Apply to Mask")
+        lang.t("panels-apply-to-mask")
     } else {
-        lang.pick("置く", "Place")
+        lang.t("panels-place")
     };
     if w::button(
         ui,
@@ -923,9 +908,10 @@ fn project_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         export,
         "shelf.export",
         "save",
-        lang.pick("書き出す…（.pgsmart）", "Export… (.pgsmart)"),
+        lang.t("panels-export-pgsmart-tip"),
         false,
-        id.as_deref().is_some_and(|i| !shelf::is_builtin(i)) && kind.is_some_and(ItemKind::is_smart),
+        id.as_deref().is_some_and(|i| !shelf::is_builtin(i))
+            && kind.is_some_and(ItemKind::is_smart),
         16.0,
     )
     .clicked()
@@ -943,7 +929,7 @@ fn project_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         to_library,
         "shelf.to-library",
         "library",
-        lang.pick("ライブラリへ入れる", "Put into the library"),
+        lang.t("panels-put-into-the-library-tip"),
         false,
         id.as_deref().is_some_and(|i| !shelf::is_builtin(i))
             && !app.is_stroking()
@@ -965,10 +951,7 @@ fn project_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         remove,
         "shelf.remove",
         "delete",
-        lang.pick(
-            "棚から消す（置いた層はそのまま）",
-            "Remove from the shelf (placed layers stay)",
-        ),
+        lang.t("panels-remove-from-the-project-s-tip"),
         false,
         id.as_deref().is_some_and(|i| !shelf::is_builtin(i))
             && !app.is_stroking()
@@ -1029,50 +1012,32 @@ fn library_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
     let free = !app.is_stroking();
     let mask = kind == Some(ItemKind::SmartMask);
     let file_kind = rel.is_some().then_some(kind).flatten();
-    // 主の操作: 置く（画像・スマート素材）・使う（ブラシ・マテリアルのファイルは棚へ入れる。利用者のブラシは今のブラシにする）
-    let uses = matches!(kind, Some(ItemKind::Brush | ItemKind::Material));
+    // 主の操作: 置く（画像・スマート素材・マテリアル）・使う（ブラシのファイルは棚へ入れる。利用者のブラシは今のブラシにする）
+    let uses = kind == Some(ItemKind::Brush);
     let (label, tip, enabled, action) = match (&rel, brush_key, kind) {
         (_, Some(key), _) if rel.is_none() => (
-            lang.pick("使う", "Use"),
-            lang.pick(
-                "このブラシを今のブラシにする",
-                "Make this the current brush",
-            )
-            .to_owned(),
+            lang.t("panels-use"),
+            lang.t("panels-make-this-the-current-brush").to_owned(),
             free,
             Some(Action::Brush(BrushAction::Select(key))),
         ),
         (Some(rel), _, _) if uses => (
-            lang.pick("使う", "Use"),
-            lang.pick(
-                "写しをプロジェクトの棚へ入れる（まだ置けない種類）",
-                "Copy it into the project's shelf (cannot be placed yet)",
-            )
-            .to_owned(),
+            lang.t("panels-use"),
+            lang.t("panels-copy-it-into-the-project").to_owned(),
             free && app.shelf.unavailable.is_none()
                 && !matches!(block, Some(shelf::Block::Unreadable(_))),
             Some(Action::Shelf(ShelfOp::UseFromLibrary(rel.clone()))),
         ),
         (Some(rel), _, _) => (
             if mask {
-                lang.pick("マスクに適用", "Apply to Mask")
+                lang.t("panels-apply-to-mask")
             } else {
-                lang.pick("置く", "Place")
+                lang.t("panels-place")
             },
             match (&block, mask) {
                 (Some(b), _) => b.reason(lang),
-                (None, true) => lang
-                    .pick(
-                        "選んでいるレイヤーのマスクをこのマスクに入れ替える（1 回の取り消し）",
-                        "Replace the selected layer's mask with this one (one undo step)",
-                    )
-                    .to_owned(),
-                (None, false) => lang
-                    .pick(
-                        "選んでいるレイヤーの上に新しいレイヤーとして置く（1 回の取り消し）",
-                        "Put it above the selected layer as new layers (one undo step)",
-                    )
-                    .to_owned(),
+                (None, true) => lang.t("panels-replace-the-selected-layer-s").to_owned(),
+                (None, false) => lang.t("panels-put-it-above-the-selected").to_owned(),
             },
             free && block.is_none() && app.can_edit() && app.library.info(rel).is_some(),
             Some(Action::Shelf(ShelfOp::Place {
@@ -1080,7 +1045,7 @@ fn library_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
                 target: PlaceTarget::Selected,
             })),
         ),
-        _ => (lang.pick("置く", "Place"), String::new(), false, None),
+        _ => (lang.t("panels-place"), String::new(), false, None),
     };
     let icons = 3.0 * 28.0;
     let main = Rect::from_min_size(
@@ -1116,10 +1081,7 @@ fn library_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         use_icon,
         "shelf.library.use",
         "import",
-        lang.pick(
-            "プロジェクトで使う（写しを .pgt に入れる）",
-            "Use in this project (a copy goes into the .pgt)",
-        ),
+        lang.t("panels-use-in-this-project-a-tip"),
         false,
         usable,
         16.0,
@@ -1139,7 +1101,7 @@ fn library_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         reveal,
         "shelf.library.open",
         "folder_open",
-        lang.pick("ライブラリのフォルダを開く", "Open the library folder"),
+        lang.t("panels-open-the-library-folder-tip"),
         false,
         app.library_root().is_some(),
         16.0,
@@ -1157,10 +1119,7 @@ fn library_footer(ui: &mut Ui, app: &mut AppState, r: Rect) {
         remove,
         "shelf.library.remove",
         "delete",
-        lang.pick(
-            "ライブラリから消す（プロジェクトの写しと置いた層はそのまま）",
-            "Remove from the library (project copies and placed layers stay)",
-        ),
+        lang.t("panels-remove-from-the-library-project-tip"),
         false,
         file_kind.is_some() && free,
         16.0,
@@ -1182,6 +1141,7 @@ fn list_status(app: &AppState) -> (Option<String>, Option<String>) {
             Some(match lang {
                 Lang::Ja => format!("先頭の {} 件だけ", pigmentra_io::library::MAX_ENTRIES),
                 Lang::En => format!("First {} only", pigmentra_io::library::MAX_ENTRIES),
+                Lang::ZhTw => format!("僅前 {} 項", pigmentra_io::library::MAX_ENTRIES),
             }),
             None,
         );
@@ -1193,17 +1153,16 @@ fn list_status(app: &AppState) -> (Option<String>, Option<String>) {
     let text = match lang {
         Lang::Ja => format!("{} 件を読み飛ばしました", skipped.len()),
         Lang::En => format!("Skipped {}", skipped.len()),
+        Lang::ZhTw => format!("已略過 {} 項", skipped.len()),
     };
     let mut tip = text.clone();
     for s in skipped.iter().take(8) {
         let why = match &s.reason {
-            pigmentra_io::library::SkipReason::Link => lang.pick("リンク", "Link").to_owned(),
-            pigmentra_io::library::SkipReason::Name => {
-                lang.pick("名前が使えません", "Name not allowed").to_owned()
-            }
-            pigmentra_io::library::SkipReason::Deep => lang.pick("深すぎます", "Too deep").to_owned(),
+            pigmentra_io::library::SkipReason::Link => lang.t("panels-link").to_owned(),
+            pigmentra_io::library::SkipReason::Name => lang.t("panels-name-not-allowed").to_owned(),
+            pigmentra_io::library::SkipReason::Deep => lang.t("panels-too-deep").to_owned(),
             pigmentra_io::library::SkipReason::Unreadable(_) => {
-                lang.pick("読めません", "Unreadable").to_owned()
+                lang.t("panels-unreadable").to_owned()
             }
         };
         tip += &format!("\n{}: {why}", s.rel);
@@ -1263,7 +1222,7 @@ pub fn gap_or_group(rows: &[Row], position: f32) -> DropTarget {
     }
 }
 
-/// 落とす先の置き場所（親のグループと、その子の中の位置）。線は、その下の行の層のすぐ上（同じグループの中）。一番下の線は最上位の
+/// 落とす先の置き場所（親のグループと、その子の中の位置）。線は、その下の行のレイヤーのすぐ上（同じグループの中）。一番下の線は最上位の
 /// 一番下。グループの枠はその中の一番上。
 pub fn placement_for(doc: &Document, rows: &[Row], target: DropTarget) -> PlaceTarget {
     match target {
@@ -1278,7 +1237,10 @@ pub fn placement_for(doc: &Document, rows: &[Row], target: DropTarget) -> PlaceT
             },
             Some(layer) => {
                 let parent = layer.parent();
-                let siblings = doc.children_of(parent).unwrap_or_default();
+                // 位置は、その行のレイヤーのレイヤーセットの中で数える
+                let siblings = doc
+                    .children_in_set(layer.layer_set(), parent)
+                    .unwrap_or_default();
                 PlaceTarget::At {
                     parent,
                     position: siblings
@@ -1291,9 +1253,15 @@ pub fn placement_for(doc: &Document, rows: &[Row], target: DropTarget) -> PlaceT
     }
 }
 
-/// レイヤーの一覧の上で棚の素材を引いているとき、落とす先の印を描き、離したら置く（スマートマテリアルは行の間・グループの中、
-/// スマートマスクは行の層のマスク、それ以外は断る理由をステータスバーへ）。
-pub fn layer_list_drop(ui: &Ui, app: &mut AppState, list: Rect, rows: &[Row]) {
+/// レイヤーの一覧の上で棚の素材を引いているとき、落とす先の印を描き、離したら置く（スマートマテリアル・マテリアル・画像は行の間・
+/// グループの中、スマートマスクは行のレイヤーのマスク、それ以外は断る理由をステータスバーへ）。
+pub fn layer_list_drop(
+    ui: &Ui,
+    app: &mut AppState,
+    list: Rect,
+    rows: &[Row],
+    layout: &crate::panels::effect_rows::Layout,
+) {
     let ctx = ui.ctx();
     let Some(drag) = DragAndDrop::payload::<ShelfDrag>(ctx) else {
         return;
@@ -1302,9 +1270,8 @@ pub fn layer_list_drop(ui: &Ui, app: &mut AppState, list: Rect, rows: &[Row]) {
         return;
     };
     let released = ui.input(|i| i.pointer.any_released());
-    // 一覧の行の高さは層と効果で違うので、行の数え方は効果の行の配置から（層の行の単位に直す）
-    let layout = crate::panels::effect_rows::layout(&app.doc, rows, ROW_HEIGHT);
-    let at = p.y - list.top() + app.layer_scroll;
+    // 一覧の行の高さはレイヤーと効果で違うので、行の数え方は一覧を描いた効果の行の配置から（レイヤーの行の単位に直す）
+    let at = p.y - list.top() + app.ui.layer_scroll;
     let position = layout.position_at(at);
     let painter = ui.painter_at(list);
     let frame = |y: f32| {
@@ -1317,17 +1284,17 @@ pub fn layer_list_drop(ui: &Ui, app: &mut AppState, list: Rect, rows: &[Row]) {
         ItemKind::SmartMask => {
             let index = layout.row_at(at).unwrap_or(rows.len());
             rows.get(index).map(|row| {
-                let y = list.top() + layout.layer_y(index) - app.layer_scroll;
+                let y = list.top() + layout.layer_y(index) - app.ui.layer_scroll;
                 w::outline(&painter, frame(y), t::ACCENT, 2.0, 3.0);
                 PlaceTarget::Mask(row.id)
             })
         }
-        // 画像は 1 枚のペイントの層として、スマートマテリアルと同じ所へ置く
-        ItemKind::SmartMaterial | ItemKind::Image => {
+        // 画像は 1 枚のペイントのレイヤー、マテリアルは塗りつぶしレイヤーとして、スマートマテリアルと同じ所へ置く
+        ItemKind::SmartMaterial | ItemKind::Material | ItemKind::Image => {
             let target = gap_or_group(rows, position);
             match target {
                 DropTarget::Gap(gap) => {
-                    let y = list.top() + layout.gap_y(gap) - app.layer_scroll;
+                    let y = list.top() + layout.gap_y(gap) - app.ui.layer_scroll;
                     painter.rect_filled(
                         Rect::from_min_size(
                             pos2(list.left() + 4.0, y - 1.0),
@@ -1339,12 +1306,12 @@ pub fn layer_list_drop(ui: &Ui, app: &mut AppState, list: Rect, rows: &[Row]) {
                 }
                 DropTarget::Into(group) => {
                     if let Some(i) = rows.iter().position(|r| r.id == group) {
-                        let y = list.top() + layout.layer_y(i) - app.layer_scroll;
+                        let y = list.top() + layout.layer_y(i) - app.ui.layer_scroll;
                         w::outline(&painter, frame(y), t::ACCENT, 2.0, 3.0);
                     }
                 }
             }
-            Some(placement_for(&app.doc, rows, target))
+            Some(placement_for(&app.session.doc, rows, target))
         }
         // 置けない種類は印を出さず、離したときに理由を出す
         _ => Some(PlaceTarget::Selected),
@@ -1360,7 +1327,7 @@ pub fn layer_list_drop(ui: &Ui, app: &mut AppState, list: Rect, rows: &[Row]) {
     }
 }
 
-// ───────── メニュー・ファイルの窓 ─────────
+// ───────── メニュー・ファイルのウィンドウ ─────────
 
 /// 棚の素材の右クリックのメニュー（選んでいる素材）。
 pub fn menu_entries(app: &AppState) -> Vec<Entry<Action>> {
@@ -1377,9 +1344,9 @@ pub fn menu_entries(app: &AppState) -> Vec<Entry<Action>> {
     let blocked = app.shelf.block_of(&id).is_some();
     let builtin = shelf::is_builtin(&id);
     let label = if kind == Some(ItemKind::SmartMask) {
-        lang.pick("マスクに適用", "Apply to Mask")
+        lang.t("panels-apply-to-mask")
     } else {
-        lang.pick("置く", "Place")
+        lang.t("panels-place")
     };
     vec![
         Entry::item(
@@ -1392,12 +1359,12 @@ pub fn menu_entries(app: &AppState) -> Vec<Entry<Action>> {
         .enabled(free && !blocked && app.can_edit()),
         Entry::Separator,
         Entry::item(
-            lang.pick("書き出す…", "Export…"),
+            lang.t("panels-export"),
             Action::Shelf(ShelfOp::ExportDialog(id.clone())),
         )
         .enabled(kind.is_some_and(ItemKind::is_smart) && !builtin),
         Entry::item(
-            lang.pick("ライブラリへ入れる", "Put into the library"),
+            lang.t("panels-put-into-the-library"),
             Action::Shelf(ShelfOp::ToLibrary(id.clone())),
         )
         .enabled(
@@ -1405,7 +1372,7 @@ pub fn menu_entries(app: &AppState) -> Vec<Entry<Action>> {
                 && !matches!(app.shelf.block_of(&id), Some(shelf::Block::Unreadable(_))),
         ),
         Entry::item(
-            lang.pick("棚から消す…", "Remove from the shelf…"),
+            lang.t("panels-remove-from-the-project-s"),
             Action::Shelf(ShelfOp::AskRemove(id)),
         )
         .enabled(free && app.shelf.unavailable.is_none() && !builtin),
@@ -1424,7 +1391,7 @@ fn library_menu_entries(app: &AppState) -> Vec<Entry<Action>> {
         .and_then(BrushKey::parse_token)
     {
         return vec![Entry::item(
-            lang.pick("使う", "Use"),
+            lang.t("panels-use"),
             Action::Brush(BrushAction::Select(key)),
         )
         .enabled(free)];
@@ -1441,12 +1408,12 @@ fn library_menu_entries(app: &AppState) -> Vec<Entry<Action>> {
         .info(&rel)
         .and_then(|i| i.inspected.block.clone());
     let unreadable = matches!(block, Some(shelf::Block::Unreadable(_)));
-    let uses = matches!(kind, ItemKind::Brush | ItemKind::Material);
+    let uses = kind == ItemKind::Brush;
     let mut items = Vec::new();
     if uses {
         items.push(
             Entry::item(
-                lang.pick("使う", "Use"),
+                lang.t("panels-use"),
                 Action::Shelf(ShelfOp::UseFromLibrary(rel.clone())),
             )
             .enabled(free && !unreadable && app.shelf.unavailable.is_none()),
@@ -1455,9 +1422,9 @@ fn library_menu_entries(app: &AppState) -> Vec<Entry<Action>> {
         items.push(
             Entry::item(
                 if kind == ItemKind::SmartMask {
-                    lang.pick("マスクに適用", "Apply to Mask")
+                    lang.t("panels-apply-to-mask")
                 } else {
-                    lang.pick("置く", "Place")
+                    lang.t("panels-place")
                 },
                 Action::Shelf(ShelfOp::Place {
                     id: id.clone(),
@@ -1468,7 +1435,7 @@ fn library_menu_entries(app: &AppState) -> Vec<Entry<Action>> {
         );
         items.push(
             Entry::item(
-                lang.pick("プロジェクトで使う", "Use in this project"),
+                lang.t("panels-use-in-this-project"),
                 Action::Shelf(ShelfOp::UseFromLibrary(rel.clone())),
             )
             .enabled(free && !unreadable && app.shelf.unavailable.is_none()),
@@ -1476,12 +1443,12 @@ fn library_menu_entries(app: &AppState) -> Vec<Entry<Action>> {
     }
     items.push(Entry::Separator);
     items.push(Entry::item(
-        lang.pick("ライブラリのフォルダを開く", "Open the library folder"),
+        lang.t("panels-open-the-library-folder"),
         Action::Shelf(ShelfOp::LibraryReveal),
     ));
     items.push(
         Entry::item(
-            lang.pick("ライブラリから消す…", "Remove from the library…"),
+            lang.t("panels-remove-from-the-library"),
             Action::Shelf(ShelfOp::LibraryAskRemove(rel)),
         )
         .enabled(free),
@@ -1489,25 +1456,36 @@ fn library_menu_entries(app: &AppState) -> Vec<Entry<Action>> {
     items
 }
 
-/// 毎フレーム: 別のスレッドの書き出し・取り込み・ライブラリへの書き込みが終わっていれば結果を入れ、窓に落としたファイルを入れる
+/// 毎フレーム: 別のスレッドの書き出し・取り込み・ライブラリへの書き込みが終わっていれば結果を入れ、ウィンドウに落としたファイルを入れる
 /// （ライブラリの格子の上に落とした PNG と .pgsmart はライブラリへ、そうでない .pgsmart は棚へ。PNG は格子の上だけ
 /// （筆先・ステンシルの画像の箱へ落とした PNG は、そちらが取る）。.pgt は `PigmentraApp` が開く）。
 pub fn frame(ctx: &egui::Context, state: &mut AppState) {
-    state.shelf.context = Some(ctx.clone());
+    let waker = repaint_waker(ctx);
+    state.shelf.waker = Some(waker.clone());
     // 棚の項目の絵（アセットの欄・塗りつぶしの画像の箱が頼む）は、欄が見えていなくても受け取る
-    state.shelf.attach_repaint(ctx);
+    state.shelf.attach_repaint(waker);
     state.shelf.poll_inspections(shelf::INSPECTIONS_PER_FRAME);
     state.shelf_poll();
     state.library_poll();
     // 格子の範囲はこのフレームで描いたときだけ入る（前のフレームの分を取り、今のフレームの描画が入れ直す）
-    let grid = state.library.grid_rect.take();
+    let grid = state.ui.library_grid_rect.take();
     import_dropped(ctx, state, grid);
 }
 
-fn import_dropped(ctx: &egui::Context, state: &mut AppState, grid: Option<Rect>) {
+/// 別のスレッドの仕事が終わったときに、この画面を描き直させる口。
+pub(crate) fn repaint_waker(ctx: &egui::Context) -> Waker {
+    let ctx = ctx.clone();
+    Waker::new(move || ctx.request_repaint())
+}
+
+pub(crate) fn import_dropped(ctx: &egui::Context, state: &mut AppState, grid: Option<Rect>) {
+    // 落としていないフレームでは位置を取らない（ドラッグの間に、OS のカーソルの位置を毎フレーム聞かない）
+    if ctx.input(|i| i.raw.dropped_files.is_empty()) {
+        return;
+    }
     let over_grid = state.library.source == Source::Library
         && grid
-            .zip(ctx.input(|i| i.pointer.latest_pos()))
+            .zip(crate::pen::drop_point::drop_point(ctx))
             .is_some_and(|(r, p)| r.contains(p));
     let dropped: Vec<PathBuf> = ctx.input(|i| {
         i.raw
@@ -1552,19 +1530,19 @@ fn file_stem(name: &str) -> String {
     }
 }
 
-/// 棚のファイルの窓・確かめの窓（窓を開かない試験では呼ばれない。頼みは `state.dialog_request` に残る）。
+/// 棚のファイルのウィンドウ・確認のウィンドウ（ウィンドウを開かない試験では呼ばれない。頼みは `state.outbox.dialog_request` に残る）。
 pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
     let lang = state.lang;
     match request {
         DialogRequest::ShelfImport => {
-            if let Some(paths) = crate::dialog::file()
-                .set_title(lang.pick(
-                    "スマート素材を棚へ読み込む",
-                    "Import smart assets to the shelf",
-                ))
+            if let Some(paths) = crate::dialog::file(state, Place::Assets)
+                .set_title(lang.t("panels-import-smart-assets-into-the"))
                 .add_filter("Pigmentra Smart", &["pgsmart"])
                 .pick_files()
             {
+                if let Some(first) = paths.first() {
+                    state.note_file_chosen(Place::Assets, first);
+                }
                 state.apply(Action::Shelf(ShelfOp::ImportFiles(paths)));
             }
         }
@@ -1575,21 +1553,25 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
             let Some(name) = state.shelf.get(&id).map(|r| r.name.clone()) else {
                 return;
             };
-            if let Some(path) = crate::dialog::file()
-                .set_title(lang.pick("スマート素材を書き出す", "Export the smart asset"))
+            if let Some(path) = crate::dialog::file(state, Place::Assets)
+                .set_title(lang.t("panels-export-the-smart-asset"))
                 .add_filter("Pigmentra Smart", &["pgsmart"])
                 .set_file_name(format!("{}.pgsmart", file_stem(&name)))
                 .save_file()
             {
+                state.note_file_chosen(Place::Assets, &path);
                 state.apply(Action::Shelf(ShelfOp::ExportFile { id, path }));
             }
         }
         DialogRequest::LibraryAdd => {
-            if let Some(paths) = crate::dialog::file()
-                .set_title(lang.pick("ライブラリへ足すファイル", "Files to add to the library"))
+            if let Some(paths) = crate::dialog::file(state, Place::Assets)
+                .set_title(lang.t("panels-files-to-add-to-the"))
                 .add_filter("PNG / Pigmentra Smart", &["png", "pgsmart"])
                 .pick_files()
             {
+                if let Some(first) = paths.first() {
+                    state.note_file_chosen(Place::Assets, first);
+                }
                 state.apply(Action::Shelf(ShelfOp::LibraryAddFiles(paths)));
             }
         }
@@ -1602,10 +1584,13 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
                 .set_title("Pigmentra")
                 .set_description(match lang {
                     Lang::Ja => format!(
-                        "「{name}」をライブラリのフォルダから消しますか？（プロジェクトの中の写しと置いた層は残ります）"
+                        "「{name}」をライブラリのフォルダから消しますか？（プロジェクトの中の写しと置いたレイヤーは残ります）"
                     ),
                     Lang::En => format!(
                         "Remove \"{name}\" from the library folder? (Copies inside projects and placed layers stay.)"
+                    ),
+                    Lang::ZhTw => format!(
+                        "要從資源庫資料夾中刪除「{name}」嗎？（專案中的副本與已放置的圖層會保留）"
                     ),
                 })
                 .set_buttons(rfd::MessageButtons::YesNo)
@@ -1619,10 +1604,12 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
         DialogRequest::LibraryReveal => {
             if let Some(root) = state.library_root() {
                 if let Err(e) = library::ops::open_folder(&root) {
-                    state.message = format!(
-                        "{}: {}",
-                        lang.pick("フォルダを開けません", "Cannot open the folder"),
-                        lang.file_error(&e)
+                    state.fail(
+                        NoticeSource::Library,
+                        lang.with_reason(
+                            lang.t("panels-cannot-open-the-folder"),
+                            lang.file_error(&e),
+                        ),
                     );
                 }
             }
@@ -1637,8 +1624,9 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
             let yes = crate::dialog::message()
                 .set_title("Pigmentra")
                 .set_description(match lang {
-                    Lang::Ja => format!("「{name}」を棚から消しますか？"),
-                    Lang::En => format!("Remove \"{name}\" from the shelf?"),
+                    Lang::Ja => format!("「{name}」をアセットから消しますか？"),
+                    Lang::En => format!("Remove \"{name}\" from the project's assets?"),
+                    Lang::ZhTw => format!("要從專案資源中刪除「{name}」嗎？"),
                 })
                 .set_buttons(rfd::MessageButtons::YesNo)
                 .set_level(rfd::MessageLevel::Warning)

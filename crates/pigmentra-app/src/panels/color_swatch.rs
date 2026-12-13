@@ -1,5 +1,5 @@
 //! メインの色（描画色）とサブの色（背景色）の 2 枚。左のツールの帯の一番下の端（最後のツールのすぐ下ではなく、帯の下に付ける。
-//! Photoshop の道具の帯の色と同じ位置）に置き、描画色が左上・背景色が右下に重なる。右上に入れ替え（X）、左下に初期設定（D）の小さなボタン。
+//! Photoshop のツールの帯の色と同じ位置）に置き、描画色が左上・背景色が右下に重なる。右上に入れ替え（X）、左下に初期設定（D）の小さなボタン。
 //! 背景色の四角を押しても入れ替わる。帯の幅（アイコンの幅）に収め、ツールチップと X・D のキーは変えない。
 
 use egui::{pos2, vec2, Rect, Ui};
@@ -16,7 +16,7 @@ const BOTTOM_GAP: f32 = 6.0;
 /// 組の上と最後のツールの間に空ける高さ。
 const TOP_GAP: f32 = 4.0;
 
-/// 2 枚の組が帯の下の端に付くとき、道具のボタンの並びから先に取っておく高さ。
+/// 2 枚の組が帯の下の端に付くとき、ツールのボタンの並びから先に取っておく高さ。
 pub fn reserved_height() -> f32 {
     BLOCK_HEIGHT + BOTTOM_GAP + TOP_GAP
 }
@@ -64,10 +64,7 @@ pub fn draw(ui: &mut Ui, app: &mut AppState, area: Rect) {
         app.color.sub,
         &format!(
             "{} #{}",
-            lang.pick(
-                "サブの色（背景色）。押すとメインの色と入れ替えます",
-                "Background color. Click to swap with the foreground color."
-            ),
+            lang.t("panels-background-color-click-to-swap-tip"),
             to_hex(app.color.sub)
         ),
         true,
@@ -84,10 +81,7 @@ pub fn draw(ui: &mut Ui, app: &mut AppState, area: Rect) {
         app.color.main,
         &format!(
             "{} #{}",
-            lang.pick(
-                "メインの色（描画色。ブラシで塗る色）",
-                "Foreground color (the color the brush paints)"
-            ),
+            lang.t("panels-foreground-color-the-color-the-tip"),
             to_hex(app.color.main)
         ),
         true,
@@ -97,10 +91,7 @@ pub fn draw(ui: &mut Ui, app: &mut AppState, area: Rect) {
         parts.swap,
         "color.swap",
         "swap_horiz",
-        lang.pick(
-            "メインとサブの色を入れ替え（X）",
-            "Swap foreground and background colors (X)",
-        ),
+        &swap_tip(lang, app.mode),
         false,
         true,
         12.0,
@@ -114,7 +105,7 @@ pub fn draw(ui: &mut Ui, app: &mut AppState, area: Rect) {
         parts.default,
         "color.default",
         "restart_alt",
-        lang.pick("初期設定の色（D）", "Default colors (D)"),
+        &default_tip(lang, app.mode),
         false,
         true,
         11.0,
@@ -123,6 +114,24 @@ pub fn draw(ui: &mut Ui, app: &mut AppState, area: Rect) {
     {
         app.apply(Action::DefaultColors);
     }
+}
+
+/// 入れ替えのボタンのツールチップ（キーは今の割り当て）。
+pub fn swap_tip(lang: crate::lang::Lang, mode: crate::mode::EditorMode) -> String {
+    crate::shortcuts::named_with_keys(
+        lang,
+        lang.t("panels-swap-foreground-and-background-colors-tip"),
+        &[crate::shortcuts::key_in("color.swap", mode)],
+    )
+}
+
+/// 初期設定の色のボタンのツールチップ（キーは今の割り当て）。
+pub fn default_tip(lang: crate::lang::Lang, mode: crate::mode::EditorMode) -> String {
+    crate::shortcuts::named_with_keys(
+        lang,
+        lang.t("panels-default-colors-tip"),
+        &[crate::shortcuts::key_in("color.default", mode)],
+    )
 }
 
 #[cfg(test)]
@@ -153,7 +162,7 @@ mod tests {
             assert!(!overlap(button, p.main) && !overlap(button, p.sub));
         }
         assert!(!overlap(p.swap, p.default));
-        // 道具のボタンの並びから先に取る高さは、組と下の余白と上の間の合計
+        // ツールのボタンの並びから先に取る高さは、組と下の余白と上の間の合計
         assert_eq!(reserved_height(), BLOCK_HEIGHT + BOTTOM_GAP + TOP_GAP);
     }
 }

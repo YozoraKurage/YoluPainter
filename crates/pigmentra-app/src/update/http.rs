@@ -342,12 +342,23 @@ mod platform {
         ]
         .map(String::from)
         .to_vec();
-        args.extend([limit_seconds.to_string(), "--user-agent".into(), USER_AGENT.into()]);
+        args.extend([
+            limit_seconds.to_string(),
+            "--user-agent".into(),
+            USER_AGENT.into(),
+        ]);
         let more: &[&str] = if url.secure {
             &["--proto", "=https", "--proto-redir", "=https", "--tlsv1.2"]
         } else {
             // 試験用の同じ機械への http（`Url::parse` が許したときだけ）
-            &["--proto", "=http,https", "--proto-redir", "=http,https", "--noproxy", "*"]
+            &[
+                "--proto",
+                "=http,https",
+                "--proto-redir",
+                "=http,https",
+                "--noproxy",
+                "*",
+            ]
         };
         args.extend(more.iter().map(|a| (*a).to_owned()));
         args.extend(["--output", "-", "--", url.text.as_str()].map(String::from));
@@ -573,7 +584,12 @@ mod tests {
                     .split(['/', ' '])
                     .find_map(|part| part.parse().ok())
                     .unwrap_or(0);
-                respond(s, "302 Found", &format!("Location: /hop/{}\r\n", n + 1), b"");
+                respond(
+                    s,
+                    "302 Found",
+                    &format!("Location: /hop/{}\r\n", n + 1),
+                    b"",
+                );
             }),
         );
         let result = get(server.port, "/hop/0", 100, Link::default());
@@ -599,16 +615,71 @@ mod tests {
             let at = args.iter().position(|a| a == key).unwrap();
             args[at + 1].clone()
         };
-        let secure = args("https://github.com/o/r/releases/latest/download/u.json", false);
+        let secure = args(
+            "https://github.com/o/r/releases/latest/download/u.json",
+            false,
+        );
         assert_eq!(pair(&secure, "--max-redirs"), "5");
         assert_eq!(pair(&secure, "--proto"), "=https");
         assert_eq!(pair(&secure, "--proto-redir"), "=https");
-        assert!(secure.contains(&"-q".to_owned()), "利用者の .curlrc を読まない");
-        assert_eq!(secure.last().unwrap(), "https://github.com/o/r/releases/latest/download/u.json");
+        assert!(
+            secure.contains(&"-q".to_owned()),
+            "利用者の .curlrc を読まない"
+        );
+        assert_eq!(
+            secure.last().unwrap(),
+            "https://github.com/o/r/releases/latest/download/u.json"
+        );
         // 試験用の同じ機械への http だけが、http を許す（本番の URL は https しか通らない）
         let local = args("http://127.0.0.1:8080/x", true);
         assert_eq!(pair(&local, "--max-redirs"), "5");
         assert_eq!(pair(&local, "--proto-redir"), "=http,https");
+    }
+
+    /// curl に渡す引数の全体を固定する。オプションを足す（`--data`・`-H`・`-b`・`-T`・`-K`・`--url`・`--referer`・`--cookie` など）と落ちる:
+    /// アプリの名前と版（User-Agent）のほかに、利用者を識別する情報は付けない約束（INSTALL）と、tools/network-watch.py の許す形が、この全体に基づく。
+    #[cfg(not(windows))]
+    #[test]
+    fn curl_arguments_are_exactly_these() {
+        let url = "https://github.com/puetsua/Pigmentra/releases/latest/download/updater-v1.json";
+        let expect = |limit: &str| -> Vec<String> {
+            [
+                "-q",
+                "--silent",
+                "--show-error",
+                "--fail",
+                "--location",
+                "--max-redirs",
+                "5",
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                limit,
+                "--user-agent",
+                &format!("Pigmentra/{}", env!("CARGO_PKG_VERSION")),
+                "--proto",
+                "=https",
+                "--proto-redir",
+                "=https",
+                "--tlsv1.2",
+                "--output",
+                "-",
+                "--",
+                url,
+            ]
+            .map(String::from)
+            .to_vec()
+        };
+        let parsed = Url::parse(url, false).unwrap();
+        assert_eq!(platform::curl_args(&parsed, 30), expect("30"));
+        assert_eq!(
+            platform::curl_args(&parsed, 900),
+            expect("900"),
+            "大きい取得は待つ時間だけが違う"
+        );
+        // URL は引数の最後の 1 つだけで、問い合わせ（?）や識別子を足す口は無い
+        assert_eq!(platform::curl_args(&parsed, 30).last().unwrap(), url);
+        assert!(!url.contains('?'));
     }
 
     #[test]

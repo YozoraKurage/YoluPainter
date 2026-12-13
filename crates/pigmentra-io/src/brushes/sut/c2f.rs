@@ -885,7 +885,7 @@ pub(super) fn read(data: &[u8], work: &Work) -> Result<Plane> {
     Err(Refusal::Empty)
 }
 
-/// 試験用の C2F の組み立て（統合試験 `tests/brush_import_sut_layer.rs` と同じもの）。
+/// 試験用の C2F の組み立て（統合試験 `tests/brushes/brush_import_sut_layer.rs` と同じもの）。
 #[cfg(test)]
 #[allow(dead_code)]
 #[path = "../../../tests/brush_files/c2f.rs"]
@@ -1327,7 +1327,8 @@ mod real {
     #[test]
     #[ignore = "本物の .sut が要る（PIGMENTRA_REAL_SUT）"]
     fn the_pixels_are_the_black_ink_opacity_the_material_thumbnail_shows() {
-        let path = std::env::var("PIGMENTRA_REAL_SUT").expect("PIGMENTRA_REAL_SUT に .sut のパスを入れる");
+        let path =
+            std::env::var("PIGMENTRA_REAL_SUT").expect("PIGMENTRA_REAL_SUT に .sut のパスを入れる");
         let bytes = std::fs::read(path).expect("読める");
         let mut conn = rusqlite::Connection::open_in_memory().unwrap();
         conn.deserialize_read_exact("main", std::io::Cursor::new(&bytes[..]), bytes.len(), true)

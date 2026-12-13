@@ -29,6 +29,16 @@ pub enum HistoryKind {
     Look,
     /// 名前を付けて残した選択範囲の変更（`Document::save_selection` など）。
     SavedSelections,
+    /// テキストレイヤーの値（`Document::set_text`・テキストの値を外す）。
+    Text,
+    /// 定規を作る・動かす・消す・移す・設定を変える（`Document::set_rulers`・`move_rulers`・`set_snap_ruler`）。
+    Rulers,
+    /// マスクを別のレイヤーへ動かした（`Document::move_mask`）。
+    MoveMask,
+    /// コピーしたマスクを貼った・画像をマスクへ貼った（`Document::set_masks`・`paste_into_mask`）。
+    PasteMask,
+    /// レイヤーセットを足す・複製・名前・並べ替え・削除・出力の割り当て・レイヤーの移動（`Document::add_layer_set` など）。
+    LayerSets,
 }
 
 impl Document {
@@ -64,12 +74,15 @@ impl Command {
             Self::Stack { before, after, .. } if after.len() < before.len() => {
                 HistoryKind::RemoveEffect
             }
-            Self::Stack { .. } => HistoryKind::Effect,
+            Self::Stack { .. } | Self::FilterSeams { .. } => HistoryKind::Effect,
             Self::Anchor { .. } => HistoryKind::Anchor,
             Self::Path(_) => HistoryKind::Path,
             Self::Compound(_) => HistoryKind::Batch,
             Self::Look { .. } => HistoryKind::Look,
             Self::SavedSelections { .. } => HistoryKind::SavedSelections,
+            Self::Text(_) => HistoryKind::Text,
+            Self::Rulers { .. } => HistoryKind::Rulers,
+            Self::LayerSets(_) => HistoryKind::LayerSets,
             _ => HistoryKind::Other,
         }
     }

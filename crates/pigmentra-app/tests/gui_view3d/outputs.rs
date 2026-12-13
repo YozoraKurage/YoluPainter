@@ -1,6 +1,7 @@
-//! メッシュマップのベイク・テンプレートの書き出し・PSD の読み書きの画面（egui_kittest）: 窓を開く → 選ぶ → 結果のファイル・文書が変わる、
+//! メッシュマップのベイク・テンプレートの書き出し・PSD の読み書きの画面（egui_kittest）: ウィンドウを開く → 選ぶ → 結果のファイル・文書が変わる、
 //! 取消、上書きの確かめ、断る理由、日本語と英語。`headless_` で始まる試験は画面を描かず、Wine でも回る。
 use crate::common;
+use crate::common::drive::Drive;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -53,23 +54,9 @@ impl Drop for TempDir {
     }
 }
 
-/// 窓の中だけを撮って、正解の絵と比べる（ほかのパネルの変更で壊れない）。
+/// ウィンドウの中だけを撮る（ほかのパネルの変更で壊れない）。
 fn shot(h: &mut Harness<'_, PigmentraApp>, window: &str, name: &str) {
-    let rect = pigmentra_app::windows::window_rect(&h.ctx, window)
-        .unwrap_or_else(|| panic!("{window} を描いていない"));
-    // 直前に押した所のポインタが絵に残らないように
-    h.event(egui::Event::PointerGone);
-    h.step();
-    let image = h.render().expect("描画");
-    let cropped = image::imageops::crop_imm(
-        &image,
-        rect.left().floor() as u32,
-        rect.top().floor() as u32,
-        rect.width().ceil() as u32,
-        rect.height().ceil() as u32,
-    )
-    .to_image();
-    egui_kittest::image_snapshot(&cropped, name);
+    crate::common::shot::window_shot(h, window, name);
 }
 
 /// 別のスレッドの仕事（ベイク・書き出し・PSD）が終わるまで、フレームを回しながら待つ。
@@ -77,11 +64,11 @@ fn settle(h: &mut Harness<'_, PigmentraApp>) {
     let start = Instant::now();
     loop {
         h.step();
-        let s = &h.state().state;
-        if !(s.bake.is_baking()
-            || s.bake.is_checking()
-            || s.export.is_exporting()
-            || s.psd.is_busy())
+        let s = h.app();
+        if !(s.bake().is_baking()
+            || s.bake().is_checking()
+            || s.export().is_exporting()
+            || s.psd().is_busy())
         {
             break;
         }
@@ -95,7 +82,7 @@ fn settle(h: &mut Harness<'_, PigmentraApp>) {
 }
 
 fn apply(h: &mut Harness<'_, PigmentraApp>, action: Action) {
-    h.state_mut().state.apply(action);
+    h.act(action);
     h.run();
 }
 
@@ -103,21 +90,19 @@ fn apply(h: &mut Harness<'_, PigmentraApp>, action: Action) {
 fn cube_app(size: u32) -> Harness<'static, PigmentraApp> {
     let mut h = app(1280.0, 800.0, size);
     apply(&mut h, Action::LoadDemoModel);
-    let s = &mut h.state_mut().state;
-    s.bake.settings.ao_samples = 8;
-    s.bake.settings.thickness_samples = 8;
-    s.bake.settings.padding = 4;
+    let s = h.app_mut();
+    s.bake_mut().settings.ao_samples = 8;
+    s.bake_mut().settings.thickness_samples = 8;
+    s.bake_mut().settings.padding = 4;
     h.run();
     h
 }
 
-/// メニューから「メッシュマップをベイク…」を開く。
+/// 「メッシュマップをベイク…」を開く（入口はテクスチャセットの帯のボタン。ボタンの押し方は `sets` の試験が見る）。
 fn open_bake_window(h: &mut Harness<'_, PigmentraApp>) {
-    let at = menu_title(h, "表示").center();
-    click(h, at);
-    let at = popup_item(h, "メッシュマップをベイク…").center();
-    click(h, at);
-    assert!(h.state().state.bake.window.is_some());
+    h.act(Action::Bake(pigmentra_app::bake::BakeAction::OpenWindow));
+    h.run();
+    assert!(h.bake().window.is_some());
 }
 
 /// 名前のチェック（同じ名前のボタンと区別するため、役割で探す）。
@@ -131,9 +116,7 @@ fn checked(h: &Harness<'_, PigmentraApp>, label: &str) -> bool {
 }
 
 fn kinds(h: &Harness<'_, PigmentraApp>) -> Vec<MeshMapKind> {
-    h.state()
-        .state
-        .sets
+    h.sets()
         .current()
         .mesh_maps
         .iter()
@@ -141,73 +124,112 @@ fn kinds(h: &Harness<'_, PigmentraApp>) -> Vec<MeshMapKind> {
         .collect()
 }
 
+/// ポインタを動かして 2 フレーム回す（入れ子のメニューは、行に乗せると開く）。
+fn hover(h: &mut Harness<'_, PigmentraApp>, at: egui::Pos2) {
+    h.event(egui::Event::PointerMoved(at));
+    h.step();
+    h.step();
+}
+
+/// 開いている「ファイル」のメニューで、入れ子の「インポート」を開いて、その中の項目を押す。
+fn click_import_item(h: &mut Harness<'_, PigmentraApp>, import: &str, item: &str) {
+    // ポインタが前の位置を持つように 1 度動かしてから、入れ子の行へ乗せる
+    hover(h, pos2(640.0, 400.0));
+    let row = popup_item(h, import);
+    hover(h, row.center());
+    let target = popup_item(h, item);
+    hover(h, pos2(row.right() - 2.0, row.center().y));
+    hover(h, target.center());
+    click(h, target.center());
+}
+
 #[test]
 fn the_menus_hold_import_export_and_bake_and_only_ask_for_files() {
     let mut h = app(1280.0, 800.0, 64);
     let at = menu_title(&h, "ファイル").center();
     click(&mut h, at);
-    // 読み込み
-    let at = popup_item(&h, "PSD を今のセットの文書へ…").center();
-    click(&mut h, at);
+    // インポート（入れ子のメニュー）。開いた形の絵も撮る
+    hover(&mut h, pos2(640.0, 400.0));
+    let row = popup_item(&h, "インポート");
+    hover(&mut h, row.center());
+    assert_eq!(h.popup().as_ref().unwrap().state.open_depth(), 1);
+    let rect = crate::common::shot::with_popup(&h, menu_title(&h, "ファイル"));
+    crate::common::shot::region(&mut h, "menu_file_import", rect);
+    click_import_item(&mut h, "インポート", "PSD を今のテクスチャセットに…");
     assert_eq!(
-        h.state().state.dialog_request,
+        *h.dialog_request(),
         Some(DialogRequest::PsdImport(PsdTarget::CurrentSet))
     );
-    h.state_mut().state.dialog_request = None;
-    // 書き出し（3 つのテンプレートと PSD）
-    for (label, expect) in [
-        (
-            "テンプレート: Unity Standard / URP Lit…",
-            DialogRequest::ExportFolder("unity-standard".into()),
-        ),
-        (
-            "テンプレート: HDRP Lit…",
-            DialogRequest::ExportFolder("unity-hdrp".into()),
-        ),
-        (
-            "テンプレート: lilToon…",
-            DialogRequest::ExportFolder("liltoon".into()),
-        ),
-    ] {
-        let at = menu_title(&h, "ファイル").center();
-        click(&mut h, at);
-        let at = popup_item(&h, label).center();
-        click(&mut h, at);
-        assert_eq!(h.state().state.dialog_request, Some(expect), "{label}");
-        h.state_mut().state.dialog_request = None;
-    }
-    // PSD の書き出しは、先に設定の窓（方式・チャンネル）を開き、ファイルはその窓の「書き出し…」で選ぶ
+    *h.dialog_request_mut() = None;
+    // 書き出しは 1 つのウィンドウ（テクスチャセット・出力先・出力テンプレート・パディング）と PSD。テンプレートや PNG の項目は並べない
     let at = menu_title(&h, "ファイル").center();
     click(&mut h, at);
-    let at = popup_item(&h, "PSD…").center();
+    for gone in [
+        "テンプレート: Unity Standard / URP Lit…",
+        "テンプレート: HDRP Lit…",
+        "テンプレート: lilToon…",
+        "チャンネルを PNG…",
+        "全チャンネルを画像に…",
+        "PSD…",
+        "書き出し…",
+        "PSD を書き出し…",
+        "PSD を新しいテクスチャセットへ…",
+        "PSD を今のセットの文書へ…",
+    ] {
+        assert!(h.query_by_label(gone).is_none(), "{gone}");
+    }
+    let at = popup_item(&h, "テクスチャを書き出す…").center();
     click(&mut h, at);
-    assert!(h.state().state.psd.options_open);
-    assert_eq!(h.state().state.dialog_request, None);
+    assert!(h.export().window.open);
+    assert_eq!(
+        *h.dialog_request(),
+        None,
+        "ファイルのウィンドウは、ウィンドウの「選ぶ…」まで出さない"
+    );
+    apply(&mut h, Action::Export(ExportAction::CloseWindow));
+    // PSD の書き出しは、先に設定のウィンドウ（方式・チャンネル）を開き、ファイルはそのウィンドウの「書き出し…」で選ぶ
+    let at = menu_title(&h, "ファイル").center();
+    click(&mut h, at);
+    let at = popup_item(&h, "PSD を書き出す…").center();
+    click(&mut h, at);
+    assert!(h.psd().options_open);
+    assert_eq!(*h.dialog_request(), None);
     apply(&mut h, Action::Psd(PsdAction::CancelExportOptions));
     // 英語
-    h.state_mut().state.lang = Lang::En;
+    h.set_lang(Lang::En);
     h.run();
     let at = menu_title(&h, "File").center();
     click(&mut h, at);
+    popup_item(&h, "Export Textures…");
+    let rect = crate::common::shot::with_popup(&h, menu_title(&h, "File"));
+    crate::common::shot::region(&mut h, "menu_file_english", rect);
+    hover(&mut h, pos2(640.0, 400.0));
+    let row = popup_item(&h, "Import");
+    hover(&mut h, row.center());
     popup_item(&h, "PSD as a New Texture Set…");
-    popup_item(&h, "Template: HDRP Lit…");
-    let at = popup_item(&h, "PSD…").center();
+    popup_item(&h, "PSD into the Current Texture Set…");
+    let rect = crate::common::shot::with_popup(&h, menu_title(&h, "File"));
+    crate::common::shot::region(&mut h, "menu_file_import_english", rect);
+    let at = popup_item(&h, "Export PSD…").center();
     click(&mut h, at);
-    assert!(h.state().state.psd.options_open);
+    assert!(h.psd().options_open);
     apply(&mut h, Action::Psd(PsdAction::CancelExportOptions));
+    let at = menu_title(&h, "File").center();
+    click(&mut h, at);
+    let at = popup_item(&h, "Export Textures…").center();
+    click(&mut h, at);
+    assert!(h.export().window.open);
+    apply(&mut h, Action::Export(ExportAction::CloseWindow));
     // 描いている間は選べない
-    h.state_mut().state.dialog_request = None;
-    let layer = h.state().state.selected_layer.unwrap();
-    let brush = h.state().state.stroke_settings(false);
-    let stroke = h.state_mut().state.doc.begin_stroke(layer, &brush).unwrap();
+    *h.dialog_request_mut() = None;
+    let layer = h.selected_layer().unwrap();
+    let brush = h.app().stroke_settings(false);
+    let stroke = h.doc_mut().begin_stroke(layer, &brush).unwrap();
     h.run();
     let at = menu_title(&h, "File").center();
     click(&mut h, at);
-    assert!(
-        h.state().state.popup.is_none(),
-        "描いている間はメニューを開かない"
-    );
-    h.state_mut().state.doc.end_stroke(stroke).unwrap();
+    assert!(h.popup().is_none(), "描いている間はメニューを開かない");
+    h.doc_mut().end_stroke(stroke).unwrap();
 }
 
 #[test]
@@ -215,6 +237,9 @@ fn the_bake_window_lists_sets_and_maps_and_matches_its_snapshot() {
     let mut h = cube_app(64);
     open_bake_window(&mut h);
     shot(&mut h, "bake", "bake_window");
+    // プロパティのレイヤーのタブにも「位置」のチェックがあるので、チェックを役割と名前で探せるよう、ステンシルのタブへ替える
+    h.ui_mut().property_tab = pigmentra_app::panels::properties::TAB_STENCIL;
+    h.run();
     // 焼くマップのチェック（既定は先頭の 5 つ）
     for name in ["ワールド法線", "位置", "AO", "曲率", "厚み"] {
         assert!(checked(&h, name), "{name}");
@@ -223,29 +248,17 @@ fn the_bake_window_lists_sets_and_maps_and_matches_its_snapshot() {
     // 押すと反転して、設定の値が変わる
     check(&h, "曲率").click();
     h.run();
-    assert!(!h
-        .state()
-        .state
-        .bake
-        .settings
-        .maps
-        .contains(&MeshMapKind::Curvature));
+    assert!(!h.bake().settings.maps.contains(&MeshMapKind::Curvature));
     check(&h, "ハイト").click();
     h.run();
-    assert!(h
-        .state()
-        .state
-        .bake
-        .settings
-        .maps
-        .contains(&MeshMapKind::Height));
+    assert!(h.bake().settings.maps.contains(&MeshMapKind::Height));
     // 焼くセットの欄と、押せるボタン
     assert!(checked(&h, "テクスチャセット 1"));
     h.get_by_label("チェックしたマップをベイク");
     // 閉じる
     h.get_by_label("閉じる").click();
     h.run();
-    assert!(h.state().state.bake.window.is_none());
+    assert!(h.bake().window.is_none());
 }
 
 #[test]
@@ -254,9 +267,9 @@ fn baking_from_the_window_fills_the_set_and_the_canvas_shows_the_overlay() {
     open_bake_window(&mut h);
     h.get_by_label("チェックしたマップをベイク").click();
     h.run();
-    assert!(h.state().state.bake.is_baking(), "別のスレッドで焼いている");
+    assert!(h.bake().is_baking(), "別のスレッドで焼いている");
     settle(&mut h);
-    let s = &h.state().state;
+    let s = h.app();
     assert_eq!(
         kinds(&h),
         [
@@ -267,39 +280,65 @@ fn baking_from_the_window_fills_the_set_and_the_canvas_shows_the_overlay() {
             MeshMapKind::Thickness
         ]
     );
-    assert!(s.message.contains("焼きました"), "{}", s.message);
-    assert!(s.modified);
-    assert_eq!(s.bake.view, MeshMapView::Coverage);
+    assert!(s.message().contains("焼きました"), "{}", s.message());
+    assert!(s.modified());
+    assert_eq!(s.bake().view, MeshMapView::Coverage);
     // キャンバスに重ねて見える（頁のテクスチャを作った）。右上の隅に名前のアイコン（名前はツールチップ）
-    assert_eq!(s.bake.overlay.page_count(), 1);
+    assert_eq!(s.bake().overlay.page_count(), 1);
     h.get_by_label("メッシュマップ: UV の範囲");
     // 撮る絵は毎回同じに（かかった時間と書き出し先は毎回違う）
     {
-        let s = &mut h.state_mut().state;
-        s.message = "試験".into();
-        s.bake.outcome = Some(("テクスチャセット 1: 試験".into(), true));
-        s.bake.window.as_mut().unwrap().page = Page::Map(MeshMapKind::AmbientOcclusion);
+        let s = h.app_mut();
+        *s.message_mut() = "テスト".into();
+        s.bake_mut().outcome = Some((
+            "「テクスチャセット 1」のメッシュマップ 5 枚を焼きました。".into(),
+            true,
+        ));
+        s.bake_mut().window.as_mut().unwrap().page = Page::Map(MeshMapKind::AmbientOcclusion);
     }
     h.run();
     shot(&mut h, "bake", "bake_window_baked");
-    // 窓の目で別のマップを見る
+    // 共通の設定の頁の「最後のベイク」は、焼いた場所と注意の行だけ（時間・レイ・テクセル・三角形の数は出さない）
+    h.bake_mut().window.as_mut().unwrap().page = Page::Common;
+    h.run();
+    for dev in ["テクセル 焼いた", "三角形 焼いた", "（準備 "] {
+        assert!(
+            h.query_by_label_contains(dev).is_none(),
+            "開発用の数の行「{dev}」を出さない"
+        );
+    }
+    assert!(
+        !h.query_all_by_label_contains("レイ ").any(|n| {
+            n.accesskit_node()
+                .label()
+                .and_then(|l| l.strip_prefix("レイ ").map(str::to_owned))
+                .is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()))
+        }),
+        "レイの数の行を出さない"
+    );
+    shot(&mut h, "bake", "bake_window_last_bake");
+    h.bake_mut().window.as_mut().unwrap().page = Page::Map(MeshMapKind::AmbientOcclusion);
+    h.run();
+    // ウィンドウの目で別のマップを見る
     h.get_by_label("アンビエントオクルージョンをキャンバスに出す")
         .click();
     h.run();
     assert_eq!(
-        h.state().state.bake.view,
+        h.bake().view,
         MeshMapView::Kind(MeshMapKind::AmbientOcclusion)
     );
     h.get_by_label("メッシュマップ: アンビエントオクルージョン");
-    // 隅のアイコンを押すとやめる
+    // 隅のアイコン（右上の部品の下）を押すとやめる。ウィンドウが上に重なっていると押せないので、先にウィンドウを閉じる
+    h.bake_mut().window = None;
+    h.run();
     h.get_by_label("メッシュマップ: アンビエントオクルージョン")
         .click();
     h.run();
-    assert_eq!(h.state().state.bake.view, MeshMapView::None);
-    assert_eq!(h.state().state.bake.overlay.page_count(), 0);
+    assert_eq!(h.bake().view, MeshMapView::None);
+    assert_eq!(h.bake().overlay.page_count(), 0);
     // 焼いたのでマップの状態は最新
     for kind in kinds(&h) {
-        let check = h.state_mut().state.mesh_map_check(0, kind).unwrap();
+        let check = h.app_mut().mesh_map_check(0, kind).unwrap();
         assert_eq!(check.state, MeshMapState::Current, "{kind:?}");
     }
 }
@@ -313,36 +352,36 @@ fn the_bake_window_checks_a_replaced_model_in_another_thread_and_keeps_working()
     h.run();
     settle(&mut h);
     assert_eq!(kinds(&h).len(), 5);
-    assert!(!h.state().state.bake.is_checking());
-    // モデルが替わった次の 1 フレームで、窓は入力を別のスレッドで作り始める（このフレームでは作らず、窓は描かれる）
-    h.state_mut().state.apply(Action::LoadDemoModel);
+    assert!(!h.bake().is_checking());
+    // モデルが替わった次の 1 フレームで、ウィンドウは入力を別のスレッドで作り始める（このフレームでは作らず、ウィンドウは描かれる）
+    h.act(Action::LoadDemoModel);
     h.step();
-    assert!(h.state().state.bake.is_checking());
+    assert!(h.bake().is_checking());
     h.get_by_label("チェックしたマップをベイク");
     settle(&mut h);
-    assert!(!h.state().state.bake.is_checking());
+    assert!(!h.bake().is_checking());
     // 同じ形の立方体なので、焼いたマップは今も最新（作り直した入力で照合した）
     for kind in kinds(&h) {
-        let check = h.state_mut().state.mesh_map_check(0, kind).unwrap();
+        let check = h.app_mut().mesh_map_check(0, kind).unwrap();
         assert_eq!(check.state, MeshMapState::Current, "{kind:?}");
     }
-    // 窓を閉じると、作っている最中のものは手放す
-    h.state_mut().state.apply(Action::LoadDemoModel);
+    // ウィンドウを閉じると、作っている最中のものは手放す
+    h.act(Action::LoadDemoModel);
     h.step();
-    assert!(h.state().state.bake.is_checking());
+    assert!(h.bake().is_checking());
     apply(&mut h, Action::Bake(BakeAction::CloseWindow));
     h.run();
-    assert!(!h.state().state.bake.is_checking());
+    assert!(!h.bake().is_checking());
 }
 
 /// 画面の描画の画素（キャンバスのこの文書の画素の真ん中）。
 fn screen_pixel(h: &mut Harness<'_, PigmentraApp>, x: u32, y: u32) -> [u8; 4] {
     let rect = canvas_rect(h);
-    let doc = &h.state().state.doc;
-    let view = h.state().state.view.view(rect, doc.width(), doc.height());
+    let doc = h.doc();
+    let view = h.view().view(rect, doc.width(), doc.height());
     let at = view.to_screen(x as f64 + 0.5, y as f64 + 0.5);
     // 左下の知らせがキャンバスの隅に重なるので、読む前に消す
-    h.state_mut().state.clear_message();
+    h.app_mut().clear_message();
     h.event(egui::Event::PointerGone);
     h.step();
     let image = h.render().expect("描画");
@@ -354,11 +393,9 @@ fn the_overlay_paints_the_texel_origin_colors_where_the_texels_are() {
     let mut h = cube_app(64);
     apply(&mut h, Action::Bake(BakeAction::Start));
     settle(&mut h);
-    assert_eq!(h.state().state.bake.view, MeshMapView::Coverage);
+    assert_eq!(h.bake().view, MeshMapView::Coverage);
     let map = h
-        .state()
-        .state
-        .sets
+        .sets()
         .current()
         .mesh_maps
         .get(MeshMapKind::Position)
@@ -409,35 +446,35 @@ fn the_overlay_paints_the_texel_origin_colors_where_the_texels_are() {
 #[test]
 fn cancel_from_the_window_and_the_job_card_after_closing_it() {
     let mut h = cube_app(64);
-    h.state_mut().state.bake.settings.maps = vec![MeshMapKind::AmbientOcclusion];
+    h.bake_mut().settings.maps = vec![MeshMapKind::AmbientOcclusion];
     open_bake_window(&mut h);
     // 取消が来るまで始めない仕事にする（取消が効いたことを、焼き終わる速さに頼らず確かめる）
-    h.state_mut().state.bake.park_next = true;
+    h.bake_mut().park_next = true;
     h.get_by_label("チェックしたマップをベイク").click();
     h.run();
-    assert!(h.state().state.bake.is_baking());
-    // 窓の取消（1 フレームだけ進める: 取消の旗は立つが、止まった仕事を受けるのは次のフレーム）
+    assert!(h.bake().is_baking());
+    // ウィンドウの取消（1 フレームだけ進める: 取消の旗は立つが、止まった仕事を受けるのは次のフレーム）
     h.get_by_label("取消").click();
     h.step();
-    assert!(h.state().state.bake.progress().unwrap().canceling);
+    assert!(h.bake().progress().unwrap().canceling);
     settle(&mut h);
-    assert!(h.state().state.sets.current().mesh_maps.is_empty());
-    assert!(h.state().state.message.contains("取り消しました"));
+    assert!(h.sets().current().mesh_maps.is_empty());
+    assert!(h.message().contains("取り消しました"));
 
-    // 窓を閉じても焼き続け、仕事の札から取り消せる
-    h.state_mut().state.bake.park_next = true;
+    // ウィンドウを閉じても焼き続け、仕事の札から取り消せる
+    h.bake_mut().park_next = true;
     h.get_by_label("チェックしたマップをベイク").click();
     h.run();
-    assert!(h.state().state.bake.is_baking());
+    assert!(h.bake().is_baking());
     h.get_by_label("閉じる").click();
     h.run();
-    assert!(h.state().state.bake.window.is_none());
-    assert!(h.state().state.bake.is_baking(), "窓を閉じてもベイクは続く");
+    assert!(h.bake().window.is_none());
+    assert!(h.bake().is_baking(), "ウィンドウを閉じてもベイクは続く");
     h.get_by_label("取消: メッシュマップをベイク").click();
     h.step();
-    assert!(h.state().state.bake.progress().unwrap().canceling);
+    assert!(h.bake().progress().unwrap().canceling);
     settle(&mut h);
-    assert!(h.state().state.sets.current().mesh_maps.is_empty());
+    assert!(h.sets().current().mesh_maps.is_empty());
 }
 
 #[test]
@@ -487,7 +524,7 @@ fn the_window_moves_by_its_title_bar_stays_on_screen_and_scrolls_many_sets() {
     };
     h.state_mut().load_live_link_model(&model).unwrap();
     h.run();
-    assert_eq!(h.state().state.sets.len(), 9);
+    assert_eq!(h.sets().len(), 9);
     check(&h, "Mat0");
     let rect = pigmentra_app::windows::window_rect(&h.ctx, "bake").unwrap();
     for _ in 0..3 {
@@ -510,37 +547,34 @@ fn the_bake_window_refuses_with_a_short_reason_and_speaks_english() {
     open_bake_window(&mut h);
     // モデルが無い: ボタンは押せず、理由が出る
     assert_eq!(
-        h.state_mut().state.bake_refusal().as_deref(),
+        h.app_mut().bake_refusal().as_deref(),
         Some("モデルがありません")
     );
     h.get_by_label("チェックしたマップをベイク").click();
     h.run();
-    assert!(!h.state().state.bake.is_baking());
-    assert!(h.state().state.bake.outcome.is_none());
+    assert!(!h.bake().is_baking());
+    assert!(h.bake().outcome.is_none());
     shot(&mut h, "bake", "bake_window_no_model");
     // 英語
-    h.state_mut().state.lang = Lang::En;
+    h.set_lang(Lang::En);
     h.run();
     h.get_by_label("Bake Checked Maps");
     h.get_by_label("Close");
     assert!(checked(&h, "World Normal"));
-    assert_eq!(
-        h.state_mut().state.bake_refusal().as_deref(),
-        Some("No model")
-    );
+    assert_eq!(h.app_mut().bake_refusal().as_deref(), Some("No model"));
     apply(&mut h, Action::LoadDemoModel);
     shot(&mut h, "bake", "bake_window_english");
-    // Esc: 焼いていなければ窓を閉じる（窓の上にポインタがあるとき）
+    // Esc: 焼いていなければウィンドウを閉じる（ウィンドウの上にポインタがあるとき）
     move_to(&h, egui::pos2(640.0, 400.0));
     h.run();
     key(&h, Key::Escape, egui::Modifiers::NONE);
     h.run();
-    assert!(h.state().state.bake.window.is_none());
+    assert!(h.bake().window.is_none());
 }
 
-/// 窓の中の、名前のボタンの矩形（同じ名前の部品と区別するため、窓の中で探す）。
+/// ウィンドウの中の、名前のボタンの矩形（同じ名前の部品と区別するため、ウィンドウの中で探す）。
 fn bake_button(h: &Harness<'_, PigmentraApp>, label: &str) -> egui::Rect {
-    let win = pigmentra_app::windows::window_rect(&h.ctx, "bake").expect("窓");
+    let win = pigmentra_app::windows::window_rect(&h.ctx, "bake").expect("ウィンドウ");
     rect_of(h, label, |r| win.contains(r.center()))
 }
 
@@ -549,33 +583,23 @@ fn the_bake_window_switches_where_to_bake_and_shows_the_adapter_or_why_it_fell_b
     let mut h = cube_app(64);
     open_bake_window(&mut h);
     assert_eq!(
-        h.state().state.bake.backend,
+        h.bake().backend,
         BakeBackend::Cpu,
-        "試験の台は CPU に固定"
+        "テストの台は CPU に固定"
     );
     assert!(
-        pigmentra_app::bake::probe_line(
-            Lang::Ja,
-            BakeBackend::Cpu,
-            &h.state().state.bake.gpu_probe()
-        )
-        .is_none(),
+        pigmentra_app::bake::probe_line(Lang::Ja, BakeBackend::Cpu, &h.bake().gpu_probe())
+            .is_none(),
         "CPU を選んでいれば GPU の確認の行は無い"
     );
     // 自動: GPU の確認の結果は決めておく（別のスレッドで確かめない）
-    h.state()
-        .state
-        .bake
+    h.bake()
         .fix_gpu_probe(false, Err("使えるハードウェアの GPU がありません".into()));
     let at = bake_button(&h, "自動").center();
     click(&mut h, at);
-    assert_eq!(h.state().state.bake.backend, BakeBackend::Auto);
-    let line = pigmentra_app::bake::probe_line(
-        Lang::Ja,
-        BakeBackend::Auto,
-        &h.state().state.bake.gpu_probe(),
-    )
-    .unwrap();
+    assert_eq!(h.bake().backend, BakeBackend::Auto);
+    let line = pigmentra_app::bake::probe_line(Lang::Ja, BakeBackend::Auto, &h.bake().gpu_probe())
+        .unwrap();
     assert!(
         line.warn && line.text == "CPU で焼く（GPU を使えません）",
         "{line:?}"
@@ -592,15 +616,12 @@ fn the_bake_window_switches_where_to_bake_and_shows_the_adapter_or_why_it_fell_b
         software: false,
         ray_query: true,
     };
-    h.state()
-        .state
-        .bake
-        .fix_gpu_probe(true, Ok(adapter.clone()));
-    h.state_mut().state.lang = Lang::En;
+    h.bake().fix_gpu_probe(true, Ok(adapter.clone()));
+    h.set_lang(Lang::En);
     h.run();
     let at = bake_button(&h, "GPU").center();
     click(&mut h, at);
-    assert_eq!(h.state().state.bake.backend, BakeBackend::Gpu);
+    assert_eq!(h.bake().backend, BakeBackend::Gpu);
     let run = BakeRun {
         requested: BakeBackend::Gpu,
         gpu: Some((
@@ -614,24 +635,19 @@ fn the_bake_window_switches_where_to_bake_and_shows_the_adapter_or_why_it_fell_b
                 input_bytes: 0,
                 band_bytes: 0,
                 ray_query_note: None,
+                ray_query_why: None,
             },
         )),
         fallback_kind: None,
         fallback_reason: None,
     };
-    h.state_mut()
-        .state
-        .sets
-        .get_mut(0)
-        .unwrap()
-        .mesh_maps
-        .set_run(run);
+    h.sets_mut().get_mut(0).unwrap().mesh_maps.set_run(run);
     h.run();
     shot(&mut h, "bake", "bake_window_gpu");
     // CPU へ戻すと GPU の確認の行は消える
     let at = bake_button(&h, "CPU").center();
     click(&mut h, at);
-    assert_eq!(h.state().state.bake.backend, BakeBackend::Cpu);
+    assert_eq!(h.bake().backend, BakeBackend::Cpu);
 }
 
 // ───────── 書き出し ─────────
@@ -696,10 +712,10 @@ fn two_quads() -> Model {
 fn two_sets_app() -> Harness<'static, PigmentraApp> {
     let mut h = app(1280.0, 800.0, 64);
     h.state_mut().load_live_link_model(&two_quads()).unwrap();
-    let s = &mut h.state_mut().state;
-    let layer = s.selected_layer.unwrap();
-    paint_left_half(&mut s.doc, layer, [255, 0, 0, 255]);
-    let other = 1 - s.sets.current_index();
+    let s = h.app_mut();
+    let layer = s.selected_layer().unwrap();
+    paint_left_half(s.doc_mut(), layer, [255, 0, 0, 255]);
+    let other = 1 - s.sets().current_index();
     let (mut fresh, first) = blank_document(64, 64);
     paint_left_half(&mut fresh, first.unwrap(), [0, 255, 0, 255]);
     *s.set_doc_mut(other) = fresh;
@@ -717,6 +733,7 @@ fn exporting_asks_before_replacing_then_shows_the_short_list() {
             Action::Export(ExportAction::TemplateTo {
                 id: "unity-standard".into(),
                 dir: dir.0.clone(),
+                sets: None,
             }),
         )
     };
@@ -726,43 +743,43 @@ fn exporting_asks_before_replacing_then_shows_the_short_list() {
         dir.files(),
         ["Texture_Hair_Albedo.png", "Texture_Skin_Albedo.png"]
     );
-    // 結果の窓: 書いた画像の一覧
-    assert!(h.state().state.export.report.is_some());
+    // 結果のウィンドウ: 書いた画像の一覧
+    assert!(h.export().report.is_some());
     {
         // 撮る絵は毎回同じに（書き出し先は毎回違う）
-        let s = &mut h.state_mut().state;
-        s.message = "試験".into();
-        s.export.report.as_mut().unwrap().dir = PathBuf::from("/out");
+        let s = h.app_mut();
+        *s.message_mut() = "テスト".into();
+        s.export_mut().report.as_mut().unwrap().dir = PathBuf::from("/out");
     }
     h.run();
     shot(&mut h, "export-report", "export_report");
     h.get_by_label("閉じる").click();
     h.run();
-    assert!(h.state().state.export.report.is_none());
+    assert!(h.export().report.is_none());
 
     // もう一度: もうあるファイルを確かめる（まだ何も書かない）
     let before = std::fs::read(dir.0.join("Texture_Skin_Albedo.png")).unwrap();
     {
-        let s = &mut h.state_mut().state;
-        let layer = s.selected_layer.unwrap();
-        s.doc.set_layer_opacity(layer, 0.5, false).unwrap();
+        let s = h.app_mut();
+        let layer = s.selected_layer().unwrap();
+        s.doc_mut().set_layer_opacity(layer, 0.5, false).unwrap();
     }
     export(&mut h);
-    assert!(h.state().state.export.confirm.is_some());
-    assert!(!h.state().state.export.is_exporting());
+    assert!(h.export().confirm.is_some());
+    assert!(!h.export().is_exporting());
     shot(&mut h, "export-confirm", "export_confirm");
-    // 確かめの窓の間は、キーの割り当てが働かない
+    // 確認のウィンドウの間は、キーの割り当てが働かない
     key(&h, Key::E, egui::Modifiers::NONE);
     h.run();
     assert_eq!(
-        h.state().state.tool,
+        h.tool(),
         pigmentra_app::state::Tool::Brush,
-        "確かめの窓の間は E で消しゴムにならない"
+        "確認のウィンドウの間は E で消しゴムにならない"
     );
     // やめる
     h.get_by_label("やめる").click();
     h.run();
-    assert!(h.state().state.export.confirm.is_none());
+    assert!(h.export().confirm.is_none());
     assert_eq!(
         std::fs::read(dir.0.join("Texture_Skin_Albedo.png")).unwrap(),
         before,
@@ -777,13 +794,13 @@ fn exporting_asks_before_replacing_then_shows_the_short_list() {
         std::fs::read(dir.0.join("Texture_Skin_Albedo.png")).unwrap(),
         before
     );
-    let report = h.state().state.export.report.as_ref().unwrap();
+    let report = h.export().report.as_ref().unwrap();
     assert!(report.images.iter().all(|i| i.replaced));
     assert!(dir.files().iter().all(|f| f.ends_with(".png")));
     // 閉じるボタンの × でも閉じる
     h.get_by_label("閉じる").click();
     h.run();
-    assert!(h.state().state.export.report.is_none());
+    assert!(h.export().report.is_none());
 }
 
 #[test]
@@ -791,28 +808,29 @@ fn the_export_job_card_cancels_and_leaves_the_folder_untouched() {
     let dir = TempDir::new("card");
     let mut h = app(1280.0, 800.0, 256);
     {
-        let s = &mut h.state_mut().state;
-        let layer = s.selected_layer.unwrap();
-        paint_left_half(&mut s.doc, layer, [1, 2, 3, 255]);
-        s.doc
+        let s = h.app_mut();
+        let layer = s.selected_layer().unwrap();
+        paint_left_half(s.doc_mut(), layer, [1, 2, 3, 255]);
+        s.doc_mut()
             .set_channel_enabled(layer, Channel::Emission, true)
             .unwrap();
     }
     // 取消が来るまで始めない仕事にする（札の取消が効いたことを、書き終わる速さに頼らず確かめる）
-    h.state_mut().state.export.park_next = true;
+    h.export_mut().park_next = true;
     apply(
         &mut h,
         Action::Export(ExportAction::TemplateTo {
             id: "unity-standard".into(),
             dir: dir.0.clone(),
+            sets: None,
         }),
     );
-    assert!(h.state().state.export.is_exporting());
+    assert!(h.export().is_exporting());
     h.get_by_label("取消: 書き出し").click();
     h.step();
-    assert!(h.state().state.export.progress().unwrap().canceling);
+    assert!(h.export().progress().unwrap().canceling);
     settle(&mut h);
-    assert!(h.state().state.message.contains("取り消しました"));
+    assert!(h.message().contains("取り消しました"));
     assert!(dir.files().is_empty(), "{:?}", dir.files());
 }
 
@@ -820,10 +838,10 @@ fn the_export_job_card_cancels_and_leaves_the_folder_untouched() {
 
 fn write_psd(path: &Path) -> Vec<u8> {
     let mut s = AppState::new(64, 64);
-    s.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    let layer = s.selected_layer.unwrap();
-    paint_left_half(&mut s.doc, layer, [255, 0, 0, 255]);
-    s.apply(Action::Psd(PsdAction::Export(path.to_path_buf())));
+    s.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    let layer = s.selected_layer().unwrap();
+    paint_left_half(s.doc_mut(), layer, [255, 0, 0, 255]);
+    s.act(Action::Psd(PsdAction::Export(path.to_path_buf())));
     s.wait_psd();
     std::fs::read(path).unwrap()
 }
@@ -842,14 +860,14 @@ fn importing_a_psd_adds_a_set_and_a_refused_one_shows_its_reasons() {
         }),
     );
     settle(&mut h);
-    let s = &h.state().state;
-    assert_eq!(s.sets.len(), 2);
-    assert_eq!(s.sets.current().name, "Body");
-    assert_eq!((s.doc.width(), s.doc.height()), (64, 64));
+    let s = h.app();
+    assert_eq!(s.sets().len(), 2);
+    assert_eq!(s.sets().current().name, "Body");
+    assert_eq!((s.doc().width(), s.doc().height()), (64, 64));
     // テクスチャセットのパネルに出る
     h.get_by_label("Body");
 
-    // 取り込めない PSD（PSB）: 何も変えず、理由の窓
+    // 取り込めない PSD（PSB）: 何も変えず、理由のウィンドウ
     let mut psb = bytes.clone();
     psb[4..6].copy_from_slice(&2u16.to_be_bytes());
     let psb_path = dir.0.join("Big.psd");
@@ -862,14 +880,14 @@ fn importing_a_psd_adds_a_set_and_a_refused_one_shows_its_reasons() {
         }),
     );
     settle(&mut h);
-    assert_eq!(h.state().state.sets.len(), 2, "何も変えない");
-    assert!(h.state().state.psd.report.is_some());
+    assert_eq!(h.sets().len(), 2, "何も変えない");
+    assert!(h.psd().report.is_some());
     shot(&mut h, "psd-report", "psd_report_refused");
     h.get_by_label("閉じる").click();
     h.run();
-    assert!(h.state().state.psd.report.is_none());
+    assert!(h.psd().report.is_none());
     // 英語
-    h.state_mut().state.lang = Lang::En;
+    h.set_lang(Lang::En);
     apply(
         &mut h,
         Action::Psd(PsdAction::Import {
@@ -879,15 +897,15 @@ fn importing_a_psd_adds_a_set_and_a_refused_one_shows_its_reasons() {
     );
     settle(&mut h);
     h.get_by_label("Close");
-    assert!(h.state().state.message.contains("PSB (large document)"));
+    assert!(h.message().contains("PSB files cannot be imported"));
 }
 
-/// 層 ID を持たない 2 層の PSD を書く（書き手は ID を必ず書くので、lyid のタグを同じ長さの別のタグに書き換える）。
+/// レイヤー ID を持たない 2 レイヤーの PSD を書く（書き手は ID を必ず書くので、lyid のタグを同じ長さの別のタグに書き換える）。
 fn psd_without_layer_ids(path: &Path) {
     psd_without_layer_ids_with(path, false)
 }
 
-/// `dissolve` のとき、下の層の合成モードを取り込めない「ディゾルブ」にする（取り込みでは通常になる＝変わる。確かめの窓が出る）。
+/// `dissolve` のとき、下のレイヤーの合成モードを取り込めない「ディゾルブ」にする（取り込みでは通常になる＝変わる。確認のウィンドウが出る）。
 fn psd_without_layer_ids_with(path: &Path, dissolve: bool) {
     use pigmentra_io::psd::{self, Document, Layer, Limits};
     let layer = |id: i32, name: &str, rgba: [u8; 4]| Layer {
@@ -901,7 +919,10 @@ fn psd_without_layer_ids_with(path: &Path, dissolve: bool) {
     let doc = Document {
         width: 8,
         height: 8,
-        layers: vec![layer(2, "上", [0, 0, 255, 255]), layer(1, "下", [255, 0, 0, 255])],
+        layers: vec![
+            layer(2, "上", [0, 0, 255, 255]),
+            layer(1, "下", [255, 0, 0, 255]),
+        ],
         composite_rgba: None,
     };
     let mut bytes = psd::write(&doc, &Limits::default()).unwrap();
@@ -911,7 +932,10 @@ fn psd_without_layer_ids_with(path: &Path, dissolve: bool) {
         at += i + 4;
     }
     if dissolve {
-        let i = bytes.windows(8).position(|w| w == b"8BIMnorm").expect("層の記録の合成モード");
+        let i = bytes
+            .windows(8)
+            .position(|w| w == b"8BIMnorm")
+            .expect("レイヤーの記録の合成モード");
         bytes[i + 4..i + 8].copy_from_slice(b"diss");
     }
     std::fs::write(path, bytes).unwrap();
@@ -934,46 +958,71 @@ fn importing_a_psd_that_loses_something_lists_it_first_and_imports_only_after_th
         settle(h);
     };
     import(&mut h);
-    assert!(h.state().state.psd.import_check.is_some());
-    assert_eq!(h.state().state.sets.len(), 1, "確かめるまで入れない");
+    assert!(h.psd().import_check.is_some());
+    assert_eq!(h.sets().len(), 1, "確かめるまで入れない");
     let texts = window_texts(&h, "psd-import");
-    for want in ["レイヤー ID の欠落・重複", "レイヤーのメタデータ", "変わる", "無視", "下、上"] {
+    for want in [
+        "レイヤー ID の欠落・重複",
+        "レイヤーのメタデータ",
+        "変わる",
+        "無視",
+        "下、上",
+    ] {
         assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
     }
     // PSD の内部のタグ名（4 文字のキー）は画面に出さない
-    assert!(texts.iter().all(|t| !t.contains("lnsr") && !t.contains("lyid")), "{texts:?}");
     assert!(
-        texts.iter().any(|t| t.contains("Ids.psd") && t.contains("変わる 1") && t.contains("無視 2")),
+        texts
+            .iter()
+            .all(|t| !t.contains("lnsr") && !t.contains("lyid")),
+        "{texts:?}"
+    );
+    assert!(
+        texts
+            .iter()
+            .any(|t| t.contains("Ids.psd") && t.contains("変わる 1") && t.contains("無視 2")),
         "{texts:?}"
     );
     shot(&mut h, "psd-import", "psd_import_check");
     // やめる: 何も入れない
     h.get_by_label("やめる").click();
     h.run();
-    assert!(h.state().state.psd.import_check.is_none());
-    assert_eq!(h.state().state.sets.len(), 1);
+    assert!(h.psd().import_check.is_none());
+    assert_eq!(h.sets().len(), 1);
     // 英語で、もう一度読んで取り込む
-    h.state_mut().state.lang = Lang::En;
+    h.set_lang(Lang::En);
     import(&mut h);
     let texts = window_texts(&h, "psd-import");
-    for want in ["Missing or duplicate layer IDs", "Layer metadata", "Changed", "Ignored"] {
+    for want in [
+        "Missing or duplicate layer IDs",
+        "Layer metadata",
+        "Changed",
+        "Ignored",
+    ] {
         assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
     }
-    assert!(texts.iter().all(|t| !t.contains("lnsr") && !t.contains("lyid")), "{texts:?}");
-    // 日本語が残ってよいのは、利用者の名前（層の名前）だけ
     assert!(
-        texts.iter().all(|t| !has_japanese(t) || t == "下, 上" || t == "下"),
+        texts
+            .iter()
+            .all(|t| !t.contains("lnsr") && !t.contains("lyid")),
+        "{texts:?}"
+    );
+    // 日本語が残ってよいのは、利用者の名前（レイヤーの名前）だけ
+    assert!(
+        texts
+            .iter()
+            .all(|t| !has_japanese(t) || t == "下, 上" || t == "下"),
         "{texts:?}"
     );
     shot(&mut h, "psd-import", "psd_import_check_english");
     h.get_by_label("Import").click();
     h.run();
-    assert!(h.state().state.psd.import_check.is_none());
-    assert_eq!(h.state().state.sets.len(), 2);
-    assert_eq!(h.state().state.sets.current().name, "Ids");
+    assert!(h.psd().import_check.is_none());
+    assert_eq!(h.sets().len(), 2);
+    assert_eq!(h.sets().current().name, "Ids");
 }
 
-/// 窓の中に描いた文字（描いた順）。
+/// ウィンドウの中に描いた文字（描いた順）。
 fn window_texts(h: &Harness<'_, PigmentraApp>, window: &str) -> Vec<String> {
     use egui::epaint::Shape;
     fn walk(shape: &Shape, area: egui::Rect, out: &mut Vec<String>) {
@@ -998,7 +1047,7 @@ fn window_texts(h: &Harness<'_, PigmentraApp>, window: &str) -> Vec<String> {
     out
 }
 
-/// 窓の中の、名前の部品の中心（同じ名前のドックの部品に取り違えない）。
+/// ウィンドウの中の、名前の部品の中心（同じ名前のドックの部品に取り違えない）。
 fn in_window(h: &Harness<'_, PigmentraApp>, window: &str, label: &str) -> egui::Pos2 {
     let area = pigmentra_app::windows::window_rect(&h.ctx, window)
         .unwrap_or_else(|| panic!("{window} を描いていない"));
@@ -1009,21 +1058,21 @@ fn in_window(h: &Harness<'_, PigmentraApp>, window: &str, label: &str) -> egui::
 fn exporting_a_psd_with_an_inverted_mask_lists_what_it_bakes_and_writes_only_after_the_yes() {
     let dir = TempDir::new("psd-bake");
     let mut h = app(1280.0, 800.0, 64);
-    let layer = h.state().state.selected_layer.unwrap();
+    let layer = h.selected_layer().unwrap();
     apply(&mut h, Action::M2(pigmentra_app::m2::Edit::AddMask(layer)));
     // マスクそのものは PSD に書ける。PSD に非破壊の反転が無い、反転したマスクは、反転した値の画素に焼く
     apply(
         &mut h,
         Action::M2(pigmentra_app::m2::Edit::MaskInverted(layer, true)),
     );
-    let before = h.state().state.doc.revision();
+    let before = h.doc().revision();
     apply(
         &mut h,
         Action::Psd(PsdAction::Export(dir.0.join("out.psd"))),
     );
     settle(&mut h);
     assert!(dir.files().is_empty(), "確かめるまで何も書かない");
-    assert!(h.state().state.psd.notes_confirm.is_some());
+    assert!(h.psd().notes_confirm.is_some());
     let texts = window_texts(&h, "psd-bake");
     assert!(texts.iter().any(|t| t == "反転したマスク"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "マスクの画素へ"), "{texts:?}");
@@ -1032,7 +1081,7 @@ fn exporting_a_psd_with_an_inverted_mask_lists_what_it_bakes_and_writes_only_aft
     // やめる
     h.get_by_label("やめる").click();
     h.run();
-    assert!(h.state().state.psd.notes_confirm.is_none());
+    assert!(h.psd().notes_confirm.is_none());
     assert!(dir.files().is_empty());
     // もう一度、書く
     apply(
@@ -1044,19 +1093,11 @@ fn exporting_a_psd_with_an_inverted_mask_lists_what_it_bakes_and_writes_only_aft
     h.run();
     settle(&mut h);
     assert_eq!(dir.files(), ["out.psd"]);
-    assert!(h.state().state.message.contains("書き出しました"));
-    assert_eq!(h.state().state.doc.revision(), before, "文書は変わらない");
-    assert!(h
-        .state()
-        .state
-        .doc
-        .layer(layer)
-        .unwrap()
-        .mask()
-        .unwrap()
-        .inverted());
+    assert!(h.message().contains("書き出しました"));
+    assert_eq!(h.doc().revision(), before, "文書は変わらない");
+    assert!(h.doc().layer(layer).unwrap().mask().unwrap().inverted());
     // 英語
-    h.state_mut().state.lang = Lang::En;
+    h.set_lang(Lang::En);
     apply(
         &mut h,
         Action::Psd(PsdAction::Export(dir.0.join("again.psd"))),
@@ -1065,8 +1106,8 @@ fn exporting_a_psd_with_an_inverted_mask_lists_what_it_bakes_and_writes_only_aft
     let texts = window_texts(&h, "psd-bake");
     assert!(texts.iter().any(|t| t == "Inverted mask"), "{texts:?}");
     assert!(texts.iter().any(|t| t == "To mask pixels"), "{texts:?}");
-    // 日本語が残ってよいのは、利用者の名前（層の名前）だけ
-    let layer_name = h.state().state.doc.layer(layer).unwrap().name().to_owned();
+    // 日本語が残ってよいのは、利用者の名前（レイヤーの名前）だけ
+    let layer_name = h.doc().layer(layer).unwrap().name().to_owned();
     assert!(
         texts.iter().all(|t| !has_japanese(t) || *t == layer_name),
         "{texts:?}"
@@ -1085,27 +1126,27 @@ fn the_psd_check_window_lists_bakes_rounds_and_drops_per_channel() {
     let dir = TempDir::new("psd-check");
     let mut h = app(1280.0, 800.0, 64);
     {
-        let s = &mut h.state_mut().state;
-        let base = s.selected_layer.unwrap();
-        paint_left_half(&mut s.doc, base, [200, 80, 40, 255]);
-        s.doc
+        let s = h.app_mut();
+        let base = s.selected_layer().unwrap();
+        paint_left_half(s.doc_mut(), base, [200, 80, 40, 255]);
+        s.doc_mut()
             .add_filter(
                 base,
                 FilterTarget::Content,
                 FilterSpec::new(EffectSettings::blur(3)).channels(&[Channel::Color]),
             )
             .unwrap();
-        s.doc
+        s.doc_mut()
             .add_anchor(base, AnchorPlacement::Layer, None, None)
             .unwrap();
-        s.doc
+        s.doc_mut()
             .add_fill_layer(
                 "ガラス",
                 &[(Channel::Color, pigmentra_core::Rgba8::new(10, 90, 200, 120))],
                 None,
             )
             .unwrap();
-        s.doc
+        s.doc_mut()
             .add_adjustment_layer(
                 "明るさ",
                 AdjustmentSettings::levels(0.3, 1.0, 1.234, 0.0, 1.0).unwrap(),
@@ -1113,7 +1154,7 @@ fn the_psd_check_window_lists_bakes_rounds_and_drops_per_channel() {
                 None,
             )
             .unwrap();
-        s.psd.export.channels = vec![Channel::Color, Channel::Roughness];
+        s.psd_mut().export.channels = vec![Channel::Color, Channel::Roughness];
     }
     apply(
         &mut h,
@@ -1169,18 +1210,12 @@ fn the_psd_export_window_chooses_the_mode_and_channels_and_asks_for_the_file() {
     // 方式
     let at = in_window(&h, "psd-export", "平らに 1 枚");
     click(&mut h, at);
-    assert_eq!(
-        h.state().state.psd.export.mode,
-        pigmentra_io::psd::ExportMode::Flat
-    );
+    assert_eq!(h.psd().export.mode, pigmentra_io::psd::ExportMode::Flat);
     let at = in_window(&h, "psd-export", "焼き込んで書く");
     click(&mut h, at);
-    assert_eq!(
-        h.state().state.psd.export.mode,
-        pigmentra_io::psd::ExportMode::Bake
-    );
+    assert_eq!(h.psd().export.mode, pigmentra_io::psd::ExportMode::Bake);
     // チャンネル: 足す・外す・最後の 1 つは外せない
-    let channels = |h: &Harness<'_, PigmentraApp>| h.state().state.psd.export.channels.clone();
+    let channels = |h: &Harness<'_, PigmentraApp>| h.psd().export.channels.clone();
     assert_eq!(channels(&h), [Channel::Color]);
     let at = in_window(&h, "psd-export", "ラフネス");
     click(&mut h, at);
@@ -1191,19 +1226,16 @@ fn the_psd_export_window_chooses_the_mode_and_channels_and_asks_for_the_file() {
     let at = in_window(&h, "psd-export", "ラフネス");
     click(&mut h, at);
     assert_eq!(channels(&h), [Channel::Roughness], "最後の 1 つは外せない");
-    // 書き出し…: 窓を閉じて、書き出す先を選ぶ窓を頼む。初めのファイル名は 1 つのチャンネルなら末尾にチャンネル
-    let name = pigmentra_app::psd::default_export_name(&h.state().state);
+    // 書き出し…: ウィンドウを閉じて、書き出す先を選ぶウィンドウを頼む。初めのファイル名は 1 つのチャンネルなら末尾にチャンネル
+    let name = pigmentra_app::psd::default_export_name(h.app());
     assert!(name.ends_with("_Roughness.psd"), "{name}");
     let at = in_window(&h, "psd-export", "書き出し…");
     click(&mut h, at);
-    assert!(!h.state().state.psd.options_open);
-    assert_eq!(
-        h.state().state.dialog_request,
-        Some(DialogRequest::PsdExport)
-    );
-    // 英語: 窓の文字に日本語が残らない。やめるで閉じる
-    h.state_mut().state.dialog_request = None;
-    h.state_mut().state.lang = Lang::En;
+    assert!(!h.psd().options_open);
+    assert_eq!(*h.dialog_request(), Some(DialogRequest::PsdExport));
+    // 英語: ウィンドウの文字に日本語が残らない。やめるで閉じる
+    *h.dialog_request_mut() = None;
+    h.set_lang(Lang::En);
     apply(&mut h, Action::Psd(PsdAction::ExportDialog));
     let texts = window_texts(&h, "psd-export");
     for want in [
@@ -1221,7 +1253,629 @@ fn the_psd_export_window_chooses_the_mode_and_channels_and_asks_for_the_file() {
     shot(&mut h, "psd-export", "psd_export_options_english");
     let at = in_window(&h, "psd-export", "Cancel");
     click(&mut h, at);
-    assert!(!h.state().state.psd.options_open);
+    assert!(!h.psd().options_open);
+}
+
+// ───────── 書き出しのウィンドウ ─────────
+
+/// 書き出しのウィンドウの出力テンプレートのドロップダウンを開いて、出力テンプレートを選ぶ。
+fn pick_form(h: &mut Harness<'_, PigmentraApp>, from: &str, to: &str) {
+    let at = in_window(
+        h,
+        "export",
+        &format!(
+            "{}: {from}",
+            h_label(h, "出力テンプレート", "Output Template")
+        ),
+    );
+    click(h, at);
+    let at = popup_item(h, to).center();
+    click(h, at);
+}
+
+/// 画面の言語に合う名前。
+fn h_label<'a>(h: &Harness<'_, PigmentraApp>, ja: &'a str, en: &'a str) -> &'a str {
+    if h.lang() == Lang::En {
+        en
+    } else {
+        ja
+    }
+}
+
+/// 書き出し先を決めて、書き出しのウィンドウの絵を撮る（書き出す先は毎回違う道にならないよう、決まった道を置く）。
+fn shot_form(h: &mut Harness<'_, PigmentraApp>, name: &str) {
+    let form = h.app().export_form();
+    let chosen = if form.writes_file() {
+        PathBuf::from("/out/Texture_Color.png")
+    } else {
+        PathBuf::from("/out/Textures")
+    };
+    apply(h, Action::Export(ExportAction::Destination(chosen)));
+    shot(h, "export", name);
+}
+
+#[test]
+fn the_export_window_picks_each_template_and_remembers_it_in_both_languages() {
+    let mut h = two_sets_app();
+    let at = menu_title(&h, "ファイル").center();
+    click(&mut h, at);
+    let at = popup_item(&h, "テクスチャを書き出す…").center();
+    click(&mut h, at);
+    assert!(h.export().window.open);
+    // 初めの出力テンプレートは「今のチャンネル」
+    assert_eq!(
+        h.app().export_form(),
+        pigmentra_app::export::ExportForm::ChannelPng
+    );
+    let texts = window_texts(&h, "export");
+    for want in [
+        "テクスチャを書き出す",
+        "テクスチャセット",
+        "出力先",
+        "選ぶ…",
+        "出力テンプレート",
+        "今のチャンネル",
+        "パディング",
+        "無限に広げる",
+        "書き出すファイル",
+        "キャンセル",
+        "書き出す",
+    ] {
+        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
+    }
+    for text in &texts {
+        assert_plain("書き出しのウィンドウ", text);
+    }
+    // 「形」「余白」「書き出す先」の言葉は画面に出さない
+    for old in ["形", "余白", "書き出す先"] {
+        assert!(texts.iter().all(|t| !t.contains(old)), "{old}: {texts:?}");
+    }
+    // 出力テンプレートごとの絵（日本語）
+    let forms = [
+        ("今のチャンネル", "export_window_channel"),
+        ("チャンネルごと", "export_window_channels"),
+        ("Unity Standard / URP Lit", "export_window_unity_standard"),
+        ("HDRP Lit", "export_window_hdrp"),
+        ("lilToon", "export_window_liltoon"),
+    ];
+    let mut current = forms[0].0;
+    shot_form(&mut h, forms[0].1);
+    for (label, name) in &forms[1..] {
+        pick_form(&mut h, current, label);
+        current = label;
+        assert_eq!(h.app().export_form().name(Lang::Ja), *label);
+        shot_form(&mut h, name);
+    }
+    // 出力テンプレートは設定に覚える（保存する設定にも入る）
+    assert_eq!(
+        h.app().settings().export_form,
+        pigmentra_app::export::ExportForm::LilToon
+    );
+    // 閉じて開き直しても、同じ出力テンプレート
+    apply(&mut h, Action::Export(ExportAction::CloseWindow));
+    assert!(
+        pigmentra_app::windows::window_rect(&h.ctx, "export").is_none() || !h.export().window.open
+    );
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    assert_eq!(h.app().export_form().name(Lang::Ja), "lilToon");
+    // 英語: 文字に日本語が残らず、出力テンプレートごとの絵
+    h.set_lang(Lang::En);
+    h.run();
+    let texts = window_texts(&h, "export");
+    for want in [
+        "Export Textures",
+        "Texture Sets",
+        "Output Path",
+        "Choose…",
+        "Output Template",
+        "lilToon",
+        "Padding",
+        "Dilation infinite",
+        "Files to Export",
+        "Cancel",
+        "Export",
+    ] {
+        assert!(texts.iter().any(|t| t == want), "{want}: {texts:?}");
+    }
+    assert!(texts.iter().all(|t| !has_japanese(t)), "{texts:?}");
+    for text in &texts {
+        assert_plain("export window", text);
+    }
+    for old in ["Type", "Destination"] {
+        assert!(texts.iter().all(|t| !t.contains(old)), "{old}: {texts:?}");
+    }
+    let english = [
+        "Current Channel",
+        "Per Channel",
+        "Unity Standard / URP Lit",
+        "HDRP Lit",
+        "lilToon",
+    ];
+    let names = [
+        "export_window_channel_english",
+        "export_window_channels_english",
+        "export_window_unity_standard_english",
+        "export_window_hdrp_english",
+        "export_window_liltoon_english",
+    ];
+    let mut current = english[4];
+    for (label, name) in english.iter().zip(names) {
+        if *label != current {
+            pick_form(&mut h, current, label);
+            current = label;
+        }
+        shot_form(&mut h, name);
+    }
+}
+
+#[test]
+fn the_export_window_chooses_the_output_path_and_the_padding_and_closes_with_the_buttons() {
+    let mut h = two_sets_app();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    // 出力先が決まっていない間（保存していないプロジェクト）は書き出せない
+    let button = h.get_by_label("書き出す");
+    assert!(
+        button.accesskit_node().is_disabled(),
+        "先が無い間は押せない"
+    );
+    // 「選ぶ…」は出力先を選ぶウィンドウ（OS）を頼むだけ
+    let at = in_window(&h, "export", "選ぶ…");
+    click(&mut h, at);
+    assert_eq!(*h.dialog_request(), Some(DialogRequest::ExportDestination));
+    *h.dialog_request_mut() = None;
+    // パディング: 設定の「書き出しのパディング」と同じ値を、ここから替えられる
+    assert_eq!(h.export().padding, -1);
+    let at = in_window(&h, "export", "パディング: 無限に広げる");
+    click(&mut h, at);
+    let at = popup_item(&h, "8 px 広げる").center();
+    click(&mut h, at);
+    assert_eq!(h.export().padding, 8);
+    assert_eq!(h.app().settings().export_padding, 8);
+    in_window(&h, "export", "パディング: 8 px 広げる");
+    // キャンセル・閉じる・Esc で閉じる
+    let at = in_window(&h, "export", "キャンセル");
+    click(&mut h, at);
+    assert!(!h.export().window.open);
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    let at = in_window(&h, "export", "ウィンドウを閉じる");
+    click(&mut h, at);
+    assert!(!h.export().window.open);
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    let rect = pigmentra_app::windows::window_rect(&h.ctx, "export").unwrap();
+    h.event(egui::Event::PointerMoved(rect.center()));
+    h.step();
+    key(&h, Key::Escape, egui::Modifiers::NONE);
+    h.run();
+    assert!(!h.export().window.open, "Esc で閉じる");
+}
+
+#[test]
+fn the_export_window_writes_what_the_menu_items_wrote_and_asks_before_replacing() {
+    let dir = TempDir::new("export-window");
+    let mut h = two_sets_app();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    pick_form(&mut h, "今のチャンネル", "Unity Standard / URP Lit");
+    // 先を選ぶと書き出せる
+    apply(
+        &mut h,
+        Action::Export(ExportAction::Destination(dir.0.clone())),
+    );
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    assert!(h.export().is_exporting());
+    assert!(!h.export().window.open, "書き始めたら閉じる");
+    settle(&mut h);
+    assert_eq!(
+        dir.files(),
+        ["Texture_Hair_Albedo.png", "Texture_Skin_Albedo.png"]
+    );
+    assert!(h.export().report.is_some(), "結果のウィンドウ");
+    h.get_by_label("閉じる").click();
+    h.run();
+    // もう一度: もうあるファイルを確かめる。やめるとウィンドウに戻り、置き換えると書いて閉じる
+    let before = std::fs::read(dir.0.join("Texture_Skin_Albedo.png")).unwrap();
+    {
+        let s = h.app_mut();
+        let layer = s.selected_layer().unwrap();
+        s.doc_mut().set_layer_opacity(layer, 0.5, false).unwrap();
+    }
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    assert!(h.export().confirm.is_some());
+    assert!(!h.export().is_exporting());
+    let at = in_window(&h, "export-confirm", "やめる");
+    click(&mut h, at);
+    assert!(h.export().confirm.is_none());
+    assert!(h.export().window.open, "やめたらウィンドウに戻る");
+    assert_eq!(
+        std::fs::read(dir.0.join("Texture_Skin_Albedo.png")).unwrap(),
+        before
+    );
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    h.get_by_label("置き換える").click();
+    h.run();
+    assert!(!h.export().window.open);
+    settle(&mut h);
+    assert_ne!(
+        std::fs::read(dir.0.join("Texture_Skin_Albedo.png")).unwrap(),
+        before,
+        "置き換えた"
+    );
+}
+
+#[test]
+fn the_export_window_is_a_command_without_a_default_key_that_the_user_can_assign() {
+    use pigmentra_app::keymap::Scope;
+    let mut h = app(1280.0, 800.0, 64);
+    // Ctrl+Shift+E は表示レイヤーの結合が使っているので、既定のキーは付けない。操作は一覧にあり、割り当てを選べる
+    let command = pigmentra_app::commands::find("file.export").expect("操作の一覧にある");
+    assert_eq!(
+        command.runnable(),
+        Some(Action::Export(ExportAction::OpenWindow))
+    );
+    assert_eq!(pigmentra_app::shortcuts::menu_key("file.export"), None);
+    let group: pigmentra_app::keyconfig::GroupKey = ("file.export", Scope::Everywhere);
+    assert!(
+        pigmentra_app::shortcuts::editor::all_groups(h.app()).contains(&group),
+        "ショートカットの設定の一覧に出る"
+    );
+    // 空いているキーを割り当てると、そのキーでウィンドウが開く
+    let trigger = pigmentra_app::keyconfig::parse_trigger("Ctrl+Alt+E").unwrap();
+    h.keys_mut().set(group, vec![trigger]);
+    h.app_mut().keys_changed();
+    h.run();
+    key(
+        &h,
+        Key::E,
+        egui::Modifiers {
+            alt: true,
+            ..egui::Modifiers::COMMAND
+        },
+    );
+    h.run();
+    assert!(h.export().window.open);
+    // メニューの項目にも、割り当てたキーが出る
+    apply(&mut h, Action::Export(ExportAction::CloseWindow));
+    let at = menu_title(&h, "ファイル").center();
+    click(&mut h, at);
+    popup_item(&h, "テクスチャを書き出す…");
+    assert!(
+        pigmentra_app::shortcuts::menu_key("file.export").is_some(),
+        "割り当てたキーが、メニューの項目の右に出る"
+    );
+}
+
+/// 「前と同じ設定で書き出す」はメニューの「テクスチャを書き出す…」の下にあり、既定のキーは無く、設定で割り当てられる。まだ書き出していなければウィンドウが開く。
+#[test]
+fn export_again_is_a_menu_item_under_export_and_a_command_the_user_can_assign() {
+    use pigmentra_app::keymap::Scope;
+    let mut h = app(1280.0, 800.0, 64);
+    let command = pigmentra_app::commands::find("file.export_again").expect("操作の一覧にある");
+    assert_eq!(
+        command.runnable(),
+        Some(Action::Export(ExportAction::Again))
+    );
+    assert_eq!(
+        pigmentra_app::shortcuts::menu_key("file.export_again"),
+        None
+    );
+    let group: pigmentra_app::keyconfig::GroupKey = ("file.export_again", Scope::Everywhere);
+    assert!(pigmentra_app::shortcuts::editor::all_groups(h.app()).contains(&group));
+    let at = menu_title(&h, "ファイル").center();
+    click(&mut h, at);
+    let export = popup_item(&h, "テクスチャを書き出す…");
+    let again = popup_item(&h, "前と同じ設定で書き出す");
+    assert!(again.top() > export.top() && again.top() < export.bottom() + 40.0);
+    // まだ書き出していないので、押すと書き出しのウィンドウが開く
+    assert!(!h.export().window.open);
+    click(&mut h, again.center());
+    assert!(h.export().window.open);
+    // 空いているキーを割り当てると、そのキーでも実行できる（描いている最中でなければ）
+    apply(&mut h, Action::Export(ExportAction::CloseWindow));
+    let trigger = pigmentra_app::keyconfig::parse_trigger("Ctrl+Alt+R").unwrap();
+    h.keys_mut().set(group, vec![trigger]);
+    h.app_mut().keys_changed();
+    h.run();
+    key(
+        &h,
+        Key::R,
+        egui::Modifiers {
+            alt: true,
+            ..egui::Modifiers::COMMAND
+        },
+    );
+    h.run();
+    assert!(h.export().window.open);
+}
+
+/// 置き換えの確認のウィンドウ（モーダル）が前に出ている間、はみ出して見えている下の書き出しのウィンドウは押しを受けない
+/// （書き出しのウィンドウもモーダルにすると、確認のウィンドウの外の押しが下のウィンドウへ通り、閉じてしまう）。
+#[test]
+fn the_export_window_below_the_replace_confirm_does_not_take_clicks() {
+    let dir = TempDir::new("below-confirm");
+    let mut h = two_sets_app();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    pick_form(&mut h, "今のチャンネル", "Unity Standard / URP Lit");
+    apply(
+        &mut h,
+        Action::Export(ExportAction::Destination(dir.0.clone())),
+    );
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    settle(&mut h);
+    h.get_by_label("閉じる").click();
+    h.run();
+    // 2 度目: もうあるファイルの確認が出る。書き出しのウィンドウを横へ動かし、確認のウィンドウからはみ出させる
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    h.ui_mut().export_window_offset = egui::vec2(-420.0, 0.0);
+    h.run();
+    h.step();
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    assert!(h.export().confirm.is_some());
+    h.run();
+    let confirm = pigmentra_app::windows::window_rect(&h.ctx, "export-confirm").unwrap();
+    let target = in_window(&h, "export", "キャンセル");
+    assert!(!confirm.contains(target), "確認のウィンドウの外にある");
+    click(&mut h, target);
+    assert!(
+        h.export().window.open,
+        "確認のウィンドウの間は、下のウィンドウの「キャンセル」を押しても閉じない"
+    );
+    assert!(h.export().confirm.is_some());
+}
+
+/// 置き換えの確認が前にあるときの Esc は、確認だけを閉じる（書き出しのウィンドウは開いたまま、確認をやめたあとのここへ戻れる）。
+#[test]
+fn escape_closes_only_the_replace_confirm_and_leaves_the_export_window() {
+    let dir = TempDir::new("esc-confirm");
+    let mut h = two_sets_app();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    pick_form(&mut h, "今のチャンネル", "Unity Standard / URP Lit");
+    apply(
+        &mut h,
+        Action::Export(ExportAction::Destination(dir.0.clone())),
+    );
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    settle(&mut h);
+    h.get_by_label("閉じる").click();
+    h.run();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    assert!(h.export().confirm.is_some());
+    // ポインタは書き出しのウィンドウの上にある（ウィンドウだけが Esc を受ける位置）
+    let rect = pigmentra_app::windows::window_rect(&h.ctx, "export").unwrap();
+    h.event(egui::Event::PointerMoved(rect.center()));
+    h.step();
+    key(&h, Key::Escape, egui::Modifiers::NONE);
+    h.run();
+    assert!(h.export().confirm.is_none(), "確認が閉じる");
+    assert!(h.export().window.open, "書き出しのウィンドウは開いたまま");
+    // 確認が無くなれば、次の Esc で書き出しのウィンドウが閉じる
+    key(&h, Key::Escape, egui::Modifiers::NONE);
+    h.run();
+    assert!(!h.export().window.open);
+}
+
+/// 3 つのセット（Skin・Hair・Accessory。Skin は Roughness も、Hair は Emission も使う）を持つ画面。書くファイルが色空間の違う物にもなる。
+fn three_sets_app() -> Harness<'static, PigmentraApp> {
+    let mut h = two_sets_app();
+    {
+        let s = h.app_mut();
+        let hair = 1 - s.sets().current_index();
+        let layer = s.selected_layer().unwrap();
+        s.doc_mut()
+            .set_channel_enabled(layer, Channel::Roughness, true)
+            .unwrap();
+        let doc = s.set_doc_mut(hair);
+        let hair_layer = doc.layers()[0].id();
+        doc.set_channel_enabled(hair_layer, Channel::Emission, true)
+            .unwrap();
+        let uid = s.add_texture_set().unwrap();
+        s.rename_set(uid, "Accessory").unwrap();
+    }
+    h.run();
+    h
+}
+
+/// 書き出しのウィンドウの、テクスチャセットのチェック（役割で探す。同じ名前のドックの部品に取り違えない）。
+fn set_check<'a>(h: &'a Harness<'_, PigmentraApp>, name: &'a str) -> egui_kittest::Node<'a> {
+    let area = pigmentra_app::windows::window_rect(&h.ctx, "export").expect("書き出しのウィンドウ");
+    h.get_all_by_role_and_label(egui::accesskit::Role::CheckBox, name)
+        .find(|n| area.contains_rect(n.rect()))
+        .unwrap_or_else(|| panic!("{name}: ウィンドウの中のチェックが無い"))
+}
+
+fn export_button_disabled(h: &Harness<'_, PigmentraApp>) -> bool {
+    let area = pigmentra_app::windows::window_rect(&h.ctx, "export").unwrap();
+    let label = h_label(h, "書き出す", "Export");
+    h.get_all_by_label(label)
+        .find(|n| area.contains_rect(n.rect()))
+        .expect("書き出すボタン")
+        .accesskit_node()
+        .is_disabled()
+}
+
+#[test]
+fn the_export_window_checks_sets_and_lists_the_files_it_will_write() {
+    let dir = TempDir::new("export-sets");
+    let mut h = three_sets_app();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    pick_form(&mut h, "今のチャンネル", "Unity Standard / URP Lit");
+    apply(
+        &mut h,
+        Action::Export(ExportAction::Destination(dir.0.clone())),
+    );
+    let uids: Vec<u32> = (0..3).map(|i| h.sets().get(i).unwrap().uid).collect();
+    // 3 つのセットがチェック済みで並び、書くファイルが、名前・色空間の順に出る
+    let texts = window_texts(&h, "export");
+    for name in ["Skin", "Hair", "Accessory"] {
+        assert!(texts.iter().any(|t| t == name), "{name}: {texts:?}");
+        assert!(!set_check(&h, name).accesskit_node().is_disabled());
+    }
+    for file in [
+        "Texture_Skin_Albedo.png",
+        "Texture_Skin_MetallicSmoothness.png",
+        "Texture_Hair_Albedo.png",
+        "Texture_Hair_Emission.png",
+        "Texture_Accessory_Albedo.png",
+    ] {
+        assert!(texts.iter().any(|t| t == file), "{file}: {texts:?}");
+    }
+    assert!(texts.iter().any(|t| t == "sRGB") && texts.iter().any(|t| t == "リニア"));
+    assert!(!export_button_disabled(&h));
+    // Hair を外すと、その名前のファイルは一覧から消え、ほかは残る
+    set_check(&h, "Hair").click();
+    h.run();
+    assert_eq!(h.app().export_checked_uids(), [uids[0], uids[2]]);
+    let texts = window_texts(&h, "export");
+    assert!(!texts.iter().any(|t| t.contains("_Hair_")), "{texts:?}");
+    assert!(texts.iter().any(|t| t == "Texture_Skin_Albedo.png"));
+    // 3 つのセットで 1 つ外した形の絵（日英）
+    apply(
+        &mut h,
+        Action::Export(ExportAction::SetChecked {
+            uid: uids[2],
+            on: false,
+        }),
+    );
+    apply(
+        &mut h,
+        Action::Export(ExportAction::SetChecked {
+            uid: uids[1],
+            on: true,
+        }),
+    );
+    apply(
+        &mut h,
+        Action::Export(ExportAction::Destination(PathBuf::from("/out/Textures"))),
+    );
+    shot(&mut h, "export", "export_window_sets_unchecked");
+    h.set_lang(Lang::En);
+    h.run();
+    shot(&mut h, "export", "export_window_sets_unchecked_english");
+    h.set_lang(Lang::Ja);
+    h.run();
+    apply(
+        &mut h,
+        Action::Export(ExportAction::Destination(dir.0.clone())),
+    );
+    apply(
+        &mut h,
+        Action::Export(ExportAction::SetChecked {
+            uid: uids[2],
+            on: true,
+        }),
+    );
+    // 1 つも入っていないと「書き出す」は押せない（一覧も空）
+    assert_eq!(h.app().export_checked_uids(), uids);
+    for name in ["Skin", "Hair", "Accessory"] {
+        set_check(&h, name).click();
+        h.run();
+    }
+    assert!(h.app().export_checked_uids().is_empty());
+    assert!(export_button_disabled(&h));
+    assert!(!window_texts(&h, "export")
+        .iter()
+        .any(|t| t.ends_with(".png")));
+    // 1 つ入れ直して、ボタンから書くと、外したセットは書かない
+    set_check(&h, "Skin").click();
+    h.run();
+    set_check(&h, "Accessory").click();
+    h.run();
+    assert!(!export_button_disabled(&h));
+    let at = in_window(&h, "export", "書き出す");
+    click(&mut h, at);
+    assert!(h.export().is_exporting());
+    settle(&mut h);
+    assert_eq!(
+        dir.files(),
+        [
+            "Texture_Accessory_Albedo.png",
+            "Texture_Accessory_MetallicSmoothness.png",
+            "Texture_Skin_Albedo.png",
+            "Texture_Skin_MetallicSmoothness.png"
+        ]
+    );
+}
+
+#[test]
+fn the_export_window_cannot_uncheck_the_one_set_of_the_current_channel_png() {
+    let mut h = three_sets_app();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    assert_eq!(
+        h.app().export_form(),
+        pigmentra_app::export::ExportForm::ChannelPng
+    );
+    // 今のチャンネルの 1 枚は、今のセット（Accessory）だけが並び、触れない
+    let texts = window_texts(&h, "export");
+    assert!(texts.iter().any(|t| t == "Accessory"), "{texts:?}");
+    assert!(
+        !texts.iter().any(|t| t == "Skin" || t == "Hair"),
+        "{texts:?}"
+    );
+    let node = set_check(&h, "Accessory");
+    assert!(node.accesskit_node().is_disabled());
+    node.click();
+    h.run();
+    assert_eq!(h.app().export_checked_uids().len(), 1);
+    // ほかのテンプレートでは、同じセットも触れる
+    pick_form(&mut h, "今のチャンネル", "チャンネルごと");
+    assert!(!set_check(&h, "Accessory").accesskit_node().is_disabled());
+    assert!(!set_check(&h, "Skin").accesskit_node().is_disabled());
+}
+
+#[test]
+fn the_export_window_fits_the_smallest_screen_and_scrolls_a_long_list_of_sets() {
+    let mut h = app(960.0, 640.0, 64);
+    for i in 0..24 {
+        let uid = h.app_mut().add_texture_set().unwrap();
+        h.app_mut().rename_set(uid, &format!("Set{i:02}")).unwrap();
+    }
+    h.run();
+    apply(&mut h, Action::Export(ExportAction::OpenWindow));
+    pick_form(&mut h, "今のチャンネル", "チャンネルごと");
+    let rect = pigmentra_app::windows::window_rect(&h.ctx, "export").unwrap();
+    let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), vec2(960.0, 640.0));
+    assert!(screen.contains_rect(rect), "{rect:?} は画面からはみ出す");
+    // 左の一覧は欄の中に収まる行だけを描き、ボタンは下の帯の中にある
+    let button = in_window(&h, "export", "書き出す");
+    assert!(rect.contains(button));
+    let first = set_check(&h, "Set00").rect();
+    assert!(rect.contains_rect(first));
+    assert!(
+        h.query_all_by_label("Set23").next().is_none(),
+        "欄に入らない行は描かない"
+    );
+    // ホイールで送ると、最後の行に届く
+    for _ in 0..6 {
+        h.event(egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -80.0),
+            modifiers: egui::Modifiers::NONE,
+            phase: egui::TouchPhase::Move,
+        });
+        move_to(&h, pos2(rect.left() + 100.0, rect.top() + 150.0));
+        h.run();
+    }
+    let last = set_check(&h, "Set23").rect();
+    assert!(rect.contains_rect(last), "{last:?} / {rect:?}");
+    // 最後のセットも外せる
+    set_check(&h, "Set23").click();
+    h.run();
+    assert!(!h
+        .app()
+        .export_checked_uids()
+        .contains(&h.sets().get(24).unwrap().uid));
+    // 書くファイルの一覧も、欄の中で送れる（行の数が欄を超えても、はみ出さない）
+    assert!(
+        h.app_mut().export_preview().files.len() > 13,
+        "欄の行数を超える一覧"
+    );
 }
 
 // ───────── 画面なしの保存の往復（Windows 向けに組んで wine でも回す） ─────────
@@ -1232,37 +1886,41 @@ fn headless_baked_mesh_maps_survive_save_and_reopen() {
     let dir = TempDir::new("hsave");
     let path = dir.0.join("baked.pgt");
     let quick = |s: &mut AppState| {
-        s.bake.settings.maps = vec![MeshMapKind::WorldNormal, MeshMapKind::AmbientOcclusion];
-        s.bake.settings.ao_samples = 8;
-        s.bake.settings.padding = 4;
+        s.bake_mut().settings.maps = vec![MeshMapKind::WorldNormal, MeshMapKind::AmbientOcclusion];
+        s.bake_mut().settings.ao_samples = 8;
+        s.bake_mut().settings.padding = 4;
     };
     let mut s = AppState::new(64, 64);
-    s.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    s.apply(Action::LoadDemoModel);
+    s.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    s.act(Action::LoadDemoModel);
     quick(&mut s);
-    s.apply(Action::Bake(BakeAction::Start));
+    s.act(Action::Bake(BakeAction::Start));
     s.wait_bake();
-    assert!(s.modified);
-    assert_eq!(s.sets.current().mesh_maps.unsaved().len(), 2);
-    s.apply(Action::SaveProjectAs(path.clone()));
-    assert!(s.message.contains("メッシュマップ 2 枚"), "{}", s.message);
-    assert!(!s.modified);
+    assert!(s.modified());
+    assert_eq!(s.sets().current().mesh_maps.unsaved().len(), 2);
+    s.act(Action::SaveProjectAs(path.clone()));
     assert!(
-        s.sets.current().mesh_maps.unsaved().is_empty(),
+        s.message().contains("メッシュマップ 2 枚"),
+        "{}",
+        s.message()
+    );
+    assert!(!s.modified());
+    assert!(
+        s.sets().current().mesh_maps.unsaved().is_empty(),
         "書いたら保存済み"
     );
-    let maps: Vec<_> = s.sets.current().mesh_maps.iter().cloned().collect();
+    let maps: Vec<_> = s.sets().current().mesh_maps.iter().cloned().collect();
 
     // 開き直す: 同じ中身（16 bit の正本そのまま）
     let mut again = AppState::new(64, 64);
-    again.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    again.apply(Action::OpenProject(path.clone()));
+    again.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    again.act(Action::OpenProject(path.clone()));
     assert!(
-        again.message.contains("メッシュマップ 2 枚"),
+        again.message().contains("メッシュマップ 2 枚"),
         "{}",
-        again.message
+        again.message()
     );
-    let loaded: Vec<_> = again.sets.current().mesh_maps.iter().cloned().collect();
+    let loaded: Vec<_> = again.sets().current().mesh_maps.iter().cloned().collect();
     assert_eq!(loaded.len(), 2);
     for (a, b) in maps.iter().zip(&loaded) {
         assert_eq!(a.provenance(), b.provenance());
@@ -1273,22 +1931,28 @@ fn headless_baked_mesh_maps_survive_save_and_reopen() {
         );
     }
     assert!(
-        again.sets.current().mesh_maps.unsaved().is_empty(),
+        again.sets().current().mesh_maps.unsaved().is_empty(),
         "開いたものは保存済み"
     );
     // 開いただけでは古くならない: 焼く設定は保存したマップの条件にそろう（モデルが無いあいだは照合できないので「未確認」）
-    assert_eq!((again.bake.settings.padding, again.bake.settings.ao_samples), (4, 8));
+    assert_eq!(
+        (
+            again.bake().settings.padding,
+            again.bake().settings.ao_samples
+        ),
+        (4, 8)
+    );
     let check = again.mesh_map_check(0, MeshMapKind::WorldNormal).unwrap();
     assert_eq!(check.state, MeshMapState::Unverified);
     // 設定を変えれば、前のマップは古い（照合できなくても、条件の違いは分かる）
-    again.bake.settings.padding = 12;
+    again.bake_mut().settings.padding = 12;
     let stale = again.mesh_map_check(0, MeshMapKind::WorldNormal).unwrap();
     assert_eq!(stale.state, MeshMapState::Stale, "設定が焼いたときと違う");
     quick(&mut again);
     let check = again.mesh_map_check(0, MeshMapKind::WorldNormal).unwrap();
     assert_eq!(check.state, MeshMapState::Unverified);
     // 同じモデル・同じ設定なら最新
-    again.apply(Action::LoadDemoModel);
+    again.act(Action::LoadDemoModel);
     for kind in [MeshMapKind::WorldNormal, MeshMapKind::AmbientOcclusion] {
         assert_eq!(
             again.mesh_map_check(0, kind).unwrap().state,
@@ -1298,16 +1962,16 @@ fn headless_baked_mesh_maps_survive_save_and_reopen() {
     }
 
     // もう一度保存しても、焼いていないマップはファイルのバイト列のまま残る
-    again.apply(Action::SaveProject);
+    again.act(Action::SaveProject);
     assert!(
-        again.message.starts_with("保存しました"),
+        again.message().starts_with("保存しました"),
         "{}",
-        again.message
+        again.message()
     );
     assert!(
-        !again.message.contains("メッシュマップ"),
+        !again.message().contains("メッシュマップ"),
         "書き直さない: {}",
-        again.message
+        again.message()
     );
     let project = pigmentra_io::Project::read(&std::fs::read(&path).unwrap()).unwrap();
     let set_id = project.sets()[0].id.clone();
@@ -1319,12 +1983,12 @@ fn headless_baked_mesh_maps_survive_save_and_reopen() {
         assert_eq!(map.provenance().width, 64);
     }
     // 焼き直して保存すると、同じ種類だけ置き換わる
-    again.bake.settings.maps = vec![MeshMapKind::WorldNormal];
-    again.bake.settings.padding = 8;
-    again.apply(Action::Bake(BakeAction::Start));
+    again.bake_mut().settings.maps = vec![MeshMapKind::WorldNormal];
+    again.bake_mut().settings.padding = 8;
+    again.act(Action::Bake(BakeAction::Start));
     again.wait_bake();
-    assert_eq!(again.sets.current().mesh_maps.unsaved().len(), 1);
-    again.apply(Action::SaveProject);
+    assert_eq!(again.sets().current().mesh_maps.unsaved().len(), 1);
+    again.act(Action::SaveProject);
     let project = pigmentra_io::Project::read(&std::fs::read(&path).unwrap()).unwrap();
     let normal = project
         .mesh_map(&set_id, MeshMapKind::WorldNormal, 1 << 30)
@@ -1342,22 +2006,22 @@ fn headless_baked_mesh_maps_survive_save_and_reopen() {
 /// （焼いた場所は保存しない。GPU を使えない環境では省く）。
 #[test]
 fn headless_gpu_baked_mesh_maps_survive_save_and_reopen() {
-    // 窓（harness）は作らないが、確認とベイクが製品のスレッドで GPU の装置を作る。窓を持つ試験と同時に作らないよう、先に貸し出しを取る
+    // ウィンドウ（harness）は作らないが、確認とベイクが製品のスレッドで GPU の装置を作る。ウィンドウを持つ試験と同時に作らないよう、先に貸し出しを取る
     // （確認のループと `wait_bake` で製品のスレッドはこの試験の中で終わるので、試験のスレッドが持てば足りる）
     common::gpu_thread::lease();
     let dir = TempDir::new("hgpu");
     let path = dir.0.join("gpu.pgt");
     let quick = |s: &mut AppState| {
-        s.bake.settings.maps = vec![MeshMapKind::WorldNormal, MeshMapKind::AmbientOcclusion];
-        s.bake.settings.ao_samples = 8;
-        s.bake.settings.padding = 4;
+        s.bake_mut().settings.maps = vec![MeshMapKind::WorldNormal, MeshMapKind::AmbientOcclusion];
+        s.bake_mut().settings.ao_samples = 8;
+        s.bake_mut().settings.padding = 4;
     };
     let mut s = AppState::new(64, 64);
     // 「GPU」はソフトウェアの描画も許す。使えるか確かめる（別のスレッド）
-    s.apply(Action::Bake(BakeAction::Backend(BakeBackend::Gpu)));
+    s.act(Action::Bake(BakeAction::Backend(BakeBackend::Gpu)));
     let start = Instant::now();
     let probe = loop {
-        if let pigmentra_app::bake::GpuProbe::Done { result, .. } = s.bake.gpu_probe() {
+        if let pigmentra_app::bake::GpuProbe::Done { result, .. } = s.bake().gpu_probe() {
             break result;
         }
         assert!(
@@ -1367,49 +2031,58 @@ fn headless_gpu_baked_mesh_maps_survive_save_and_reopen() {
         std::thread::sleep(Duration::from_millis(2));
     };
     if let Err(why) = probe {
-        eprintln!("GPU を使えない環境なので、GPU で焼いた結果の保存と復元の試験は省く: {why}");
+        eprintln!("GPU を使えない環境なので、GPU で焼いた結果の保存と復元のテストは省く: {why}");
+        // CI の画面の試験のジョブは PIGMENTRA_REQUIRE_GPU を付け、アダプターを取れないときに通った扱いにしない（common::canvas_device と同じ）
+        assert!(
+            std::env::var_os("PIGMENTRA_REQUIRE_GPU").is_none(),
+            "PIGMENTRA_REQUIRE_GPU があるのに GPU を使えない: {why}"
+        );
         return;
     }
-    s.apply(Action::LoadDemoModel);
+    s.act(Action::LoadDemoModel);
     quick(&mut s);
-    s.apply(Action::Bake(BakeAction::Start));
+    s.act(Action::Bake(BakeAction::Start));
     s.wait_bake();
     let run = s
-        .sets
+        .sets()
         .current()
         .mesh_maps
         .run()
         .cloned()
         .expect("記録がある");
     assert!(run.used_gpu(), "GPU で焼いた: {:?}", run.fallback_reason);
-    assert_eq!(s.sets.current().mesh_maps.unsaved().len(), 2);
-    let maps: Vec<_> = s.sets.current().mesh_maps.iter().cloned().collect();
+    assert_eq!(s.sets().current().mesh_maps.unsaved().len(), 2);
+    let maps: Vec<_> = s.sets().current().mesh_maps.iter().cloned().collect();
     let normal = &maps[0];
     assert!(
         normal.data().iter().any(|v| *v != normal.data()[0]) && normal.coverage().contains(&1),
         "値も覆いも空でない"
     );
-    s.apply(Action::SaveProjectAs(path.clone()));
-    assert!(s.message.contains("メッシュマップ 2 枚"), "{}", s.message);
-    assert!(s.sets.current().mesh_maps.unsaved().is_empty());
+    s.act(Action::SaveProjectAs(path.clone()));
+    assert!(
+        s.message().contains("メッシュマップ 2 枚"),
+        "{}",
+        s.message()
+    );
+    assert!(s.sets().current().mesh_maps.unsaved().is_empty());
 
     // 開き直す: GPU で焼いた 16 bit の値・覆い・由来がそのまま（保存で丸めたり、CPU で焼き直したりしない）
     let mut again = AppState::new(64, 64);
-    again.bake.backend = BakeBackend::Cpu;
-    again.apply(Action::OpenProject(path));
-    let loaded: Vec<_> = again.sets.current().mesh_maps.iter().cloned().collect();
+    again.bake_mut().backend = BakeBackend::Cpu;
+    again.act(Action::OpenProject(path));
+    let loaded: Vec<_> = again.sets().current().mesh_maps.iter().cloned().collect();
     assert_eq!(loaded.len(), 2);
     for (a, b) in maps.iter().zip(&loaded) {
         assert_eq!(a.provenance(), b.provenance());
         assert!(a.data() == b.data(), "{:?} の値", a.kind());
         assert!(a.coverage() == b.coverage(), "{:?} の覆い", a.kind());
     }
-    assert!(again.sets.current().mesh_maps.unsaved().is_empty());
+    assert!(again.sets().current().mesh_maps.unsaved().is_empty());
     // 焼いた場所は保存していない（開いたものには場所の記録が無い）
-    assert!(again.sets.current().mesh_maps.run().is_none());
+    assert!(again.sets().current().mesh_maps.run().is_none());
     // 同じモデル・同じ設定なら、GPU で焼いたものも今の条件に合う（由来は CPU と区別しない）
     quick(&mut again);
-    again.apply(Action::LoadDemoModel);
+    again.act(Action::LoadDemoModel);
     for kind in [MeshMapKind::WorldNormal, MeshMapKind::AmbientOcclusion] {
         let check = again.mesh_map_check(0, kind).unwrap();
         assert_eq!(
@@ -1427,16 +2100,20 @@ fn headless_each_sets_mesh_maps_are_saved_under_its_own_set() {
     let dir = TempDir::new("hsets");
     let path = dir.0.join("two.pgt");
     let mut s = AppState::new(64, 64);
-    s.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    s.receive_link_model(&two_quads(), 0).1.unwrap();
-    s.bake.settings.maps = vec![MeshMapKind::Position];
-    s.bake.settings.padding = 2;
-    s.apply(Action::Bake(BakeAction::Start));
+    s.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    s.receive_link_model(&two_quads()).1.unwrap();
+    s.bake_mut().settings.maps = vec![MeshMapKind::Position];
+    s.bake_mut().settings.padding = 2;
+    s.act(Action::Bake(BakeAction::Start));
     s.wait_bake();
-    assert_eq!(s.sets.len(), 2);
-    assert!(s.sets.iter().all(|x| x.mesh_maps.len() == 1));
-    s.apply(Action::SaveProjectAs(path.clone()));
-    assert!(s.message.contains("メッシュマップ 2 枚"), "{}", s.message);
+    assert_eq!(s.sets().len(), 2);
+    assert!(s.sets().iter().all(|x| x.mesh_maps.len() == 1));
+    s.act(Action::SaveProjectAs(path.clone()));
+    assert!(
+        s.message().contains("メッシュマップ 2 枚"),
+        "{}",
+        s.message()
+    );
     let project = pigmentra_io::Project::read(&std::fs::read(&path).unwrap()).unwrap();
     let slots: Vec<Vec<i32>> = project
         .sets()
@@ -1461,34 +2138,39 @@ fn headless_an_imported_psd_survives_save_and_reopen_and_exports_again() {
     let psd = dir.0.join("Cloth.psd");
     write_psd(&psd);
     let mut s = AppState::new(32, 32);
-    s.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    s.apply(Action::Psd(PsdAction::Import {
+    s.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    s.act(Action::Psd(PsdAction::Import {
         path: psd.clone(),
         target: PsdTarget::NewSet,
     }));
     s.wait_psd();
-    assert_eq!(s.sets.len(), 2);
-    let composite = |s: &AppState| s.doc.composite(s.doc.bounds()).unwrap();
+    assert_eq!(s.sets().len(), 2);
+    let composite = |s: &AppState| s.doc().composite(s.doc().bounds()).unwrap();
     let before = composite(&s);
-    let names: Vec<String> = s.doc.layers().iter().map(|l| l.name().to_owned()).collect();
+    let names: Vec<String> = s
+        .doc()
+        .layers()
+        .iter()
+        .map(|l| l.name().to_owned())
+        .collect();
     let project = dir.0.join("psd.pgt");
-    s.apply(Action::SaveProjectAs(project.clone()));
-    assert!(s.message.starts_with("保存しました"), "{}", s.message);
+    s.act(Action::SaveProjectAs(project.clone()));
+    assert!(s.message().starts_with("保存しました"), "{}", s.message());
 
     let mut again = AppState::new(32, 32);
 
-    again.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    again.apply(Action::OpenProject(project));
-    assert_eq!(again.sets.len(), 2);
+    again.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    again.act(Action::OpenProject(project));
+    assert_eq!(again.sets().len(), 2);
     let index = again
-        .sets
+        .sets()
         .iter()
         .position(|x| x.name == "Cloth")
         .expect("セットの名前");
     again.switch_set(index).unwrap();
     assert!(composite(&again) == before, "同じ絵");
     let reopened: Vec<String> = again
-        .doc
+        .doc()
         .layers()
         .iter()
         .map(|l| l.name().to_owned())
@@ -1497,12 +2179,12 @@ fn headless_an_imported_psd_survives_save_and_reopen_and_exports_again() {
     assert!(again.read_only_reason().is_none(), "編集できる");
     // そのまま PSD へ書き出せる（別のファイルへ）
     let out = dir.0.join("again.psd");
-    again.apply(Action::Psd(PsdAction::Export(out.clone())));
+    again.act(Action::Psd(PsdAction::Export(out.clone())));
     again.wait_psd();
-    assert!(out.exists(), "{}", again.message);
+    assert!(out.exists(), "{}", again.message());
 }
 
-/// 写しとして取り込んだ PSD（層 ID の欠落に新しい ID を振ったもの）も、.pgt に保存して開き直しても同じ絵・同じ層・同じ ID で戻り、
+/// 写しとして取り込んだ PSD（レイヤー ID の欠落に新しい ID を振ったもの）も、.pgt に保存して開き直しても同じ絵・同じレイヤー・同じ ID で戻り、
 /// 書き出しは新しい PSD になる（取り込んだ PSD は 1 バイトも変わらない。同じファイルへ書くときは置き換える前に確かめる）。
 #[test]
 fn headless_a_copy_imported_psd_survives_save_and_reopen_and_never_rewrites_the_original() {
@@ -1511,40 +2193,63 @@ fn headless_a_copy_imported_psd_survives_save_and_reopen_and_never_rewrites_the_
     psd_without_layer_ids(&psd);
     let original = std::fs::read(&psd).unwrap();
     let mut s = AppState::new(32, 32);
-    s.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    s.apply(Action::Psd(PsdAction::Import {
+    s.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    s.act(Action::Psd(PsdAction::Import {
         path: psd.clone(),
         target: PsdTarget::NewSet,
     }));
     s.wait_psd();
-    assert!(s.psd.import_check.is_none(), "層 ID の欠落は無視（確かめずに入る）");
-    assert_eq!(s.sets.len(), 2);
-    let composite = |s: &AppState| s.doc.composite(s.doc.bounds()).unwrap();
+    assert!(
+        s.psd().import_check.is_none(),
+        "レイヤー ID の欠落は無視（確かめずに入る）"
+    );
+    assert_eq!(s.sets().len(), 2);
+    let composite = |s: &AppState| s.doc().composite(s.doc().bounds()).unwrap();
     let before = composite(&s);
     let layers = |s: &AppState| -> Vec<(String, u128)> {
-        s.doc.layers().iter().map(|l| (l.name().to_owned(), l.id().0)).collect()
+        s.doc()
+            .layers()
+            .iter()
+            .map(|l| (l.name().to_owned(), l.id().0))
+            .collect()
     };
     let ids = layers(&s);
     assert!(ids.iter().all(|(_, id)| id >> 96 > 0));
     let project = dir.0.join("copy.pgt");
-    s.apply(Action::SaveProjectAs(project.clone()));
-    assert!(s.message.starts_with("保存しました"), "{}", s.message);
+    s.act(Action::SaveProjectAs(project.clone()));
+    assert!(s.message().starts_with("保存しました"), "{}", s.message());
 
     let mut again = AppState::new(32, 32);
-    again.bake.backend = pigmentra_app::bake::BakeBackend::Cpu;
-    again.apply(Action::OpenProject(project));
-    let index = again.sets.iter().position(|x| x.name == "Copy").expect("セットの名前");
+    again.bake_mut().backend = pigmentra_app::bake::BakeBackend::Cpu;
+    again.act(Action::OpenProject(project));
+    let index = again
+        .sets()
+        .iter()
+        .position(|x| x.name == "Copy")
+        .expect("セットの名前");
     again.switch_set(index).unwrap();
     assert!(composite(&again) == before, "同じ絵");
-    assert_eq!(layers(&again), ids, "同じ層・同じ ID");
+    assert_eq!(layers(&again), ids, "同じレイヤー・同じ ID");
     // 書き出しは別のファイルへ新しい PSD として。取り込んだ PSD は変わらない
     let out = dir.0.join("out.psd");
-    again.apply(Action::Psd(PsdAction::Export(out.clone())));
+    again.act(Action::Psd(PsdAction::Export(out.clone())));
     again.wait_psd();
-    assert!(out.exists(), "{}", again.message);
-    assert_eq!(std::fs::read(&psd).unwrap(), original, "取り込んだ PSD は書き換えない");
+    assert!(out.exists(), "{}", again.message());
+    assert_eq!(
+        std::fs::read(&psd).unwrap(),
+        original,
+        "取り込んだ PSD は書き換えない"
+    );
     // 取り込んだ文書から、取り込んだファイルと同じ場所へ書き出そうとすると、置き換える前に確かめる
-    s.apply(Action::Psd(PsdAction::Export(psd.clone())));
-    assert!(s.psd.confirm.as_ref().is_some_and(|c| c.imported), "{}", s.message);
-    assert_eq!(std::fs::read(&psd).unwrap(), original, "確かめるまで書かない");
+    s.act(Action::Psd(PsdAction::Export(psd.clone())));
+    assert!(
+        s.psd().confirm.as_ref().is_some_and(|c| c.imported),
+        "{}",
+        s.message()
+    );
+    assert_eq!(
+        std::fs::read(&psd).unwrap(),
+        original,
+        "確かめるまで書かない"
+    );
 }

@@ -1,23 +1,28 @@
-//! 選択ペン・選択消し（CLIP STUDIO の「選択ペン」「選択消し」）。ブラシで塗るように選択範囲を足す・消す道具で、クイックマスクの
+//! 選択ペン・選択消し（CLIP STUDIO の「選択ペン」「選択消し」）。ブラシで塗るように選択範囲を足す・消すツールで、クイックマスクの
 //! ブラシ・消しゴムも同じ仕組みで直す（`quick`）。
 //!
 //! ダブは今のブラシの直径・硬さ・不透明度（`AppState::brush`）の形で、画素ごとの量（0〜255）に描く。硬さまでは満量、そこから縁へ
 //! なめらかに（core のブラシと同じ smoothstep）減る。1 ストローク分のダブは「ストロークの被覆」（タイルごとの量。重なりは大きい方）
 //! に積み、離したときに今の選択範囲へ足す（選択ペン）か引く（選択消し）。被覆を文書の選択範囲と 1 回だけ組み合わせるので、
 //! ダブの間隔や重なりに量が左右されず、1 ストロークが 1 回の Undo になる（`SelEdit::Shape`）。ストロークの途中は文書を変えない
-//! （描いている間の見た目は被覆の重ね表示）ので、Esc・フォーカス喪失・道具の切り替えで捨てても何も残らない。
+//! （描いている間の見た目は被覆の重ね表示）ので、Esc・フォーカス喪失・ツールの切り替えで捨てても何も残らない。
 //!
 //! 被覆は文書と同じ大きさのタイルの量で、触れたタイルだけを持つ。メモリの予算（`PEN_BUDGET_BYTES`）を超えるストロークは、
 //! 途中でも断って捨てる。
+//!
+//! 3D ビューのクイックマスク（`view3d::quick`）も同じ被覆を使う: 面のダブの覆い（文書の画素ごとの量）を [`PenStroke::raise`] で
+//! 積む（ダブの形と間隔は core の `SurfaceCoverStroke` が 2D と同じ値で決める）。
 
 use std::collections::{HashMap, HashSet};
 
-use egui::{Modifiers, Pos2};
+use egui::Pos2;
 
 use super::{SelAction, SelEdit, ShapeDrag};
 use crate::canvas::view::CanvasView;
 use crate::engine::{CoreError, Document, SelectionCombine, SelectionMask, TileCoord};
 use crate::lang::Lang;
+use crate::notice::Source;
+use crate::state::key::{Modifiers, PointerButton};
 use crate::state::{Action, AppState, BrushState, StrokeSource, Tool};
 
 /// 1 ストロークが使ってよい作業の場所（被覆・見た目の 2 つの札・クイックマスクの合成結果のぶんも数えて、持つ量の 3 倍で見る）。
@@ -32,20 +37,31 @@ pub struct PenParams {
     pub hardness: f64,
     /// 0〜1。ダブの最大の量。
     pub opacity: f64,
-    /// 筆圧で半径を変える・量を変える。
-    pub pressure_size: bool,
-    pub pressure_opacity: bool,
+    /// 筆圧で半径を変える・量を変える（流量は使わない）。
+    pub pressure: crate::engine::PressureSwitches,
 }
 
 impl PenParams {
+    /// 3D ビューの面のダブの形（同じ値）。
+    pub fn cover(&self) -> pigmentra_core::geometry::CoverParams {
+        pigmentra_core::geometry::CoverParams {
+            radius: self.radius,
+            hardness: self.hardness,
+            opacity: self.opacity,
+            pressure: self.pressure,
+        }
+    }
+
     /// 今のブラシの設定から。
     pub fn from_brush(b: &BrushState) -> PenParams {
         PenParams {
             radius: b.radius as f64,
             hardness: (b.hardness as f64).clamp(0.0, 1.0),
             opacity: (b.opacity as f64).clamp(0.0, 1.0),
-            pressure_size: b.pressure_size,
-            pressure_opacity: b.pressure_opacity,
+            pressure: crate::engine::PressureSwitches {
+                flow: false,
+                ..b.pressure
+            },
         }
     }
 }
@@ -62,8 +78,8 @@ pub enum PenError {
 impl PenError {
     pub fn text(self, lang: Lang) -> &'static str {
         match self {
-            PenError::TooLarge => lang.pick("ストロークが大きすぎます", "The stroke is too large"),
-            PenError::Core => lang.pick("選択範囲を作れません", "Cannot build the selection"),
+            PenError::TooLarge => lang.t("selection-the-stroke-is-too-large"),
+            PenError::Core => lang.t("selection-cannot-build-the-selection"),
         }
     }
 }
@@ -97,8 +113,9 @@ pub struct PenStroke {
     cover: HashMap<TileCoord, Vec<u8>>,
     /// まだ札に反映していないタイル。
     dirty: HashSet<TileCoord>,
-    /// 直近の `sync` で反映したタイル（重ね表示が作り直す範囲の手がかり）。
-    synced: Vec<TileCoord>,
+    /// `sync` で札に反映したタイルのうち、2D の重ね表示がまだ読んでいないもの（重ね表示が作り直す範囲の手がかり。読むと空になる）。
+    /// 2D のキャンバスと 3D ビューが同じフレームに `sync` を呼んでも、先に呼んだほうが反映したタイルを、重ね表示が受け取れる。
+    synced: HashSet<TileCoord>,
     cover_mask: SelectionMask,
     /// クイックマスク: ストロークの始めの選択範囲と、それに被覆を重ねた見た目。
     base: Option<SelectionMask>,
@@ -129,7 +146,7 @@ impl PenStroke {
             budget,
             cover: HashMap::new(),
             dirty: HashSet::new(),
-            synced: Vec::new(),
+            synced: HashSet::new(),
             cover_mask,
             base: overlay_base,
             preview,
@@ -158,15 +175,46 @@ impl PenStroke {
         self.cover.len()
     }
 
+    /// 作業の予算に数える被覆のバイト（タイル 1 枚を、被覆・見た目の 2 つの札・合成の結果の 3 倍で見る。`tile_mut` と同じ数え方）。
+    pub fn bytes(&self) -> u64 {
+        self.cover.len() as u64 * (self.ts as u64 * self.ts as u64) * 3
+    }
+
+    /// 作業の予算（バイト）。
+    pub fn budget(&self) -> u64 {
+        self.budget
+    }
+
+    /// 外で求めたダブ 1 つの量（文書の画素と 0〜255。3D ビューの面のダブ）を被覆に積む（大きい方を残す）。文書の外の画素は飛ばす。
+    pub fn raise(
+        &mut self,
+        pixels: &[pigmentra_core::geometry::CoverPixel],
+    ) -> Result<(), PenError> {
+        self.dabs += 1;
+        let (w, h, ts) = (self.width as i32, self.height as i32, self.ts as i32);
+        for &(x, y, a) in pixels {
+            if a == 0 || x < 0 || y < 0 || x >= w || y >= h {
+                continue;
+            }
+            let coord = TileCoord::new((x / ts) as u32, (y / ts) as u32);
+            let i = ((y % ts) * ts + x % ts) as usize;
+            let tile = self.tile_mut(coord)?;
+            if a > tile[i] {
+                tile[i] = a;
+            }
+        }
+        Ok(())
+    }
+
     /// ダブの半径と最大の量（筆圧を入れたもの）。
     fn dab_params(&self, pressure: f64) -> (f64, f64) {
         let p = pressure.clamp(0.0, 1.0);
-        let radius = if self.params.pressure_size {
+        let radius = if self.params.pressure.size {
             self.params.radius * p.max(0.05)
         } else {
             self.params.radius
         };
-        let opacity = if self.params.pressure_opacity {
+        let opacity = if self.params.pressure.opacity {
             self.params.opacity * p
         } else {
             self.params.opacity
@@ -174,7 +222,7 @@ impl PenStroke {
         (radius.max(0.75), opacity)
     }
 
-    /// 点（画布の座標）まで、前の点から間隔を空けてダブを積む。最初の点には 1 つ置く。
+    /// 点（キャンバスの座標）まで、前の点から間隔を空けてダブを積む。最初の点には 1 つ置く。
     pub fn add(&mut self, x: f64, y: f64, pressure: f64) -> Result<(), PenError> {
         let Some((lx, ly, lp)) = self.last else {
             let (r, a) = self.dab_params(pressure);
@@ -273,7 +321,6 @@ impl PenStroke {
 
     /// 触れたタイルを札に反映する（重ね表示の前に 1 フレームに 1 度）。
     pub fn sync(&mut self) -> Result<(), PenError> {
-        self.synced.clear();
         if self.dirty.is_empty() {
             return Ok(());
         }
@@ -297,7 +344,7 @@ impl PenStroke {
             }
             self.preview = Some(preview.with_tiles(out)?);
         }
-        self.synced = coords;
+        self.synced.extend(coords);
         Ok(())
     }
 
@@ -311,9 +358,9 @@ impl PenStroke {
         self.preview.as_ref()
     }
 
-    /// 直近の `sync` で変わったタイル。
-    pub fn synced_tiles(&self) -> &[TileCoord] {
-        &self.synced
+    /// 2D の重ね表示がまだ読んでいない、変わったタイルを取り出して空にする（何も無ければ None。重ね表示は、None なら中身を見比べる）。
+    pub fn take_synced(&mut self) -> Option<Vec<TileCoord>> {
+        (!self.synced.is_empty()).then(|| self.synced.drain().collect())
     }
 
     /// 終える: 被覆の札と組み合わせ方。
@@ -333,40 +380,47 @@ pub fn combine_amount(a: u8, b: u8, erase: bool) -> u8 {
     }
 }
 
-// ───────── 道具（キャンバスの入力） ─────────
+// ───────── ツール（キャンバスの入力） ─────────
 
-/// 動いているストローク 1 つ（選択ペンの道具か、クイックマスクのブラシ・消しゴム）。
+/// 動いているストローク 1 つ（選択ペンのツールか、クイックマスクのブラシ・消しゴム）。
 pub struct ActivePen {
     pub stroke: PenStroke,
     pub source: StrokeSource,
-    /// クイックマスクのブラシ・消しゴム（false なら選択ペンの道具）。
+    /// クイックマスクのブラシ・消しゴム（false なら選択ペンのツール）。
     pub quick: bool,
 }
 
-/// 選択ペンの道具で消すか（基本の切り替えと、押したときの修飾: Shift は足す・Ctrl は消すに一時的に替える）。
+/// 選択ペンのツールで消すか（基本の切り替えと、押したときの修飾: 作成方法の割り当て（`combine_for`）で、足すに当たる修飾は選択ペン・
+/// 引くに当たる修飾は選択消しに、押しているあいだだけ替える）。
 pub fn erases(base_erase: bool, modifiers: Modifiers) -> bool {
-    let ctrl = modifiers.command || modifiers.ctrl;
-    match (modifiers.shift, ctrl) {
-        (true, false) => false,
-        (false, true) => true,
+    match super::combine_for(PointerButton::Primary, &modifiers) {
+        Some(SelectionCombine::Add) => false,
+        Some(SelectionCombine::Subtract) => true,
         _ => base_erase,
     }
 }
 
-/// ストロークを始める（選択ペンの道具・クイックマスクで共通）。始められなければ理由をステータスバーへ。
+/// ストロークを始める（選択ペンのツール・クイックマスクで共通）。始められなければ理由をステータスバーへ。
 pub fn begin(app: &mut AppState, source: StrokeSource, erase: bool, quick: bool) -> bool {
     let params = PenParams::from_brush(&app.brush);
     let overlay_base = if quick {
         Some(
-            app.doc
+            app.session
+                .doc
                 .selection()
                 .cloned()
-                .unwrap_or_else(|| SelectionMask::none(&app.doc)),
+                .unwrap_or_else(|| SelectionMask::none(&app.session.doc)),
         )
     } else {
         None
     };
-    match PenStroke::new(&app.doc, erase, overlay_base, params, app.sel.pen_budget) {
+    match PenStroke::new(
+        &app.session.doc,
+        erase,
+        overlay_base,
+        params,
+        app.sel.pen_budget,
+    ) {
         Ok(stroke) => {
             app.sel.pen = Some(ActivePen {
                 stroke,
@@ -376,7 +430,7 @@ pub fn begin(app: &mut AppState, source: StrokeSource, erase: bool, quick: bool)
             true
         }
         Err(e) => {
-            app.message = e.text(app.lang).into();
+            app.fail(Source::Selection, e.text(app.lang));
             false
         }
     }
@@ -397,7 +451,7 @@ pub fn add_point(app: &mut AppState, view: &CanvasView, pos: Pos2, pressure: f32
             if quick {
                 app.canvas.stroke = None;
             }
-            app.message = e.text(app.lang).into();
+            app.fail(Source::Selection, e.text(app.lang));
             false
         }
     }
@@ -410,10 +464,7 @@ pub fn finish(app: &mut AppState, cancel: bool) -> bool {
     };
     app.sel.drag = None;
     if cancel {
-        app.message = app
-            .lang
-            .pick("ストロークを取り消しました。", "Stroke cancelled.")
-            .into();
+        app.info(Source::Selection, app.lang.t("selection-stroke-cancelled"));
         return true;
     }
     match active.stroke.finish() {
@@ -425,7 +476,7 @@ pub fn finish(app: &mut AppState, cancel: bool) -> bool {
                 })));
             }
         }
-        Err(e) => app.message = e.text(app.lang).into(),
+        Err(e) => app.fail(Source::Selection, e.text(app.lang)),
     }
     true
 }
@@ -437,12 +488,12 @@ pub fn sync(app: &mut AppState) {
             app.sel.pen = None;
             app.sel.drag = None;
             app.canvas.stroke = None;
-            app.message = e.text(app.lang).into();
+            app.fail(Source::Selection, e.text(app.lang));
         }
     }
 }
 
-/// 選択ペンの道具を押した。
+/// 選択ペンのツールを押した。
 pub fn press(
     app: &mut AppState,
     view: &CanvasView,
@@ -474,7 +525,7 @@ pub fn press(
     add_point(app, view, pos, pressure);
 }
 
-/// 選択ペンの道具のポインタが動いた。
+/// 選択ペンのツールのポインタが動いた。
 pub fn moved(app: &mut AppState, view: &CanvasView, pos: Pos2, source: StrokeSource) {
     if app
         .sel

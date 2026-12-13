@@ -2,6 +2,7 @@
 //! Wine でも回る。どれも「操作 → 棚か文書が変わる → 取り消し（文書）・開き直し（棚）で戻る」。素材はこのリポジトリの人工データ
 //! （pigmentra-io の tests/fixtures/smart）と、試験の中で作ったものだけを使う。
 use crate::common;
+use crate::common::drive::Drive;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -45,17 +46,17 @@ fn temp_dir(name: &str) -> PathBuf {
     dir
 }
 
-/// 左下のタイルの画布の中を単色にして層のチャンネルへ入れる。
+/// 左下のタイルのキャンバスの中を単色にしてレイヤーのチャンネルへ入れる。
 fn paint_channel(s: &mut AppState, id: LayerId, channel: Channel, rgba: [u8; 4]) {
-    let ts = s.doc.tile_size() as usize;
-    let (w, h) = (s.doc.width() as usize, s.doc.height() as usize);
+    let ts = s.doc().tile_size() as usize;
+    let (w, h) = (s.doc().width() as usize, s.doc().height() as usize);
     let mut bytes = vec![0u8; ts * ts * 4];
     for y in 0..h.min(ts) {
         for x in 0..w.min(ts) {
             bytes[(y * ts + x) * 4..][..4].copy_from_slice(&rgba);
         }
     }
-    s.doc
+    s.doc_mut()
         .import_tile(id, channel, TileCoord::new(0, 0), &bytes)
         .unwrap();
 }
@@ -64,16 +65,16 @@ fn paint(s: &mut AppState, id: LayerId, rgba: [u8; 4]) {
     paint_channel(s, id, Channel::Color, rgba);
 }
 
-/// 1 層（赤）の文書。
+/// 1 レイヤー（赤）の文書。
 fn painted(size: u32) -> (AppState, LayerId) {
     let mut s = AppState::new(size, size);
-    let id = s.selected_layer.unwrap();
+    let id = s.selected_layer().unwrap();
     paint(&mut s, id, [200, 40, 30, 255]);
     (s, id)
 }
 
 fn pixel(s: &AppState, id: LayerId) -> [u8; 4] {
-    s.doc
+    s.doc()
         .layer(id)
         .unwrap()
         .surface(Channel::Color)
@@ -84,7 +85,7 @@ fn pixel(s: &AppState, id: LayerId) -> [u8; 4] {
 }
 
 fn ids(s: &AppState, kind: &str) -> Vec<String> {
-    s.shelf
+    s.shelf()
         .resources()
         .iter()
         .filter(|r| r.kind == kind)
@@ -93,15 +94,15 @@ fn ids(s: &AppState, kind: &str) -> Vec<String> {
 }
 
 fn place(s: &mut AppState, id: &str) {
-    s.apply(Action::Shelf(ShelfOp::Place {
+    s.act(Action::Shelf(ShelfOp::Place {
         id: id.into(),
         target: PlaceTarget::Selected,
     }));
 }
 
-/// 文書の全体の指紋（層の並び・親・名前・Color と マスクの全画素）。
+/// 文書の全体の指紋（レイヤーの並び・親・名前・Color と マスクの全画素）。
 fn fingerprint(s: &AppState) -> Vec<String> {
-    let doc = &s.doc;
+    let doc = s.doc();
     doc.layers()
         .iter()
         .map(|l| {
@@ -136,81 +137,93 @@ fn fingerprint(s: &AppState) -> Vec<String> {
 fn headless_a_saved_layer_comes_back_as_one_undo_step() {
     let (mut s, base) = painted(64);
     let before = fingerprint(&s);
-    let revision = s.doc.revision();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert_eq!(s.shelf.resources().len(), 1, "{}", s.message);
-    let res = &s.shelf.resources()[0];
+    let revision = s.doc().revision();
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert_eq!(s.shelf().resources().len(), 1, "{}", s.message());
+    let res = &s.shelf().resources()[0];
     assert_eq!(
         (res.kind.as_str(), res.name.as_str()),
         ("smartMaterial", "レイヤー 1")
     );
-    assert!(s.modified && s.shelf.changed, "棚の変更は未保存にする");
-    assert_eq!(s.doc.revision(), revision, "保存は文書を変えない");
+    assert!(s.modified() && s.shelf().changed, "棚の変更は未保存にする");
+    assert_eq!(s.doc().revision(), revision, "保存は文書を変えない");
     assert_eq!(fingerprint(&s), before);
-    assert_eq!(s.shelf.selected.as_deref(), Some(res.id.as_str()));
+    assert_eq!(s.shelf().selected.as_deref(), Some(res.id.as_str()));
 
     let id = res.id.clone();
     place(&mut s, &id);
-    assert_eq!(s.doc.layers().len(), 2, "{}", s.message);
-    let placed = s.selected_layer.unwrap();
-    assert_ne!(placed, base, "置いた層は新しい ID");
+    assert_eq!(s.doc().layers().len(), 2, "{}", s.message());
+    let placed = s.selected_layer().unwrap();
+    assert_ne!(placed, base, "置いたレイヤーは新しい ID");
     assert_eq!(pixel(&s, placed), [200, 40, 30, 255]);
-    assert_eq!(s.doc.layers()[1].id(), placed, "選んでいた層のすぐ上");
+    assert_eq!(
+        s.doc().layers()[1].id(),
+        placed,
+        "選んでいたレイヤーのすぐ上"
+    );
     assert!(
-        s.message.starts_with("置きました: レイヤー 1"),
+        s.message().starts_with("置きました: レイヤー 1"),
         "{}",
-        s.message
+        s.message()
     );
 
-    s.apply(Action::Undo);
+    s.act(Action::Undo);
     assert_eq!(fingerprint(&s), before, "1 回の取り消しで元に戻る");
-    s.apply(Action::Redo);
-    assert_eq!(s.doc.layers().len(), 2);
-    assert_eq!(pixel(&s, s.doc.layers()[1].id()), [200, 40, 30, 255]);
+    s.act(Action::Redo);
+    assert_eq!(s.doc().layers().len(), 2);
+    assert_eq!(pixel(&s, s.doc().layers()[1].id()), [200, 40, 30, 255]);
 }
 
 #[test]
 fn headless_a_group_is_saved_with_its_contents_and_placed_as_a_group() {
     let (mut s, _) = painted(32);
-    s.apply(Action::M2(Edit::GroupSelected));
-    let group = s.selected_layer.unwrap();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(group)));
-    let id = ids(&s, "smartMaterial").pop().expect(&s.message);
-    s.apply(Action::NewLayer);
-    let on_top = s.selected_layer.unwrap();
+    s.act(Action::M2(Edit::GroupSelected));
+    let group = s.selected_layer().unwrap();
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(group)));
+    let id = ids(&s, "smartMaterial")
+        .pop()
+        .unwrap_or_else(|| panic!("{}", s.message()));
+    s.act(Action::NewLayer);
+    let on_top = s.selected_layer().unwrap();
     place(&mut s, &id);
-    // 元の 2 層 + 置いた 2 層（グループとその中身）。新しい層は選んでいた層の上
-    assert_eq!(s.doc.layers().len(), 3 + 2, "{}", s.message);
-    let placed = s.selected_layer.unwrap();
-    let layer = s.doc.layer(placed).unwrap();
+    // 元の 2 レイヤー + 置いた 2 レイヤー（グループとその中身）。新しいレイヤーは選んでいたレイヤーの上
+    assert_eq!(s.doc().layers().len(), 3 + 2, "{}", s.message());
+    let placed = s.selected_layer().unwrap();
+    let layer = s.doc().layer(placed).unwrap();
     assert!(layer.is_group());
     assert_eq!(layer.parent(), None);
-    let child = s.doc.children_of(Some(placed)).unwrap();
+    let child = s.doc().children_of(Some(placed)).unwrap();
     assert_eq!(child.len(), 1);
     assert_eq!(pixel(&s, child[0]), [200, 40, 30, 255]);
-    assert!(s.doc.layer_index(placed) > s.doc.layer_index(on_top));
-    s.apply(Action::Undo);
-    assert_eq!(s.doc.layers().len(), 3);
+    assert!(s.doc().layer_index(placed) > s.doc().layer_index(on_top));
+    s.act(Action::Undo);
+    assert_eq!(s.doc().layers().len(), 3);
 }
 
 #[test]
 fn headless_a_smart_mask_replaces_the_mask_and_undo_brings_the_old_one_back() {
     let (mut s, base) = painted(32);
-    s.apply(Action::M2(Edit::AddMask(base)));
-    s.doc.set_mask_pixel(base, 1, 1, 255).unwrap();
-    s.apply(Action::Shelf(ShelfOp::SaveMask(base)));
-    let id = ids(&s, "smartMask").pop().expect(&s.message);
+    s.act(Action::M2(Edit::AddMask(base)));
+    s.doc_mut().set_mask_pixel(base, 1, 1, 255).unwrap();
+    s.act(Action::Shelf(ShelfOp::SaveMask(base)));
+    let id = ids(&s, "smartMask")
+        .pop()
+        .unwrap_or_else(|| panic!("{}", s.message()));
     assert_eq!(
-        s.shelf.resources().last().unwrap().name,
+        s.shelf().resources().last().unwrap().name,
         "レイヤー 1 のマスク"
     );
-    // 別の層（マスクなし）へ: マスクができる
-    s.apply(Action::NewLayer);
-    let other = s.selected_layer.unwrap();
+    // 別のレイヤー（マスクなし）へ: マスクができる
+    s.act(Action::NewLayer);
+    let other = s.selected_layer().unwrap();
     place(&mut s, &id);
-    assert!(s.message.starts_with("マスクにしました"), "{}", s.message);
+    assert!(
+        s.message().starts_with("マスクにしました"),
+        "{}",
+        s.message()
+    );
     assert_eq!(
-        s.doc
+        s.doc()
             .layer(other)
             .unwrap()
             .mask()
@@ -221,23 +234,23 @@ fn headless_a_smart_mask_replaces_the_mask_and_undo_brings_the_old_one_back() {
             .a,
         255
     );
-    assert!(s.m2.edit_mask, "置いたらマスクに描く先を向ける");
-    s.apply(Action::Undo);
-    assert!(s.doc.layer(other).unwrap().mask().is_none());
+    assert!(s.m2().edit_mask, "置いたらマスクに描く先を向ける");
+    s.act(Action::Undo);
+    assert!(s.doc().layer(other).unwrap().mask().is_none());
     // 持っているマスクの入れ替え: 取り消すと前のマスク
-    s.apply(Action::M2(Edit::AddMask(other)));
-    s.doc.set_mask_pixel(other, 1, 1, 77).unwrap();
-    s.apply(Action::Shelf(ShelfOp::Place {
+    s.act(Action::M2(Edit::AddMask(other)));
+    s.doc_mut().set_mask_pixel(other, 1, 1, 77).unwrap();
+    s.act(Action::Shelf(ShelfOp::Place {
         id: id.clone(),
         target: PlaceTarget::Mask(other),
     }));
     assert!(
-        s.message.starts_with("マスクを入れ替えました"),
+        s.message().starts_with("マスクを入れ替えました"),
         "{}",
-        s.message
+        s.message()
     );
     assert_eq!(
-        s.doc
+        s.doc()
             .layer(other)
             .unwrap()
             .mask()
@@ -248,9 +261,9 @@ fn headless_a_smart_mask_replaces_the_mask_and_undo_brings_the_old_one_back() {
             .a,
         255
     );
-    s.apply(Action::Undo);
+    s.act(Action::Undo);
     assert_eq!(
-        s.doc
+        s.doc()
             .layer(other)
             .unwrap()
             .mask()
@@ -266,52 +279,56 @@ fn headless_a_smart_mask_replaces_the_mask_and_undo_brings_the_old_one_back() {
 #[test]
 fn headless_a_placement_target_chooses_the_group_and_the_position() {
     let (mut s, base) = painted(32);
-    s.apply(Action::M2(Edit::GroupSelected));
-    let group = s.selected_layer.unwrap();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::M2(Edit::GroupSelected));
+    let group = s.selected_layer().unwrap();
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     let id = ids(&s, "smartMaterial").pop().unwrap();
     // グループの中の一番上へ
-    s.apply(Action::Shelf(ShelfOp::Place {
+    s.act(Action::Shelf(ShelfOp::Place {
         id: id.clone(),
         target: PlaceTarget::At {
             parent: Some(group),
             position: None,
         },
     }));
-    let inside = s.doc.children_of(Some(group)).unwrap();
-    assert_eq!(inside.len(), 2, "{}", s.message);
-    assert_eq!(*inside.last().unwrap(), s.selected_layer.unwrap());
+    let inside = s.doc().children_of(Some(group)).unwrap();
+    assert_eq!(inside.len(), 2, "{}", s.message());
+    assert_eq!(*inside.last().unwrap(), s.selected_layer().unwrap());
     // 最上位の一番下へ
-    s.apply(Action::Shelf(ShelfOp::Place {
+    s.act(Action::Shelf(ShelfOp::Place {
         id,
         target: PlaceTarget::At {
             parent: None,
             position: Some(0),
         },
     }));
-    assert_eq!(s.selected_layer, Some(s.doc.layers()[0].id()));
+    assert_eq!(s.selected_layer(), Some(s.doc().layers()[0].id()));
 }
 
 #[test]
 fn headless_a_different_sized_document_resamples_and_says_so() {
     let (mut s, base) = painted(32);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     let id = ids(&s, "smartMaterial").pop().unwrap();
     // 別の大きさの文書（同じ棚）へ置く
     let mut big = AppState::new(64, 64);
-    big.shelf = std::mem::take(&mut s.shelf);
-    place(&mut big, &id);
-    assert!(big.message.contains("32×32 から変更"), "{}", big.message);
-    let placed = big.selected_layer.unwrap();
-    assert_eq!(pixel(&big, placed), [200, 40, 30, 255]);
-    big.apply(Action::Undo);
-    assert_eq!(big.doc.layers().len(), 1);
-    big.lang = Lang::En;
+    *big.shelf_mut() = std::mem::take(s.shelf_mut());
     place(&mut big, &id);
     assert!(
-        big.message.contains("resized from 32×32"),
+        big.message().contains("32×32 から変更"),
         "{}",
-        big.message
+        big.message()
+    );
+    let placed = big.selected_layer().unwrap();
+    assert_eq!(pixel(&big, placed), [200, 40, 30, 255]);
+    big.act(Action::Undo);
+    assert_eq!(big.doc().layers().len(), 1);
+    big.set_lang(Lang::En);
+    place(&mut big, &id);
+    assert!(
+        big.message().contains("resized from 32×32"),
+        "{}",
+        big.message()
     );
 }
 
@@ -320,93 +337,116 @@ fn headless_what_cannot_be_saved_or_placed_changes_nothing_and_says_why() {
     let (mut s, base) = painted(32);
     let before = fingerprint(&s);
     // 棚の予算を超える: 棚は空のまま・未保存にならない
-    s.shelf = ShelfState::with_shelf(Shelf::new(1));
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.shelf.resources().is_empty());
-    assert!(!s.modified && !s.shelf.changed);
-    assert!(s.message.contains("棚の予算を超えます"), "{}", s.message);
-    s.lang = Lang::En;
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.message.contains("Over the shelf budget"), "{}", s.message);
-    s.lang = Lang::Ja;
-    // ユーザーチャンネルを使う層は .pgsmart（形式 1）に書けない
-    s.shelf = ShelfState::default();
+    *s.shelf_mut() = ShelfState::with_shelf(Shelf::new(1));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.shelf().resources().is_empty());
+    assert!(!s.modified() && !s.shelf().changed);
+    assert!(
+        s.message().contains("アセットの予算を超えます"),
+        "{}",
+        s.message()
+    );
+    s.set_lang(Lang::En);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(
+        s.message().contains("Over the asset budget"),
+        "{}",
+        s.message()
+    );
+    s.set_lang(Lang::Ja);
+    // ユーザーチャンネルを使うレイヤーは .pgsmart（形式 1）に書けない
+    *s.shelf_mut() = ShelfState::default();
     let channel = s
-        .doc
+        .doc_mut()
         .add_channel(pigmentra_app::m2::new_channel_info(
             "AO".into(),
             pigmentra_app::engine::ChannelKind::Scalar,
         ))
         .unwrap();
     paint_channel(&mut s, base, channel, [200, 200, 200, 255]);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.shelf.resources().is_empty());
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.shelf().resources().is_empty());
     assert!(
-        s.message.contains("ユーザーチャンネルは保存できません"),
+        s.message().contains("ユーザーチャンネルを使っています"),
         "{}",
-        s.message
+        s.message()
     );
-    s.doc.remove_channel(channel).unwrap();
-    // マスクの無い層からはスマートマスクを作れない
-    s.apply(Action::Shelf(ShelfOp::SaveMask(base)));
-    assert!(s.shelf.resources().is_empty());
-    assert!(s.message.contains("マスクがありません"), "{}", s.message);
+    s.doc_mut().remove_channel(channel).unwrap();
+    // マスクの無いレイヤーからはスマートマスクを作れない
+    s.act(Action::Shelf(ShelfOp::SaveMask(base)));
+    assert!(s.shelf().resources().is_empty());
+    assert!(
+        s.message().contains("マスクがありません"),
+        "{}",
+        s.message()
+    );
     // 描いている間はどの操作も断る
-    s.canvas.stroke = Some(StrokeSource::Mouse);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.message.contains("描いている間"), "{}", s.message);
-    s.canvas.stroke = None;
+    s.canvas_mut().stroke = Some(StrokeSource::Mouse);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.message().contains("描いている間"), "{}", s.message());
+    s.canvas_mut().stroke = None;
     // 読むだけのセットには置けない・そこからは保存しない
-    s.sets.get_mut(0).unwrap().read_only = Some("試験".into());
-    s.shelf = ShelfState::default();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.shelf.resources().is_empty());
-    assert!(s.message.contains("読むだけ"), "{}", s.message);
-    s.sets.get_mut(0).unwrap().read_only = None;
+    s.sets_mut().get_mut(0).unwrap().read_only = Some("テスト".into());
+    *s.shelf_mut() = ShelfState::default();
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.shelf().resources().is_empty());
+    assert!(s.message().contains("読むだけ"), "{}", s.message());
+    s.sets_mut().get_mut(0).unwrap().read_only = None;
     assert_eq!(fingerprint(&s), before, "断った操作は文書を変えない");
 }
 
 #[test]
 fn headless_a_placement_over_the_pixel_budget_is_refused_whole() {
     let (mut s, base) = painted(64);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     let id = ids(&s, "smartMaterial").pop().unwrap();
-    let used = s.doc.allocated_bytes();
-    s.doc.set_source_budget_bytes(used + 16).unwrap();
+    let used = s.doc().allocated_bytes();
+    s.doc_mut().set_source_budget_bytes(used + 16).unwrap();
     let before = fingerprint(&s);
     place(&mut s, &id);
     assert_eq!(fingerprint(&s), before);
-    assert!(s.message.contains("画素の予算を超えます"), "{}", s.message);
+    assert!(
+        s.message().contains("レイヤーのメモリの予算を超えます"),
+        "{}",
+        s.message()
+    );
 }
 
 #[test]
-fn headless_brushes_and_materials_are_listed_but_not_placed_yet() {
+fn headless_brushes_are_listed_but_not_placed_yet_and_materials_are_placed_in_one_undo() {
     let mut s = AppState::new(16, 16);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
-    s.shelf.inspect_pending(100);
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    s.shelf_mut().inspect_pending(100);
     let before = fingerprint(&s);
-    for (kind, word) in [("brush", "ブラシ"), ("material", "マテリアル")] {
-        for id in ids(&s, kind) {
-            place(&mut s, &id);
-            assert!(
-                s.message.contains(word) && s.message.contains("置けません"),
-                "{kind}: {}",
-                s.message
-            );
-            assert_eq!(
-                s.shelf.block_of(&id),
-                Some(&Block::Kind(ItemKind::of(kind).unwrap()))
-            );
-        }
+    for id in ids(&s, "brush") {
+        place(&mut s, &id);
+        assert!(
+            s.message().contains("ブラシ") && s.message().contains("置けません"),
+            "{}",
+            s.message()
+        );
+        assert_eq!(s.shelf().block_of(&id), Some(&Block::Kind(ItemKind::Brush)));
     }
     assert_eq!(fingerprint(&s), before);
-    s.lang = Lang::En;
+    // マテリアル（中身は .pgsmart と同じ形。人工データは 2 レイヤー）は、スマートマテリアルと同じ道で置ける
+    let material = ids(&s, "material").pop().unwrap();
+    assert_eq!(s.shelf().block_of(&material), None);
+    place(&mut s, &material);
+    assert!(s.doc().layers().len() >= 3, "{}", s.message());
+    assert!(
+        s.message().starts_with("置きました: multi"),
+        "{}",
+        s.message()
+    );
+    s.act(Action::Undo);
+    assert_eq!(fingerprint(&s), before);
+    s.set_lang(Lang::En);
     let brush = ids(&s, "brush").pop().unwrap();
     place(&mut s, &brush);
     assert!(
-        s.message.contains("Brush cannot be placed yet"),
+        s.message().contains("Brush cannot be placed yet"),
         "{}",
-        s.message
+        s.message()
     );
 }
 
@@ -414,9 +454,9 @@ fn headless_brushes_and_materials_are_listed_but_not_placed_yet() {
 fn headless_an_image_is_placed_as_one_layer_stretched_to_the_document_in_one_undo() {
     // 2×1 の画像（左が透明で RGB を持ち、右がほぼ不透明）を 8×4 の文書へ
     let mut s = AppState::new(8, 4);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
     let image = s
-        .shelf
+        .shelf()
         .resources()
         .iter()
         .find(|r| r.kind == "image" && r.name == "透明画像")
@@ -424,11 +464,11 @@ fn headless_an_image_is_placed_as_one_layer_stretched_to_the_document_in_one_und
         .clone();
     let before = fingerprint(&s);
     place(&mut s, &image.id);
-    assert_eq!(s.doc.layers().len(), 2, "{}", s.message);
-    let placed = s.selected_layer.unwrap();
-    assert_eq!(s.doc.layer(placed).unwrap().name(), image.name);
-    assert!(s.message.contains("から変更"), "{}", s.message);
-    let layer = s.doc.layer(placed).unwrap();
+    assert_eq!(s.doc().layers().len(), 2, "{}", s.message());
+    let placed = s.selected_layer().unwrap();
+    assert_eq!(s.doc().layer(placed).unwrap().name(), image.name);
+    assert!(s.message().contains("から変更"), "{}", s.message());
+    let layer = s.doc().layer(placed).unwrap();
     let opaque = (0..8)
         .filter(|&x| {
             layer
@@ -441,7 +481,7 @@ fn headless_an_image_is_placed_as_one_layer_stretched_to_the_document_in_one_und
         })
         .count();
     assert!(opaque > 0 && opaque < 8, "右側だけが見える: {opaque}");
-    s.apply(Action::Undo);
+    s.act(Action::Undo);
     assert_eq!(fingerprint(&s), before);
 }
 
@@ -484,17 +524,13 @@ fn headless_items_are_inspected_once_for_thumbnails_details_and_blocks() {
         let kind = ItemKind::of(&r.kind).unwrap();
         let thumb = shelf.texture(&ctx, &r.id);
         match kind {
-            ItemKind::Image | ItemKind::SmartMaterial | ItemKind::SmartMask => {
-                assert!(thumb.is_some(), "{}: サムネイルがある", r.name)
-            }
-            _ => assert!(thumb.is_none(), "{}", r.name),
+            ItemKind::Brush => assert!(thumb.is_none(), "{}", r.name),
+            _ => assert!(thumb.is_some(), "{}: サムネイルがある", r.name),
         }
         let block = shelf.block_of(&r.id);
         match kind {
-            ItemKind::Image | ItemKind::SmartMaterial | ItemKind::SmartMask => {
-                assert!(block.is_none(), "{}: {block:?}", r.name)
-            }
-            _ => assert_eq!(block, Some(&Block::Kind(kind))),
+            ItemKind::Brush => assert_eq!(block, Some(&Block::Kind(kind))),
+            _ => assert!(block.is_none(), "{}: {block:?}", r.name),
         }
     }
     let raster = shelf
@@ -504,7 +540,10 @@ fn headless_items_are_inspected_once_for_thumbnails_details_and_blocks() {
         .unwrap()
         .clone();
     let detail = shelf.detail(Lang::Ja, &raster);
-    assert!(detail.contains("層") && detail.contains("×"), "{detail}");
+    assert!(
+        detail.contains("レイヤー") && detail.contains("×"),
+        "{detail}"
+    );
     assert!(shelf.detail(Lang::En, &raster).contains("layer"));
     // 2 度目は作り直さない
     assert!(!shelf.inspect_pending(100));
@@ -515,23 +554,29 @@ fn headless_files_that_cannot_be_placed_say_why_and_broken_ones_are_refused() {
     let dir = temp_dir("import");
     let mut s = AppState::new(16, 16);
     // 画像を同梱した素材: 棚には入るが置けない（理由が出る・文書は変わらない）
-    s.apply(Action::Shelf(ShelfOp::ImportFile(
+    s.act(Action::Shelf(ShelfOp::ImportFile(
         fixtures().join("images.pgsmart"),
     )));
-    let id = ids(&s, "smartMaterial").pop().expect(&s.message);
-    s.shelf.inspect_pending(10);
-    assert_eq!(s.shelf.block_of(&id), Some(&Block::Images));
+    let id = ids(&s, "smartMaterial")
+        .pop()
+        .unwrap_or_else(|| panic!("{}", s.message()));
+    s.shelf_mut().inspect_pending(10);
+    assert_eq!(s.shelf().block_of(&id), Some(&Block::Images));
     let before = fingerprint(&s);
     place(&mut s, &id);
-    assert!(s.message.contains("画像入りは置けません"), "{}", s.message);
+    assert!(
+        s.message().contains("画像入りは置けません"),
+        "{}",
+        s.message()
+    );
     assert_eq!(fingerprint(&s), before);
-    s.lang = Lang::En;
+    s.set_lang(Lang::En);
     place(&mut s, &id);
-    assert!(s.message.contains("Contains images"), "{}", s.message);
-    s.lang = Lang::Ja;
+    assert!(s.message().contains("Contains images"), "{}", s.message());
+    s.set_lang(Lang::Ja);
     // 壊れたファイル・短いファイル・無いファイル
     let good = std::fs::read(fixtures().join("raster.pgsmart")).unwrap();
-    let count = s.shelf.resources().len();
+    let count = s.shelf().resources().len();
     for (name, bytes) in [
         ("garbage.pgsmart", vec![7u8; 300]),
         ("short.pgsmart", good[..good.len() / 2].to_vec()),
@@ -539,17 +584,17 @@ fn headless_files_that_cannot_be_placed_say_why_and_broken_ones_are_refused() {
     ] {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
-        s.apply(Action::Shelf(ShelfOp::ImportFile(path)));
+        s.act(Action::Shelf(ShelfOp::ImportFile(path)));
         assert!(
-            s.message.contains("読めません") || s.message.contains("できません"),
+            s.message().contains("読めません") || s.message().contains("できません"),
             "{name}: {}",
-            s.message
+            s.message()
         );
-        assert_eq!(s.shelf.resources().len(), count, "{name}: 棚は変わらない");
+        assert_eq!(s.shelf().resources().len(), count, "{name}: 棚は変わらない");
     }
-    s.apply(Action::Shelf(ShelfOp::ImportFile(dir.join("none.pgsmart"))));
-    assert!(s.message.contains("none.pgsmart"), "{}", s.message);
-    assert_eq!(s.shelf.resources().len(), count);
+    s.act(Action::Shelf(ShelfOp::ImportFile(dir.join("none.pgsmart"))));
+    assert!(s.message().contains("none.pgsmart"), "{}", s.message());
+    assert_eq!(s.shelf().resources().len(), count);
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -557,58 +602,68 @@ fn headless_files_that_cannot_be_placed_say_why_and_broken_ones_are_refused() {
 fn headless_pgsmart_files_export_and_import_byte_for_byte() {
     let dir = temp_dir("export");
     let (mut s, base) = painted(32);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     let id = ids(&s, "smartMaterial").pop().unwrap();
-    // 書き出す前にファイルを選ぶ窓を頼む（窓を開かない試験では頼みが残る）
-    s.apply(Action::Shelf(ShelfOp::ExportDialog(id.clone())));
-    assert_eq!(s.dialog_request, Some(DialogRequest::ShelfExport));
-    assert_eq!(s.shelf.export_id.as_deref(), Some(id.as_str()));
+    // 書き出す前にファイルを選ぶウィンドウを頼む（ウィンドウを開かない試験では頼みが残る）
+    s.act(Action::Shelf(ShelfOp::ExportDialog(id.clone())));
+    assert_eq!(*s.dialog_request(), Some(DialogRequest::ShelfExport));
+    assert_eq!(s.shelf().export_id.as_deref(), Some(id.as_str()));
     let path = dir.join("木目.pgsmart");
-    s.apply(Action::Shelf(ShelfOp::ExportFile {
+    s.act(Action::Shelf(ShelfOp::ExportFile {
         id: id.clone(),
         path: path.clone(),
     }));
-    assert!(s.message.starts_with("書き出しました"), "{}", s.message);
+    assert!(s.message().starts_with("書き出しました"), "{}", s.message());
     let bytes = std::fs::read(&path).unwrap();
-    assert_eq!(bytes, s.shelf.shelf().content_bytes(&id).unwrap());
-    assert!(
-        !dir.join("木目.pgsmart.tmp~").exists(),
-        "一時ファイルを残さない"
-    );
+    assert_eq!(bytes, s.shelf().shelf().content_bytes(&id).unwrap());
+    let left: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n.contains("pending") || n.ends_with("tmp~"))
+        .collect();
+    assert!(left.is_empty(), "一時ファイルを残さない: {left:?}");
     // 別のプロジェクトへ読み込む: 同じ中身・名前・種類。もう一度は「すでにある」
     let mut other = AppState::new(32, 32);
-    other.apply(Action::Shelf(ShelfOp::ImportFile(path.clone())));
-    assert_eq!(other.shelf.resources().len(), 1, "{}", other.message);
-    let got = &other.shelf.resources()[0];
+    other.act(Action::Shelf(ShelfOp::ImportFile(path.clone())));
+    assert_eq!(other.shelf().resources().len(), 1, "{}", other.message());
+    let got = &other.shelf().resources()[0];
     assert_eq!(
         (got.kind.as_str(), got.name.as_str()),
         ("smartMaterial", "レイヤー 1")
     );
-    assert_eq!(other.shelf.shelf().content_bytes(&got.id).unwrap(), bytes);
-    assert!(other.modified && other.shelf.changed);
-    other.apply(Action::Shelf(ShelfOp::ImportFile(path.clone())));
-    assert_eq!(other.shelf.resources().len(), 1);
+    assert_eq!(other.shelf().shelf().content_bytes(&got.id).unwrap(), bytes);
+    assert!(other.modified() && other.shelf().changed);
+    other.act(Action::Shelf(ShelfOp::ImportFile(path.clone())));
+    assert_eq!(other.shelf().resources().len(), 1);
     assert!(
-        other.message.starts_with("すでに棚にあります"),
+        other.message().starts_with("すでにアセットにあります"),
         "{}",
-        other.message
+        other.message()
     );
     // 画像は書き出せない
     let mut s = AppState::new(8, 8);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
     let image = ids(&s, "image").pop().unwrap();
-    s.apply(Action::Shelf(ShelfOp::ExportFile {
+    s.act(Action::Shelf(ShelfOp::ExportFile {
         id: image,
         path: dir.join("x.pgsmart"),
     }));
-    assert!(s.message.contains("スマート素材だけ"), "{}", s.message);
+    assert!(
+        s.message().contains("スマート素材ではない"),
+        "{}",
+        s.message()
+    );
     assert!(!dir.join("x.pgsmart").exists());
     // 書き出し先に書けない（フォルダが無い）: 断る
-    s.apply(Action::Shelf(ShelfOp::ExportFile {
+    s.act(Action::Shelf(ShelfOp::ExportFile {
         id: ids(&s, "smartMask").pop().unwrap(),
         path: dir.join("no-such-folder").join("m.pgsmart"),
     }));
-    assert!(s.message.contains("できません"), "{}", s.message);
+    assert!(
+        s.message().contains("に書き出せません（"),
+        "{}",
+        s.message()
+    );
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -618,29 +673,26 @@ fn headless_the_shelf_survives_save_and_reopen_in_every_kind() {
     let path = dir.join("shelf.pgt");
     let (mut s, base) = painted(32);
     // 画像・ブラシ・マテリアル（人工データ）に、このアプリで作った素材を足す
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
-    s.shelf.changed = true;
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    s.apply(Action::M2(Edit::AddMask(base)));
-    s.apply(Action::Shelf(ShelfOp::SaveMask(base)));
-    assert_eq!(s.shelf.resources().len(), 8, "{}", s.message);
-    s.apply(Action::SaveProjectAs(path.clone()));
-    assert!(s.message.starts_with("保存しました"), "{}", s.message);
-    assert!(!s.shelf.changed, "保存したら未保存の印を下ろす");
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    s.shelf_mut().changed = true;
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::M2(Edit::AddMask(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMask(base)));
+    assert_eq!(s.shelf().resources().len(), 8, "{}", s.message());
+    s.act(Action::SaveProjectAs(path.clone()));
+    assert!(s.message().starts_with("保存しました"), "{}", s.message());
+    assert!(!s.shelf().changed, "保存したら未保存の印を下ろす");
 
     let bytes = std::fs::read(&path).unwrap();
     let project = Project::read(&bytes).unwrap();
     assert_eq!(project.resources().len(), 8);
-    assert_eq!(
-        project.info().saved_by.as_ref().unwrap().app,
-        "Pigmentra"
-    );
+    assert_eq!(project.info().saved_by.as_ref().unwrap().app, "Pigmentra");
     let mut again = AppState::new(8, 8);
-    again.apply(Action::OpenProject(path.clone()));
-    assert_eq!(again.shelf.resources().len(), 8, "{}", again.message);
-    for r in s.shelf.resources() {
+    again.act(Action::OpenProject(path.clone()));
+    assert_eq!(again.shelf().resources().len(), 8, "{}", again.message());
+    for r in s.shelf().resources() {
         let got = again
-            .shelf
+            .shelf()
             .get(&r.id)
             .unwrap_or_else(|| panic!("{} が戻らない", r.name));
         assert_eq!(
@@ -648,8 +700,8 @@ fn headless_the_shelf_survives_save_and_reopen_in_every_kind() {
             (&r.kind, &r.name, &r.content)
         );
         assert_eq!(
-            again.shelf.shelf().content_bytes(&r.id),
-            s.shelf.shelf().content_bytes(&r.id),
+            again.shelf().shelf().content_bytes(&r.id),
+            s.shelf().shelf().content_bytes(&r.id),
             "{}: 中身が同じバイト列",
             r.name
         );
@@ -662,22 +714,22 @@ fn headless_the_shelf_survives_save_and_reopen_in_every_kind() {
         "人工データの 1 つとこのアプリで作った 1 つ"
     );
     let saved = again
-        .shelf
+        .shelf()
         .resources()
         .iter()
         .find(|r| r.kind == "smartMaterial" && r.name == "レイヤー 1")
         .unwrap()
         .id
         .clone();
-    let selected = again.selected_layer.unwrap();
+    let selected = again.selected_layer().unwrap();
     place(&mut again, &saved);
-    let placed = again.selected_layer.unwrap();
+    let placed = again.selected_layer().unwrap();
     assert_ne!(placed, selected);
     assert_eq!(
         pixel(&again, placed),
         [200, 40, 30, 255],
         "{}",
-        again.message
+        again.message()
     );
     let _ = std::fs::remove_dir_all(dir);
 }
@@ -691,8 +743,8 @@ fn headless_an_unchanged_shelf_keeps_the_opened_files_resources_as_they_were() {
     let dir = temp_dir("keep");
     let path = dir.join("keep.pgt");
     let (mut s, base) = painted(32);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    s.apply(Action::SaveProjectAs(path.clone()));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::SaveProjectAs(path.clone()));
     let mut entries: BTreeMap<String, Vec<u8>> =
         pigmentra_io::Archive::read(&std::fs::read(&path).unwrap())
             .unwrap()
@@ -722,17 +774,17 @@ fn headless_an_unchanged_shelf_keeps_the_opened_files_resources_as_they_were() {
     let first = Project::read(&std::fs::read(&path).unwrap()).unwrap();
     // 開いて、棚に触らず文書だけ変えて保存
     let mut again = AppState::new(8, 8);
-    again.apply(Action::OpenProject(path.clone()));
-    assert_eq!(again.shelf.resources().len(), 1, "{}", again.message);
-    let layer = again.selected_layer.unwrap();
+    again.act(Action::OpenProject(path.clone()));
+    assert_eq!(again.shelf().resources().len(), 1, "{}", again.message());
+    let layer = again.selected_layer().unwrap();
     paint(&mut again, layer, [1, 2, 3, 255]);
-    again.apply(Action::NewLayer);
-    assert!(!again.shelf.changed);
-    again.apply(Action::SaveProject);
+    again.act(Action::NewLayer);
+    assert!(!again.shelf().changed);
+    again.act(Action::SaveProject);
     assert!(
-        again.message.starts_with("保存しました"),
+        again.message().starts_with("保存しました"),
         "{}",
-        again.message
+        again.message()
     );
     let second = Project::read(&std::fs::read(&path).unwrap()).unwrap();
     let entries = |p: &Project| -> BTreeMap<String, Vec<u8>> {
@@ -759,16 +811,16 @@ fn headless_removing_leaves_placed_layers_and_the_saved_file_loses_the_resource(
     let dir = temp_dir("remove");
     let path = dir.join("remove.pgt");
     let (mut s, base) = painted(32);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     let id = ids(&s, "smartMaterial").pop().unwrap();
     place(&mut s, &id);
-    let layers = s.doc.layers().len();
-    // 消す前に確かめる窓を頼む（窓を開かない試験では頼みが残る。消すのは確かめた後）
-    s.apply(Action::Shelf(ShelfOp::AskRemove(id.clone())));
-    assert_eq!(s.dialog_request, Some(DialogRequest::ShelfRemove));
-    assert_eq!(s.shelf.pending_remove.as_deref(), Some(id.as_str()));
-    assert_eq!(s.shelf.resources().len(), 1, "確かめるまでは消さない");
-    s.apply(Action::SaveProjectAs(path.clone()));
+    let layers = s.doc().layers().len();
+    // 消す前に確かめるウィンドウを頼む（ウィンドウを開かない試験では頼みが残る。消すのは確かめた後）
+    s.act(Action::Shelf(ShelfOp::AskRemove(id.clone())));
+    assert_eq!(*s.dialog_request(), Some(DialogRequest::ShelfRemove));
+    assert_eq!(s.shelf().pending_remove.as_deref(), Some(id.as_str()));
+    assert_eq!(s.shelf().resources().len(), 1, "確かめるまでは消さない");
+    s.act(Action::SaveProjectAs(path.clone()));
     assert_eq!(
         Project::read(&std::fs::read(&path).unwrap())
             .unwrap()
@@ -776,27 +828,27 @@ fn headless_removing_leaves_placed_layers_and_the_saved_file_loses_the_resource(
             .len(),
         1
     );
-    s.apply(Action::Shelf(ShelfOp::Remove(id.clone())));
-    assert!(s.shelf.resources().is_empty() && s.shelf.pending_remove.is_none());
-    assert_eq!(s.doc.layers().len(), layers, "置いた層はそのまま");
-    assert!(s.modified && s.shelf.changed);
-    assert!(s.shelf.selected.is_none());
-    s.apply(Action::SaveProject);
+    s.act(Action::Shelf(ShelfOp::Remove(id.clone())));
+    assert!(s.shelf().resources().is_empty() && s.shelf().pending_remove.is_none());
+    assert_eq!(s.doc().layers().len(), layers, "置いたレイヤーはそのまま");
+    assert!(s.modified() && s.shelf().changed);
+    assert!(s.shelf().selected.is_none());
+    s.act(Action::SaveProject);
     let saved = Project::read(&std::fs::read(&path).unwrap()).unwrap();
     assert!(saved.resources().is_empty());
     assert!(!saved.migrated_entries().contains_key("resources.json"));
     // 無い ID を消しても何も起きない
-    s.apply(Action::Shelf(ShelfOp::Remove("none".into())));
+    s.act(Action::Shelf(ShelfOp::Remove("none".into())));
     let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]
 fn headless_a_new_project_starts_with_an_empty_shelf() {
     let (mut s, base) = painted(16);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert_eq!(s.shelf.resources().len(), 1);
-    s.apply(Action::NewProject);
-    assert!(s.shelf.resources().is_empty() && !s.shelf.changed);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert_eq!(s.shelf().resources().len(), 1);
+    s.act(Action::NewProject);
+    assert!(s.shelf().resources().is_empty() && !s.shelf().changed);
 }
 
 #[test]
@@ -804,29 +856,36 @@ fn headless_an_unreadable_shelf_is_not_modified_and_the_files_resources_stay() {
     let dir = temp_dir("broken");
     let path = dir.join("broken.pgt");
     let (mut s, base) = painted(16);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    s.apply(Action::SaveProjectAs(path.clone()));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::SaveProjectAs(path.clone()));
     let before = Project::read(&std::fs::read(&path).unwrap()).unwrap();
     let mut again = AppState::new(8, 8);
-    again.apply(Action::OpenProject(path.clone()));
+    again.act(Action::OpenProject(path.clone()));
     // 読めなかった棚（開くときに `from_project` が作る状態。本物のファイルは `Project::read` が受けたものを `Shelf::read` も
     // 同じ検証で読めるので、読めない棚は結果を差し替えて作る）にする。棚を変える操作は断り、保存は resources を残す
-    again.shelf =
-        ShelfState::from_read(Err::<Shelf, _>(pigmentra_io::Error::InvalidData("試験".into())));
+    *again.shelf_mut() = ShelfState::from_read(Err::<Shelf, _>(pigmentra_io::Error::InvalidData(
+        "テスト".into(),
+    )));
     assert_eq!(
-        again.shelf.unavailable.as_ref().map(|u| u.reason(Lang::Ja)),
-        Some("試験")
+        again
+            .shelf()
+            .unavailable
+            .as_ref()
+            .map(|u| u.reason(Lang::Ja)),
+        Some("テスト")
     );
-    let layer = again.selected_layer.unwrap();
-    again.apply(Action::Shelf(ShelfOp::SaveMaterial(layer)));
-    assert!(again.shelf.resources().is_empty());
+    let layer = again.selected_layer().unwrap();
+    again.act(Action::Shelf(ShelfOp::SaveMaterial(layer)));
+    assert!(again.shelf().resources().is_empty());
     assert!(
-        again.message.contains("棚を読めません"),
+        again
+            .message()
+            .contains("プロジェクトのアセットを読めなかったので、変えられません"),
         "{}",
-        again.message
+        again.message()
     );
-    again.apply(Action::NewLayer);
-    again.apply(Action::SaveProject);
+    again.act(Action::NewLayer);
+    again.act(Action::SaveProject);
     let after = Project::read(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
         after.resources().len(),
@@ -840,8 +899,8 @@ fn headless_an_unreadable_shelf_is_not_modified_and_the_files_resources_stay() {
 fn headless_a_document_built_by_core_matches_what_the_shelf_places() {
     // 棚に入れて置いた結果は、core の捕まえ方・置き方（同じ文書へ）と画素が一致する
     let (mut s, base) = painted(32);
-    s.apply(Action::M2(Edit::NewFill));
-    let fill = s.selected_layer.unwrap();
+    s.act(Action::M2(Edit::NewFill));
+    let fill = s.selected_layer().unwrap();
     let mut reference = Document::new(32, 32).unwrap();
     let a = reference.add_layer("レイヤー 1").unwrap();
     let ts = reference.tile_size() as usize;
@@ -855,11 +914,11 @@ fn headless_a_document_built_by_core_matches_what_the_shelf_places() {
         .import_tile(a, Channel::Color, TileCoord::new(0, 0), &bytes)
         .unwrap();
     let material = reference.capture_smart_material(&[a], "x").unwrap();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     let id = ids(&s, "smartMaterial").pop().unwrap();
-    s.selected_layer = Some(fill);
+    s.set_selected_layer(Some(fill));
     place(&mut s, &id);
-    let placed = s.selected_layer.unwrap();
+    let placed = s.selected_layer().unwrap();
     reference
         .place_smart_material(&material, &Default::default())
         .unwrap();
@@ -871,7 +930,7 @@ fn headless_a_document_built_by_core_matches_what_the_shelf_places() {
         .unwrap()
         .to_canvas_bytes();
     let got = s
-        .doc
+        .doc()
         .layer(placed)
         .unwrap()
         .surface(Channel::Color)
@@ -883,90 +942,102 @@ fn headless_a_document_built_by_core_matches_what_the_shelf_places() {
 #[test]
 fn headless_a_large_material_is_written_on_another_thread_and_kept_when_done() {
     let (mut s, base) = painted(32);
-    s.shelf.async_bytes = 0; // 小さな素材でも別のスレッドへ
-    s.shelf.hold_saves(true);
-    let revision = s.doc.revision();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert_eq!(s.shelf.saving_name(), Some("レイヤー 1"));
-    assert!(s.message.starts_with("保存中"), "{}", s.message);
+    s.shelf_mut().async_bytes = 0; // 小さな素材でも別のスレッドへ
+    s.shelf().hold_saves(true);
+    let revision = s.doc().revision();
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert_eq!(s.shelf().saving_name(), Some("レイヤー 1"));
+    assert!(s.message().starts_with("保存中"), "{}", s.message());
     assert!(
-        s.shelf.resources().is_empty() && !s.modified,
+        s.shelf().resources().is_empty() && !s.modified(),
         "終わるまで棚は変わらない"
     );
     // 書き出している間は 2 つ目を始めない。ほかの操作はできる（文書へ置く・描く）
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.message.contains("保存中です"), "{}", s.message);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.message().contains("保存中です"), "{}", s.message());
     s.shelf_poll();
-    assert!(s.shelf.saving_name().is_some(), "まだ終わっていない");
-    s.shelf.hold_saves(false);
+    assert!(s.shelf().saving_name().is_some(), "まだ終わっていない");
+    s.shelf().hold_saves(false);
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), 1, "{}", s.message);
-    assert!(s.message.starts_with("棚に入れました"), "{}", s.message);
-    let id = s.shelf.resources()[0].id.clone();
-    assert_eq!(s.shelf.selected.as_deref(), Some(id.as_str()));
+    assert_eq!(s.shelf().resources().len(), 1, "{}", s.message());
     assert!(
-        s.shelf.info(&id).is_some(),
+        s.message().starts_with("アセットに入れました"),
+        "{}",
+        s.message()
+    );
+    let id = s.shelf().resources()[0].id.clone();
+    assert_eq!(s.shelf().selected.as_deref(), Some(id.as_str()));
+    assert!(
+        s.shelf().info(&id).is_some(),
         "サムネイルと説明は書き出したスレッドで作ってある"
     );
-    assert!(s.modified && s.shelf.changed);
-    assert_eq!(s.doc.revision(), revision, "保存は文書を変えない");
+    assert!(s.modified() && s.shelf().changed);
+    assert_eq!(s.doc().revision(), revision, "保存は文書を変えない");
     place(&mut s, &id);
-    assert_eq!(pixel(&s, s.selected_layer.unwrap()), [200, 40, 30, 255]);
+    assert_eq!(pixel(&s, s.selected_layer().unwrap()), [200, 40, 30, 255]);
 }
 
 #[test]
 fn headless_cancelling_a_save_keeps_it_off_the_shelf_and_a_refusal_arrives_later() {
     let (mut s, base) = painted(16);
-    s.shelf.async_bytes = 0;
-    s.shelf.hold_saves(true);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    s.apply(Action::Shelf(ShelfOp::CancelSave));
-    assert!(s.shelf.saving_name().is_none());
-    assert!(s.message.starts_with("保存をやめました"), "{}", s.message);
-    s.shelf.hold_saves(false);
-    s.shelf.wait_idle();
+    s.shelf_mut().async_bytes = 0;
+    s.shelf().hold_saves(true);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::CancelSave));
+    assert!(s.shelf().saving_name().is_none());
+    assert!(
+        s.message().starts_with("保存をやめました"),
+        "{}",
+        s.message()
+    );
+    s.shelf().hold_saves(false);
+    s.shelf().wait_idle();
     s.shelf_poll();
     assert!(
-        s.shelf.resources().is_empty() && !s.modified,
+        s.shelf().resources().is_empty() && !s.modified(),
         "取り消した保存は棚に入れない"
     );
     // やめたあとは新しい保存を始められる
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), 1);
+    assert_eq!(s.shelf().resources().len(), 1);
     // 書き出しで断られる素材（ユーザーチャンネル）は、断りが終わったときに届く
     let channel = s
-        .doc
+        .doc_mut()
         .add_channel(pigmentra_app::m2::new_channel_info(
             "AO".into(),
             pigmentra_app::engine::ChannelKind::Scalar,
         ))
         .unwrap();
     paint_channel(&mut s, base, channel, [9, 9, 9, 255]);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), 1);
+    assert_eq!(s.shelf().resources().len(), 1);
     assert!(
-        s.message.contains("レイヤー 1")
-            && s.message.contains("ユーザーチャンネルは保存できません"),
+        s.message().contains("レイヤー 1")
+            && s.message().contains("ユーザーチャンネルを使っています"),
         "{}",
-        s.message
+        s.message()
     );
 }
 
 #[test]
 fn headless_a_save_that_finishes_after_the_project_changed_is_dropped() {
     let (mut s, base) = painted(16);
-    s.shelf.async_bytes = 0;
-    s.shelf.hold_saves(true);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    let running = s.shelf.saves_running();
-    s.apply(Action::NewProject);
-    assert_eq!(s.shelf.saves_running(), running, "書き出しはまだ走っている");
-    s.shelf.hold_saves(false);
-    s.shelf.wait_idle();
+    s.shelf_mut().async_bytes = 0;
+    s.shelf().hold_saves(true);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    let running = s.shelf().saves_running();
+    s.act(Action::NewProject);
+    assert_eq!(
+        s.shelf().saves_running(),
+        running,
+        "書き出しはまだ走っている"
+    );
+    s.shelf().hold_saves(false);
+    s.shelf().wait_idle();
     s.shelf_poll();
-    assert!(s.shelf.resources().is_empty() && s.shelf.saving_name().is_none());
+    assert!(s.shelf().resources().is_empty() && s.shelf().saving_name().is_none());
 }
 
 #[test]
@@ -983,16 +1054,17 @@ fn headless_the_menus_name_the_shelf_actions_in_both_languages() {
             .collect()
     };
     let (mut s, base) = painted(16);
-    s.apply(Action::M2(Edit::AddMask(base)));
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
-    s.shelf.selected = Some(ids(&s, "smartMaterial").pop().unwrap());
+    s.act(Action::M2(Edit::AddMask(base)));
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    s.shelf_mut().selected = Some(ids(&s, "smartMaterial").pop().unwrap());
     let layer_menu = |s: &AppState| {
         labels(pigmentra_app::shell::popup_entries(
             s,
             PopupKind::LayerContext(base),
         ))
     };
-    let shelf_menu = |s: &AppState| labels(pigmentra_app::shell::popup_entries(s, PopupKind::Shelf));
+    let shelf_menu =
+        |s: &AppState| labels(pigmentra_app::shell::popup_entries(s, PopupKind::Shelf));
     let ja = layer_menu(&s);
     assert!(
         ja.contains(&"スマートマテリアルとして保存".to_owned()),
@@ -1004,11 +1076,16 @@ fn headless_the_menus_name_the_shelf_actions_in_both_languages() {
     );
     assert_eq!(
         shelf_menu(&s),
-        ["置く", "書き出す…", "ライブラリへ入れる", "棚から消す…"]
+        [
+            "置く",
+            "書き出す…",
+            "ライブラリへ入れる",
+            "アセットから消す…"
+        ]
     );
-    s.shelf.selected = Some(ids(&s, "smartMask").pop().unwrap());
+    s.shelf_mut().selected = Some(ids(&s, "smartMask").pop().unwrap());
     assert_eq!(shelf_menu(&s)[0], "マスクに適用");
-    s.lang = Lang::En;
+    s.set_lang(Lang::En);
     let en = layer_menu(&s);
     assert!(en.contains(&"Save as Smart Material".to_owned()), "{en:?}");
     assert!(en.contains(&"Save Mask as Smart Mask".to_owned()), "{en:?}");
@@ -1018,62 +1095,62 @@ fn headless_the_menus_name_the_shelf_actions_in_both_languages() {
             "Apply to Mask",
             "Export…",
             "Put into the library",
-            "Remove from the shelf…"
+            "Remove from the project's assets…"
         ]
     );
-    // 層にマスクが無ければ、マスクの保存は出さない
-    s.apply(Action::M2(Edit::RemoveMask(base)));
+    // レイヤーにマスクが無ければ、マスクの保存は出さない
+    s.act(Action::M2(Edit::RemoveMask(base)));
     assert!(!layer_menu(&s).iter().any(|l| l.contains("Mask as Smart")));
 }
 
 #[test]
 fn headless_cancelling_a_save_keeps_the_next_big_write_waiting_until_the_first_thread_ends() {
     let (mut s, base) = painted(16);
-    s.shelf.async_bytes = 0;
-    s.shelf.hold_saves(true);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert_eq!(s.shelf.saves_running(), 1);
-    s.apply(Action::Shelf(ShelfOp::CancelSave));
-    assert!(s.shelf.saving_name().is_none());
+    s.shelf_mut().async_bytes = 0;
+    s.shelf().hold_saves(true);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert_eq!(s.shelf().saves_running(), 1);
+    s.act(Action::Shelf(ShelfOp::CancelSave));
+    assert!(s.shelf().saving_name().is_none());
     assert_eq!(
-        s.shelf.saves_running(),
+        s.shelf().saves_running(),
         1,
         "やめても、書き出しのスレッドは終わるまで数える"
     );
     // やめた直後の保存は断る（2 つ目のスレッドを作らない）
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     assert!(
-        s.message.contains("やめた保存を終えています"),
+        s.message().contains("やめた保存を終えています"),
         "{}",
-        s.message
+        s.message()
     );
-    assert!(s.shelf.saving_name().is_none());
-    assert_eq!(s.shelf.saves_running(), 1, "スレッドは積み上がらない");
-    // 断るのは、写しを捕まえる前（マスクの無い層でも、理由は書き出しの待ち）
-    s.apply(Action::Shelf(ShelfOp::SaveMask(base)));
+    assert!(s.shelf().saving_name().is_none());
+    assert_eq!(s.shelf().saves_running(), 1, "スレッドは積み上がらない");
+    // 断るのは、写しを捕まえる前（マスクの無いレイヤーでも、理由は書き出しの待ち）
+    s.act(Action::Shelf(ShelfOp::SaveMask(base)));
     assert!(
-        s.message.contains("やめた保存を終えています"),
+        s.message().contains("やめた保存を終えています"),
         "{}",
-        s.message
+        s.message()
     );
-    s.lang = Lang::En;
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.set_lang(Lang::En);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     assert!(
-        s.message.contains("Finishing the cancelled save"),
+        s.message().contains("Finishing the cancelled save"),
         "{}",
-        s.message
+        s.message()
     );
-    s.lang = Lang::Ja;
+    s.set_lang(Lang::Ja);
     // 書き出しが終われば、次の保存を始められる（やめた分の結果は棚に入らない）
-    s.shelf.hold_saves(false);
-    s.shelf.wait_idle();
+    s.shelf().hold_saves(false);
+    s.shelf().wait_idle();
     s.shelf_poll();
-    assert!(s.shelf.resources().is_empty() && !s.modified);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.shelf().resources().is_empty() && !s.modified());
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), 1, "{}", s.message);
-    s.shelf.wait_idle();
-    assert_eq!(s.shelf.saves_running(), 0);
+    assert_eq!(s.shelf().resources().len(), 1, "{}", s.message());
+    s.shelf().wait_idle();
+    assert_eq!(s.shelf().saves_running(), 0);
 }
 
 #[test]
@@ -1081,33 +1158,33 @@ fn headless_a_running_save_is_counted_across_a_new_or_opened_project() {
     let dir = temp_dir("running");
     let path = dir.join("running.pgt");
     let (mut s, base) = painted(16);
-    s.apply(Action::SaveProjectAs(path.clone()));
-    s.shelf.async_bytes = 0;
-    s.shelf.hold_saves(true);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    s.act(Action::SaveProjectAs(path.clone()));
+    s.shelf_mut().async_bytes = 0;
+    s.shelf().hold_saves(true);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     for open in [false, true] {
-        s.apply(if open {
+        s.act(if open {
             Action::OpenProject(path.clone())
         } else {
             Action::NewProject
         });
-        assert!(s.shelf.saving_name().is_none(), "替えたら待ちは捨てる");
-        assert_eq!(s.shelf.saves_running(), 1, "替えても前のスレッドは数える");
-        let layer = s.selected_layer.unwrap();
-        s.shelf.async_bytes = 0;
-        s.apply(Action::Shelf(ShelfOp::SaveMaterial(layer)));
+        assert!(s.shelf().saving_name().is_none(), "替えたら待ちは捨てる");
+        assert_eq!(s.shelf().saves_running(), 1, "替えても前のスレッドは数える");
+        let layer = s.selected_layer().unwrap();
+        s.shelf_mut().async_bytes = 0;
+        s.act(Action::Shelf(ShelfOp::SaveMaterial(layer)));
         assert!(
-            s.message.contains("やめた保存を終えています"),
+            s.message().contains("やめた保存を終えています"),
             "open={open}: {}",
-            s.message
+            s.message()
         );
     }
-    s.shelf.hold_saves(false);
-    s.shelf.wait_idle();
-    let layer = s.selected_layer.unwrap();
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(layer)));
+    s.shelf().hold_saves(false);
+    s.shelf().wait_idle();
+    let layer = s.selected_layer().unwrap();
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(layer)));
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), 1, "{}", s.message);
+    assert_eq!(s.shelf().resources().len(), 1, "{}", s.message());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1119,83 +1196,95 @@ fn headless_importing_several_files_keeps_every_refusal_in_the_one_message() {
     let good = |name: &str| fixtures().join(name);
     let mut s = AppState::new(16, 16);
     // 良・不良・良: 入れた件数と、断ったファイルの名前と理由が 1 つの知らせに残る（後ろの成功で消えない）
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![
         good("raster.pgsmart"),
         bad.clone(),
         good("mask.pgsmart"),
     ])));
-    assert_eq!(s.shelf.resources().len(), 2, "{}", s.message);
+    assert_eq!(s.shelf().resources().len(), 2, "{}", s.message());
     assert!(
-        s.message.starts_with("できません: bad.pgsmart")
-            && s.message.contains("スマート素材として読めません")
-            && s.message.contains("棚に入れました: 2 件"),
+        s.message()
+            .starts_with("「bad.pgsmart」はスマート素材として読めません（")
+            && s.message().contains("2 件をアセットに入れました。"),
         "{}",
-        s.message
+        s.message()
     );
     // 英語
-    s.lang = Lang::En;
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![
+    s.set_lang(Lang::En);
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![
         bad.clone(),
         good("raster.pgsmart"),
         good("multi.pgsmart"),
     ])));
-    assert_eq!(s.shelf.resources().len(), 3, "{}", s.message);
+    assert_eq!(s.shelf().resources().len(), 3, "{}", s.message());
     // 3 つのうち raster はすでにあり、multi だけが新しく入る（すでにあった分を「入れました」と数えない）
     assert!(
-        s.message.starts_with("Cannot: bad.pgsmart")
-            && s.message.contains("Not a readable smart asset")
-            && s.message
-                .ends_with("Added to the shelf: 1 · Already there: 1"),
+        s.message()
+            .starts_with("\"bad.pgsmart\" is not a readable smart asset (")
+            && s.message().ends_with(
+                "Added 1 to the project's assets. 1 was already in the project's assets."
+            ),
         "{}",
-        s.message
+        s.message()
     );
     // 断りがあって、すべてすでにあったとき: 「入れました」とは言わず、すでにあった件数だけ
-    s.lang = Lang::Ja;
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![
+    s.set_lang(Lang::Ja);
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![
         bad.clone(),
         good("raster.pgsmart"),
         good("multi.pgsmart"),
     ])));
     assert!(
-        s.message.starts_with("できません: bad.pgsmart")
-            && s.message.ends_with("すでに棚にあった: 2 件")
-            && !s.message.contains("棚に入れました"),
+        s.message()
+            .starts_with("「bad.pgsmart」はスマート素材として読めません（")
+            && s.message().ends_with("2 件はすでにアセットにありました。")
+            && !s.message().contains("をアセットに入れました"),
         "{}",
-        s.message
+        s.message()
     );
     // 断ったものが複数なら全部並べる。成功が無ければ件数は付けない
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![
         bad.clone(),
         dir.join("none.pgsmart"),
     ])));
     assert!(
-        s.message.contains("bad.pgsmart")
-            && s.message.contains("none.pgsmart")
-            && !s.message.contains("棚に入れました"),
+        s.message().contains("bad.pgsmart")
+            && s.message().contains("none.pgsmart")
+            && !s.message().contains("をアセットに入れました"),
         "{}",
-        s.message
+        s.message()
     );
     // 断りが無ければ件数だけ。1 つなら名前（今までどおり）。すでにあるものは別に数える
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![
         good("raster.pgsmart"),
         good("images.pgsmart"),
     ])));
     assert_eq!(
-        s.message, "棚に入れました: 1 件 · すでに棚にあった: 1 件",
+        s.message(),
+        "1 件をアセットに入れました。1 件はすでにアセットにありました。",
         "{}",
-        s.message
+        s.message()
     );
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![good(
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![good(
         "images.pgsmart",
     )])));
-    assert!(s.message.starts_with("すでに棚にあります"), "{}", s.message);
+    assert!(
+        s.message().starts_with("すでにアセットにあります"),
+        "{}",
+        s.message()
+    );
     // 読めない棚には、まとめてでも足さない
-    s.shelf = ShelfState::unreadable("試験");
-    s.apply(Action::Shelf(ShelfOp::ImportFiles(vec![good(
+    *s.shelf_mut() = ShelfState::unreadable("テスト");
+    s.act(Action::Shelf(ShelfOp::ImportFiles(vec![good(
         "raster.pgsmart",
     )])));
-    assert!(s.message.contains("棚を読めません"), "{}", s.message);
-    assert!(s.shelf.resources().is_empty());
+    assert!(
+        s.message()
+            .contains("プロジェクトのアセットを読めなかったので、変えられません"),
+        "{}",
+        s.message()
+    );
+    assert!(s.shelf().resources().is_empty());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1204,43 +1293,43 @@ fn headless_the_import_size_limit_refuses_one_byte_over_and_not_at_the_limit() {
     let path = fixtures().join("raster.pgsmart");
     let len = std::fs::metadata(&path).unwrap().len();
     let mut s = AppState::new(16, 16);
-    s.shelf.import_limit = len - 1;
-    s.apply(Action::Shelf(ShelfOp::ImportFile(path.clone())));
-    assert!(s.shelf.resources().is_empty());
+    s.shelf_mut().import_limit = len - 1;
+    s.act(Action::Shelf(ShelfOp::ImportFile(path.clone())));
+    assert!(s.shelf().resources().is_empty());
     assert!(
-        s.message.contains("raster.pgsmart") && s.message.contains("大きすぎます"),
+        s.message().contains("raster.pgsmart") && s.message().contains("大きすぎます"),
         "{}",
-        s.message
+        s.message()
     );
-    s.lang = Lang::En;
-    s.apply(Action::Shelf(ShelfOp::ImportFile(path.clone())));
-    assert!(s.message.contains("Too large"), "{}", s.message);
-    s.shelf.import_limit = len;
-    s.apply(Action::Shelf(ShelfOp::ImportFile(path)));
-    assert_eq!(s.shelf.resources().len(), 1, "{}", s.message);
+    s.set_lang(Lang::En);
+    s.act(Action::Shelf(ShelfOp::ImportFile(path.clone())));
+    assert!(s.message().contains("Too large"), "{}", s.message());
+    s.shelf_mut().import_limit = len;
+    s.act(Action::Shelf(ShelfOp::ImportFile(path)));
+    assert_eq!(s.shelf().resources().len(), 1, "{}", s.message());
 }
 
 #[test]
 fn headless_a_smart_mask_without_a_layer_says_the_state_not_an_instruction() {
     let mut s = AppState::new(16, 16);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
     let mask = ids(&s, "smartMask").pop().unwrap();
-    s.selected_layer = None;
+    s.set_selected_layer(None);
     place(&mut s, &mask);
     assert!(
-        s.message.contains("選んだレイヤーがありません"),
+        s.message().contains("選んだレイヤーがありません"),
         "{}",
-        s.message
+        s.message()
     );
-    s.lang = Lang::En;
+    s.set_lang(Lang::En);
     place(&mut s, &mask);
-    assert!(s.message.contains("No layer selected"), "{}", s.message);
+    assert!(s.message().contains("No layer selected"), "{}", s.message());
 }
 
 #[test]
 fn headless_an_image_placed_at_its_own_size_keeps_every_byte_including_transparent_rgb() {
     // 人工データの 2×1（左は透明で RGB を持つ）と、その場で作る 5×3（透明・半透明・不透明が RGB を変えて混ざる。
-    // 左下原点・straight RGBA8）を、同じ大きさの文書へ。置いた層の Color は元の画素と 1 バイトも違わない
+    // 左下原点・straight RGBA8）を、同じ大きさの文書へ。置いたレイヤーの Color は元の画素と 1 バイトも違わない
     let mut synthetic = Vec::new();
     for y in 0..3u8 {
         for x in 0..5u8 {
@@ -1266,11 +1355,11 @@ fn headless_an_image_placed_at_its_own_size_keeps_every_byte_including_transpare
     ]);
     let shelf = Shelf::read(&files, SHELF_BUDGET).unwrap();
     let mut s = AppState::new(5, 3);
-    s.shelf = ShelfState::with_shelf(shelf);
+    *s.shelf_mut() = ShelfState::with_shelf(shelf);
     place(&mut s, id);
-    assert_eq!(s.doc.layers().len(), 2, "{}", s.message);
-    assert!(!s.message.contains("から変更"), "{}", s.message);
-    let layer = s.doc.layer(s.selected_layer.unwrap()).unwrap();
+    assert_eq!(s.doc().layers().len(), 2, "{}", s.message());
+    assert!(!s.message().contains("から変更"), "{}", s.message());
+    let layer = s.doc().layer(s.selected_layer().unwrap()).unwrap();
     for y in 0..3u32 {
         for x in 0..5u32 {
             let at = ((y * 5 + x) * 4) as usize;
@@ -1287,13 +1376,13 @@ fn headless_an_image_placed_at_its_own_size_keeps_every_byte_including_transpare
         synthetic
             .chunks(4)
             .any(|p| p[3] == 0 && p[..3] != [0, 0, 0]),
-        "試験の画像は、透明で RGB を持つ画素を含む"
+        "テストの画像は、透明で RGB を持つ画素を含む"
     );
     // 人工データの PNG（2×1）。PNG を直に読んだ画素と一致する
     let mut fixture = AppState::new(2, 1);
-    fixture.shelf = ShelfState::with_shelf(fixture_shelf());
+    *fixture.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
     let image = fixture
-        .shelf
+        .shelf()
         .resources()
         .iter()
         .find(|r| r.kind == "image" && r.name == "透明画像")
@@ -1301,7 +1390,7 @@ fn headless_an_image_placed_at_its_own_size_keeps_every_byte_including_transpare
         .id
         .clone();
     let png = fixture
-        .shelf
+        .shelf()
         .shelf()
         .content_bytes(&image)
         .unwrap()
@@ -1314,7 +1403,10 @@ fn headless_an_image_placed_at_its_own_size_keeps_every_byte_including_transpare
         "人工データにも、透明で RGB を持つ画素がある"
     );
     place(&mut fixture, &image);
-    let layer = fixture.doc.layer(fixture.selected_layer.unwrap()).unwrap();
+    let layer = fixture
+        .doc()
+        .layer(fixture.selected_layer().unwrap())
+        .unwrap();
     for x in 0..2u32 {
         let got = layer
             .surface(Channel::Color)
@@ -1330,90 +1422,97 @@ fn headless_an_image_placed_at_its_own_size_keeps_every_byte_including_transpare
 fn headless_a_material_over_the_preview_budget_shows_an_icon_and_can_still_be_placed() {
     let ctx = egui::Context::default();
     let mut s = AppState::new(8, 8);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
-    s.shelf.inspect_pending(100);
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    s.shelf_mut().inspect_pending(100);
     let material = ids(&s, "smartMaterial").pop().unwrap();
     let mask = ids(&s, "smartMask").pop().unwrap();
     for id in [&material, &mask] {
         assert!(
-            s.shelf.texture(&ctx, id).is_some(),
+            s.shelf_mut().texture(&ctx, id).is_some(),
             "既定の予算ではサムネイルが出る"
         );
     }
-    // 展開の予算を超える素材: アイコン（サムネイル無し）で、置けない印は付けず、大きさ・層の数は出る
+    // 展開の予算を超える素材: アイコン（サムネイル無し）で、置けない印は付けず、大きさ・レイヤーの数は出る
     let mut over = AppState::new(8, 8);
-    over.shelf = ShelfState::with_shelf(fixture_shelf());
-    over.shelf.preview_budget = 1;
-    over.shelf.inspect_pending(100);
+    *over.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    over.shelf_mut().preview_budget = 1;
+    over.shelf_mut().inspect_pending(100);
     for id in [&material, &mask] {
         assert_eq!(
-            over.shelf.block_of(id),
+            over.shelf().block_of(id),
             None,
             "予算超えは置けない扱いにしない"
         );
-        assert!(over.shelf.texture(&ctx, id).is_none());
+        assert!(over.shelf_mut().texture(&ctx, id).is_none());
     }
-    let info = over.shelf.info(&material).unwrap();
+    let info = over.shelf().info(&material).unwrap();
     assert!(info.width > 0 && info.layers > 0);
     place(&mut over, &material);
-    assert!(over.message.starts_with("置きました"), "{}", over.message);
-    assert_eq!(over.doc.layers().len(), 2);
+    assert!(
+        over.message().starts_with("置きました"),
+        "{}",
+        over.message()
+    );
+    assert_eq!(over.doc().layers().len(), 2);
     // 予算を超えていても、本当に置けない理由（画像入り）は残る
-    over.apply(Action::Shelf(ShelfOp::ImportFile(
+    over.act(Action::Shelf(ShelfOp::ImportFile(
         fixtures().join("images.pgsmart"),
     )));
-    over.shelf.inspect_pending(100);
+    over.shelf_mut().inspect_pending(100);
     let images = ids(&over, "smartMaterial")
         .into_iter()
         .find(|id| *id != material)
         .unwrap();
-    assert_eq!(over.shelf.block_of(&images), Some(&Block::Images));
+    assert_eq!(over.shelf().block_of(&images), Some(&Block::Images));
 }
 
 #[test]
 fn headless_an_image_over_the_thumbnail_pixel_limit_shows_an_icon_and_can_still_be_placed() {
     let ctx = egui::Context::default();
     let mut s = AppState::new(8, 4);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
-    s.shelf.inspect_pending(100);
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    s.shelf_mut().inspect_pending(100);
     let image = ids(&s, "image").remove(0);
-    assert!(s.shelf.texture(&ctx, &image).is_some());
+    assert!(s.shelf_mut().texture(&ctx, &image).is_some());
     let mut over = AppState::new(8, 4);
-    over.shelf = ShelfState::with_shelf(fixture_shelf());
-    over.shelf.image_thumb_pixels = 1;
-    over.shelf.inspect_pending(100);
+    *over.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    over.shelf_mut().image_thumb_pixels = 1;
+    over.shelf_mut().inspect_pending(100);
     // 2×1 は超える。1×1 は超えない
-    assert!(over.shelf.texture(&ctx, &image).is_none());
-    assert_eq!(over.shelf.block_of(&image), None);
-    let info = over.shelf.info(&image).unwrap();
+    assert!(over.shelf_mut().texture(&ctx, &image).is_none());
+    assert_eq!(over.shelf().block_of(&image), None);
+    let info = over.shelf().info(&image).unwrap();
     assert_eq!((info.width, info.height), (2, 1));
     let small = ids(&over, "image").pop().unwrap();
     assert!(
-        over.shelf.texture(&ctx, &small).is_some(),
+        over.shelf_mut().texture(&ctx, &small).is_some(),
         "上限ちょうどは出す"
     );
     place(&mut over, &image);
-    assert!(over.message.starts_with("置きました"), "{}", over.message);
+    assert!(
+        over.message().starts_with("置きました"),
+        "{}",
+        over.message()
+    );
 }
 
 #[test]
 fn headless_every_core_refusal_the_shelf_words_comes_from_a_real_core_call() {
     use pigmentra_app::engine::CoreError;
-    use pigmentra_app::shelf::core_reason;
     use pigmentra_core::smart::SmartPlacement;
     // 本物の core の呼び出しから断りを取る（core の文言が変わると、ここが落ちる）
     let (mut s, base) = painted(8);
     let mut cases: Vec<(CoreError, &str, &str)> = Vec::new();
     // チャンネルが合わない: 配置先に無いユーザーチャンネルを持つ素材
     let channel = s
-        .doc
+        .doc_mut()
         .add_channel(pigmentra_app::m2::new_channel_info(
             "AO".into(),
             pigmentra_app::engine::ChannelKind::Scalar,
         ))
         .unwrap();
     paint_channel(&mut s, base, channel, [9, 9, 9, 255]);
-    let with_user_channel = s.doc.capture_smart_material(&[base], "x").unwrap();
+    let with_user_channel = s.doc().capture_smart_material(&[base], "x").unwrap();
     let mut plain = Document::new(8, 8).unwrap();
     cases.push((
         plain
@@ -1422,19 +1521,19 @@ fn headless_every_core_refusal_the_shelf_words_comes_from_a_real_core_call() {
         "チャンネルが合いません",
         "Channels do not match",
     ));
-    s.doc.remove_channel(channel).unwrap();
-    let material = s.doc.capture_smart_material(&[base], "x").unwrap();
+    s.doc_mut().remove_channel(channel).unwrap();
+    let material = s.doc().capture_smart_material(&[base], "x").unwrap();
     // 画素の予算
-    let used = s.doc.allocated_bytes();
-    s.doc.set_source_budget_bytes(used + 16).unwrap();
+    let used = s.doc().allocated_bytes();
+    s.doc_mut().set_source_budget_bytes(used + 16).unwrap();
     cases.push((
-        s.doc
+        s.doc_mut()
             .place_smart_material(&material, &SmartPlacement::default())
             .unwrap_err(),
-        "画素の予算を超えます",
-        "Over the pixel budget",
+        "レイヤーのメモリの予算を超えます",
+        "Over the Layer memory budget",
     ));
-    // 層は 2048 まで
+    // レイヤーは 2048 まで
     let mut full = Document::new(8, 8).unwrap();
     while full.layers().len() < 2048 {
         full.add_group("g", None).unwrap();
@@ -1442,35 +1541,35 @@ fn headless_every_core_refusal_the_shelf_words_comes_from_a_real_core_call() {
     cases.push((
         full.place_smart_material(&material, &SmartPlacement::default())
             .unwrap_err(),
-        "層が多すぎます",
+        "レイヤーが多すぎます",
         "Too many layers",
     ));
-    // マスクが無い・層が無い・名前が使えない・置き先がグループでない
+    // マスクが無い・レイヤーが無い・名前が使えない・置き先がグループでない
     cases.push((
-        s.doc.capture_smart_mask(base, "x").unwrap_err(),
+        s.doc().capture_smart_mask(base, "x").unwrap_err(),
         "マスクがありません",
         "No mask",
     ));
     cases.push((
-        s.doc.capture_smart_material(&[], "x").unwrap_err(),
+        s.doc().capture_smart_material(&[], "x").unwrap_err(),
         "レイヤーがありません",
-        "No layer",
+        "Layer not found",
     ));
     cases.push((
-        s.doc
+        s.doc()
             .capture_smart_material(&[LayerId(0xdead)], "x")
             .unwrap_err(),
         "レイヤーがありません",
-        "No layer",
+        "Layer not found",
     ));
     cases.push((
-        s.doc.capture_smart_material(&[base], "  ").unwrap_err(),
+        s.doc().capture_smart_material(&[base], "  ").unwrap_err(),
         "名前が使えません",
         "Name not allowed",
     ));
-    s.doc.set_source_budget_bytes(1 << 30).unwrap();
+    s.doc_mut().set_source_budget_bytes(1 << 30).unwrap();
     cases.push((
-        s.doc
+        s.doc_mut()
             .place_smart_material(
                 &material,
                 &SmartPlacement {
@@ -1482,16 +1581,17 @@ fn headless_every_core_refusal_the_shelf_words_comes_from_a_real_core_call() {
         "置き先がグループではありません",
         "Target is not a group",
     ));
+    // 棚の断りも、ほかの操作と同じ core の誤りの文（`Lang::core_error`。同じ誤りは 1 つの文）
     for (error, ja, en) in &cases {
-        assert_eq!(core_reason(Lang::Ja, error), *ja, "{error:?}");
-        assert_eq!(core_reason(Lang::En, error), *en, "{error:?}");
-        assert_ne!(core_reason(Lang::Ja, error), error.to_string(), "{error:?}");
+        assert_eq!(Lang::Ja.core_error(error), *ja, "{error:?}");
+        assert_eq!(Lang::En.core_error(error), *en, "{error:?}");
+        assert_ne!(Lang::Ja.core_error(error), error.to_string(), "{error:?}");
     }
     assert_eq!(cases.len(), 8);
-    // 知らない断りは core の文のまま
+    // 個別の文の無い断りは core の文のまま
     assert_eq!(
-        core_reason(Lang::Ja, &CoreError::Cancelled),
-        CoreError::Cancelled.to_string()
+        Lang::Ja.core_error(&CoreError::BatchActive),
+        CoreError::BatchActive.to_string()
     );
 }
 
@@ -1499,10 +1599,13 @@ fn headless_every_core_refusal_the_shelf_words_comes_from_a_real_core_call() {
 /// 本物の呼び出しから断りを取る確かめは次の試験（アーカイブの大きさの上限だけは、本物を作ると棚が 768 MiB を超えるので、この表だけ）。
 #[test]
 fn headless_every_io_refusal_the_shelf_words_has_a_short_sentence_in_both_languages() {
-    use pigmentra_app::shelf::io_reason;
-    use pigmentra_io::shelf::{REFUSAL_ARCHIVE_BUDGET, REFUSAL_MEMORY_BUDGET, REFUSAL_RESOURCE_COUNT};
+    use pigmentra_app::lang::shelf_io_error as io_reason;
+    use pigmentra_io::shelf::{
+        REFUSAL_ARCHIVE_BUDGET, REFUSAL_MEMORY_BUDGET, REFUSAL_RESOURCE_COUNT,
+    };
     use pigmentra_io::smart::{
-        REFUSAL_GENERATORS, REFUSAL_IMAGES, REFUSAL_RUST_GENERATORS, REFUSAL_USER_CHANNELS,
+        REFUSAL_GENERATORS, REFUSAL_IMAGES, REFUSAL_NEW_FILTERS, REFUSAL_RUST_GENERATORS,
+        REFUSAL_USER_CHANNELS,
     };
     let cases = [
         (REFUSAL_IMAGES, "画像入りは置けません", "Contains images"),
@@ -1513,31 +1616,40 @@ fn headless_every_io_refusal_the_shelf_words_has_a_short_sentence_in_both_langua
         ),
         (
             REFUSAL_MEMORY_BUDGET,
-            "棚の予算を超えます",
-            "Over the shelf budget",
+            "アセットの予算を超えます",
+            "Over the asset budget",
         ),
         (
             REFUSAL_ARCHIVE_BUDGET,
             "ファイルの大きさの上限を超えます",
             "Over the file size limit",
         ),
-        (REFUSAL_RESOURCE_COUNT, "棚がいっぱいです", "Shelf is full"),
+        (
+            REFUSAL_RESOURCE_COUNT,
+            "アセットがいっぱいです",
+            "Assets are full",
+        ),
         (
             REFUSAL_USER_CHANNELS,
-            "ユーザーチャンネルは保存できません",
-            "User channels cannot be saved",
+            "ユーザーチャンネルを使っています",
+            "It uses user channels",
         ),
         (
             REFUSAL_RUST_GENERATORS,
-            "ノイズ・グランジは保存できません",
-            "Noise and Grunge cannot be saved",
+            "ノイズ・グランジを使っています",
+            "It uses Noise and Grunge",
+        ),
+        (
+            REFUSAL_NEW_FILTERS,
+            "0.5.0 で追加したフィルター・ジェネレーターを使っています",
+            "It uses filters or generators added in 0.5.0",
         ),
     ];
     for (message, ja, en) in cases {
         let error = pigmentra_io::Error::InvalidData(message.to_owned());
         assert_eq!(io_reason(Lang::Ja, &error), ja, "{message}");
         assert_eq!(io_reason(Lang::En, &error), en, "{message}");
-        // 予算の種類で返っても、ほかの文に包まれても（読み込みの失敗は層や場所を添える）見分ける
+        // 予算の種類で返っても、ほかの文に包まれても（読み込みの失敗はレイヤーや場所を添える）見分ける
         let budget = pigmentra_io::Error::Budget(message.to_owned());
         assert_eq!(io_reason(Lang::En, &budget), en, "{message}");
         let wrapped = pigmentra_io::Error::InvalidData(format!("layers[0]「x」: {message}"));
@@ -1558,10 +1670,10 @@ fn headless_every_io_refusal_the_shelf_words_has_a_short_sentence_in_both_langua
 }
 
 /// 本物の呼び出しから断りを取る（io の文言が変わると、ここが落ちる）。画像入り・Generator の再固定・棚の予算・個数の上限・
-/// ユーザーチャンネル・層のロック。
+/// ユーザーチャンネル・レイヤーのロック。
 #[test]
 fn headless_the_io_refusals_a_shelf_can_really_hit_come_from_real_calls() {
-    use pigmentra_app::shelf::io_reason;
+    use pigmentra_app::lang::shelf_io_error as io_reason;
     use pigmentra_io::shelf::ResourceKind;
     use pigmentra_io::smart::SmartFile;
     let raster = std::fs::read(fixtures().join("raster.pgsmart")).unwrap();
@@ -1572,7 +1684,10 @@ fn headless_the_io_refusals_a_shelf_can_really_hit_come_from_real_calls() {
     assert_eq!(io_reason(Lang::En, &error), "Contains images");
     // Generator の再固定（実物: フィルターを Generator に書き換え、索引の repin に入れた素材）
     let error = to_core(&generator_pinned_bytes());
-    assert_eq!(io_reason(Lang::Ja, &error), "ジェネレーター付きは置けません");
+    assert_eq!(
+        io_reason(Lang::Ja, &error),
+        "ジェネレーター付きは置けません"
+    );
     assert_eq!(io_reason(Lang::En, &error), "Has pinned generators");
     // 棚の予算
     let mut tiny = Shelf::new(1);
@@ -1584,8 +1699,8 @@ fn headless_the_io_refusals_a_shelf_can_really_hit_come_from_real_calls() {
             &raster,
         )
         .unwrap_err();
-    assert_eq!(io_reason(Lang::Ja, &error), "棚の予算を超えます");
-    assert_eq!(io_reason(Lang::En, &error), "Over the shelf budget");
+    assert_eq!(io_reason(Lang::Ja, &error), "アセットの予算を超えます");
+    assert_eq!(io_reason(Lang::En, &error), "Over the asset budget");
     // 個数の上限（256 個の棚への 257 個目）。予算とは別の理由
     let mut full = shelf_of_images(MAX_RESOURCES);
     let error = full
@@ -1596,31 +1711,31 @@ fn headless_the_io_refusals_a_shelf_can_really_hit_come_from_real_calls() {
             &raster,
         )
         .unwrap_err();
-    assert_eq!(io_reason(Lang::Ja, &error), "棚がいっぱいです");
-    assert_eq!(io_reason(Lang::En, &error), "Shelf is full");
-    // ユーザーチャンネルを持つ層の保存
+    assert_eq!(io_reason(Lang::Ja, &error), "アセットがいっぱいです");
+    assert_eq!(io_reason(Lang::En, &error), "Assets are full");
+    // ユーザーチャンネルを持つレイヤーの保存
     let (mut s, base) = painted(8);
     let channel = s
-        .doc
+        .doc_mut()
         .add_channel(pigmentra_app::m2::new_channel_info(
             "AO".into(),
             pigmentra_app::engine::ChannelKind::Scalar,
         ))
         .unwrap();
     paint_channel(&mut s, base, channel, [9, 9, 9, 255]);
-    let material = s.doc.capture_smart_material(&[base], "x").unwrap();
+    let material = s.doc().capture_smart_material(&[base], "x").unwrap();
     let error = SmartFile::from_core(&material, &pigmentra_app::project::writer()).unwrap_err();
     assert_eq!(
         io_reason(Lang::Ja, &error),
-        "ユーザーチャンネルは保存できません"
+        "ユーザーチャンネルを使っています"
     );
-    assert_eq!(io_reason(Lang::En, &error), "User channels cannot be saved");
-    // 層のロックを持つ層は保存できる（ロックも一緒に書く）
-    s.doc.remove_channel(channel).unwrap();
-    s.doc
+    assert_eq!(io_reason(Lang::En, &error), "It uses user channels");
+    // レイヤーのロックを持つレイヤーは保存できる（ロックも一緒に書く）
+    s.doc_mut().remove_channel(channel).unwrap();
+    s.doc_mut()
         .set_layer_locks(base, pigmentra_core::LayerLocks::ALL)
         .unwrap();
-    let material = s.doc.capture_smart_material(&[base], "x").unwrap();
+    let material = s.doc().capture_smart_material(&[base], "x").unwrap();
     let file = SmartFile::from_core(&material, &pigmentra_app::project::writer()).unwrap();
     assert_eq!(
         file.to_core().unwrap().layers()[0].locks(),
@@ -1628,27 +1743,45 @@ fn headless_the_io_refusals_a_shelf_can_really_hit_come_from_real_calls() {
     );
 }
 
-/// 同梱の素材はどれもノイズ・グランジを使う。置いたグループを「層を保存」しても、日英の短い理由で断られ（pigmentra-io の長い診断も
+/// 同梱の素材はどれもノイズ・グランジを使う。置いたグループを「レイヤーを保存」しても、日英の短い理由で断られ（pigmentra-io の長い診断も
 /// 「Invalid or unsupported project data」も出さない）、棚にも文書の保存状態にも触れない。
 #[test]
 fn headless_saving_a_placed_bundled_group_is_refused_with_a_short_reason_in_both_languages() {
     for (lang, want) in [
-        (Lang::Ja, "できません: ノイズ・グランジは保存できません"),
-        (Lang::En, "Cannot: Noise and Grunge cannot be saved"),
+        (
+            Lang::Ja,
+            "をアセットに保存できません（ノイズ・グランジを使っています）。",
+        ),
+        (
+            Lang::En,
+            " to the project's assets (It uses Noise and Grunge).",
+        ),
     ] {
         for id in ["builtin:rusty-iron", "builtin:wood"] {
             let mut s = AppState::new(64, 64);
-            s.lang = lang;
+            s.set_lang(lang);
             place(&mut s, id);
-            let group = s.selected_layer.unwrap();
-            assert!(s.doc.layer(group).unwrap().is_group(), "{id}: {}", s.message);
-            s.modified = false;
-            let (undo, revision) = (s.doc.undo_count(), s.doc.revision());
-            s.apply(Action::Shelf(ShelfOp::SaveMaterial(group)));
-            assert_eq!(s.message, want, "{id}");
-            assert!(s.shelf.resources().is_empty() && !s.shelf.changed, "{id}");
-            assert!(!s.modified && s.shelf.saving_name().is_none(), "{id}");
-            assert_eq!((s.doc.undo_count(), s.doc.revision()), (undo, revision));
+            let group = s.selected_layer().unwrap();
+            assert!(
+                s.doc().layer(group).unwrap().is_group(),
+                "{id}: {}",
+                s.message()
+            );
+            s.set_modified(false);
+            let (undo, revision) = (s.doc().undo_count(), s.doc().revision());
+            s.act(Action::Shelf(ShelfOp::SaveMaterial(group)));
+            assert!(
+                s.message().ends_with(want)
+                    && s.message().starts_with(lang.pick("「", "Cannot save \"")),
+                "{id}: {}",
+                s.message()
+            );
+            assert!(
+                s.shelf().resources().is_empty() && !s.shelf().changed,
+                "{id}"
+            );
+            assert!(!s.modified() && s.shelf().saving_name().is_none(), "{id}");
+            assert_eq!((s.doc().undo_count(), s.doc().revision()), (undo, revision));
         }
     }
 }
@@ -1672,15 +1805,18 @@ fn headless_an_unreadable_shelf_result_keeps_the_reason_and_the_open_notice_name
     // 開いたときの知らせ（日英）。読めた棚には出さない
     let (mut s, _) = painted(8);
     assert_eq!(pigmentra_app::project::unreadable_shelf_notice(&s), None);
-    s.shelf = broken;
+    *s.shelf_mut() = broken;
     for (lang, want) in [
-        (Lang::Ja, "アセットの棚を読めません（索引が壊れています）"),
+        (
+            Lang::Ja,
+            "プロジェクトのアセットを読めません（索引が壊れています）",
+        ),
         (
             Lang::En,
-            "The asset shelf cannot be read (Invalid or unsupported project data)",
+            "The project's assets cannot be read (Invalid or unsupported project data)",
         ),
     ] {
-        s.lang = lang;
+        s.set_lang(lang);
         let notice = pigmentra_app::project::unreadable_shelf_notice(&s).unwrap();
         assert!(notice.contains(want), "{notice}");
     }
@@ -1748,72 +1884,101 @@ fn shelf_of_images(count: usize) -> Shelf {
 #[test]
 fn headless_the_shelf_takes_256_items_and_refuses_the_257th_without_changing_it() {
     let mut s = AppState::new(16, 16);
-    let base = s.selected_layer.unwrap();
-    s.shelf = ShelfState::with_shelf(shelf_of_images(MAX_RESOURCES - 1));
+    let base = s.selected_layer().unwrap();
+    *s.shelf_mut() = ShelfState::with_shelf(shelf_of_images(MAX_RESOURCES - 1));
     // 256 個目は入る
-    s.apply(Action::Shelf(ShelfOp::ImportFile(
+    s.act(Action::Shelf(ShelfOp::ImportFile(
         fixtures().join("raster.pgsmart"),
     )));
-    assert_eq!(s.shelf.resources().len(), MAX_RESOURCES, "{}", s.message);
-    assert!(s.message.starts_with("棚に入れました"), "{}", s.message);
+    assert_eq!(
+        s.shelf().resources().len(),
+        MAX_RESOURCES,
+        "{}",
+        s.message()
+    );
+    assert!(
+        s.message().starts_with("アセットに入れました"),
+        "{}",
+        s.message()
+    );
     // 257 個目は、棚も未保存の印も変えずに「いっぱい」と断る（予算超過とは別の理由）
-    let entries = s.shelf.shelf().entries().clone();
-    s.modified = false;
-    for (lang, want) in [(Lang::Ja, "棚がいっぱいです"), (Lang::En, "Shelf is full")] {
-        s.lang = lang;
-        s.apply(Action::Shelf(ShelfOp::ImportFile(
+    let entries = s.shelf().shelf().entries().clone();
+    s.set_modified(false);
+    for (lang, want) in [
+        (Lang::Ja, "アセットがいっぱいです"),
+        (Lang::En, "Assets are full"),
+    ] {
+        s.set_lang(lang);
+        s.act(Action::Shelf(ShelfOp::ImportFile(
             fixtures().join("mask.pgsmart"),
         )));
         assert!(
-            s.message.starts_with(if lang == Lang::Ja {
-                "できません"
+            s.message().starts_with(if lang == Lang::Ja {
+                "「mask.pgsmart」をアセットに読み込めません"
             } else {
-                "Cannot"
-            }) && s.message.contains(want),
+                "Cannot import \"mask.pgsmart\" into the project's assets"
+            }) && s.message().contains(want),
             "{}",
-            s.message
+            s.message()
         );
-        assert!(!s.message.contains("予算") && !s.message.contains("budget"));
-        assert_eq!(s.shelf.resources().len(), MAX_RESOURCES);
-        assert_eq!(s.shelf.shelf().entries(), &entries);
-        assert!(!s.modified);
+        assert!(!s.message().contains("予算") && !s.message().contains("budget"));
+        assert_eq!(s.shelf().resources().len(), MAX_RESOURCES);
+        assert_eq!(s.shelf().shelf().entries(), &entries);
+        assert!(!s.modified());
     }
-    s.lang = Lang::Ja;
+    s.set_lang(Lang::Ja);
     // 同じ中身は個数を増やさないので、いっぱいの棚でも「すでにある」と言う
-    s.apply(Action::Shelf(ShelfOp::ImportFile(
+    s.act(Action::Shelf(ShelfOp::ImportFile(
         fixtures().join("raster.pgsmart"),
     )));
-    assert!(s.message.starts_with("すでに棚にあります"), "{}", s.message);
-    // 層の保存は、写しを作る前に断る（別のスレッドも始めない）
-    s.shelf.async_bytes = 0;
+    assert!(
+        s.message().starts_with("すでにアセットにあります"),
+        "{}",
+        s.message()
+    );
+    // レイヤーの保存は、写しを作る前に断る（別のスレッドも始めない）
+    s.shelf_mut().async_bytes = 0;
     let before = fingerprint(&s);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.message.contains("棚がいっぱいです"), "{}", s.message);
-    assert!(s.shelf.saving_name().is_none() && s.shelf.saves_running() == 0);
-    assert_eq!(s.shelf.resources().len(), MAX_RESOURCES);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(
+        s.message().contains("アセットがいっぱいです"),
+        "{}",
+        s.message()
+    );
+    assert!(s.shelf().saving_name().is_none() && s.shelf().saves_running() == 0);
+    assert_eq!(s.shelf().resources().len(), MAX_RESOURCES);
     assert_eq!(fingerprint(&s), before);
     // 1 つ消せば、また入る
-    let first = s.shelf.resources()[0].id.clone();
-    s.apply(Action::Shelf(ShelfOp::Remove(first)));
-    assert_eq!(s.shelf.resources().len(), MAX_RESOURCES - 1);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    let first = s.shelf().resources()[0].id.clone();
+    s.act(Action::Shelf(ShelfOp::Remove(first)));
+    assert_eq!(s.shelf().resources().len(), MAX_RESOURCES - 1);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), MAX_RESOURCES, "{}", s.message);
-    assert!(s.message.starts_with("棚に入れました"), "{}", s.message);
+    assert_eq!(
+        s.shelf().resources().len(),
+        MAX_RESOURCES,
+        "{}",
+        s.message()
+    );
+    assert!(
+        s.message().starts_with("アセットに入れました"),
+        "{}",
+        s.message()
+    );
     // 読み込みも同じ上限: 256 個の棚は .pgt を経て戻り、1 つ多い索引は棚を読めない
     let dir = temp_dir("limit");
     let path = dir.join("full.pgt");
-    s.apply(Action::SaveProjectAs(path.clone()));
-    assert!(s.message.starts_with("保存しました"), "{}", s.message);
+    s.act(Action::SaveProjectAs(path.clone()));
+    assert!(s.message().starts_with("保存しました"), "{}", s.message());
     let mut again = AppState::new(8, 8);
-    again.apply(Action::OpenProject(path));
+    again.act(Action::OpenProject(path));
     assert_eq!(
-        again.shelf.resources().len(),
+        again.shelf().resources().len(),
         MAX_RESOURCES,
         "{}",
-        again.message
+        again.message()
     );
-    assert!(again.shelf.unavailable.is_none());
+    assert!(again.shelf().unavailable.is_none());
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1906,61 +2071,69 @@ fn headless_a_smart_asset_core_cannot_hold_is_listed_marked_exported_whole_and_n
     let dir = temp_dir("unsupported");
     let pinned = dir.join("pinned.pgsmart");
     std::fs::write(&pinned, generator_pinned_bytes()).unwrap();
-    // フィルター入りの素材は、効果の層が core に入ってから置ける（前は core で扱えない中身として断っていた）
+    // フィルター入りの素材は、効果のレイヤーが core に入ってから置ける（前は core で扱えない中身として断っていた）
     {
         let mut s = AppState::new(16, 16);
-        s.apply(Action::Shelf(ShelfOp::ImportFile(fixtures().join("filtered.pgsmart"))));
-        let id = ids(&s, "smartMaterial").pop().expect(&s.message);
-        s.shelf.inspect_pending(10);
-        assert_eq!(s.shelf.block_of(&id), None, "フィルター入りは置ける");
+        s.act(Action::Shelf(ShelfOp::ImportFile(
+            fixtures().join("filtered.pgsmart"),
+        )));
+        let id = ids(&s, "smartMaterial")
+            .pop()
+            .unwrap_or_else(|| panic!("{}", s.message()));
+        s.shelf_mut().inspect_pending(10);
+        assert_eq!(s.shelf().block_of(&id), None, "フィルター入りは置ける");
     }
     // 本物の入力: Generator の再固定
-    for (file, block, ja, en) in [
-        (
-            pinned.clone(),
-            "generators",
-            "ジェネレーター付きは置けません",
-            "Has pinned generators",
-        ),
-    ] {
+    for (file, block, ja, en) in [(
+        pinned.clone(),
+        "generators",
+        "ジェネレーター付きは置けません",
+        "Has pinned generators",
+    )] {
         let mut s = AppState::new(16, 16);
-        s.apply(Action::Shelf(ShelfOp::ImportFile(file.clone())));
-        let id = ids(&s, "smartMaterial").pop().expect(&s.message);
-        assert!(s.message.starts_with("棚に入れました"), "{}", s.message);
+        s.act(Action::Shelf(ShelfOp::ImportFile(file.clone())));
+        let id = ids(&s, "smartMaterial")
+            .pop()
+            .unwrap_or_else(|| panic!("{}", s.message()));
+        assert!(
+            s.message().starts_with("アセットに入れました"),
+            "{}",
+            s.message()
+        );
         // 棚に並び、置けない理由と警告の印がつく（名前の帯・一覧の印は block を見る）
-        s.shelf.inspect_pending(10);
-        match (block, s.shelf.block_of(&id)) {
+        s.shelf_mut().inspect_pending(10);
+        match (block, s.shelf().block_of(&id)) {
             ("unsupported", Some(Block::Unsupported(_)))
             | ("generators", Some(Block::Generators)) => {}
             (_, got) => panic!("{file:?}: {got:?}"),
         }
-        assert!(s.shelf.warns(&id));
-        let b = s.shelf.block_of(&id).unwrap();
+        assert!(s.shelf().warns(&id));
+        let b = s.shelf().block_of(&id).unwrap();
         assert_eq!(b.reason(Lang::Ja), ja);
         assert_eq!(b.reason(Lang::En), en);
         // 置けない: 文書は変わらず、理由が日英で出る（「読めません」とは言わない）
-        s.modified = false;
+        s.set_modified(false);
         let before = fingerprint(&s);
         for (lang, want) in [(Lang::Ja, ja), (Lang::En, en)] {
-            s.lang = lang;
+            s.set_lang(lang);
             place(&mut s, &id);
-            assert!(s.message.contains(want), "{}", s.message);
-            assert!(!s.message.contains("読めません") && !s.message.contains("Unreadable"));
-            s.apply(Action::Shelf(ShelfOp::Place {
+            assert!(s.message().contains(want), "{}", s.message());
+            assert!(!s.message().contains("読めません") && !s.message().contains("Unreadable"));
+            s.act(Action::Shelf(ShelfOp::Place {
                 id: id.clone(),
                 target: PlaceTarget::At {
                     parent: None,
                     position: Some(0),
                 },
             }));
-            assert!(s.message.contains(want), "{}", s.message);
+            assert!(s.message().contains(want), "{}", s.message());
         }
-        s.lang = Lang::Ja;
+        s.set_lang(Lang::Ja);
         assert_eq!(fingerprint(&s), before);
-        assert!(!s.modified);
+        assert!(!s.modified());
         // 原本のまま書き出せる（Unity 版が使う）
         let out = dir.join("out.pgsmart");
-        s.apply(Action::Shelf(ShelfOp::ExportFile {
+        s.act(Action::Shelf(ShelfOp::ExportFile {
             id: id.clone(),
             path: out.clone(),
         }));
@@ -1971,8 +2144,8 @@ fn headless_a_smart_asset_core_cannot_hold_is_listed_marked_exported_whole_and_n
         );
         // 保存して開き直しても同じ理由で並ぶ
         let path = dir.join("kept.pgt");
-        s.apply(Action::SaveProjectAs(path.clone()));
-        assert!(s.message.starts_with("保存しました"), "{}", s.message);
+        s.act(Action::SaveProjectAs(path.clone()));
+        assert!(s.message().starts_with("保存しました"), "{}", s.message());
         let project = Project::read(&std::fs::read(&path).unwrap()).unwrap();
         let mut reopened = ShelfState::from_project(&project);
         assert_eq!(reopened.resources().len(), 1);
@@ -1998,22 +2171,27 @@ fn headless_a_smart_asset_core_cannot_hold_is_listed_marked_exported_whole_and_n
 
 #[test]
 fn headless_a_layer_with_locks_is_saved_to_the_shelf_with_its_locks() {
-    // 層のロックは正本の版 12 の項目で、.pgsmart にも書く（C# の CloneLayer がロックを写すのと同じ）。同期も別のスレッドも
+    // レイヤーのロックは正本の版 12 の項目で、.pgsmart にも書く（C# の CloneLayer がロックを写すのと同じ）。同期も別のスレッドも
     let (mut s, base) = painted(16);
-    s.doc
+    s.doc_mut()
         .set_layer_locks(base, pigmentra_core::LayerLocks::PIXELS)
         .unwrap();
     for (n, async_bytes) in [u64::MAX, 0].into_iter().enumerate() {
-        s.shelf.async_bytes = async_bytes;
-        s.modified = false;
-        s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
+        s.shelf_mut().async_bytes = async_bytes;
+        s.set_modified(false);
+        s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
         s.shelf_wait();
-        assert_eq!(s.shelf.resources().len(), n + 1, "{async_bytes}: {}", s.message);
-        assert!(s.shelf.changed && s.modified, "{}", s.message);
+        assert_eq!(
+            s.shelf().resources().len(),
+            n + 1,
+            "{async_bytes}: {}",
+            s.message()
+        );
+        assert!(s.shelf().changed && s.modified(), "{}", s.message());
     }
     // 文書のロックは変わらず、棚の素材のロックも持つ
     assert_eq!(
-        s.doc.layer(base).unwrap().locks(),
+        s.doc().layer(base).unwrap().locks(),
         pigmentra_core::LayerLocks::PIXELS
     );
 }
@@ -2021,16 +2199,16 @@ fn headless_a_layer_with_locks_is_saved_to_the_shelf_with_its_locks() {
 #[test]
 fn headless_a_big_save_adds_to_the_shelf_on_the_worker_and_the_shelf_stays_put_meanwhile() {
     let (mut s, base) = painted(32);
-    s.shelf = ShelfState::with_shelf(fixture_shelf());
-    let count = s.shelf.resources().len();
-    let first = s.shelf.resources()[0].id.clone();
-    s.shelf.async_bytes = 0;
-    s.shelf.hold_saves(true);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.shelf.saving_name().is_some(), "{}", s.message);
+    *s.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+    let count = s.shelf().resources().len();
+    let first = s.shelf().resources()[0].id.clone();
+    s.shelf_mut().async_bytes = 0;
+    s.shelf().hold_saves(true);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.shelf().saving_name().is_some(), "{}", s.message());
     // 別のスレッドが棚の写しへ足している間は、棚を変える操作を断る（結果は足した後の棚への差し替えなので、その間の変更が消えない）
     for lang in [Lang::Ja, Lang::En] {
-        s.lang = lang;
+        s.set_lang(lang);
         for op in [
             ShelfOp::Remove(first.clone()),
             ShelfOp::AskRemove(first.clone()),
@@ -2038,68 +2216,72 @@ fn headless_a_big_save_adds_to_the_shelf_on_the_worker_and_the_shelf_stays_put_m
             ShelfOp::ImportFiles(vec![fixtures().join("raster.pgsmart")]),
             ShelfOp::ImportDialog,
         ] {
-            s.apply(Action::Shelf(op.clone()));
+            s.act(Action::Shelf(op.clone()));
             assert!(
-                s.message.contains(if lang == Lang::Ja {
+                s.message().contains(if lang == Lang::Ja {
                     "保存中です"
                 } else {
                     "Already saving"
                 }),
                 "{op:?}: {}",
-                s.message
+                s.message()
             );
-            assert_eq!(s.shelf.resources().len(), count, "{op:?}");
+            assert_eq!(s.shelf().resources().len(), count, "{op:?}");
         }
     }
-    s.lang = Lang::Ja;
-    assert!(s.dialog_request.is_none() && s.shelf.pending_remove.is_none());
+    s.set_lang(Lang::Ja);
+    assert!(s.dialog_request().is_none() && s.shelf().pending_remove.is_none());
     // 読むだけの操作は通る（棚の素材を置く）
     let raster = ids(&s, "smartMaterial").pop().unwrap();
     place(&mut s, &raster);
-    assert!(s.message.starts_with("置きました"), "{}", s.message);
+    assert!(s.message().starts_with("置きました"), "{}", s.message());
     // 足し終えても、棚に入るのは画面のスレッドが結果を受け取るとき（差し替えだけ）
-    s.shelf.hold_saves(false);
-    s.shelf.wait_idle();
-    assert_eq!(s.shelf.resources().len(), count);
+    s.shelf().hold_saves(false);
+    s.shelf().wait_idle();
+    assert_eq!(s.shelf().resources().len(), count);
     s.shelf_poll();
-    assert_eq!(s.shelf.resources().len(), count + 1, "{}", s.message);
-    assert!(s.shelf.saving_name().is_none() && s.shelf.changed && s.modified);
-    assert!(s.message.starts_with("棚に入れました"), "{}", s.message);
+    assert_eq!(s.shelf().resources().len(), count + 1, "{}", s.message());
+    assert!(s.shelf().saving_name().is_none() && s.shelf().changed && s.modified());
+    assert!(
+        s.message().starts_with("アセットに入れました"),
+        "{}",
+        s.message()
+    );
     // 差し替えた棚は、読み直しても同じ（別のスレッドで足した結果が、画面のスレッドで足した結果と同じ）
-    let reread = Shelf::read(s.shelf.shelf().entries(), SHELF_BUDGET).unwrap();
-    assert_eq!(reread.used_bytes(), s.shelf.shelf().used_bytes());
+    let reread = Shelf::read(s.shelf().shelf().entries(), SHELF_BUDGET).unwrap();
+    assert_eq!(reread.used_bytes(), s.shelf().shelf().used_bytes());
     assert_eq!(
         reread.resources().iter().map(|r| &r.id).collect::<Vec<_>>(),
-        s.shelf
+        s.shelf()
             .resources()
             .iter()
             .map(|r| &r.id)
             .collect::<Vec<_>>()
     );
     // 保存が終われば、消す・読み込むはまた通る
-    s.apply(Action::Shelf(ShelfOp::Remove(first)));
-    assert_eq!(s.shelf.resources().len(), count, "{}", s.message);
+    s.act(Action::Shelf(ShelfOp::Remove(first)));
+    assert_eq!(s.shelf().resources().len(), count, "{}", s.message());
     // 大きな棚への小さな保存も別のスレッドへ回る（足すときの棚全体の検証が棚の大きさに比例する）。素材 1 つでは回らない小ささでも
     let pixels = s
-        .doc
+        .doc()
         .capture_smart_material(&[base], "x")
         .unwrap()
         .pixel_bytes();
-    let used = s.shelf.shelf().used_bytes();
+    let used = s.shelf().shelf().used_bytes();
     assert!(used >= 2);
-    s.shelf.async_bytes = pixels + used / 2 + 1;
-    s.shelf.hold_saves(true);
-    s.apply(Action::Shelf(ShelfOp::SaveMaterial(base)));
-    assert!(s.shelf.saving_name().is_some(), "{}", s.message);
-    s.shelf.hold_saves(false);
+    s.shelf_mut().async_bytes = pixels + used / 2 + 1;
+    s.shelf().hold_saves(true);
+    s.act(Action::Shelf(ShelfOp::SaveMaterial(base)));
+    assert!(s.shelf().saving_name().is_some(), "{}", s.message());
+    s.shelf().hold_saves(false);
     s.shelf_wait();
-    assert_eq!(s.shelf.resources().len(), count + 1, "{}", s.message);
+    assert_eq!(s.shelf().resources().len(), count + 1, "{}", s.message());
 }
 
-/// 測定用: 全面を塗った層の画素（`noisy` は乱数。`seed` から続く。そうでなければなだらかな勾配）。
+/// 測定用: 全面を塗ったレイヤーの画素（`noisy` は乱数。`seed` から続く。そうでなければなだらかな勾配）。
 fn fill_whole_layer(s: &mut AppState, id: LayerId, noisy: bool, seed: &mut u32) {
-    let size = s.doc.width();
-    let ts = s.doc.tile_size();
+    let size = s.doc().width();
+    let ts = s.doc().tile_size();
     for ty in 0..size.div_ceil(ts) {
         for tx in 0..size.div_ceil(ts) {
             let mut bytes = vec![0u8; (ts * ts * 4) as usize];
@@ -2112,7 +2294,7 @@ fn fill_whole_layer(s: &mut AppState, id: LayerId, noisy: bool, seed: &mut u32) 
                     [(x * 255 / size) as u8, (y * 255 / size) as u8, 128, 255]
                 });
             }
-            s.doc
+            s.doc_mut()
                 .import_tile(id, Channel::Color, TileCoord::new(tx, ty), &bytes)
                 .unwrap();
         }
@@ -2129,7 +2311,7 @@ fn measure_environment() {
         })
         .unwrap_or_else(|| "不明".into());
     println!(
-        "環境: {cpu} / スレッド {}（最適化 1 の試験用ビルド。本番の最適化では短くなる）",
+        "環境: {cpu} / スレッド {}（最適化 1 のテスト用ビルド。本番の最適化では短くなる）",
         std::thread::available_parallelism().map_or(0, |n| n.get())
     );
 }
@@ -2139,9 +2321,9 @@ fn median(v: &mut [f64]) -> f64 {
     v[v.len() / 2]
 }
 
-/// 測定（普段は回さない）。全面を塗った 1 層をスマートマテリアルとして棚へ入れるとき、画面のスレッドが止まる時間と、別のスレッドで
+/// 測定（普段は回さない）。全面を塗った 1 レイヤーをスマートマテリアルとして棚へ入れるとき、画面のスレッドが止まる時間と、別のスレッドで
 /// 走る時間を分けて、画素の中身（なだらかな勾配・乱数）と大きさ（2048²・4096²）ごとに 3 回ずつの中央値で出す（棚は空）。
-/// - `click`: 「層を保存」を押してから戻るまで（画面のスレッド。画素の写しを捕まえて、別のスレッドを始める）
+/// - `click`: 「レイヤーを保存」を押してから戻るまで（画面のスレッド。画素の写しを捕まえて、別のスレッドを始める）
 /// - `encode`: 別のスレッドの変換・圧縮・サムネイルと、棚の写しへの追加（棚全体の検証。画面は止まらない）
 /// - `keep`: できた素材を受け取って棚を差し替える（画面のスレッド。足した後の棚を受け取るだけ）
 ///
@@ -2158,19 +2340,19 @@ fn measure_how_long_saving_a_full_layer_takes() {
             let mut seed = 0x9E37_79B9u32;
             for _ in 0..3 {
                 let mut s = AppState::new(size, size);
-                let id = s.selected_layer.unwrap();
+                let id = s.selected_layer().unwrap();
                 fill_whole_layer(&mut s, id, noisy, &mut seed);
-                s.shelf.async_bytes = 0; // 必ず別のスレッドで
+                s.shelf_mut().async_bytes = 0; // 必ず別のスレッドで
                 let t = Instant::now();
-                s.apply(Action::Shelf(ShelfOp::SaveMaterial(id)));
+                s.act(Action::Shelf(ShelfOp::SaveMaterial(id)));
                 click.push(t.elapsed().as_secs_f64());
                 let t = Instant::now();
-                s.shelf.wait_idle();
+                s.shelf().wait_idle();
                 encode.push(t.elapsed().as_secs_f64());
                 let t = Instant::now();
                 s.shelf_poll();
                 keep.push(t.elapsed().as_secs_f64());
-                assert_eq!(s.shelf.resources().len(), 1, "{}", s.message);
+                assert_eq!(s.shelf().resources().len(), 1, "{}", s.message());
             }
             println!(
                 "{size}² {content}: click {:.0} ミリ秒（画面を止める） / encode+add {:.2} 秒（別のスレッド） / keep {:.2} ミリ秒（画面を止める。棚は空）",
@@ -2183,22 +2365,22 @@ fn measure_how_long_saving_a_full_layer_takes() {
 }
 
 /// 測定（普段は回さない）。棚を数百 MiB 埋めた状態で、素材を足す・消す・見る・外のファイルから読み込む操作が画面のスレッドを止める時間。
-/// 棚の中身は 2048² の乱数の層（画素 16 MiB・圧縮してもほぼそのまま。棚の使用量はファイルと画素で 1 個およそ 30 MiB）を 4・8・14 個
+/// 棚の中身は 2048² の乱数のレイヤー（画素 16 MiB・圧縮してもほぼそのまま。棚の使用量はファイルと画素で 1 個およそ 30 MiB）を 4・8・14 個
 /// （使用量およそ 120・240・415 MiB。棚の予算は 512 MiB）。
 /// 足す・消す・見るは同じ棚の写しで 3 回ずつの中央値、読み込みは 1 回。`inspect` は 1 項目の分（画面は 1 フレームに 2 個まで見る）。
 /// 画面のスレッドを止めるのは `keep`（保存の結果を受け取る差し替え）・`remove`・`inspect`・`import`。`add` は別のスレッドで走る分。
 #[test]
 #[ignore = "測定。--ignored --nocapture で回す"]
 fn measure_how_long_a_full_shelf_stalls_the_screen() {
-    use std::time::Instant;
     use pigmentra_io::shelf::ResourceKind;
+    use std::time::Instant;
     measure_environment();
     let dir = temp_dir("measure-full");
     let mut seed = 0x9E37_79B9u32;
     let mut s = AppState::new(2048, 2048);
-    let id = s.selected_layer.unwrap();
+    let id = s.selected_layer().unwrap();
     fill_whole_layer(&mut s, id, true, &mut seed);
-    // 同じ層を捕まえるたびに別の .pgsmart になる。1 つずつ空の棚に入れて索引の項目と中身を集め、棚は 1 回の読み込みで作る
+    // 同じレイヤーを捕まえるたびに別の .pgsmart になる。1 つずつ空の棚に入れて索引の項目と中身を集め、棚は 1 回の読み込みで作る
     // （1 つずつ足す作り方は、棚の検証が個数の 2 乗の時間になる）
     let started = Instant::now();
     let mut entries: BTreeMap<String, Arc<[u8]>> = BTreeMap::new();
@@ -2247,16 +2429,16 @@ fn measure_how_long_a_full_shelf_stalls_the_screen() {
         for _ in 0..3 {
             // 足す: 別のスレッドの保存が終わった後に画面のスレッドで棚へ入れる部分
             let mut state = AppState::new(2048, 2048);
-            state.shelf = ShelfState::with_shelf(shelf.clone());
-            state.shelf.async_bytes = 0;
-            let layer = state.selected_layer.unwrap();
+            *state.shelf_mut() = ShelfState::with_shelf(shelf.clone());
+            state.shelf_mut().async_bytes = 0;
+            let layer = state.selected_layer().unwrap();
             fill_whole_layer(&mut state, layer, true, &mut seed);
-            state.apply(Action::Shelf(ShelfOp::SaveMaterial(layer)));
-            state.shelf.wait_idle();
+            state.act(Action::Shelf(ShelfOp::SaveMaterial(layer)));
+            state.shelf().wait_idle();
             let t = Instant::now();
             state.shelf_poll();
             keep.push(t.elapsed().as_secs_f64());
-            assert_eq!(state.shelf.resources().len(), k + 1, "{}", state.message);
+            assert_shelf_count(&state, k + 1);
             // 棚の写しへ足す時間（保存では別のスレッドで走る分。読み込みでは画面のスレッド）
             let mut direct = shelf.clone();
             let t = Instant::now();
@@ -2271,11 +2453,11 @@ fn measure_how_long_a_full_shelf_stalls_the_screen() {
             add.push(t.elapsed().as_secs_f64());
             // 消す
             let mut state = AppState::new(8, 8);
-            state.shelf = ShelfState::with_shelf(shelf.clone());
+            *state.shelf_mut() = ShelfState::with_shelf(shelf.clone());
             let t = Instant::now();
-            state.apply(Action::Shelf(ShelfOp::Remove(first.clone())));
+            state.act(Action::Shelf(ShelfOp::Remove(first.clone())));
             remove.push(t.elapsed().as_secs_f64());
-            assert_eq!(state.shelf.resources().len(), k - 1, "{}", state.message);
+            assert_shelf_count(&state, k - 1);
             // 見る（サムネイルのために 1 項目を展開する）
             let mut state = ShelfState::with_shelf(shelf.clone());
             let t = Instant::now();
@@ -2283,11 +2465,11 @@ fn measure_how_long_a_full_shelf_stalls_the_screen() {
             inspect.push(t.elapsed().as_secs_f64());
         }
         let mut state = AppState::new(8, 8);
-        state.shelf = ShelfState::with_shelf(shelf.clone());
+        *state.shelf_mut() = ShelfState::with_shelf(shelf.clone());
         let t = Instant::now();
-        state.apply(Action::Shelf(ShelfOp::ImportFile(extra_path.clone())));
+        state.act(Action::Shelf(ShelfOp::ImportFile(extra_path.clone())));
         let import = t.elapsed().as_secs_f64();
-        assert_eq!(state.shelf.resources().len(), k + 1, "{}", state.message);
+        assert_shelf_count(&state, k + 1);
         println!(
             "棚 {k} 個（{used} MiB）: 保存の結果の差し替え keep {:.2} ミリ秒 / 棚の写しへ足す add {:.2} 秒（保存では別のスレッド） / 消す remove {:.2} 秒 / 見る inspect {:.2} 秒（1 項目。1 フレーム 2 個まで） / 16 MiB の .pgsmart を読み込む import {:.2} 秒",
             median(&mut keep) * 1000.0,
@@ -2300,19 +2482,19 @@ fn measure_how_long_a_full_shelf_stalls_the_screen() {
     // 大きい素材（4096² の乱数。画素 64 MiB）を、およそ 240 MiB の棚へ読み込む・見る
     let (k, shelf) = &shelves[1];
     let mut big = AppState::new(4096, 4096);
-    let big_id = big.selected_layer.unwrap();
+    let big_id = big.selected_layer().unwrap();
     fill_whole_layer(&mut big, big_id, true, &mut seed);
     let big_path = dir.join("big.pgsmart");
     std::fs::write(&big_path, encode_with(&big, big_id, "大きい素材")).unwrap();
     let mut state = AppState::new(8, 8);
-    state.shelf = ShelfState::with_shelf(shelf.clone());
+    *state.shelf_mut() = ShelfState::with_shelf(shelf.clone());
     let t = Instant::now();
-    state.apply(Action::Shelf(ShelfOp::ImportFile(big_path)));
+    state.act(Action::Shelf(ShelfOp::ImportFile(big_path)));
     let import = t.elapsed().as_secs_f64();
-    assert_eq!(state.shelf.resources().len(), k + 1, "{}", state.message);
-    let big_resource = state.shelf.selected.clone().unwrap();
+    assert_shelf_count(&state, k + 1);
+    let big_resource = state.shelf().selected.clone().unwrap();
     let t = Instant::now();
-    state.shelf.inspect(&big_resource);
+    state.shelf_mut().inspect(&big_resource);
     println!(
         "棚 {k} 個（{} MiB）へ 4096² の .pgsmart: 読み込む import {import:.2} 秒 / 見る inspect {:.2} 秒",
         shelf.used_bytes() >> 20,
@@ -2321,10 +2503,20 @@ fn measure_how_long_a_full_shelf_stalls_the_screen() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// 測定用: 層を捕まえて .pgsmart のバイト列にする（捕まえるたびに別の素材になる）。
+/// 測定用: シェルフの項目の数が期待どおりか（食い違ったら画面の知らせを添えて落とす）。
+fn assert_shelf_count(state: &AppState, expected: usize) {
+    assert_eq!(
+        state.shelf().resources().len(),
+        expected,
+        "{}",
+        state.message()
+    );
+}
+
+/// 測定用: レイヤーを捕まえて .pgsmart のバイト列にする（捕まえるたびに別の素材になる）。
 fn encode_with(s: &AppState, id: LayerId, name: &str) -> Vec<u8> {
     use pigmentra_io::smart::SmartFile;
-    let material = s.doc.capture_smart_material(&[id], name).unwrap();
+    let material = s.doc().capture_smart_material(&[id], name).unwrap();
     SmartFile::from_core(&material, &pigmentra_app::project::writer())
         .unwrap()
         .file_bytes()
@@ -2342,7 +2534,7 @@ mod ui {
     use pigmentra_app::state::PopupKind;
     use pigmentra_app::PigmentraApp;
 
-    /// 人工の棚（6 種）を持った窓。縦を伸ばして格子が 3 行見えるようにする。
+    /// 人工の棚（6 種）を持ったウィンドウ。縦を伸ばして格子が 3 行見えるようにする。
     pub fn window() -> Harness<'static, PigmentraApp> {
         let mut h = app(1280.0, 1000.0, 64);
         // 左の列の先頭はブラシのパネルなので、棚の「アセット」のタブを前へ出す
@@ -2351,52 +2543,57 @@ mod ui {
         for _ in 0..30 {
             h.step();
         }
-        h.state_mut().state.shelf = ShelfState::with_shelf(fixture_shelf());
-        // プロジェクトの棚だけの並びを調べる試験の窓（同梱の素材は別の試験で見る）
-        h.state_mut().state.shelf.show_builtin = false;
+        *h.shelf_mut() = ShelfState::with_shelf(fixture_shelf());
+        // プロジェクトの棚だけの並びを調べる試験のウィンドウ（同梱の素材は別の試験で見る）
+        h.shelf_mut().show_builtin = false;
         h.run();
         settle(&mut h);
         h
     }
 
     fn st<'a>(h: &'a Harness<'_, PigmentraApp>) -> &'a AppState {
-        &h.state().state
+        h.app()
     }
 
     /// 別のスレッドで作る項目の絵と情報ができるまで待って、描き直す（見えている項目を頼む→できるまで待つ→描く、を 3 回）。
     pub fn settle(h: &mut Harness<'_, PigmentraApp>) {
         for _ in 0..3 {
             h.run();
-            h.state_mut().state.shelf.wait_inspections();
-            h.state_mut().state.library.wait_probes();
+            h.shelf_mut().wait_inspections();
+            h.library_mut().wait_probes();
         }
         h.run();
     }
 
     fn apply(h: &mut Harness<'_, PigmentraApp>, a: Action) {
-        h.state_mut().state.apply(a);
+        h.act(a);
         h.run();
     }
 
-    /// 左の列の格子の中の素材（名前が同じ別の部品 — 絞り込みのアイコン・プロパティのタブ — より下）。
+    /// 「アセット」の格子の中の素材（名前が同じ別の部品 — 絞り込みのアイコン・プロパティのタブ — より下）。
     pub fn card(h: &Harness<'_, PigmentraApp>, name: &str) -> Rect {
-        rect_of(h, name, |r| r.left() < 300.0 && r.top() > 150.0)
+        let body = top_right_body(h);
+        rect_of(h, name, |r| {
+            body.contains(r.center()) && r.top() > body.top() + 67.0
+        })
     }
 
-    /// 左の列の格子に、その名前の素材が出ているか。
+    /// 「アセット」の格子に、その名前の素材が出ているか。
     fn card_shown(h: &Harness<'_, PigmentraApp>, name: &str) -> bool {
+        let body = top_right_body(h);
         h.query_all_by_label(name)
-            .any(|n| n.rect().left() < 300.0 && n.rect().top() > 150.0)
+            .any(|n| body.contains(n.rect().center()) && n.rect().top() > body.top() + 67.0)
     }
 
-    /// 右の列のレイヤーの行。
+    /// レイヤーの組のレイヤーの行。
     fn row(h: &Harness<'_, PigmentraApp>, name: &str) -> Rect {
-        rect_of(h, name, |r| r.left() > 1000.0 && r.height() < 40.0)
+        let body = layers_body(h);
+        rect_of(h, name, |r| body.contains(r.center()) && r.height() < 40.0)
     }
 
     fn layers(h: &Harness<'_, PigmentraApp>) -> Vec<String> {
         st(h)
-            .doc
+            .doc()
             .layers()
             .iter()
             .map(|l| l.name().to_owned())
@@ -2425,7 +2622,7 @@ mod ui {
         h.run();
     }
 
-    /// 層が 3 つ（下から レイヤー 1・2・3）の文書。
+    /// レイヤーが 3 つ（下から レイヤー 1・2・3）の文書。
     fn three_layers(h: &mut Harness<'_, PigmentraApp>) {
         apply(h, Action::NewLayer);
         apply(h, Action::NewLayer);
@@ -2435,29 +2632,27 @@ mod ui {
     #[test]
     fn the_panel_filters_by_kind_and_searches_by_name() {
         let mut h = window();
-        assert_eq!(st(&h).shelf.visible().len(), 6);
+        assert_eq!(st(&h).shelf().visible().len(), 6);
         h.get_by_label("スマートマテリアル").click();
         h.run();
-        assert_eq!(st(&h).shelf.filter, Some(ItemKind::SmartMaterial));
+        assert_eq!(st(&h).shelf().filter, Some(ItemKind::SmartMaterial));
         assert!(h.query_by_label("raster").is_some());
         assert!(h.query_by_label("mask").is_none());
         // 種類を戻して、名前で探す（打つたびに絞る。大文字小文字は区別しない）
-        h.get_by_label("すべて").click();
-        h.run();
+        // アセットの種類の「すべて」（プロパティのレイヤーのタブの「ロック」にも同じ名前がある）
+        crate::shots::click_in_group(&mut h, pigmentra_app::Tab::Assets, "すべて");
         let fields: Vec<_> = h
             .get_all_by_role(egui::accesskit::Role::TextInput)
             .map(|n| n.rect())
             .collect();
-        let search = fields
-            .iter()
-            .find(|r| r.left() < 300.0 && r.top() < 150.0)
-            .unwrap();
+        let body = top_right_body(&h);
+        let search = fields.iter().find(|r| body.contains(r.center())).unwrap();
         click(&mut h, search.center());
         h.event(egui::Event::Text("MAS".into()));
         h.run();
-        assert_eq!(st(&h).shelf.search, "MAS");
+        assert_eq!(st(&h).shelf().search, "MAS");
         let names: Vec<_> = st(&h)
-            .shelf
+            .shelf()
             .visible()
             .iter()
             .map(|r| r.name.clone())
@@ -2467,8 +2662,8 @@ mod ui {
         // 消す（×）
         h.get_by_label("×").click();
         h.run();
-        assert!(st(&h).shelf.search.is_empty());
-        assert_eq!(st(&h).shelf.visible().len(), 6);
+        assert!(st(&h).shelf().search.is_empty());
+        assert_eq!(st(&h).shelf().visible().len(), 6);
     }
 
     #[test]
@@ -2482,22 +2677,22 @@ mod ui {
         let at = card(&h, "raster").center();
         click(&mut h, at);
         assert_eq!(
-            st(&h).shelf.selected.as_deref(),
+            st(&h).shelf().selected.as_deref(),
             Some("20000000-0000-0000-0000-000000000001")
         );
         h.get_by_label("置く").click();
         h.run();
         assert_eq!(
-            st(&h).doc.layers().len(),
+            st(&h).doc().layers().len(),
             before.len() + 1,
             "{}",
-            st(&h).message
+            st(&h).message()
         );
         undo(&mut h);
         assert_eq!(layers(&h), before);
     }
 
-    /// 既定の棚（プロジェクトの棚は空）の窓。同梱の素材が並ぶ。
+    /// 既定の棚（プロジェクトの棚は空）のウィンドウ。同梱の素材が並ぶ。
     fn window_with_bundled() -> Harness<'static, PigmentraApp> {
         let mut h = app(1280.0, 1000.0, 64);
         click_tab(&mut h, pigmentra_app::Tab::Assets);
@@ -2516,7 +2711,7 @@ mod ui {
         let at = card(&h, "錆びた鉄").center();
         click(&mut h, at);
         assert_eq!(
-            st(&h).shelf.selected.as_deref(),
+            st(&h).shelf().selected.as_deref(),
             Some("builtin:rusty-iron")
         );
         assert!(!h.get_by_label("置く").accesskit_node().is_disabled());
@@ -2526,13 +2721,21 @@ mod ui {
             .accesskit_node()
             .is_disabled());
         assert!(h
-            .get_by_label("棚から消す（置いた層はそのまま）")
+            .get_by_label("アセットから消す（置いたレイヤーはそのまま）")
             .accesskit_node()
             .is_disabled());
         h.get_by_label("置く").click();
         h.run();
-        assert!(st(&h).doc.layers().len() > before.len() + 3, "{}", st(&h).message);
-        assert!(st(&h).message.starts_with("置きました: 錆びた鉄"), "{}", st(&h).message);
+        assert!(
+            st(&h).doc().layers().len() > before.len() + 3,
+            "{}",
+            st(&h).message()
+        );
+        assert!(
+            st(&h).message().starts_with("置きました: 錆びた鉄"),
+            "{}",
+            st(&h).message()
+        );
         undo(&mut h);
         assert_eq!(layers(&h), before);
         // 右クリックのメニューでも、書き出す・消すは効かない（置くだけが効く）
@@ -2542,7 +2745,7 @@ mod ui {
                 ("置く".to_owned(), true),
                 ("書き出す…".to_owned(), false),
                 ("ライブラリへ入れる".to_owned(), false),
-                ("棚から消す…".to_owned(), false),
+                ("アセットから消す…".to_owned(), false),
             ]
         );
     }
@@ -2559,7 +2762,7 @@ mod ui {
                 ("置く".to_owned(), true),
                 ("書き出す…".to_owned(), true),
                 ("ライブラリへ入れる".to_owned(), true),
-                ("棚から消す…".to_owned(), true),
+                ("アセットから消す…".to_owned(), true),
             ]
         );
     }
@@ -2592,27 +2795,33 @@ mod ui {
         h.run();
         release(&h, to, PointerButton::Primary);
         h.run();
-        assert!(st(&h).doc.layers().len() > 3 + 4, "{}", st(&h).message);
+        assert!(st(&h).doc().layers().len() > 3 + 4, "{}", st(&h).message());
         let names = layers(&h);
-        let group = names.iter().position(|n| n == "錆びた鉄").expect("グループが置かれる");
+        let group = names
+            .iter()
+            .position(|n| n == "錆びた鉄")
+            .expect("グループが置かれる");
         // レイヤー 2 の行の下の隙間に落としたので、レイヤー 1 の上・レイヤー 2 の下に置かれる
-        assert!(names[..group].contains(&"レイヤー 1".to_owned()), "{names:?}");
-        assert!(names[group..].contains(&"レイヤー 2".to_owned()), "{names:?}");
-        assert!(names[group..].contains(&"レイヤー 3".to_owned()), "{names:?}");
+        assert!(
+            names[..group].contains(&"レイヤー 1".to_owned()),
+            "{names:?}"
+        );
+        assert!(
+            names[group..].contains(&"レイヤー 2".to_owned()),
+            "{names:?}"
+        );
+        assert!(
+            names[group..].contains(&"レイヤー 3".to_owned()),
+            "{names:?}"
+        );
     }
 
     #[test]
     fn snapshot_shelf_bundled() {
         let mut h = window_with_bundled();
         settle(&mut h);
-        h.snapshot("assets_shelf_bundled");
-        h.state_mut().state.lang = Lang::En;
-        h.state_mut().state.shelf.filter = Some(ItemKind::SmartMaterial);
-        h.run();
-        let at = card(&h, "Rusty Iron").center();
-        click(&mut h, at);
-        settle(&mut h);
-        h.snapshot("assets_shelf_bundled_english");
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets);
+        common::shot::region(&mut h, "assets_shelf_bundled", panel);
     }
 
     #[test]
@@ -2620,11 +2829,11 @@ mod ui {
         let mut h = window();
         let at = card(&h, "raster").center();
         double_click(&mut h, at);
-        assert_eq!(st(&h).doc.layers().len(), 2, "{}", st(&h).message);
+        assert_eq!(st(&h).doc().layers().len(), 2, "{}", st(&h).message());
         assert!(
-            st(&h).message.starts_with("置きました"),
+            st(&h).message().starts_with("置きました"),
             "{}",
-            st(&h).message
+            st(&h).message()
         );
     }
 
@@ -2640,26 +2849,26 @@ mod ui {
             &mut h,
             &[from, offset(from, 30.0, 10.0), offset(to, 0.0, -40.0), to],
         );
-        let placed = st(&h).selected_layer.unwrap();
-        let name = st(&h).doc.layer(placed).unwrap().name().to_owned();
+        let placed = st(&h).selected_layer().unwrap();
+        let name = st(&h).doc().layer(placed).unwrap().name().to_owned();
         assert_eq!(
             layers(&h),
             ["レイヤー 1", "レイヤー 2", name.as_str(), "レイヤー 3"],
             "{}",
-            st(&h).message
+            st(&h).message()
         );
         assert_eq!(
-            st(&h).doc.layers()[2].id(),
+            st(&h).doc().layers()[2].id(),
             placed,
             "線のすぐ下の行の上（レイヤー 3 の下）"
         );
         undo(&mut h);
-        assert_eq!(st(&h).doc.layers().len(), 3);
-        assert!(st(&h).shelf.selected.is_some());
+        assert_eq!(st(&h).doc().layers().len(), 3);
+        assert!(st(&h).shelf().selected.is_some());
         // グループの行の中ほど = グループの中の一番上
         apply(&mut h, Action::M2(Edit::GroupSelected));
-        let group = st(&h).selected_layer.unwrap();
-        let name = st(&h).doc.layer(group).unwrap().name().to_owned();
+        let group = st(&h).selected_layer().unwrap();
+        let name = st(&h).doc().layer(group).unwrap().name().to_owned();
         let rg = row(&h, &name);
         let from = card(&h, "raster").center();
         let to = pos2(rg.left() + 120.0, rg.center().y);
@@ -2667,45 +2876,41 @@ mod ui {
             &mut h,
             &[from, offset(from, 30.0, 10.0), offset(to, 0.0, -30.0), to],
         );
-        let inside = st(&h).doc.children_of(Some(group)).unwrap();
-        assert_eq!(inside.len(), 2, "{}", st(&h).message);
-        assert_eq!(*inside.last().unwrap(), st(&h).selected_layer.unwrap());
+        let inside = st(&h).doc().children_of(Some(group)).unwrap();
+        assert_eq!(inside.len(), 2, "{}", st(&h).message());
+        assert_eq!(*inside.last().unwrap(), st(&h).selected_layer().unwrap());
     }
 
     #[test]
     fn dragging_a_smart_mask_onto_a_row_puts_it_on_that_layers_mask() {
         let mut h = window();
         three_layers(&mut h);
-        let r1 = st(&h).doc.layers()[0].id();
-        h.state_mut().state.doc.add_layer_mask(r1).unwrap();
-        h.state_mut()
-            .state
-            .doc
-            .set_mask_pixel(r1, 1, 1, 255)
-            .unwrap();
+        let r1 = st(&h).doc().layers()[0].id();
+        h.doc_mut().add_layer_mask(r1).unwrap();
+        h.doc_mut().set_mask_pixel(r1, 1, 1, 255).unwrap();
         apply(&mut h, Action::Shelf(ShelfOp::SaveMask(r1)));
-        let name = st(&h).shelf.resources().last().unwrap().name.clone();
-        h.state_mut().state.shelf.filter = Some(ItemKind::SmartMask);
+        let name = st(&h).shelf().resources().last().unwrap().name.clone();
+        h.shelf_mut().filter = Some(ItemKind::SmartMask);
         h.run();
         let from = card(&h, &name).center();
         let row2 = row(&h, "レイヤー 2");
         let to = pos2(row2.left() + 120.0, row2.center().y);
-        let target = st(&h).doc.layers()[1].id();
-        assert!(st(&h).doc.layer(target).unwrap().mask().is_none());
+        let target = st(&h).doc().layers()[1].id();
+        assert!(st(&h).doc().layer(target).unwrap().mask().is_none());
         drag(
             &mut h,
             &[from, offset(from, 30.0, 10.0), offset(to, 0.0, -40.0), to],
         );
         let mask = st(&h)
-            .doc
+            .doc()
             .layer(target)
             .unwrap()
             .mask()
-            .unwrap_or_else(|| panic!("{}", st(&h).message));
+            .unwrap_or_else(|| panic!("{}", st(&h).message()));
         assert_eq!(mask.surface().pixel(1, 1).unwrap().a, 255);
-        assert_eq!(st(&h).selected_layer, Some(target));
+        assert_eq!(st(&h).selected_layer(), Some(target));
         undo(&mut h);
-        assert!(st(&h).doc.layer(target).unwrap().mask().is_none());
+        assert!(st(&h).doc().layer(target).unwrap().mask().is_none());
     }
 
     #[test]
@@ -2714,7 +2919,7 @@ mod ui {
         let from = card(&h, "raster").center();
         let canvas = canvas_rect(&h).center();
         drag(&mut h, &[from, offset(from, 30.0, 10.0), canvas]);
-        assert_eq!(st(&h).doc.layers().len(), 1);
+        assert_eq!(st(&h).doc().layers().len(), 1);
         assert!(
             !egui::DragAndDrop::has_any_payload(&h.ctx),
             "ドラッグの荷物は残さない"
@@ -2725,9 +2930,12 @@ mod ui {
     fn dropping_a_brush_on_the_layer_list_says_why_it_cannot_be_placed() {
         let mut h = window();
         three_layers(&mut h);
-        let filter = rect_of(&h, "ブラシ", |r| r.left() < 300.0 && r.top() < 130.0);
+        let body = top_right_body(&h);
+        let filter = rect_of(&h, "ブラシ", |r| {
+            body.contains(r.center()) && r.top() < body.top() + 60.0
+        });
         click(&mut h, filter.center());
-        assert_eq!(st(&h).shelf.filter, Some(ItemKind::Brush));
+        assert_eq!(st(&h).shelf().filter, Some(ItemKind::Brush));
         let from = card(&h, "ブラシ").center();
         let r2 = row(&h, "レイヤー 2");
         let to = pos2(r2.left() + 120.0, r2.center().y);
@@ -2735,11 +2943,11 @@ mod ui {
             &mut h,
             &[from, offset(from, 30.0, 10.0), offset(to, 0.0, -40.0), to],
         );
-        assert_eq!(st(&h).doc.layers().len(), 3);
+        assert_eq!(st(&h).doc().layers().len(), 3);
         assert!(
-            st(&h).message.contains("ブラシはまだ置けません"),
+            st(&h).message().contains("ブラシはまだ置けません"),
             "{}",
-            st(&h).message
+            st(&h).message()
         );
     }
 
@@ -2749,28 +2957,32 @@ mod ui {
         let at = card(&h, "raster").center();
         right_click(&mut h, at);
         assert_eq!(
-            st(&h).popup.as_ref().map(|p| p.kind),
+            st(&h).popup().as_ref().map(|p| p.kind),
             Some(PopupKind::Shelf)
         );
         assert_eq!(
-            st(&h).shelf.selected.as_deref(),
+            st(&h).shelf().selected.as_deref(),
             Some("20000000-0000-0000-0000-000000000001")
         );
         let at = popup_item(&h, "置く").center();
         click(&mut h, at);
-        assert_eq!(st(&h).doc.layers().len(), 2);
+        assert_eq!(st(&h).doc().layers().len(), 2);
         let at = card(&h, "raster").center();
         right_click(&mut h, at);
         let at = popup_item(&h, "書き出す…").center();
         click(&mut h, at);
-        assert_eq!(st(&h).dialog_request, Some(DialogRequest::ShelfExport));
-        h.state_mut().state.dialog_request = None;
+        assert_eq!(*st(&h).dialog_request(), Some(DialogRequest::ShelfExport));
+        *h.dialog_request_mut() = None;
         let at = card(&h, "raster").center();
         right_click(&mut h, at);
-        let at = popup_item(&h, "棚から消す…").center();
+        let at = popup_item(&h, "アセットから消す…").center();
         click(&mut h, at);
-        assert_eq!(st(&h).dialog_request, Some(DialogRequest::ShelfRemove));
-        assert_eq!(st(&h).shelf.resources().len(), 6, "確かめるまでは消さない");
+        assert_eq!(*st(&h).dialog_request(), Some(DialogRequest::ShelfRemove));
+        assert_eq!(
+            st(&h).shelf().resources().len(),
+            6,
+            "確かめるまでは消さない"
+        );
         // 画像は書き出せない（項目は押せない）
         let at = card(&h, "参照").center();
         right_click(&mut h, at);
@@ -2783,38 +2995,43 @@ mod ui {
     #[test]
     fn the_layer_menu_and_the_panel_buttons_save_layers_and_masks() {
         let mut h = window();
-        h.state_mut().state.shelf = ShelfState::default();
+        *h.shelf_mut() = ShelfState::default();
         h.run();
-        let id = st(&h).selected_layer.unwrap();
+        let id = st(&h).selected_layer().unwrap();
         assert!(
             h.get_by_label("マスクを保存")
                 .accesskit_node()
                 .is_disabled(),
             "マスクが無ければ保存できない"
         );
-        h.get_by_label("層を保存").click();
+        h.get_by_label("レイヤーを保存").click();
         h.run();
-        assert_eq!(ids(st(&h), "smartMaterial").len(), 1, "{}", st(&h).message);
-        assert!(
-            st(&h).message.starts_with("棚に入れました"),
+        assert_eq!(
+            ids(st(&h), "smartMaterial").len(),
+            1,
             "{}",
-            st(&h).message
+            st(&h).message()
+        );
+        assert!(
+            st(&h).message().starts_with("アセットに入れました"),
+            "{}",
+            st(&h).message()
         );
         assert_eq!(
-            st(&h).shelf.selected,
-            Some(st(&h).shelf.resources()[0].id.clone())
+            st(&h).shelf().selected,
+            Some(st(&h).shelf().resources()[0].id.clone())
         );
         apply(&mut h, Action::M2(Edit::AddMask(id)));
         h.get_by_label("マスクを保存").click();
         h.run();
-        assert_eq!(ids(st(&h), "smartMask").len(), 1, "{}", st(&h).message);
+        assert_eq!(ids(st(&h), "smartMask").len(), 1, "{}", st(&h).message());
         // レイヤーの右クリック
         let r = row(&h, "レイヤー 1");
         right_click(&mut h, pos2(r.left() + 120.0, r.center().y));
         let at = popup_item(&h, "マスクをスマートマスクとして保存").center();
         click(&mut h, at);
         assert_eq!(
-            st(&h).shelf.resources().len(),
+            st(&h).shelf().resources().len(),
             3,
             "保存のたびに新しい素材（写し）になる"
         );
@@ -2822,7 +3039,7 @@ mod ui {
         right_click(&mut h, pos2(r.left() + 120.0, r.center().y));
         let at = popup_item(&h, "スマートマテリアルとして保存").center();
         click(&mut h, at);
-        assert!(st(&h).shelf.changed && st(&h).modified);
+        assert!(st(&h).shelf().changed && st(&h).modified());
     }
 
     #[test]
@@ -2834,8 +3051,8 @@ mod ui {
         );
         // 項目の情報は別のスレッドで作るので、できるまで待つ
         settle(&mut h);
-        let id = st(&h).shelf.selected.clone().unwrap();
-        assert_eq!(st(&h).shelf.block_of(&id), Some(&Block::Images));
+        let id = st(&h).shelf().selected.clone().unwrap();
+        assert_eq!(st(&h).shelf().block_of(&id), Some(&Block::Images));
         assert!(h.get_by_label("置く").accesskit_node().is_disabled());
         // 項目は名前の帯に理由を出す・マスクの項目は「マスクに適用」
         h.get_by_label("スマートマスク").click();
@@ -2854,42 +3071,46 @@ mod ui {
             Action::Shelf(ShelfOp::ImportFile(fixtures().join("filtered.pgsmart"))),
         );
         settle(&mut h);
-        let id = st(&h).shelf.selected.clone().unwrap();
-        // 効果の層が core に入ったので、フィルター入りの素材は印なしで置ける（見終わっている）
-        assert!(st(&h).shelf.info(&id).is_some());
-        assert_eq!(st(&h).shelf.block_of(&id), None);
-        assert!(!st(&h).shelf.warns(&id));
+        let id = st(&h).shelf().selected.clone().unwrap();
+        // 効果のレイヤーが core に入ったので、フィルター入りの素材は印なしで置ける（見終わっている）
+        assert!(st(&h).shelf().info(&id).is_some());
+        assert_eq!(st(&h).shelf().block_of(&id), None);
+        assert!(!st(&h).shelf().warns(&id));
         assert!(!h.get_by_label("置く").accesskit_node().is_disabled());
         // 種類で置けないブラシには印を付けない（名前の帯に理由を出す）
         let brush = st(&h)
-            .shelf
+            .shelf()
             .resources()
             .iter()
             .find(|r| r.kind == "brush")
             .unwrap()
             .id
             .clone();
-        h.state_mut().state.shelf.inspect(&brush);
-        assert!(!st(&h).shelf.warns(&brush));
+        h.shelf_mut().inspect(&brush);
+        assert!(!st(&h).shelf().warns(&brush));
     }
 
     #[test]
     fn a_read_only_set_cannot_be_placed_into() {
         let mut h = window();
-        h.state_mut().state.sets.get_mut(0).unwrap().read_only = Some("試験".into());
+        h.sets_mut().get_mut(0).unwrap().read_only = Some("テスト".into());
         let at = card(&h, "raster").center();
         click(&mut h, at);
         assert!(h.get_by_label("置く").accesskit_node().is_disabled());
         let at = card(&h, "raster").center();
         double_click(&mut h, at);
-        assert_eq!(st(&h).doc.layers().len(), 1);
-        assert!(st(&h).message.contains("読むだけ"), "{}", st(&h).message);
+        assert_eq!(st(&h).doc().layers().len(), 1);
+        assert!(
+            st(&h).message().contains("読むだけ"),
+            "{}",
+            st(&h).message()
+        );
     }
 
     #[test]
     fn the_english_screen_names_the_panel() {
         let mut h = window();
-        h.state_mut().state.lang = Lang::En;
+        h.set_lang(Lang::En);
         h.run();
         for l in [
             "All",
@@ -2909,14 +3130,14 @@ mod ui {
         h.get_by_label("Place").click();
         h.run();
         assert!(
-            st(&h).message.starts_with("Placed: raster"),
+            st(&h).message().starts_with("Placed: raster"),
             "{}",
-            st(&h).message
+            st(&h).message()
         );
         assert!(h.query_by_label("置く").is_none());
     }
 
-    /// 窓に落としたファイル（パスだけ持つ）。
+    /// ウィンドウに落としたファイル（パスだけ持つ）。
     #[derive(Debug)]
     struct Dropped(PathBuf);
     impl egui::DroppedFile for Dropped {
@@ -2938,24 +3159,22 @@ mod ui {
             .dropped_files
             .push(Arc::new(Dropped(path.clone())));
         h.run();
-        assert_eq!(st(&h).shelf.resources().len(), 1, "{}", st(&h).message);
-        assert_eq!(st(&h).shelf.resources()[0].kind, "smartMaterial");
+        assert_eq!(st(&h).shelf().resources().len(), 1, "{}", st(&h).message());
+        assert_eq!(st(&h).shelf().resources()[0].kind, "smartMaterial");
         let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
     fn the_grid_scrolls_to_the_cards_below() {
         let mut h = window();
-        let layer = st(&h).selected_layer.unwrap();
+        let layer = st(&h).selected_layer().unwrap();
         for n in 1..=8 {
-            h.state_mut()
-                .state
-                .doc
+            h.doc_mut()
                 .set_layer_name(layer, &format!("素材 {n}"))
                 .unwrap();
             apply(&mut h, Action::Shelf(ShelfOp::SaveMaterial(layer)));
         }
-        assert_eq!(st(&h).shelf.resources().len(), 14);
+        assert_eq!(st(&h).shelf().resources().len(), 14);
         assert!(!card_shown(&h, "素材 8"), "下の段はまだ見えない");
         let grid_at = card(&h, "raster").center();
         move_to(&h, grid_at);
@@ -2970,28 +3189,26 @@ mod ui {
             h.step();
         }
         h.run();
-        assert!(st(&h).shelf.scroll > 100.0, "{}", st(&h).shelf.scroll);
+        assert!(st(&h).shelf().scroll > 100.0, "{}", st(&h).shelf().scroll);
         assert!(card_shown(&h, "素材 8"), "スクロールで下の段が出る");
         assert!(!card_shown(&h, "透明画像"), "上の段は隠れる");
         // 絞り込みを替えると先頭へ戻る
         h.get_by_label("スマートマスク").click();
         h.run();
-        assert_eq!(st(&h).shelf.scroll, 0.0);
+        assert_eq!(st(&h).shelf().scroll, 0.0);
     }
 
-    /// 14 枚（人工データ 6 + 保存した 8）の棚の窓。
+    /// 14 枚（人工データ 6 + 保存した 8）の棚のウィンドウ。
     fn window_with_fourteen() -> Harness<'static, PigmentraApp> {
         let mut h = window();
-        let layer = st(&h).selected_layer.unwrap();
+        let layer = st(&h).selected_layer().unwrap();
         for n in 1..=8 {
-            h.state_mut()
-                .state
-                .doc
+            h.doc_mut()
                 .set_layer_name(layer, &format!("素材 {n}"))
                 .unwrap();
             apply(&mut h, Action::Shelf(ShelfOp::SaveMaterial(layer)));
         }
-        assert_eq!(st(&h).shelf.resources().len(), 14);
+        assert_eq!(st(&h).shelf().resources().len(), 14);
         h
     }
 
@@ -2999,7 +3216,7 @@ mod ui {
     fn the_grid_reaches_the_last_card_at_the_widths_where_the_scrollbar_changes_the_columns() {
         use pigmentra_app::panels::assets::CELL_H;
         let mut h = window_with_fourteen();
-        // 左の列の幅は窓の幅の 19%。格子の幅が 3 → 2 列（窓 1450〜1510 付近）と 2 → 1 列（1020〜1080 付近）に分かれる所を
+        // 左の列の幅はウィンドウの幅の 19%。格子の幅が 3 → 2 列（ウィンドウ 1450〜1510 付近）と 2 → 1 列（1020〜1080 付近）に分かれる所を
         // 4 点ずつ通る（バーが出ると幅が 10 点狭まり、列が減って行が増える）
         let widths: Vec<u32> = (1020..=1080)
             .step_by(4)
@@ -3007,16 +3224,16 @@ mod ui {
             .collect();
         for width in widths {
             h.set_size(egui::vec2(width as f32, 1000.0));
-            h.state_mut().state.shelf.scroll = f32::MAX;
+            h.shelf_mut().scroll = f32::MAX;
             h.run();
             assert!(
                 card_shown(&h, "素材 8"),
-                "窓の幅 {width}: 最後の素材までスクロールで届く"
+                "ウィンドウの幅 {width}: 最後の素材までスクロールで届く"
             );
             let last = card(&h, "素材 8");
             assert!(
                 last.height() >= CELL_H - 0.5,
-                "窓の幅 {width}: 最後の素材が欠けずに見える {last:?}"
+                "ウィンドウの幅 {width}: 最後の素材が欠けずに見える {last:?}"
             );
         }
     }
@@ -3039,10 +3256,10 @@ mod ui {
                 .push(Arc::new(Dropped(path.clone())));
         }
         h.run();
-        assert_eq!(st(&h).shelf.resources().len(), 2, "{}", st(&h).message);
-        let message = &st(&h).message;
+        assert_eq!(st(&h).shelf().resources().len(), 2, "{}", st(&h).message());
+        let message = st(&h).message();
         assert!(
-            message.contains("bad.pgsmart") && message.contains("棚に入れました: 2 件"),
+            message.contains("bad.pgsmart") && message.contains("2 件をアセットに入れました。"),
             "{message}"
         );
         let _ = std::fs::remove_dir_all(dir);
@@ -3052,65 +3269,68 @@ mod ui {
     fn an_unreadable_shelf_is_named_and_cannot_be_changed_from_the_panel() {
         let mut h = app(1280.0, 800.0, 64);
         click_tab(&mut h, pigmentra_app::Tab::Assets);
-        h.state_mut().state.shelf = ShelfState::unreadable("試験の理由");
-        h.state_mut().state.shelf.show_builtin = false;
+        *h.shelf_mut() = ShelfState::unreadable("テストの理由");
+        h.shelf_mut().show_builtin = false;
         h.run();
-        assert!(h.get_by_label("層を保存").accesskit_node().is_disabled());
+        assert!(h
+            .get_by_label("レイヤーを保存")
+            .accesskit_node()
+            .is_disabled());
         assert!(h
             .get_by_label(".pgsmart を読み込む…")
             .accesskit_node()
             .is_disabled());
         settle(&mut h);
-        h.snapshot("assets_shelf_unreadable");
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets);
+        common::shot::region(&mut h, "assets_shelf_unreadable", panel);
     }
 
     #[test]
     fn the_panel_shows_a_save_in_progress_and_cancels_it() {
         let mut h = window();
-        h.state_mut().state.shelf.async_bytes = 0;
-        h.state_mut().state.shelf.hold_saves(true);
-        h.get_by_label("層を保存").click();
+        h.shelf_mut().async_bytes = 0;
+        h.shelf_mut().hold_saves(true);
+        h.get_by_label("レイヤーを保存").click();
         h.run();
-        assert_eq!(st(&h).shelf.saving_name(), Some("レイヤー 1"));
+        assert_eq!(st(&h).shelf().saving_name(), Some("レイヤー 1"));
         assert!(
-            h.query_by_label("層を保存").is_none(),
+            h.query_by_label("レイヤーを保存").is_none(),
             "保存のあいだは名前とやめるに替わる"
         );
         h.get_by_label("やめる").click();
         h.run();
-        assert!(st(&h).shelf.saving_name().is_none());
-        assert!(h.query_by_label("層を保存").is_some());
+        assert!(st(&h).shelf().saving_name().is_none());
+        assert!(h.query_by_label("レイヤーを保存").is_some());
         // やめた保存のスレッドが終わるまでは次の保存を始められない。放して終わらせてから、もう一度保存する
-        h.state_mut().state.shelf.hold_saves(false);
-        st(&h).shelf.wait_idle();
+        h.shelf_mut().hold_saves(false);
+        st(&h).shelf().wait_idle();
         h.run();
         // 終わるまで待てば、棚に入って選ばれる（絞り込みで隠れない）
-        h.get_by_label("層を保存").click();
+        h.get_by_label("レイヤーを保存").click();
         h.run();
         for _ in 0..200 {
-            if st(&h).shelf.saving_name().is_none() {
+            if st(&h).shelf().saving_name().is_none() {
                 break;
             }
             std::thread::sleep(std::time::Duration::from_millis(2));
             h.run();
         }
-        assert_eq!(st(&h).shelf.resources().len(), 7, "{}", st(&h).message);
-        assert!(st(&h).shelf.selected.is_some());
+        assert_eq!(st(&h).shelf().resources().len(), 7, "{}", st(&h).message());
+        assert!(st(&h).shelf().selected.is_some());
     }
 
     #[test]
     fn snapshot_shelf_saving() {
         let mut h = window();
-        h.state_mut().state.shelf.async_bytes = 0;
-        h.state_mut().state.shelf.hold_saves(true);
-        h.get_by_label("層を保存").click();
+        h.shelf_mut().async_bytes = 0;
+        h.shelf_mut().hold_saves(true);
+        h.get_by_label("レイヤーを保存").click();
         h.run();
         settle(&mut h);
-        h.snapshot("assets_shelf_saving");
-        h.state_mut()
-            .state
-            .apply(Action::Shelf(ShelfOp::CancelSave));
-        h.state_mut().state.shelf.hold_saves(false);
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets);
+        common::shot::region(&mut h, "assets_shelf_saving", panel);
+        h.act(Action::Shelf(ShelfOp::CancelSave));
+        h.shelf_mut().hold_saves(false);
     }
 
     #[test]
@@ -3119,29 +3339,18 @@ mod ui {
         let at = card(&h, "raster").center();
         click(&mut h, at);
         settle(&mut h);
-        h.snapshot("assets_shelf");
-    }
-
-    #[test]
-    fn snapshot_shelf_english_filtered() {
-        let mut h = window();
-        h.state_mut().state.lang = Lang::En;
-        h.state_mut().state.shelf.filter = Some(ItemKind::SmartMask);
-        h.run();
-        let at = card(&h, "mask").center();
-        click(&mut h, at);
-        settle(&mut h);
-        h.snapshot("assets_shelf_english");
+        common::shot::window(&mut h, "assets_shelf");
     }
 
     #[test]
     fn snapshot_shelf_blocked_and_empty() {
         let mut h = app(1280.0, 800.0, 64);
         click_tab(&mut h, pigmentra_app::Tab::Assets);
-        h.state_mut().state.shelf.show_builtin = false;
+        h.shelf_mut().show_builtin = false;
         h.run();
         settle(&mut h);
-        h.snapshot("assets_shelf_empty");
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets);
+        common::shot::region(&mut h, "assets_shelf_empty", panel);
         apply(
             &mut h,
             Action::Shelf(ShelfOp::ImportFile(fixtures().join("images.pgsmart"))),
@@ -3149,7 +3358,8 @@ mod ui {
         h.run();
         h.run();
         settle(&mut h);
-        h.snapshot("assets_shelf_blocked");
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets);
+        common::shot::region(&mut h, "assets_shelf_blocked", panel);
     }
 
     #[test]
@@ -3167,8 +3377,54 @@ mod ui {
         }
         h.run();
         settle(&mut h);
-        h.snapshot("assets_shelf_dragging");
+        // 持ち上げた素材は、アセットのパネルからレイヤーの行へ向かう途中にある
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets)
+            .union(crate::shots::group(&h, pigmentra_app::Tab::Layers));
+        common::shot::region(&mut h, "assets_shelf_dragging", panel);
         release(&h, to, PointerButton::Primary);
         h.run();
+    }
+
+    /// 英語のパネル: 取り込んだときの知らせ（日本語の絵は `assets_shelf_blocked`）。
+    #[test]
+    fn snapshot_shelf_english_notice() {
+        let mut h = app(1280.0, 800.0, 64);
+        click_tab(&mut h, pigmentra_app::Tab::Assets);
+        h.set_lang(Lang::En);
+        *h.shelf_mut() = ShelfState::default();
+        h.shelf_mut().show_builtin = false;
+        h.run();
+        apply(
+            &mut h,
+            Action::Shelf(ShelfOp::ImportFile(fixtures().join("images.pgsmart"))),
+        );
+        h.run();
+        h.run();
+        settle(&mut h);
+        let panel = crate::shots::group(&h, pigmentra_app::Tab::Assets);
+        common::shot::region(&mut h, "assets_shelf_blocked_english", panel);
+    }
+
+    /// 右クリックのメニュー（日英）。「アセットから消す…」が「ライブラリへ入れる」と並ぶ。
+    fn snapshot_context_menu(lang: Lang, name: &str) {
+        let mut h = window();
+        h.set_lang(lang);
+        h.run();
+        let at = card(&h, "raster").center();
+        right_click(&mut h, at);
+        settle(&mut h);
+        let panel =
+            crate::shots::group(&h, pigmentra_app::Tab::Assets).union(crate::shots::popup(&h));
+        common::shot::region(&mut h, name, panel);
+    }
+
+    #[test]
+    fn snapshot_shelf_context_menu() {
+        snapshot_context_menu(Lang::Ja, "assets_shelf_menu");
+    }
+
+    #[test]
+    fn snapshot_shelf_context_menu_english() {
+        snapshot_context_menu(Lang::En, "assets_shelf_menu_english");
     }
 }

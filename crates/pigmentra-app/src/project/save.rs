@@ -8,22 +8,27 @@
 //! - **終わったら** 画面のスレッドで結果を受けて、`ProjectFile`・セットの保存済みの印・メッセージを更新する。失敗したら何も変えず、
 //!   保存の前の「変更あり」を戻して理由を出す（ファイルは pigmentra-io の安全な保存なので前の中身のまま）。
 //! - **閉じる**ときは、保存が終わるのを待ってから（`PigmentraApp`）。
-//! - 試験の状態（`AppState::new`）は、保存の頼みの中で同じ仕事を呼び手のスレッドで終えて結果を受ける（`background` が false）。実際の窓
+//! - 試験の状態（`AppState::new`）は、保存の頼みの中で同じ仕事を呼び手のスレッドで終えて結果を受ける（`background` が false）。実際のウィンドウ
 //!   （`PigmentraApp::new`）だけ裏のスレッドで動かす。
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pigmentra_core::mesh_maps::BakedMeshMap;
 use pigmentra_io::{BackupKeep, Project, SaveStage, SaveTarget};
 
-use super::capture::{build, capture, BuildError, BuildProgress, Capture, THREAD_STACK};
-use super::{backup_text, reopen_note, same_file, ProjectFile};
+use super::capture::{
+    build, capture, left_out_note, BuildError, BuildProgress, Capture, THREAD_STACK,
+};
+use super::{backup_text, reopen_note, ProjectFile};
+use crate::jobs::{JobCard, JobSpec};
 use crate::lang::Lang;
+use crate::notice::Source;
 use crate::state::AppState;
+use crate::userfiles::same_file;
 
 /// 保存の段の数（合成・組み立て、数える、書く、確かめる、置き換える）。
 const STAGES: usize = 1 + SaveStage::COUNT;
@@ -33,7 +38,7 @@ const WEIGHTS: [f32; STAGES] = [0.15, 0.2, 0.4, 0.2, 0.05];
 /// 裏の保存の状態。
 #[derive(Default)]
 pub struct SaveState {
-    /// 保存を裏のスレッドで動かすか（実際の窓は true）。false なら、保存の頼みの中で、同じ仕事を呼び手のスレッドで終えて結果を受ける。
+    /// 保存を裏のスレッドで動かすか（実際のウィンドウは true）。false なら、保存の頼みの中で、同じ仕事を呼び手のスレッドで終えて結果を受ける。
     pub background: bool,
     job: Option<Job>,
     /// 試験用: 次の保存の仕事を、手が離されるまで始めずに止めておく。
@@ -56,6 +61,8 @@ pub struct SaveOutcome {
 pub struct SavedFacts {
     /// 文書を書き直したセットの ID（書き直さなかったセットは開いたときのバイト列のまま残る）。
     pub sets_written: Vec<String>,
+    /// 読めないため保存に入れなかったセットの名前（保存したことが無いセット。無ければ空）。
+    pub left_out: Vec<String>,
     /// 置き換えで残した前の版（上書きでなければ無い）。
     pub backup: Option<PathBuf>,
 }
@@ -70,7 +77,7 @@ impl SaveHold {
     }
 }
 
-/// 保存の進み具合（仕事の札・閉じるのを待つ窓）。
+/// 保存の進み具合（仕事の札・閉じるのを待つウィンドウ）。
 #[derive(Clone, Debug, PartialEq)]
 pub struct SaveProgress {
     pub file: String,
@@ -101,6 +108,8 @@ struct Job {
     written: Vec<(String, u128, u64)>,
     /// 書いたメッシュマップ（セットの ID ごと）。成功したら保存済みにする。
     maps: Vec<(String, Vec<Arc<BakedMeshMap>>)>,
+    /// 読めないため保存に入れなかったセットの名前。
+    left_out: Vec<String>,
 }
 
 /// 裏の仕事の結果。
@@ -113,6 +122,9 @@ struct Done {
     /// 書いたファイルを指すプロジェクト（次の保存・書き置きの元）。
     project: Arc<Project>,
     text: String,
+    /// 保存できたが気をつけること（読めなかった物の上書き・保存しなかったポーズの項目・効いていない効果・開き直しの予算・
+    /// 消せなかった古い退避）を文に添えたか。
+    caveat: bool,
     /// 置き換えで残した前の版。
     backup: Option<PathBuf>,
 }
@@ -140,7 +152,11 @@ impl SaveState {
         let inside = if stage == 0 {
             let total = job.shared.build.sets_total.load(Ordering::Relaxed);
             let finished = job.shared.build.sets_done.load(Ordering::Relaxed);
-            if total > 0 { finished as f32 / total as f32 } else { 0.0 }
+            if total > 0 {
+                finished as f32 / total as f32
+            } else {
+                0.0
+            }
         } else {
             0.0
         };
@@ -164,31 +180,50 @@ impl SaveState {
     }
 }
 
-/// 保存を断る・待たせる理由（保存の途中に、ほかの保存・開く・新規・配布用に保存・更新の入れ替えが来たとき）。
-pub fn busy_reason(lang: Lang) -> &'static str {
-    lang.pick("保存の途中です", "A save is in progress")
-}
+/// 保存（札。取り消せない）。終わる頼みを保存が終わるまで待たせている間は、キーの割り当てを止める。保存は閉じる前の確かめにも、
+/// 止める仕事にも入れない（閉じる流れが終わるまで待つ。`PigmentraApp::close_flow`）。
+pub(crate) const JOB: JobSpec = JobSpec {
+    repaint: true,
+    card: Some(|app, lang| {
+        let p = app.save_progress()?;
+        Some(JobCard {
+            text: format!("{} — {}", lang.t("project-saving"), p.file),
+            fraction: Some(p.fraction),
+            // 保存は途中で止めない（検証した一時ファイルからの 1 回の置換で確定させる）
+            cancel: None,
+            canceling: false,
+        })
+    }),
+    modal: Some(crate::windows::waiting_to_close),
+    ..JobSpec::new("save", AppState::is_saving)
+};
 
 impl AppState {
     /// 保存の仕事が動いているか（裏のスレッド。終わりは `poll_save` が受ける）。
     pub fn is_saving(&self) -> bool {
-        self.save.job.is_some()
+        self.services.save.job.is_some()
     }
 
     /// 「変更あり」の印。保存の間は、保存の結果が出るまで、頼む前の印のまま見せる（保存の頼みは `modified` を下ろして、その後の編集を
     /// 見分けるので、見せる側はこちらを読む）。
     pub fn shows_modified(&self) -> bool {
-        self.modified || self.save.job.as_ref().is_some_and(|j| j.was_modified)
+        self.session.is_modified()
+            || self
+                .services
+                .save
+                .job
+                .as_ref()
+                .is_some_and(|j| j.was_modified)
     }
 
-    /// 保存の進み具合（仕事の札・閉じるのを待つ窓）。
+    /// 保存の進み具合（仕事の札・閉じるのを待つウィンドウ）。
     pub fn save_progress(&self) -> Option<SaveProgress> {
-        self.save.progress()
+        self.services.save.progress()
     }
 
     /// 終わった保存の仕事を受ける（フレームの初めに）。
     pub fn poll_save(&mut self) {
-        let Some(job) = &self.save.job else {
+        let Some(job) = &self.services.save.job else {
             return;
         };
         let finished = match job.rx.try_recv() {
@@ -196,7 +231,7 @@ impl AppState {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => stopped(self.lang),
         };
-        let job = self.save.job.take().expect("上で見た");
+        let job = self.services.save.job.take().expect("上で見た");
         // 操作の外で結果を書くので、操作と同じく新しい知らせとして出す
         let prior = self.message_begin();
         finish(self, job, finished);
@@ -207,22 +242,19 @@ impl AppState {
     /// 描画の途中では使わない。
     #[doc(hidden)]
     pub fn wait_save(&mut self) {
-        let start = Instant::now();
-        while self.save.job.is_some() {
-            self.poll_save();
-            if self.save.job.is_none() {
-                break;
-            }
-            assert!(start.elapsed().as_secs() < 120, "保存の処理が終わらない（ハング検出上限）");
-            std::thread::sleep(Duration::from_millis(2));
-        }
+        crate::jobs::wait_until_idle(
+            self,
+            "保存の処理が終わらない（ハング検出上限）",
+            |s| s.services.save.job.is_some(),
+            Self::poll_save,
+        );
     }
 }
 
 /// 結果を返さずに裏のスレッドが止まった。
 fn stopped(lang: Lang) -> Finished {
     Finished {
-        result: Err(lang.pick("処理が止まりました", "The save stopped").into()),
+        result: Err(lang.t("project-the-save-stopped").into()),
         target: None,
     }
 }
@@ -230,18 +262,15 @@ fn stopped(lang: Lang) -> Finished {
 /// 保存の頼み（ファイルのメニュー・Ctrl+S・別名で保存・保存して更新）。断る・失敗するときは、何も変えずに理由を出す。
 pub fn save_from(state: &mut AppState, path: &Path) {
     if let Err(e) = start(state, path, false) {
-        state.message = format!(
-            "{}: {}: {e}",
-            state.lang.pick("保存できません", "Cannot save"),
-            path.display()
-        );
+        let lang = state.lang;
+        state.refuse(Source::Save, lang.with_reason(cannot_save(lang, path), e));
     }
 }
 
 /// 外からの操作の保存の頼み: `save_from` と同じ道（裏のスレッド・書き直しの印・退避）で、結果は `SaveState::take_outcome` が渡す（メッセージだけに
 /// しない）。始められなければ理由の文（何も変えない）。試験の状態（`background` が false）は、頼みの中で終えるので、戻ってすぐ結果が取れる。
 pub fn save_for_ops(state: &mut AppState, path: &Path) -> Result<(), String> {
-    state.save.outcome = None;
+    state.services.save.outcome = None;
     start(state, path, true)
 }
 
@@ -249,23 +278,22 @@ pub fn save_for_ops(state: &mut AppState, path: &Path) -> Result<(), String> {
 fn start(state: &mut AppState, path: &Path, report: bool) -> Result<(), String> {
     let lang = state.lang;
     if state.is_stroking() {
-        return Err(lang.pick("描いている間は保存しません", "Cannot save during a stroke").into());
+        return Err(crate::lang::refusals::during_stroke(lang).into());
     }
-    if state.save.job.is_some() {
-        return Err(busy_reason(lang).into());
+    if state.services.save.job.is_some() {
+        return Err(crate::lang::refusals::saving(lang).into());
     }
     // 配布用に保存の写し（準備した写し・書いている途中）は、保存前のプロジェクトが開いている .pgt のハンドルから読む。普通は、保存で
     // そのファイルを置き換えても、ハンドルは置き換える前のファイルを読み続ける。しかし、置換の規則が POSIX でないファイルシステム
     // （FAT・exFAT・一部のネットワーク）は、開いているファイルを置き換えられないので、保存が置換のためにそのハンドルを手放し、写しの読みは
     // 断られる。その間は保存しない
     if state.distribute.is_busy() || state.distribute.is_open() {
-        return Err(lang
-            .pick("配布用に保存の途中は保存しません", "Cannot save while saving for distribution")
-            .into());
+        return Err(lang.t("project-cannot-save-while-saving-for").into());
     }
     let capture = capture(state, path.to_path_buf())?;
     // 開いている .pgt と同じファイルへの保存なら、その保存先の印を引き継ぐ（複製を渡し、結果の印で置き換える）
     let reuse = state
+        .session
         .project
         .as_ref()
         .filter(|p| p.is_file() && same_file(&p.path, path))
@@ -283,6 +311,7 @@ fn start(state: &mut AppState, path: &Path, report: bool) -> Result<(), String> 
         .iter()
         .map(|(id, _, maps)| (id.clone(), maps.clone()))
         .collect();
+    let left_out = capture.left_out.clone();
     let request = Request {
         capture,
         path: path.to_path_buf(),
@@ -290,17 +319,21 @@ fn start(state: &mut AppState, path: &Path, report: bool) -> Result<(), String> 
         keep: state.prefs.settings.backups,
         // 書き置きの書き込みも、開いた .pgt のハンドルから読む（上と同じ事情）。そのファイルを置き換える保存は、今の書き込みと待っている
         // 頼みが終わるのを待ってから置き換える。新しい頼みは、保存の間は出さない
-        recovery: if same_file_as_open { state.recovery_waiter() } else { None },
+        recovery: if same_file_as_open {
+            state.recovery_waiter()
+        } else {
+            None
+        },
         reopen_limits: pigmentra_io::Limits::from_layer_pixels(state.load_source_bytes()),
         thresholds: pigmentra_io::Thresholds::current(),
-        hold: state.save.hold.take(),
+        hold: state.services.save.hold.take(),
         shared: shared.clone(),
     };
     let file = path
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    let was_modified = state.modified;
+    let was_modified = state.session.is_modified();
     let shelf_was_changed = state.shelf.changed;
     let job = |rx| Job {
         path: path.to_path_buf(),
@@ -313,8 +346,9 @@ fn start(state: &mut AppState, path: &Path, report: bool) -> Result<(), String> 
         shelf_was_changed,
         written,
         maps,
+        left_out,
     };
-    if state.save.background {
+    if state.services.save.background {
         let (tx, rx) = channel();
         std::thread::Builder::new()
             .name("pigmentra-save".into())
@@ -324,14 +358,17 @@ fn start(state: &mut AppState, path: &Path, report: bool) -> Result<(), String> 
             })
             .map_err(|e| e.to_string())?;
         // 保存の間の編集を見分けるために下ろす（失敗したら戻す）。復旧の見張りは、保存の間は印を読まない
-        state.modified = false;
+        state.session.clear_modified();
         state.shelf.changed = false;
-        state.save.job = Some(job(rx));
+        state.services.save.job = Some(job(rx));
     } else {
         // 試験の状態: 呼び手のスレッドで終えて、すぐ受ける（止めておく頼みは、止めても手を離す側がいないので使わない）
         let (tx, rx) = channel();
-        let _ = tx.send(run(Request { hold: None, ..request }));
-        state.modified = false;
+        let _ = tx.send(run(Request {
+            hold: None,
+            ..request
+        }));
+        state.session.clear_modified();
         state.shelf.changed = false;
         let job = job(rx);
         let finished = job.rx.try_recv().unwrap_or_else(|_| stopped(lang));
@@ -352,14 +389,26 @@ fn run(request: Request) -> Finished {
 }
 
 fn work(request: Request) -> Finished {
-    let Request { capture, path, reuse, keep, recovery, reopen_limits, shared, .. } = request;
+    let Request {
+        capture,
+        path,
+        reuse,
+        keep,
+        recovery,
+        reopen_limits,
+        shared,
+        ..
+    } = request;
     let lang = capture.lang;
-    let fail = |text: String| Finished { result: Err(text), target: None };
+    let fail = |text: String| Finished {
+        result: Err(text),
+        target: None,
+    };
     shared.stage.store(0, Ordering::Relaxed);
     let built = match build(&capture, None, &shared.build) {
         Ok(b) => b,
         Err(BuildError::Message(text)) => return fail(text),
-        Err(BuildError::Canceled) => return fail(lang.pick("取り消しました", "Canceled").into()),
+        Err(BuildError::Canceled) => return fail(lang.t("project-canceled").into()),
     };
     let project = Arc::new(built.project);
     let overwrite = path.exists();
@@ -372,10 +421,9 @@ fn work(request: Request) -> Finished {
                 SaveTarget::open_within(&path, &pigmentra_io::Limits::unbounded())
                     .map(|(_, t)| t)
                     .map_err(|e| {
-                        format!(
-                            "{}: {}",
-                            lang.pick("上書きする先を .pgt として読めません", "Invalid overwrite target"),
-                            lang.io_error(&e)
+                        lang.with_reason(
+                            lang.t("project-invalid-overwrite-target"),
+                            lang.io_error(&e),
                         )
                     })
             } else {
@@ -396,7 +444,10 @@ fn work(request: Request) -> Finished {
         Ok(r) => r,
         // 置換の後に失敗しても、新しい版は確定していて印も新しい（開いているファイルの保存なら、その印を持ち帰る）
         Err(e) => {
-            return Finished { result: Err(lang.io_error(&e)), target: reused.then_some(target) };
+            return Finished {
+                result: Err(lang.io_error(&e)),
+                target: reused.then_some(target),
+            };
         }
     };
     // 次の保存・書き置きの元は、書いたファイルを指すプロジェクト（変わらないエントリはそのファイルから写す。保存に使った core の文書の
@@ -409,24 +460,32 @@ fn work(request: Request) -> Finished {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    let mut text = lang.pick(format!("保存しました: {file}。"), format!("Saved: {file}."));
+    let mut text = lang.f("project-saved", &[("file", &file)]);
+    if !capture.left_out.is_empty() {
+        text += " ";
+        text += &left_out_note(lang, &capture.left_out);
+    }
     let map_total: usize = capture.maps.iter().map(|(_, _, m)| m.len()).sum();
     if map_total > 0 {
-        text += &lang.pick(
-            format!(" メッシュマップ {map_total} 枚を書きました。"),
-            format!(" Wrote {map_total} mesh map(s)."),
-        );
+        text += &lang.f("project-wrote-mesh-map-s", &[("map_total", &map_total)]);
     }
     // 開くときに読めなかった見た目の設定（新しい形式など）を、変えた見た目で上書きしたセット
     if !built.looks_overwritten.is_empty() {
         let names: Vec<&str> = built
             .looks_overwritten
             .iter()
-            .filter_map(|id| capture.sets.iter().find(|s| s.id == *id).map(|s| s.name.as_str()))
+            .filter_map(|id| {
+                capture
+                    .sets
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .map(|s| s.name.as_str())
+            })
             .collect();
-        text += &lang.pick(
-            format!(" 読めなかった見た目の設定を上書きしました: {}。", names.join("、")),
-            format!(" Overwrote unreadable look settings: {}.", names.join(", ")),
+        text += " ";
+        text += &lang.with_reason(
+            lang.t("project-overwrote-unreadable-look-settings"),
+            names.join(lang.t("project-text-3")),
         );
     }
     // 開くときに読めなかった、名前を付けて残した選択範囲の項目を、変えた並びで置き換えたセット
@@ -434,26 +493,47 @@ fn work(request: Request) -> Finished {
         let names: Vec<&str> = built
             .saved_overwritten
             .iter()
-            .filter_map(|id| capture.sets.iter().find(|s| s.id == *id).map(|s| s.name.as_str()))
+            .filter_map(|id| {
+                capture
+                    .sets
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .map(|s| s.name.as_str())
+            })
             .collect();
-        text += &lang.pick(
-            format!(" 読めなかった覚えた選択範囲の項目を置き換えました: {}。", names.join("、")),
-            format!(" Replaced unreadable remembered selections: {}.", names.join(", ")),
+        text += " ";
+        text += &lang.with_reason(
+            lang.t("project-replaced-unreadable-remembered-selections"),
+            names.join(lang.t("project-text-3")),
         );
     }
     if built.pose_overwritten {
-        text += &lang.pick(
-            " 読めなかったポーズを、今のポーズで置き換えました。".to_owned(),
-            " Replaced the unreadable pose with the current pose.".to_owned(),
-        );
+        text += lang.t("project-replaced-the-unreadable-pose-with");
     }
-    text += &crate::view3d::pose::stored::unsaved_note(lang, &capture.pose_unsaved);
+    let unsaved = crate::view3d::pose::stored::unsaved_note(lang, &capture.pose_unsaved);
+    let caveat = !capture.left_out.is_empty()
+        || !built.looks_overwritten.is_empty()
+        || !built.saved_overwritten.is_empty()
+        || built.pose_overwritten
+        || !unsaved.is_empty()
+        || !built.inactive_effects.is_empty()
+        || reopen.is_some()
+        || !report.prune_failures.is_empty();
+    text += &unsaved;
     text += &built.inactive_effects;
     if let Some(note) = reopen {
         text += &note;
     }
     text += &backup_text(lang, &path, &report);
-    Finished { result: Ok(Done { project: saved, text, backup: report.backup.clone() }), target: Some(target) }
+    Finished {
+        result: Ok(Done {
+            project: saved,
+            text,
+            caveat,
+            backup: report.backup.clone(),
+        }),
+        target: Some(target),
+    }
 }
 
 /// 結果を受ける（画面のスレッド）。成功なら開いているファイルとセットの保存済みの印を更新し、失敗なら何も変えずに理由を出す。
@@ -462,16 +542,16 @@ fn finish(state: &mut AppState, job: Job, finished: Finished) {
     match finished.result {
         Ok(done) => {
             let Some(target) = finished.target else {
-                return fail(state, &job, lang.pick("処理が止まりました", "The save stopped").into(), None);
+                return fail(state, &job, lang.t("project-the-save-stopped").into(), None);
             };
-            match state.project.as_mut().filter(|_| job.reuse) {
+            match state.session.project.as_mut().filter(|_| job.reuse) {
                 Some(file) => {
                     file.target = Some(target);
                     file.original = done.project;
                     file.path = job.path.clone();
                 }
                 None => {
-                    state.project = Some(ProjectFile {
+                    state.session.project = Some(ProjectFile {
                         path: job.path.clone(),
                         target: Some(target),
                         original: done.project,
@@ -480,27 +560,51 @@ fn finish(state: &mut AppState, job: Job, finished: Finished) {
             }
             // 保存済みの印は、写しを取った時点の文書（保存の間に描いた分は「変更あり」のまま）
             for (id, doc_id, revision) in &job.written {
-                if let Some(set) = state.sets.iter().position(|s| s.id == *id).and_then(|i| state.sets.get_mut(i)) {
+                if let Some(set) = state
+                    .session
+                    .sets
+                    .iter()
+                    .position(|s| s.id == *id)
+                    .and_then(|i| state.session.sets.get_mut(i))
+                {
                     set.saved = Some((*doc_id, *revision));
                 }
             }
             for (id, maps) in &job.maps {
-                if let Some(set) = state.sets.iter().position(|s| s.id == *id).and_then(|i| state.sets.get_mut(i)) {
+                if let Some(set) = state
+                    .session
+                    .sets
+                    .iter()
+                    .position(|s| s.id == *id)
+                    .and_then(|i| state.session.sets.get_mut(i))
+                {
                     set.mesh_maps.mark_saved(maps);
                 }
             }
-            state.project_name = job
+            state.session.save_folder = None;
+            state.recent_projects.add(&job.path);
+            state.session.project_name = job
                 .path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
-                .unwrap_or_else(|| lang.pick("名称未設定", "Untitled").into());
-            state.rewritten_sets = job.written.len();
-            state.message = done.text;
+                .unwrap_or_else(|| lang.t("project-untitled").into());
+            state.session.rewritten_sets = job.written.len();
+            // 入れなかったセットは、画面にあってファイルに無い。「保存していない変更」のままにして、閉じる・開き直す・捨てるときに聞く
+            // （次の保存でも同じ。知らせは保存の時点の 1 回だけで、あとの知らせに上書きされうるので、注意としてログにも残す）
+            if !job.left_out.is_empty() {
+                state.session.mark_modified();
+            }
+            if done.caveat {
+                state.warn(Source::Save, done.text);
+            } else {
+                state.info(Source::Save, done.text);
+            }
             if job.report {
-                state.save.outcome = Some(SaveOutcome {
+                state.services.save.outcome = Some(SaveOutcome {
                     path: job.path.clone(),
                     result: Ok(SavedFacts {
                         sets_written: job.written.iter().map(|(id, _, _)| id.clone()).collect(),
+                        left_out: job.left_out.clone(),
                         backup: done.backup,
                     }),
                 });
@@ -512,17 +616,28 @@ fn finish(state: &mut AppState, job: Job, finished: Finished) {
 
 /// 保存が済まなかった: 開いているファイルの保存先の印は更新があれば持ち帰り、保存の前の「変更あり」を戻して、理由を出す。
 fn fail(state: &mut AppState, job: &Job, text: String, target: Option<SaveTarget>) {
-    if let (Some(file), Some(target), true) = (state.project.as_mut(), target, job.reuse) {
+    if let (Some(file), Some(target), true) = (state.session.project.as_mut(), target, job.reuse) {
         file.target = Some(target);
     }
-    state.modified |= job.was_modified;
+    if job.was_modified {
+        state.session.mark_modified();
+    }
     state.shelf.changed |= job.shelf_was_changed;
     if job.report {
-        state.save.outcome = Some(SaveOutcome { path: job.path.clone(), result: Err(text.clone()) });
+        state.services.save.outcome = Some(SaveOutcome {
+            path: job.path.clone(),
+            result: Err(text.clone()),
+        });
     }
-    state.message = format!(
-        "{}: {}: {text}",
-        state.lang.pick("保存できません", "Cannot save"),
-        job.path.display()
+    let lang = state.lang;
+    state.fail(
+        Source::Save,
+        lang.with_reason(cannot_save(lang, &job.path), text),
     );
+}
+
+/// 「「ファイル」に保存できません」（理由は `Lang::with_reason` で添える）。
+fn cannot_save(lang: Lang, path: &Path) -> String {
+    let file = lang.quote(&path.display().to_string());
+    lang.f("project-cannot-save-to", &[("file", &file)])
 }

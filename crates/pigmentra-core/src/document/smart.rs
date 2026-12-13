@@ -2,8 +2,26 @@ use super::{Command, Document};
 use crate::smart::{
     check_name, SmartKind, SmartMaterial, SmartPlaceResult, SmartPlacement, SmartResampling,
 };
+use crate::Reason;
 use crate::{Channel, ChannelKind, CoreError, Layer, LayerId, LayerKind};
 use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// レイヤーのパスの一覧を外す。ラスターレイヤーは画素をそのまま残して true を返す。塗りつぶしレイヤーのパスの画素はレイヤーの面にしか無く、一覧が
+/// 無いと評価で使われない（保存も、画素を持てないレイヤーとして断られる）ので、パスのチャンネルの面も外し（値の無いチャンネルは
+/// パスを付けるときに有効にしたものなので無効に戻し）、false を返す。
+fn detach_paths(layer: &mut Layer) -> bool {
+    let entries = std::mem::take(&mut layer.paths);
+    if layer.kind != LayerKind::Fill {
+        return true;
+    }
+    for c in crate::paths::list_channels(&entries) {
+        layer.put_surface(c, None);
+        if !layer.fill.contains_key(&c) {
+            layer.set_enabled(c, false);
+        }
+    }
+    false
+}
 
 impl Document {
     /// 選択したグループの子孫を含め、文書の並び順で独立した写しを作る。
@@ -15,7 +33,7 @@ impl Document {
         self.ensure_no_stroke()?;
         check_name(name)?;
         if ids.is_empty() {
-            return Err(CoreError::InvalidArgument("保存する層がありません"));
+            return Err(CoreError::InvalidArgument(Reason::NoLayersToSave));
         }
         for &id in ids {
             self.index_of(id)?;
@@ -36,11 +54,34 @@ impl Document {
             if l.parent.is_some_and(|p| !held.contains(&p)) {
                 l.parent = None;
             }
-            // モデルの上のパスは、そのモデルの三角形に結び付いている: 画素だけが残る（C# の SmartMaterials と同じ）
-            if matches!(l.path, Some(crate::LayerPath::Surface(_))) {
-                l.path = None;
+            // モデルの上のパスは、そのモデルの三角形に結び付いている: ラスターレイヤーは画素だけが残る（C# の SmartMaterials と同じ）。
+            // 塗りつぶしレイヤーは画素を持たない（パスの画素は一覧が無いと評価で使われない）ので、パスごと外れる
+            if matches!(l.path(), Some(crate::LayerPath::Surface(_))) {
+                let kept = detach_paths(l);
+                notes.push(if kept {
+                    format!(
+                        "「{}」のモデルの上のパスは画素だけになりました（パスはそのモデルの三角形に結び付く）",
+                        l.name
+                    )
+                } else {
+                    format!(
+                        "「{}」のモデルの上のパスは外れました（パスはそのモデルの三角形に結び付き、塗りつぶしレイヤーは画素を持たない）",
+                        l.name
+                    )
+                });
+            }
+            // 定規は文書のレイヤーに付く物で、.pgsmart（版 21 まで）にも入らない: 外れる
+            if !l.rulers.is_empty() {
                 notes.push(format!(
-                    "「{}」のモデルの上のパスは画素だけになりました（パスはそのモデルの三角形に結び付く）",
+                    "「{}」の定規は外れました（スマートマテリアルは定規を持たない）",
+                    l.name
+                ));
+                l.rulers.clear();
+            }
+            // テキストの値はフォント（文書の外のファイル）に結び付き、.pgsmart（版 21 まで）にも入らない: 画素だけが残る
+            if l.text.take().is_some() {
+                notes.push(format!(
+                    "「{}」のテキストは画素だけになりました（スマートマテリアルはテキストの値を持たない）",
                     l.name
                 ));
             }
@@ -51,20 +92,41 @@ impl Document {
         material.notes = notes;
         Ok(material)
     }
+    /// 塗りつぶしレイヤー 1 つを、マテリアル（置くと新しい塗りつぶしレイヤーになる素材）として写す。持つのは塗りつぶしの見た目を決める物
+    /// （チャンネルの値と有効の印・画像と投影・グラデーション・レイヤーの画素のフィルター）で、レイヤーの並びの中の置き場に結び付く物（マスク・
+    /// Anchor・クリッピング・不透明度・合成モード・チャンネルごとの合成・隠した状態・ロック）は持たず、新しい塗りつぶしレイヤーの既定にする。
+    /// 塗りつぶしレイヤーでなければ断る。
+    pub fn capture_material(&self, id: LayerId, name: &str) -> Result<SmartMaterial, CoreError> {
+        if self.layers[self.index_of(id)?].kind != LayerKind::Fill {
+            return Err(CoreError::InvalidArgument(Reason::NotFillLayer));
+        }
+        let mut material = self.capture_smart_material(&[id], name)?;
+        for l in &mut material.layers {
+            l.mask = None;
+            l.anchor = None;
+            l.clipping = false;
+            l.opacity = 1.0;
+            l.blend_mode = crate::BlendMode::Normal;
+            l.blends.clear();
+            l.visible = true;
+            l.locks = crate::LayerLocks::NONE;
+        }
+        Ok(material)
+    }
     pub fn capture_smart_mask(&self, id: LayerId, name: &str) -> Result<SmartMaterial, CoreError> {
         self.ensure_no_stroke()?;
         check_name(name)?;
         let mask = self.layers[self.index_of(id)?]
             .mask
             .clone()
-            .ok_or(CoreError::InvalidArgument("保存するマスクがありません"))?;
+            .ok_or(CoreError::InvalidArgument(Reason::NoMaskToSave))?;
         let mut holder = Layer::new(id, name, LayerKind::Fill);
         holder.mask = Some(mask);
         Ok(self
             .smart_fragment(SmartKind::Mask, name, vec![holder])
             .with_fresh_ids())
     }
-    /// 断片が持つチャンネル定義は、標準の 6 つと、層が何かを持つユーザーチャンネルだけ（無効でも面・値・合成を持つものは含む）。
+    /// 断片が持つチャンネル定義は、標準の 6 つと、レイヤーが何かを持つユーザーチャンネルだけ（無効でも面・値・合成を持つものは含む）。
     /// 使っていない定義を持ち込むと、保存の版がユーザーチャンネルの版に上がって Unity 版が読めなくなる。
     fn smart_fragment(&self, kind: SmartKind, name: &str, layers: Vec<Layer>) -> SmartMaterial {
         let mut channel_info: Vec<_> = self
@@ -107,7 +169,7 @@ impl Document {
         check_name(name)?;
         self.validate_structure()?;
         if self.layers.is_empty() {
-            return Err(CoreError::InvalidArgument("空のスマート素材"));
+            return Err(CoreError::InvalidArgument(Reason::EmptySmartMaterial));
         }
         if kind == SmartKind::Mask
             && (self.layers.len() != 1
@@ -115,7 +177,7 @@ impl Document {
                 || !self.layers[0].fill.is_empty()
                 || self.layers[0].mask.is_none())
         {
-            return Err(CoreError::InvalidArgument("スマートマスクの断片が不正"));
+            return Err(CoreError::InvalidArgument(Reason::InvalidSmartMaskFragment));
         }
         Ok(self.smart_fragment(kind, name, self.layers.clone()))
     }
@@ -126,13 +188,30 @@ impl Document {
     ) -> Result<SmartPlaceResult, CoreError> {
         self.ensure_no_stroke()?;
         if material.kind != SmartKind::Material {
-            return Err(CoreError::InvalidArgument("スマートマスクは層に置けません"));
+            return Err(CoreError::InvalidArgument(
+                Reason::SmartMaskCannotBePlacedOnLayer,
+            ));
         }
-        if let Some(p) = placement.parent {
-            if !self.layers[self.index_of(p)?].is_group() {
-                return Err(CoreError::InvalidArgument("配置先がグループではありません"));
+        // 置き先のレイヤーセット: 配置先のグループのもの、一番上の段なら渡されたもの（無ければ最初のレイヤーセット）
+        let set = match placement.parent {
+            Some(p) => {
+                let l = &self.layers[self.index_of(p)?];
+                if !l.is_group() {
+                    return Err(CoreError::InvalidArgument(Reason::TargetNotGroup));
+                }
+                if placement.set.is_some_and(|s| s != l.set) {
+                    return Err(CoreError::InvalidArgument(Reason::IntoGroupOfOtherLayerSet));
+                }
+                l.set
             }
-        }
+            None => match placement.set {
+                Some(s) => {
+                    self.require_layer_set(s)?;
+                    s
+                }
+                None => self.layer_sets[0].id,
+            },
+        };
         self.check_user_channels(material)?;
         let wrap = material
             .layers
@@ -141,7 +220,7 @@ impl Document {
             .count()
             > 1;
         if self.layers.len() + material.layers.len() + usize::from(wrap) > 2048 {
-            return Err(CoreError::InvalidArgument("層は2048個までです"));
+            return Err(CoreError::InvalidArgument(Reason::TooManyLayers));
         }
         self.ensure_nesting_room(
             placement.parent,
@@ -151,7 +230,7 @@ impl Document {
             .layers
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.parent == placement.parent)
+            .filter(|(_, l)| l.parent == placement.parent && l.set == set)
             .map(|(i, _)| i)
             .collect();
         let index = match placement.position.and_then(|p| siblings.get(p)).copied() {
@@ -182,6 +261,7 @@ impl Document {
         for l in &mut copies {
             l.id = ids[&l.id];
             l.parent = l.parent.map(|p| ids[&p]).or(group).or(placement.parent);
+            l.set = set;
             if let Some(keep) = &placement.channels {
                 for c in material.channels() {
                     if l.is_channel_enabled(c) && !keep.contains(&c) {
@@ -198,13 +278,14 @@ impl Document {
                 LayerKind::Group,
             );
             l.parent = placement.parent;
+            l.set = set;
             copies.push(l);
         }
         let layer_id = copies
             .iter()
             .rev()
             .find(|l| l.parent == placement.parent)
-            .expect("最上位の層")
+            .expect("最上位のレイヤー")
             .id;
         let result = SmartPlaceResult {
             layer_id,
@@ -225,7 +306,7 @@ impl Document {
         )?;
         Ok(result)
     }
-    /// ユーザーチャンネルは番号だけで別の意味へ結び付けない。層が何かを持つ（有効・面・塗りつぶしの値・チャンネルごとの合成。
+    /// ユーザーチャンネルは番号だけで別の意味へ結び付けない。レイヤーが何かを持つ（有効・面・塗りつぶしの値・チャンネルごとの合成。
     /// 無効にしても面・値・合成は残る）番号は、配置先に同じ番号で同じ情報のチャンネルが無ければ断る。落として配置はしない。
     fn check_user_channels(&self, material: &SmartMaterial) -> Result<(), CoreError> {
         for i in Channel::STANDARD_COUNT..Channel::MAX {
@@ -236,7 +317,7 @@ impl Document {
             let info = material.channel_info.get(i).and_then(Option::as_ref);
             if info.is_none() || self.channel_info(channel) != info {
                 return Err(CoreError::Unsupported(
-                    "ユーザーチャンネルの対応が一致しません",
+                    Reason::UserChannelMappingDoesNotMatch,
                 ));
             }
         }
@@ -251,7 +332,7 @@ impl Document {
         self.ensure_no_stroke()?;
         if material.kind != SmartKind::Mask {
             return Err(CoreError::InvalidArgument(
-                "スマートマテリアルはマスクに置けません",
+                Reason::SmartMaterialCannotBePlacedOnMask,
             ));
         }
         let i = self.index_of(id)?;
@@ -267,7 +348,7 @@ impl Document {
             self.source_budget
                 .saturating_sub(self.allocated_bytes() - old),
         )?;
-        // 置くたびに、段・Anchor は新しい ID（同じスマートマスクを何度置いても、元の層へ戻しても、文書の中で ID が重ならない）
+        // 置くたびに、段・Anchor は新しい ID（同じスマートマスクを何度置いても、元のレイヤーへ戻しても、文書の中で ID が重ならない）
         self.renew_effect_ids(&mut copies);
         self.check_layer_effects(&copies)?;
         let mask = copies[0].mask.take().expect("検証済みのマスク");
@@ -304,13 +385,20 @@ impl Document {
                 * (f64::from(self.height) / f64::from(material.height)))
             .sqrt();
             notes = Document::scale_effect_radii(&mut layers, scale);
-            // 大きさの違う画布のキャンバスのパスは、点が元の大きさのもの: 画素だけが残る
+            // 大きさの違うキャンバスでは、キャンバスの上のパスの点は元の大きさのまま: ラスターレイヤーは画素だけが残り、塗りつぶしレイヤーはパスごと外れる
             for l in &mut layers {
-                if l.path.take().is_some() {
-                    notes.push(format!(
-                        "「{}」のパスは画素だけになりました（点は元のキャンバスの大きさのもの）",
-                        l.name
-                    ));
+                if l.has_paths() {
+                    notes.push(if detach_paths(l) {
+                        format!(
+                            "「{}」のパスは画素だけになりました（点は元のキャンバスの大きさのもの）",
+                            l.name
+                        )
+                    } else {
+                        format!(
+                            "「{}」のパスは外れました（点は元のキャンバスの大きさのもので、塗りつぶしレイヤーは画素を持たない）",
+                            l.name
+                        )
+                    });
                 }
             }
         }
@@ -394,6 +482,11 @@ impl SmartMaterial {
         d.id = self.document_id;
         d.normal_settings = self.normal_settings;
         d.layers = self.layers.clone();
+        // 断片は 1 つのレイヤーセット（新しい文書の最初のもの）に入る
+        let set = d.layer_sets[0].id;
+        for l in &mut d.layers {
+            l.set = set;
+        }
         d.channels = self.channel_info.clone();
         Ok(d)
     }

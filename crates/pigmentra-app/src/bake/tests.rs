@@ -1,5 +1,7 @@
 //! ベイクの試験（画面なし）。試しの立方体と、Live Link と同じ形のモデルを別のスレッドで焼き、結果・取消・捨てる条件・古さの判定を確かめる。
 
+use std::time::Instant;
+
 use pigmentra_core::mesh_maps::{MeshMapKind, MeshMapStaleReason, MeshMapState};
 use pigmentra_protocol::{MaterialInfo, MaterialKey, MeshData, MeshPose, Model, Pose, Submesh};
 
@@ -69,7 +71,8 @@ fn two_quads(generation: u32, lift: f32) -> Model {
 }
 
 fn kinds(s: &AppState, index: usize) -> Vec<MeshMapKind> {
-    s.sets
+    s.session
+        .sets
         .get(index)
         .unwrap()
         .mesh_maps
@@ -91,14 +94,14 @@ fn refusals_come_in_the_order_the_window_shows_them() {
     assert_eq!(lang_ja(&mut s), "チェックしたマップがありません");
     s.bake.settings.maps = maps;
     // 描いている間
-    let layer = s.selected_layer.unwrap();
+    let layer = s.session.selected_layer.unwrap();
     let brush = s.stroke_settings(false);
-    let stroke = s.doc.begin_stroke(layer, &brush).unwrap();
-    assert_eq!(lang_ja(&mut s), "描いている間はできません");
+    let stroke = s.session.doc.begin_stroke(layer, &brush).unwrap();
+    assert_eq!(lang_ja(&mut s), "描いている間はできません。");
     s.apply(bake(BakeAction::Start));
     assert!(!s.bake.is_baking(), "描いている間は始めない");
-    assert_eq!(s.message, "描いている間はできません");
-    s.doc.end_stroke(stroke).unwrap();
+    assert_eq!(s.message, "描いている間はできません。");
+    s.session.doc.end_stroke(stroke).unwrap();
     assert_eq!(s.bake_refusal(), None);
     // 英語
     s.lang = Lang::En;
@@ -109,7 +112,7 @@ fn refusals_come_in_the_order_the_window_shows_them() {
 #[test]
 fn bakes_the_cube_in_another_thread_and_keeps_the_maps_in_the_set() {
     let mut s = cube();
-    assert!(!s.modified);
+    assert!(!s.session.is_modified());
     s.apply(bake(BakeAction::Start));
     assert!(s.bake.is_baking(), "別のスレッドで走っている");
     assert_eq!(
@@ -130,6 +133,7 @@ fn bakes_the_cube_in_another_thread_and_keeps_the_maps_in_the_set() {
         ]
     );
     let map = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -140,7 +144,7 @@ fn bakes_the_cube_in_another_thread_and_keeps_the_maps_in_the_set() {
     assert_eq!(p.target_slots, [0]);
     assert_eq!((p.padding, p.antialiasing), (4, 1));
     assert!(map.coverage().contains(&1), "立方体の面が UV を覆う");
-    assert!(s.modified, "保存していない変更になる");
+    assert!(s.session.is_modified(), "保存していない変更になる");
     assert_eq!(
         s.bake.view,
         MeshMapView::Coverage,
@@ -148,7 +152,7 @@ fn bakes_the_cube_in_another_thread_and_keeps_the_maps_in_the_set() {
     );
     assert!(s.message.contains("焼きました"), "{}", s.message);
     assert!(s.bake.outcome.as_ref().is_some_and(|(_, ok)| *ok));
-    assert!(s.sets.current().mesh_maps.report().is_some());
+    assert!(s.session.sets.current().mesh_maps.report().is_some());
     // 今の条件で焼いたものなので Current
     for kind in kinds(&s, 0) {
         let check = s.mesh_map_check(0, kind).unwrap();
@@ -160,7 +164,7 @@ fn bakes_the_cube_in_another_thread_and_keeps_the_maps_in_the_set() {
         );
     }
     // 文書は変わらない（描くレイヤーではない）
-    assert!(!s.doc.can_undo());
+    assert!(!s.session.doc.can_undo());
 }
 
 #[test]
@@ -169,6 +173,7 @@ fn rebaking_replaces_the_same_kind_and_leaves_the_others() {
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
     let before = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -181,6 +186,7 @@ fn rebaking_replaces_the_same_kind_and_leaves_the_others() {
     s.wait_bake();
     assert_eq!(kinds(&s, 0).len(), 3, "焼き直した種類だけ置き換える");
     let after = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -207,14 +213,15 @@ fn a_result_is_discarded_when_the_model_changed_while_baking() {
     // 焼いている間に別のモデルへ替える（形が変わるので、結果の意味が変わる）
     s.apply(Action::LoadDemoModel);
     s.wait_bake();
-    assert!(s.sets.current().mesh_maps.is_empty(), "捨てる");
+    assert!(s.session.sets.current().mesh_maps.is_empty(), "捨てる");
     assert!(
-        s.sets.current().mesh_maps.report().is_none() && s.sets.current().mesh_maps.run().is_none(),
+        s.session.sets.current().mesh_maps.report().is_none()
+            && s.session.sets.current().mesh_maps.run().is_none(),
         "捨てた結果の記録と場所は残さない"
     );
     assert!(s.message.contains("捨てました"), "{}", s.message);
     assert!(s.bake.outcome.as_ref().is_some_and(|(_, ok)| !*ok));
-    assert!(!s.modified);
+    assert!(!s.session.is_modified());
     // 同じ形でもう一度焼けば入る
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
@@ -226,10 +233,10 @@ fn a_result_is_discarded_when_the_document_was_replaced() {
     let mut s = cube();
     s.apply(bake(BakeAction::Start));
     let (doc, _) = crate::state::blank_document(64, 64);
-    s.doc = doc; // 同じ大きさでも別の文書
+    s.session.doc = doc; // 同じ大きさでも別の文書
     s.wait_bake();
-    assert!(s.sets.current().mesh_maps.is_empty());
-    assert!(s.message.contains("文書"), "{}", s.message);
+    assert!(s.session.sets.current().mesh_maps.is_empty());
+    assert!(s.message.contains("キャンバス"), "{}", s.message);
 }
 
 #[test]
@@ -237,7 +244,7 @@ fn cancel_keeps_the_previous_maps_and_the_rest_of_the_queue() {
     let mut s = cube();
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
-    let previous: Vec<_> = s.sets.current().mesh_maps.iter().cloned().collect();
+    let previous: Vec<_> = s.session.sets.current().mesh_maps.iter().cloned().collect();
     // 取消が来るまで始めない仕事にして取り消す（取消が効いたことを、焼き終わる速さに頼らず確かめる）
     s.bake.settings.maps = vec![MeshMapKind::AmbientOcclusion];
     s.bake.park_next = true;
@@ -248,7 +255,7 @@ fn cancel_keeps_the_previous_maps_and_the_rest_of_the_queue() {
     assert!(s.message.contains("取り消しています"), "{}", s.message);
     s.wait_bake();
     assert!(s.message.contains("取り消しました"), "{}", s.message);
-    let now: Vec<_> = s.sets.current().mesh_maps.iter().cloned().collect();
+    let now: Vec<_> = s.session.sets.current().mesh_maps.iter().cloned().collect();
     assert_eq!(now.len(), previous.len());
     assert!(
         now.iter()
@@ -284,7 +291,7 @@ fn checks_keep_one_map_and_one_set() {
         .collect::<Vec<_>>()
     );
     // セット（1 つだけなら外せない）
-    let uid = s.sets.current().uid;
+    let uid = s.session.sets.current().uid;
     s.apply(bake(BakeAction::Set(uid, false)));
     assert!(s.bake.skipped.is_empty());
 }
@@ -293,20 +300,20 @@ fn checks_keep_one_map_and_one_set() {
 fn bakes_each_checked_set_with_its_own_slots_and_skips_a_set_outside_the_model() {
     let mut s = AppState::new(64, 64);
     s.bake.backend = BakeBackend::Cpu;
-    let (report, shape) = s.receive_link_model(&two_quads(1, 0.0), 0);
+    let (report, shape) = s.receive_link_model(&two_quads(1, 0.0));
     assert_eq!(shape, Ok(()));
     assert_eq!(report.created, ["Hair"]);
     quick(&mut s);
     // モデルに無いマテリアルのセット
     let (doc, _) = crate::state::blank_document(32, 32);
-    s.sets.push(
+    s.session.sets.push(
         crate::sets::guid_string(doc.id()),
         "Gone".into(),
         false,
-        MaterialRef::Material {
+        vec![MaterialRef::Material {
             name: "Gone".into(),
             asset: None,
-        },
+        }],
         None,
         doc,
     );
@@ -323,7 +330,8 @@ fn bakes_each_checked_set_with_its_own_slots_and_skips_a_set_outside_the_model()
     assert_eq!(kinds(&s, 1).len(), 3, "2 つ目のセットも焼く");
     assert!(kinds(&s, 2).is_empty());
     let slot_of = |i: usize| {
-        s.sets
+        s.session
+            .sets
             .get(i)
             .unwrap()
             .mesh_maps
@@ -343,16 +351,73 @@ fn bakes_each_checked_set_with_its_own_slots_and_skips_a_set_outside_the_model()
     // モデルに無いセットの状態を聞くと、マップは無い
     assert!(s.mesh_map_check(2, MeshMapKind::Position).is_none());
     // 外したセットは焼かない
-    let hair = s.sets.get(1).unwrap().uid;
+    let hair = s.session.sets.get(1).unwrap().uid;
     s.apply(bake(BakeAction::Set(hair, false)));
     assert_eq!(s.bakeable_sets(), [0]);
+}
+
+/// セット 0 に 2 つ目のマテリアル（Hair）を移して、Hair のセットを外す（2 つのマテリアルを 1 つのセットに）。
+fn merge_hair_into_first(s: &mut AppState) {
+    let hair = s.session.sets.get(1).unwrap().materials[0].clone();
+    s.session.sets.get_mut(0).unwrap().materials.push(hair);
+    let uid = s.session.sets.get(1).unwrap().uid;
+    s.remove_sets(&[uid]).unwrap();
+    s.bind_model_only();
+}
+
+#[test]
+fn a_set_with_two_materials_bakes_the_union_of_their_slots_and_a_changed_set_makes_its_maps_stale()
+{
+    let mut s = AppState::new(64, 64);
+    s.bake.backend = BakeBackend::Cpu;
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
+    quick(&mut s);
+    merge_hair_into_first(&mut s);
+    assert_eq!(s.session.sets.len(), 1);
+    assert_eq!(s.session.sets.get(0).unwrap().bound, [0, 1]);
+    assert_eq!(s.set_slots(0), Some(vec![0, 1]), "組のスロットの和（昇順）");
+    s.apply(bake(BakeAction::Start));
+    s.wait_bake();
+    let map = s
+        .session
+        .sets
+        .get(0)
+        .unwrap()
+        .mesh_maps
+        .get(MeshMapKind::Position)
+        .unwrap()
+        .clone();
+    assert_eq!(map.provenance().target_slots, [0, 1]);
+    assert_eq!(
+        s.mesh_map_check(0, MeshMapKind::Position).unwrap().state,
+        MeshMapState::Current
+    );
+    // 両方のマテリアルの UV（左右の半分）に焼いてある
+    let at = |u: f64| {
+        let (w, h) = (map.width(), map.height());
+        map.coverage()[(h / 2) * w + (u * w as f64) as usize]
+    };
+    assert!(at(0.25) > 0 && at(0.75) > 0, "組の 2 つのマテリアルの面");
+    // 組から Hair を外すと、焼いたマップは古い（スロットが替わった）
+    s.session.sets.get_mut(0).unwrap().materials.truncate(1);
+    s.bind_model_only();
+    assert_eq!(s.set_slots(0), Some(vec![0]));
+    let check = s.mesh_map_check(0, MeshMapKind::Position).unwrap();
+    assert_eq!(check.state, MeshMapState::Stale);
+    assert_eq!(
+        check.reasons,
+        [MeshMapStaleReason::Slots {
+            baked: vec![0, 1],
+            now: vec![0],
+        }]
+    );
 }
 
 #[test]
 fn a_moved_vertex_or_a_new_model_makes_the_maps_stale_for_their_reason() {
     let mut s = AppState::new(64, 64);
     s.bake.backend = BakeBackend::Cpu;
-    let _ = s.receive_link_model(&two_quads(1, 0.0), 0);
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
     quick(&mut s);
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
@@ -430,7 +495,7 @@ fn corner_model() -> Model {
 fn the_ao_for_export_is_one_byte_per_texel_and_white_outside_the_uvs() {
     let mut s = AppState::new(64, 64);
     s.bake.backend = BakeBackend::Cpu;
-    let _ = s.receive_link_model(&corner_model(), 0);
+    let _ = s.receive_link_model(&corner_model());
     quick(&mut s);
     s.bake.settings.ao_samples = 32;
     assert_eq!(s.occlusion_for_export(0), Occlusion::None);
@@ -441,6 +506,7 @@ fn the_ao_for_export_is_one_byte_per_texel_and_white_outside_the_uvs() {
     };
     assert_eq!(bytes.len(), 64 * 64);
     let map = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -457,7 +523,7 @@ fn the_ao_for_export_is_one_byte_per_texel_and_white_outside_the_uvs() {
     assert!(bytes.iter().any(|b| *b < 255), "凹む角に遮蔽が出る");
     // 文書の大きさが変わったら使わない
     let (doc, _) = crate::state::blank_document(32, 32);
-    s.doc = doc;
+    s.session.doc = doc;
     assert!(matches!(s.occlusion_for_export(0), Occlusion::Stale(_)));
 }
 
@@ -511,7 +577,7 @@ fn a_figure_bakes_each_set_and_a_new_pose_makes_the_maps_stale() {
     assert_eq!(s.bake_refusal(), None);
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
-    assert_eq!(s.sets.len(), 2, "肌と顔");
+    assert_eq!(s.session.sets.len(), 2, "肌と顔");
     assert!(
         s.message.contains("2 個のテクスチャセット"),
         "{}",
@@ -563,26 +629,26 @@ fn a_bake_the_budget_cannot_hold_or_with_uvs_outside_0_1_is_refused_with_the_rea
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
     assert!(s.message.contains("予算"), "{}", s.message);
-    assert!(s.sets.current().mesh_maps.is_empty());
-    assert!(!s.modified);
+    assert!(s.session.sets.current().mesh_maps.is_empty());
+    assert!(!s.session.is_modified());
     assert!(s.bake.outcome.as_ref().is_some_and(|(_, ok)| !*ok));
     // UV が 0〜1 の外（繰り返し・UDIM）はベイクできない
     let mut model = two_quads(1, 0.0);
     model.meshes[0].uv0[3] = [1.5, 1.0];
     let mut t = AppState::new(64, 64);
     t.bake.backend = BakeBackend::Cpu;
-    t.receive_link_model(&model, 0).1.unwrap();
+    t.receive_link_model(&model).1.unwrap();
     quick(&mut t);
     t.apply(bake(BakeAction::Start));
     t.wait_bake();
     assert!(t.message.contains("UV"), "{}", t.message);
-    assert!(t.sets.iter().all(|x| x.mesh_maps.is_empty()));
+    assert!(t.session.sets.iter().all(|x| x.mesh_maps.is_empty()));
     // 英語
     t.lang = Lang::En;
     t.apply(bake(BakeAction::Start));
     t.wait_bake();
     assert!(
-        t.message.starts_with("Mesh maps were not baked"),
+        t.message.starts_with("Cannot bake the mesh maps"),
         "{}",
         t.message
     );
@@ -599,24 +665,24 @@ fn a_refusal_is_the_same_whichever_place_is_chosen_and_the_cpu_is_not_retried() 
         s.apply(bake(BakeAction::Start));
         s.wait_bake();
         assert!(s.message.contains("予算"), "{backend:?}: {}", s.message);
-        assert!(s.sets.current().mesh_maps.is_empty());
+        assert!(s.session.sets.current().mesh_maps.is_empty());
         assert!(
-            s.sets.current().mesh_maps.run().is_none(),
+            s.session.sets.current().mesh_maps.run().is_none(),
             "断ったので記録は残さない"
         );
-        assert!(!s.modified);
+        assert!(!s.session.is_modified());
         assert!(s.bake.outcome.as_ref().is_some_and(|(_, ok)| !*ok));
         // UV が 0〜1 の外
         let mut model = two_quads(1, 0.0);
         model.meshes[0].uv0[3] = [1.5, 1.0];
         let mut t = AppState::new(64, 64);
         t.bake.backend = backend;
-        t.receive_link_model(&model, 0).1.unwrap();
+        t.receive_link_model(&model).1.unwrap();
         quick(&mut t);
         t.apply(bake(BakeAction::Start));
         t.wait_bake();
         assert!(t.message.contains("UV"), "{backend:?}: {}", t.message);
-        assert!(t.sets.iter().all(|x| x.mesh_maps.is_empty()));
+        assert!(t.session.sets.iter().all(|x| x.mesh_maps.is_empty()));
     }
 }
 
@@ -626,8 +692,11 @@ fn the_built_input_is_released_when_nothing_needs_it() {
     assert!(s.bake_input().is_ok());
     assert!(s.bake.input.is_some());
     s.release_idle_bake_input();
-    assert!(s.bake.input.is_none(), "窓も焼いたマップも無ければ手放す");
-    // 窓を開いている間・マップがあるあいだは持つ
+    assert!(
+        s.bake.input.is_none(),
+        "ウィンドウも焼いたマップも無ければ手放す"
+    );
+    // ウィンドウを開いている間・マップがあるあいだは持つ
     s.apply(bake(BakeAction::OpenWindow));
     assert!(s.bake_input().is_ok());
     s.release_idle_bake_input();
@@ -638,6 +707,72 @@ fn the_built_input_is_released_when_nothing_needs_it() {
     assert!(s.bake_input().is_ok());
     s.release_idle_bake_input();
     assert!(s.bake.input.is_some(), "焼いたマップの古さの判定に要る");
+}
+
+#[test]
+fn closing_the_window_frees_the_input_the_overlap_caches_point_at() {
+    // ウィンドウを閉じて、焼いたマップも走っているベイクも無ければ、アイランドの索引・見取り図も入力と形を握り続けない
+    let mut s = cube();
+    let geometry_refs = |s: &AppState| Arc::strong_count(&s.view3d.full_model().unwrap().geometry);
+    let baseline = geometry_refs(&s);
+    s.apply(bake(BakeAction::OpenWindow));
+    let input = s.bake_input().unwrap();
+    let weak = Arc::downgrade(&input);
+    drop(input);
+    assert!(matches!(s.overlap_islands(true), Some(Ok(_))));
+    assert!(s.overlap_map().is_some(), "見取り図の中身ができる");
+    assert!(s.bake.islands.is_some() && s.bake.map.is_some());
+    assert!(geometry_refs(&s) > baseline, "見取り図が形を握っている");
+    // ウィンドウを開いている間は、入力も索引も見取り図も持つ
+    s.release_idle_bake_input();
+    assert!(s.bake.input.is_some() && s.bake.islands.is_some() && s.bake.map.is_some());
+    s.apply(bake(BakeAction::CloseWindow));
+    assert!(s.bake.map.is_none(), "見取り図はウィンドウの物");
+    assert_eq!(
+        geometry_refs(&s),
+        baseline,
+        "ウィンドウを閉じたら形を握らない"
+    );
+    s.release_idle_bake_input();
+    assert!(s.bake.input.is_none());
+    assert!(s.bake.islands.is_none(), "手放した入力を索引が握っている");
+    assert!(weak.upgrade().is_none(), "入力がどこかに残っている");
+    assert_eq!(geometry_refs(&s), baseline);
+}
+
+#[test]
+fn the_island_index_of_the_polygon_fill_menu_does_not_outlive_the_input() {
+    // ウィンドウを開かずに、ポリゴン塗りつぶしの右クリックだけでアイランドの索引を作った場合
+    let mut s = cube();
+    let islands = s.overlap_islands(true).unwrap().unwrap();
+    let weak = Arc::downgrade(&s.bake_input().unwrap());
+    drop(islands);
+    s.release_idle_bake_input();
+    assert!(s.bake.input.is_none());
+    assert!(s.bake.islands.is_none());
+    assert!(weak.upgrade().is_none(), "入力がどこかに残っている");
+}
+
+#[test]
+fn an_island_index_of_a_replaced_input_is_dropped_while_the_window_is_open() {
+    // ウィンドウを開いている間にモデルの形が替わって入力が作り直されたら、古い入力に結び付いた索引は残さない
+    let mut s = AppState::new(64, 64);
+    s.bake.backend = BakeBackend::Cpu;
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
+    s.apply(bake(BakeAction::OpenWindow));
+    assert!(matches!(s.overlap_islands(true), Some(Ok(_))));
+    let old = Arc::downgrade(&s.bake_input().unwrap());
+    lift(&mut s, 0.3);
+    let now = s.bake_input().unwrap();
+    assert!(old.upgrade().is_some(), "索引がまだ古い入力を握っている");
+    s.release_idle_bake_input();
+    assert!(
+        s.bake.input.is_some(),
+        "ウィンドウを開いている間は今の入力を持つ"
+    );
+    assert!(s.bake.islands.is_none());
+    assert!(old.upgrade().is_none(), "古い入力が残っている");
+    assert!(matches!(s.overlap_islands(true), Some(Ok(i)) if i.is_on(&now)));
 }
 
 // ───────── モデルの同一性・入力を作る場所 ─────────
@@ -658,7 +793,7 @@ fn lift(s: &mut AppState, z: f32) {
     .unwrap();
 }
 
-/// 窓の表示と同じ作り方（別のスレッド）で入力ができるまで待つ。
+/// ウィンドウの表示と同じ作り方（別のスレッド）で入力ができるまで待つ。
 fn wait_input(s: &mut AppState) -> Result<Arc<MeshBakeInput>, String> {
     let start = Instant::now();
     loop {
@@ -681,7 +816,7 @@ fn fresh_hash(s: &AppState) -> String {
 fn the_cached_input_follows_the_model_after_it_was_replaced_twice_unnoticed() {
     let mut s = AppState::new(64, 64);
     s.bake.backend = BakeBackend::Cpu;
-    let _ = s.receive_link_model(&two_quads(1, 0.0), 0);
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
     for round in 0..60 {
         let z = 0.001 * (3 * round + 1) as f32;
         lift(&mut s, z);
@@ -704,7 +839,7 @@ fn the_cached_input_follows_the_model_after_it_was_replaced_twice_unnoticed() {
 fn the_maps_are_stale_when_the_model_was_replaced_twice_without_anyone_asking() {
     let mut s = AppState::new(64, 64);
     s.bake.backend = BakeBackend::Cpu;
-    let _ = s.receive_link_model(&two_quads(1, 0.0), 0);
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
     quick(&mut s);
     for round in 0..12 {
         s.apply(bake(BakeAction::Start));
@@ -714,7 +849,7 @@ fn the_maps_are_stale_when_the_model_was_replaced_twice_without_anyone_asking() 
             MeshMapState::Current,
             "{round} 回目"
         );
-        // 窓は閉じていて、マップがあるので入力は残っている。そのまま 2 回替わる
+        // ウィンドウは閉じていて、マップがあるので入力は残っている。そのまま 2 回替わる
         let z = 0.01 * (2 * round + 1) as f32;
         lift(&mut s, z);
         lift(&mut s, z + 0.01);
@@ -733,7 +868,7 @@ fn a_result_is_discarded_when_the_model_was_replaced_twice_while_baking() {
     for round in 0..20 {
         let mut s = AppState::new(64, 64);
         s.bake.backend = BakeBackend::Cpu;
-        let _ = s.receive_link_model(&two_quads(1, 0.0), 0);
+        let _ = s.receive_link_model(&two_quads(1, 0.0));
         quick(&mut s);
         s.apply(bake(BakeAction::Start));
         assert!(s.bake.is_baking());
@@ -742,11 +877,11 @@ fn a_result_is_discarded_when_the_model_was_replaced_twice_while_baking() {
         lift(&mut s, 0.2);
         s.wait_bake();
         assert!(
-            s.sets.iter().all(|x| x.mesh_maps.is_empty()),
+            s.session.sets.iter().all(|x| x.mesh_maps.is_empty()),
             "{round} 回目: 古い形の結果を入れた"
         );
         assert!(s.message.contains("捨てました"), "{}", s.message);
-        assert!(!s.modified);
+        assert!(!s.session.is_modified());
     }
 }
 
@@ -754,9 +889,9 @@ fn a_result_is_discarded_when_the_model_was_replaced_twice_while_baking() {
 fn the_window_builds_the_input_in_another_thread_and_waits_for_the_latest_model() {
     let mut s = AppState::new(64, 64);
     s.bake.backend = BakeBackend::Cpu;
-    let _ = s.receive_link_model(&two_quads(1, 0.0), 0);
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
     quick(&mut s);
-    // 作っている最中は None（窓は「確認中」）。入力の理由で断らない
+    // 作っている最中は None（ウィンドウは「確認中」）。入力の理由で断らない
     assert!(s.bake_input_nowait().is_none());
     assert!(s.bake.is_checking());
     assert_eq!(s.bake_refusal_nowait(), None);
@@ -769,7 +904,7 @@ fn the_window_builds_the_input_in_another_thread_and_waits_for_the_latest_model(
         "同じモデルなら作り直さない"
     );
 
-    // モデルが替わると、また別のスレッドで作り直す（その間も窓は止まらない）
+    // モデルが替わると、また別のスレッドで作り直す（その間もウィンドウは止まらない）
     lift(&mut s, 0.3);
     assert!(s.bake_input_nowait().is_none());
     assert!(s.bake.is_checking());
@@ -786,11 +921,102 @@ fn the_window_builds_the_input_in_another_thread_and_waits_for_the_latest_model(
     assert_eq!(waited.hash(), fresh_hash(&s));
     assert!(!s.bake.is_checking());
 
-    // 窓を閉じていれば、作っている最中のものは手放す
+    // ウィンドウを閉じていれば、作っている最中のものは手放す
     lift(&mut s, 0.6);
     assert!(s.bake_input_nowait().is_none());
     s.release_idle_bake_input();
     assert!(!s.bake.is_checking());
+}
+
+/// 焼いたマップのある 2 枚の板の状態（ウィンドウは閉じている）から、.pgt を開き直してモデルを読み終えた状態にする: モデルは作り直され（入力は前の形のまま）、
+/// 照合し直しの印が付く。
+fn reopened_with_maps() -> AppState {
+    let mut s = AppState::new(64, 64);
+    s.bake.backend = BakeBackend::Cpu;
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
+    quick(&mut s);
+    s.apply(bake(BakeAction::Start));
+    s.wait_bake();
+    assert!(!s.session.sets.current().mesh_maps.is_empty());
+    s.release_idle_bake_input();
+    assert!(s.bake.input.is_some(), "焼いたマップがあるので入力は残る");
+    lift(&mut s, 0.3);
+    s.expect_reopen_check();
+    s
+}
+
+/// 画面の毎フレーム（入力を求める → 使わない入力を手放す）。
+fn one_frame(s: &mut AppState) {
+    let _ = s.bake_input_nowait();
+    s.release_idle_bake_input();
+}
+
+#[test]
+fn the_reopen_check_keeps_the_building_input_until_it_arrives_and_then_lets_go() {
+    let mut s = reopened_with_maps();
+    assert!(s.bake.window.is_none());
+    // ウィンドウが閉じていても、読み終えたモデルの入力ができるまで作りかけを手放さない
+    let start = Instant::now();
+    while s.bake.reopen_check.is_some() {
+        one_frame(&mut s);
+        assert!(start.elapsed().as_secs() < 120, "入力ができない");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let model = s.view3d.full_model().unwrap().clone();
+    assert!(
+        s.bake.input.as_ref().is_some_and(|c| c.model.is(&model)),
+        "読み終えたモデルの入力ができている"
+    );
+    assert_eq!(
+        s.mesh_map_check(0, MeshMapKind::Position).unwrap().state,
+        MeshMapState::Stale,
+        "焼いたあとに形を替えたので、本当に古い"
+    );
+    // 済んだら今までどおり: ポーズ（モデルの作り直し）は追わず、作りかけは手放す
+    lift(&mut s, 0.6);
+    one_frame(&mut s);
+    assert!(!s.bake.is_checking(), "作りかけを持ち続けない");
+    assert!(
+        s.bake.input.as_ref().is_some_and(|c| c.model.is(&model)),
+        "前の入力のまま"
+    );
+}
+
+#[test]
+fn the_reopen_check_does_not_follow_a_model_that_changes_before_the_input_arrives() {
+    let mut s = reopened_with_maps();
+    assert!(s.bake_input_nowait().is_none());
+    assert!(s.bake.is_checking());
+    // 照合するモデルから替わった（ポーズを付けた・差し替えた）: 追わずに手放す
+    lift(&mut s, 0.6);
+    s.release_idle_bake_input();
+    assert!(s.bake.reopen_check.is_none());
+    assert!(!s.bake.is_checking());
+}
+
+#[test]
+fn the_reopen_check_is_for_a_project_with_baked_maps_and_a_loaded_model_only() {
+    // 試しの立方体は読み終えたモデルではない
+    let mut s = cube();
+    s.expect_reopen_check();
+    assert!(s.bake.reopen_check.is_none());
+    // 焼いたマップが無ければ、印は最初のフレームで外れる
+    let mut t = AppState::new(64, 64);
+    t.bake.backend = BakeBackend::Cpu;
+    let _ = t.receive_link_model(&two_quads(1, 0.0));
+    t.expect_reopen_check();
+    assert!(t.bake.reopen_check.is_some());
+    assert!(t.bake_input_nowait().is_none());
+    t.release_idle_bake_input();
+    assert!(t.bake.reopen_check.is_none());
+    assert!(!t.bake.is_checking(), "マップが無ければ作りかけも手放す");
+    // 別のプロジェクトになったら無効
+    let mut u = reopened_with_maps();
+    assert!(u.bake_input_nowait().is_none());
+    u.np.generation += 1;
+    u.release_idle_bake_input();
+    assert!(u.bake.reopen_check.is_none());
+    assert!(!u.bake.is_checking());
 }
 
 #[test]
@@ -828,8 +1054,9 @@ fn a_failed_input_is_remembered_and_shown_as_the_reason() {
 #[test]
 fn the_id_page_says_one_color_only_when_the_last_bake_had_one_part() {
     use pigmentra_core::mesh_maps::MeshIdSource;
-    let status =
-        |s: &AppState, kind| window::id_status(s.lang, kind, s.sets.current().mesh_maps.report());
+    let status = |s: &AppState, kind| {
+        window::id_status(s.lang, kind, s.session.sets.current().mesh_maps.report())
+    };
     // 立方体は 1 つのスロット: スロットごとなら 1 色
     let mut s = cube();
     s.bake.settings.maps = vec![MeshMapKind::Id];
@@ -837,19 +1064,28 @@ fn the_id_page_says_one_color_only_when_the_last_bake_had_one_part() {
     assert_eq!(status(&s, MeshMapKind::Id), None, "焼く前は何も言わない");
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
-    assert_eq!(s.sets.current().mesh_maps.report().unwrap().id_parts, 1);
+    assert_eq!(
+        s.session
+            .sets
+            .current()
+            .mesh_maps
+            .report()
+            .unwrap()
+            .id_parts,
+        1
+    );
     let text = status(&s, MeshMapKind::Id).expect("部品が 1 つ");
     assert!(text.contains("1 色"), "{text}");
     assert_eq!(status(&s, MeshMapKind::Position), None, "ID のページだけ");
     s.lang = Lang::En;
     assert_eq!(
         status(&s, MeshMapKind::Id).as_deref(),
-        Some("Last bake: one part, one ID color")
+        Some("The last bake had one part, so the ID is one color")
     );
     // 2 枚の板（同じマテリアルでも別のスロット）: 高ポリが無くても板ごとに別の色。1 色とは言わない
     let mut t = AppState::new(64, 64);
     t.bake.backend = BakeBackend::Cpu;
-    let _ = t.receive_link_model(&corner_model(), 0);
+    let _ = t.receive_link_model(&corner_model());
     quick(&mut t);
     t.bake.settings.maps = vec![MeshMapKind::Id];
     for source in [MeshIdSource::MaterialSlot, MeshIdSource::UvIsland] {
@@ -857,7 +1093,13 @@ fn the_id_page_says_one_color_only_when_the_last_bake_had_one_part() {
         t.apply(bake(BakeAction::Start));
         t.wait_bake();
         assert_eq!(
-            t.sets.current().mesh_maps.report().unwrap().id_parts,
+            t.session
+                .sets
+                .current()
+                .mesh_maps
+                .report()
+                .unwrap()
+                .id_parts,
             2,
             "{source:?}"
         );
@@ -890,7 +1132,7 @@ fn has_japanese(s: &str) -> bool {
 
 fn adapter(software: bool, ray_query: bool) -> BakeAdapter {
     BakeAdapter {
-        name: "試験のアダプター".into(),
+        name: "テストのアダプター".into(),
         backend: "Vulkan".into(),
         device_type: "DiscreteGpu".into(),
         software,
@@ -908,6 +1150,7 @@ fn stats(method: GpuBakeMethod) -> pigmentra_gpu::GpuBakeStats {
         input_bytes: 0,
         band_bytes: 0,
         ray_query_note: None,
+        ray_query_why: None,
     }
 }
 
@@ -947,7 +1190,7 @@ fn choosing_a_backend_probes_the_gpu_in_another_thread_and_a_different_choice_pr
     if let Ok(a) = &second {
         assert!(!a.software, "自動はソフトウェアの描画を使わない: {a:?}");
     }
-    // 窓の一行は確かめた結果を言う
+    // ウィンドウの一行は確かめた結果を言う
     let line = probe_line(Lang::Ja, BakeBackend::Auto, &s.bake.gpu_probe()).unwrap();
     assert_eq!(line.warn, second.is_err());
     assert_eq!(line.detail.is_some(), second.is_err());
@@ -969,6 +1212,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
     let cpu_run = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -982,6 +1226,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
     );
     assert!(s.message.contains("CPU）"), "{}", s.message);
     let cpu_cover: Vec<_> = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -989,6 +1234,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
         .map(|m| (m.kind(), m.coverage().to_vec()))
         .collect();
     let cpu_values: Vec<_> = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -1007,6 +1253,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
     let run = s
+        .session
         .sets
         .current()
         .mesh_maps
@@ -1024,7 +1271,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
             assert!(line.text.starts_with("GPU ") && !line.warn, "{}", line.text);
             // どこで焼いても、テクセルの由来（UV の覆い）は同じ
             for (kind, cover) in &cpu_cover {
-                let map = s.sets.current().mesh_maps.get(*kind).unwrap();
+                let map = s.session.sets.current().mesh_maps.get(*kind).unwrap();
                 assert_eq!(
                     map.coverage(),
                     cover.as_slice(),
@@ -1034,7 +1281,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
             // 値は全バイト一致ではなく許し幅の内（根拠は pigmentra-gpu の README の「CPU との差」）: 光線を飛ばさないマップは 16 bit の
             // 値で最大 8、AO は光線 8 本なので 1 本の当たり外れで 12.5% 動くため、5% を超えるテクセルの割合と平均で見る
             for (kind, cpu) in &cpu_values {
-                let map = s.sets.current().mesh_maps.get(*kind).unwrap();
+                let map = s.session.sets.current().mesh_maps.get(*kind).unwrap();
                 let diffs: Vec<u32> = cpu
                     .iter()
                     .zip(map.data())
@@ -1080,7 +1327,7 @@ fn a_cpu_bake_says_so_and_a_gpu_bake_covers_the_same_texels_with_close_values_an
             check.reasons
         );
     }
-    assert!(!s.doc.can_undo(), "文書は変わらない");
+    assert!(!s.session.doc.can_undo(), "文書は変わらない");
 }
 
 #[test]
@@ -1088,20 +1335,20 @@ fn a_broken_gpu_falls_back_to_the_cpu_with_the_reason_and_still_bakes() {
     let mut s = cube();
     s.apply(bake(BakeAction::Backend(BakeBackend::Gpu)));
     if wait_probe(&s).is_err() {
-        eprintln!("GPU を作れない環境なので、壊れた GPU の試験は省く");
+        eprintln!("GPU を作れない環境なので、壊れた GPU のテストは省く");
         return;
     }
-    s.bake.gpu.fail_for_test("試験の故障");
+    s.bake.gpu.fail_for_test("テストの故障");
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
-    let run = s.sets.current().mesh_maps.run().cloned().unwrap();
+    let run = s.session.sets.current().mesh_maps.run().cloned().unwrap();
     assert!(!run.used_gpu());
     assert_eq!(run.fallback_kind, Some(FallbackKind::Failed));
     assert!(run
         .fallback_reason
         .as_deref()
         .unwrap()
-        .contains("試験の故障"));
+        .contains("テストの故障"));
     assert_eq!(kinds(&s, 0).len(), 3, "CPU で焼き直して、マップは入る");
     assert!(
         s.message.contains("GPU の処理に失敗しました"),
@@ -1112,7 +1359,7 @@ fn a_broken_gpu_falls_back_to_the_cpu_with_the_reason_and_still_bakes() {
     // 次のベイクは壊れた GPU を作り直して GPU に戻る
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
-    let run = s.sets.current().mesh_maps.run().cloned().unwrap();
+    let run = s.session.sets.current().mesh_maps.run().cloned().unwrap();
     assert!(
         run.used_gpu(),
         "作り直して GPU に戻る: {:?}",
@@ -1128,7 +1375,7 @@ fn snapshot(
     String,
     String,
 ) {
-    let set = &s.sets.current().mesh_maps;
+    let set = &s.session.sets.current().mesh_maps;
     (
         set.iter().cloned().collect(),
         format!("{:?}", set.report()),
@@ -1172,11 +1419,11 @@ fn cancel_a_gpu_bake_after_a_cpu_bake(park_mid_bake: bool) {
     s.apply(bake(BakeAction::Start));
     s.wait_bake();
     let before = snapshot(&s);
-    let run = s.sets.current().mesh_maps.run().expect("前の場所");
+    let run = s.session.sets.current().mesh_maps.run().expect("前の場所");
     assert!(!run.used_gpu() && run.requested == BakeBackend::Cpu);
     s.apply(bake(BakeAction::Backend(BakeBackend::Gpu)));
     if wait_probe(&s).is_err() {
-        eprintln!("GPU を作れない環境なので、GPU の取消の試験は省く");
+        eprintln!("GPU を作れない環境なので、GPU の取消のテストは省く");
         return;
     }
     s.bake.settings.maps = vec![MeshMapKind::AmbientOcclusion];
@@ -1196,7 +1443,7 @@ fn cancel_a_gpu_bake_after_a_cpu_bake(park_mid_bake: bool) {
     assert!(s.message.contains("取り消しました"), "{}", s.message);
     // 取り消した試み（準備の途中でも、GPU が動いている途中でも）は、前のマップ・記録・場所を変えない
     assert_unchanged(&before, &s);
-    assert!(!s.sets.current().mesh_maps.run().unwrap().used_gpu());
+    assert!(!s.session.sets.current().mesh_maps.run().unwrap().used_gpu());
 }
 
 #[test]
@@ -1223,6 +1470,113 @@ fn canceling_a_cpu_bake_while_it_runs_leaves_the_record_of_the_maps_that_stay() 
     s.wait_bake();
     assert!(s.message.contains("取り消しました"), "{}", s.message);
     assert_unchanged(&before, &s);
+}
+
+#[test]
+fn the_ray_query_setting_reaches_the_device_and_a_change_forgets_the_gpu_check() {
+    let s = AppState::new(64, 64);
+    // 既定は入（環境変数が切にしているときは、設定が入でも切のまま）
+    let allowed = pigmentra_gpu::GpuBakeOptions::default().ray_query;
+    assert!(s.prefs.settings.bake_ray_query);
+    s.bake.follow_ray_query(s.prefs.settings.bake_ray_query);
+    assert_eq!(s.bake.ray_query_enabled(), allowed);
+    s.bake.fix_gpu_probe(false, Err("確かめ済み".into()));
+    // 同じ値なら確認の結果を捨てない
+    s.bake.follow_ray_query(allowed);
+    assert!(matches!(s.bake.gpu_probe(), GpuProbe::Done { .. }));
+    // 切ると、デバイスの設定が切になり、確認の結果を捨てる（RT コアの有無が変わるので確かめ直す）
+    s.bake.follow_ray_query(false);
+    assert!(!s.bake.ray_query_enabled());
+    if allowed {
+        assert!(matches!(s.bake.gpu_probe(), GpuProbe::Unknown));
+    }
+    // 入れ直すと、環境変数が許すときだけ入になる
+    s.bake.follow_ray_query(true);
+    assert_eq!(s.bake.ray_query_enabled(), allowed);
+}
+
+#[test]
+fn the_reason_the_rt_cores_were_not_used_is_a_short_sentence_in_the_language_without_numbers() {
+    use pigmentra_gpu::RayQueryWhy::*;
+    let all = [
+        Disabled,
+        NotSupported,
+        NotApplicable,
+        Device,
+        Shader,
+        Accel,
+        CheckRun,
+        CheckFailed,
+        RunFailed,
+    ];
+    for why in all {
+        let mut st = stats(GpuBakeMethod::Compute);
+        st.ray_query_why = Some(why);
+        // 詳しい文（数を含む）は、あっても画面に出さない
+        st.ray_query_note = Some("compute（ray query を使わない理由: レイ 2048 本、食い違い 3、最大差 2.47e-6、許す数 10）".into());
+        let run = BakeRun {
+            requested: BakeBackend::Auto,
+            gpu: Some((adapter(false, true), st)),
+            fallback_kind: None,
+            fallback_reason: None,
+        };
+        let (ja, en) = (run_line(Lang::Ja, &run), run_line(Lang::En, &run));
+        for line in [&ja, &en] {
+            assert!(!line.warn, "RT コアを使わなかっただけでは注意にしない");
+            assert!(
+                line.text.contains("compute") && !line.text.contains("ray query"),
+                "{}",
+                line.text
+            );
+        }
+        let (dj, de) = (ja.detail.unwrap(), en.detail.unwrap());
+        assert!(
+            has_japanese(&dj) && !has_japanese(&de),
+            "{why:?}: {dj} / {de}"
+        );
+        for d in [&dj, &de] {
+            assert!(
+                !d.chars().any(|c| c.is_ascii_digit()),
+                "{why:?}: 開発用の数を出さない: {d}"
+            );
+            assert!(!d.contains("2048") && !d.contains("e-6"), "{d}");
+        }
+    }
+    // 設定で切ると環境変数で切るは、別の文
+    let off = |env| ray_query_why_text(Lang::En, Disabled, env);
+    assert!(off(true).contains("environment variable") && off(false).contains("settings"));
+    // 使えたときは何も出さない。RT コアが関わらない（理由なし）ときも出さない
+    let used = BakeRun {
+        requested: BakeBackend::Auto,
+        gpu: Some((adapter(false, true), stats(GpuBakeMethod::RayQuery))),
+        fallback_kind: None,
+        fallback_reason: None,
+    };
+    let line = run_line(Lang::Ja, &used);
+    assert!(line.text.contains("ray query") && line.detail.is_none());
+    let none = BakeRun {
+        gpu: Some((adapter(false, false), stats(GpuBakeMethod::Compute))),
+        ..used
+    };
+    assert_eq!(run_line(Lang::Ja, &none).detail, None);
+}
+
+#[test]
+fn a_stale_gpu_check_is_not_written_back_after_the_setting_changed() {
+    let s = AppState::new(64, 64);
+    // 確認の途中の世代が古くなったら（設定が変わったら）、その結果を捨てる: 世代は、値が変わるたびに進む
+    let before = s.bake.probe_generation_for_test();
+    s.bake.follow_ray_query(true);
+    assert_eq!(
+        s.bake.probe_generation_for_test(),
+        before,
+        "同じ値では進めない"
+    );
+    let allowed = pigmentra_gpu::ray_query_env_allows();
+    s.bake.follow_ray_query(false);
+    if allowed {
+        assert_eq!(s.bake.probe_generation_for_test(), before + 1);
+    }
 }
 
 #[test]
@@ -1294,4 +1648,188 @@ fn where_it_baked_reads_in_both_languages_without_mixing_them() {
             );
         }
     }
+}
+
+/// 焼けたが気をつけること（UV の面積が 0 の三角形・縮退・UV の重なり）は 1 つの文で、数を書かない。無ければ None。
+#[test]
+fn the_uv_warning_has_no_numbers_and_is_absent_for_a_clean_bake() {
+    use pigmentra_core::mesh_maps::MeshBakeReport;
+    let clean = MeshBakeReport::default();
+    for lang in [Lang::Ja, Lang::En] {
+        assert_eq!(super::uv_warning(lang, &clean), None);
+        let report = MeshBakeReport {
+            zero_uv_area_triangles: 12,
+            degenerate_triangles: 3,
+            overlap_texels: 4567,
+            ..MeshBakeReport::default()
+        };
+        let text = super::uv_warning(lang, &report).expect("注意");
+        for count in ["12", "3", "4567"] {
+            assert!(!text.contains(count), "数を書かない: {text}");
+        }
+        assert_eq!(
+            text.matches(lang.pick("。", ".")).count(),
+            3,
+            "3 つの文: {text}"
+        );
+    }
+    let only_overlap = MeshBakeReport {
+        overlap_texels: 1,
+        ..MeshBakeReport::default()
+    };
+    assert_eq!(
+        super::uv_warning(Lang::Ja, &only_overlap).unwrap(),
+        "UV が重なる所があり、重なったテクセルにはどちらか一方の面だけが焼かれます。"
+    );
+}
+
+/// 2 枚の板のうち `flat` 番目に、UV の面積が 0 で形のある三角形を足したモデル。
+fn two_quads_with_flat_uv(flat: &[usize]) -> Model {
+    let mut model = two_quads(1, 0.0);
+    for &mesh in flat {
+        let mesh = &mut model.meshes[mesh];
+        let first = mesh.positions.len() as u32;
+        let u = mesh.uv0[0][0] + 0.1;
+        mesh.positions
+            .extend([[0.1, 0.1, 0.5], [0.3, 0.1, 0.5], [0.1, 0.3, 0.5]]);
+        mesh.uv0.extend([[u, 0.5]; 3]);
+        mesh.submeshes[0]
+            .indices
+            .extend([first, first + 1, first + 2]);
+    }
+    model
+}
+
+/// 2 つのセットを焼いたあとの状態（`flat` の板に UV の面積が 0 の三角形がある）。
+fn baked_two_sets(flat: &[usize]) -> AppState {
+    let mut s = AppState::new(64, 64);
+    s.bake.backend = BakeBackend::Cpu;
+    let (_, shape) = s.receive_link_model(&two_quads_with_flat_uv(flat));
+    assert_eq!(shape, Ok(()));
+    quick(&mut s);
+    s.apply(bake(BakeAction::Start));
+    s.wait_bake();
+    assert_eq!(kinds(&s, 0).len(), 3);
+    assert_eq!(kinds(&s, 1).len(), 3);
+    s
+}
+
+/// 複数のセットのまとめの知らせは、どれかのセットに UV の注意があれば注意のまま、その文も添える（最後のセットが無事でも、
+/// 最初のセットの注意をまとめの済んだ知らせで上書きして消さない。トーストとウィンドウの下の帯の両方）。同じ注意は 1 回だけ。
+#[test]
+fn the_summary_of_several_sets_keeps_the_uv_warning_of_any_set() {
+    use crate::notice::Kind;
+    let warning = "UV の面積が 0 の三角形があり、その面は焼けません。";
+    for (flat, count) in [(vec![0], 1), (vec![1], 1), (vec![0, 1], 1), (vec![], 0)] {
+        let s = baked_two_sets(&flat);
+        assert!(
+            s.message
+                .starts_with("2 個のテクスチャセットのメッシュマップを焼きました。"),
+            "{flat:?}: {}",
+            s.message
+        );
+        assert_eq!(
+            s.message.matches(warning).count(),
+            count,
+            "{flat:?}: {}",
+            s.message
+        );
+        let expected = if flat.is_empty() {
+            Kind::Info
+        } else {
+            Kind::Warning
+        };
+        assert_eq!(s.message_kind(), expected, "{flat:?}: {}", s.message);
+        let (outcome, ok) = s.bake.outcome.clone().expect("ウィンドウの下の結果");
+        assert_eq!((outcome.as_str(), ok), (s.message.as_str(), true));
+        // ログのウィンドウには、セットごとの注意とまとめの注意（種類は注意）が入る
+        let logged = s
+            .notice_log
+            .entries()
+            .filter(|e| e.notice.text.contains(warning))
+            .count();
+        assert_eq!(
+            logged,
+            flat.len() + usize::from(!flat.is_empty()),
+            "{flat:?}"
+        );
+    }
+}
+
+/// 次に焼くときは、前の並びの注意を引き継がない。
+#[test]
+fn the_uv_warning_of_the_previous_bake_is_not_carried_to_the_next() {
+    let warning = "UV の面積が 0 の三角形があり、その面は焼けません。";
+    let mut s = baked_two_sets(&[0]);
+    assert!(s.message.contains(warning), "{}", s.message);
+    let (_, shape) = s.receive_link_model(&two_quads_with_flat_uv(&[]));
+    assert_eq!(shape, Ok(()));
+    s.apply(bake(BakeAction::Start));
+    s.wait_bake();
+    assert!(
+        s.message.starts_with("2 個のテクスチャセット"),
+        "{}",
+        s.message
+    );
+    assert!(!s.message.contains(warning), "{}", s.message);
+}
+
+#[test]
+fn the_export_window_follows_the_input_for_a_baked_ao_and_builds_it_once() {
+    use crate::export::{ExportAction, ExportForm};
+    let mut s = AppState::new(64, 64);
+    s.bake.backend = BakeBackend::Cpu;
+    let _ = s.receive_link_model(&two_quads(1, 0.0));
+    quick(&mut s);
+    s.apply(bake(BakeAction::Start));
+    s.wait_bake();
+    assert!(!s.session.sets.current().mesh_maps.is_empty());
+    s.release_idle_bake_input();
+    // 形が変わって（ポーズ）、持っている入力は前の形のもの。ベイクのウィンドウは閉じている
+    lift(&mut s, 0.3);
+    assert!(s.bake.window.is_none());
+    // 書き出しのウィンドウを開いて出力テンプレートにするだけでは、焼いた AO を照合するための入力を追う（作りかけを毎フレーム手放さない）
+    s.apply(Action::Export(ExportAction::OpenWindow));
+    s.apply(Action::Export(ExportAction::SetForm(
+        ExportForm::UnityStandard,
+    )));
+    assert!(s.export_window_follows_input());
+    let before = s.bake.input_builds_started();
+    let model = s.view3d.full_model().unwrap().clone();
+    for _ in 0..500 {
+        // 画面の毎フレーム（一覧を求める → 使わない入力を手放す）
+        let _ = s.export_preview();
+        s.release_idle_bake_input();
+        if s.bake.input.as_ref().is_some_and(|c| c.model.is(&model)) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(
+        s.bake.input.as_ref().is_some_and(|c| c.model.is(&model)),
+        "今のモデルの入力ができた"
+    );
+    assert!(!s.bake.is_checking());
+    assert_eq!(
+        s.bake.input_builds_started() - before,
+        1,
+        "作りかけを立てては捨てず、1 回で作り終える"
+    );
+    // 追わない場合: 出力テンプレートが今のチャンネルの PNG なら、AO は要らないので追わない
+    s.apply(Action::Export(ExportAction::SetForm(
+        ExportForm::ChannelPng,
+    )));
+    assert!(!s.export_window_follows_input());
+    // ウィンドウを閉じても追わない
+    s.apply(Action::Export(ExportAction::SetForm(ExportForm::LilToon)));
+    assert!(s.export_window_follows_input());
+    s.apply(Action::Export(ExportAction::CloseWindow));
+    assert!(!s.export_window_follows_input());
+    // チェックしたセットに焼いた AO が無ければ追わない
+    s.apply(Action::Export(ExportAction::OpenWindow));
+    for i in 0..s.session.sets.len() {
+        let uid = s.session.sets.get(i).unwrap().uid;
+        s.apply(Action::Export(ExportAction::SetChecked { uid, on: false }));
+    }
+    assert!(!s.export_window_follows_input());
 }

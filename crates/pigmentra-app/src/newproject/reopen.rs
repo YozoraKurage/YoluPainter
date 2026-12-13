@@ -2,6 +2,9 @@
 //!
 //! - 残す形は .pgt からの相対のパス（'/' 区切り。同じ場所から辿れなければ絶対のパス）。プロジェクトとモデルを同じフォルダの
 //!   組で動かしても、参照は切れない。形式も正本の版も変えない（`pigmentra_io::Project::with_view_model`。view.json の任意の項目）。
+//! - 退避のフォルダー（`<名前>.pgt-backups~`）の中の退避は、退避した元の .pgt の前の版なので、パスは元の .pgt のあるフォルダーから解く
+//!   （`base_dir`。保存で書き直す相対のパスも同じ基準）。探すのはこの 1 か所だけで、見つからなければ「モデルが見つかりません」にする
+//!   （退避の場所から解いた道を 2 番目に探すと、同じ名前の別のモデルを黙って拾いうる）。
 //! - 開くとき: ファイルがあるかの確かめも、読むのも別のスレッドで行い（画面のスレッドはファイルに触らない。終わるまで描ける。
 //!   取消は仕事の札）、読み終えたら 3D ビューに入れ、セットを鍵で結び付ける（モデルのマテリアルにセットを増やさない）。
 //!   ファイルが無くても参照は残す（保存で失わず、構成の「読み直す」で見つかったときに読める）。
@@ -9,7 +12,7 @@
 //!   細工した .pgt が、開くだけで外のホストへ Windows の認証を送らせたり、応答しない共有で固まらせたりできないようにする。
 //!   .pgt からの相対のパスと、ドライブ文字つきの絶対のパスは読む（マップしたネットワークドライブは見分けない: 細工した .pgt は
 //!   利用者のドライブの割り当てを作れない）。構成の「読み直す」は利用者の操作なので、ネットワークのパスでも読める。新規プロジェクトの
-//!   窓の初めのモデルには使わない（利用者が選んだモデルではない）。保存し直しても別の場所の参照には変わらない（'/' 区切りにそろえるだけ。.pgt と同じ共有なら Windows は相対にする）。
+//!   ウィンドウの初めのモデルには使わない（利用者が選んだモデルではない）。保存し直しても別の場所の参照には変わらない（'/' 区切りにそろえるだけ。.pgt と同じ共有なら Windows は相対にする）。
 //! - 読み終えたら、ファイルのポーズ（根の `pose.json`）を戻す（`view3d::pose::stored`）。
 //! - Live Link のモデル（Unity のシーンのもの）が付いているときは、モデルのファイルは読まない（参照だけ残す。ポーズも戻さず、ファイルのポーズは保存でも
 //!   そのまま残る。Unity から受けるポーズは頂点の位置で、保存しない）。
@@ -27,8 +30,9 @@ pub struct Reopen {
     stage: Stage,
     /// 始めたときのプロジェクトの世代（変わったら結果を捨てる）。
     generation: u64,
-    /// 開いたときの知らせ（読み終えたら、その後ろにモデルの知らせを足す）。
+    /// 開いたときの知らせ（読み終えたら、その後ろにモデルの知らせを足す）とその種類。
     base: String,
+    base_kind: crate::notice::Kind,
 }
 
 /// 読み直しの段階。
@@ -104,7 +108,7 @@ pub fn relative_model_path(model: &Path, pgt: &Path) -> String {
         return slash(model);
     }
     let model = absolute(model);
-    let base = absolute(pgt.parent().unwrap_or_else(|| Path::new(".")));
+    let base = absolute(&base_dir(pgt));
     let m: Vec<Component> = model.components().collect();
     let b: Vec<Component> = base.components().collect();
     let common = m.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -133,39 +137,56 @@ pub fn is_network_path(stored: &str) -> bool {
     match rest.strip_prefix("?/") {
         Some(after) => {
             let mut chars = after.chars();
-            !(chars.next().is_some_and(|c| c.is_ascii_alphabetic())
-                && chars.next() == Some(':'))
+            !(chars.next().is_some_and(|c| c.is_ascii_alphabetic()) && chars.next() == Some(':'))
         }
         None => true,
     }
 }
 
-/// view.json の文字列を、.pgt のあるフォルダから見たモデルのファイルのパスにする。
+/// view.json の相対のパスの基準のフォルダー: .pgt のあるフォルダー。退避のフォルダーの中の退避（`pigmentra_io::backup_origin`）は、退避した元の
+/// .pgt のあるフォルダー（退避は元のファイルの前の版で、パスは元のファイルから相対に書いてある）。
+fn base_dir(pgt: &Path) -> PathBuf {
+    // 退避の退避（前の版のアプリが、退避を開いて上書き保存して作った）も、元のファイルまでたどる
+    let mut file = pgt.to_path_buf();
+    while let Some(origin) = pigmentra_io::backup_origin(&file) {
+        file = origin;
+    }
+    file.parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+/// view.json の文字列を、.pgt のあるフォルダ（退避なら元の .pgt のあるフォルダ）から見たモデルのファイルのパスにする。
 pub fn resolve_model_path(stored: &str, pgt: &Path) -> PathBuf {
     let stored = Path::new(stored);
     if stored.is_absolute() {
         return stored.to_path_buf();
     }
-    absolute(&pgt.parent().unwrap_or_else(|| Path::new(".")).join(stored))
+    absolute(&base_dir(pgt).join(stored))
 }
 
 /// .pgt を開いたとき（`open_into` の終わり）: 参照があれば、モデルを読み始める。見つからない・読めない理由は、読み終えたときの知らせに
 /// 出す（ここで返すのは、ファイルに触らずに分かる理由だけ）。
-pub fn start(app: &mut AppState, pgt: &Path, stored: &str, base: &str) -> Option<String> {
+pub fn start(
+    app: &mut AppState,
+    pgt: &Path,
+    stored: &str,
+    base: &str,
+    base_kind: crate::notice::Kind,
+) -> Option<String> {
     let lang = app.lang;
     if is_network_path(stored) {
         // ネットワークのパスは、書かれたままを参照として残すだけで触らない（`resolve_model_path` で解くと、Windows では先頭の
         // `//` が「今のドライブの根」と読まれて別の場所の参照に変わり、保存し直すと壊れる）
         let path = PathBuf::from(stored);
         app.np.model_file = Some(path.clone());
-        return Some(lang.pick(
-            format!("ネットワーク上のモデルは自動では読みません: {}。", file_name(&path)),
-            format!("Not reading the model on the network automatically: {}.", file_name(&path)),
+        return Some(lang.f(
+            "newproject-the-model-on-the-network",
+            &[("path", &lang.quote(&file_name(&path)))],
         ));
     }
     let path = resolve_model_path(stored, pgt);
     app.np.model_file = Some(path.clone());
-    if app.model.as_ref().is_some_and(|m| m.is_link()) {
+    if app.session.model.as_ref().is_some_and(|m| m.is_link()) {
         // Unity のシーンのモデルが付いている間は、そちらを使う（参照だけ残す）
         return None;
     }
@@ -180,6 +201,7 @@ pub fn start(app: &mut AppState, pgt: &Path, stored: &str, base: &str) -> Option
         stage: Stage::Checking(rx),
         generation: app.np.generation,
         base: base.to_owned(),
+        base_kind,
     });
     None
 }
@@ -195,25 +217,23 @@ pub(super) fn poll(app: &mut AppState) {
     let lang = app.lang;
     let name = file_name(&reopen.path);
     let result = match &reopen.stage {
-        Stage::Checking(rx) => {
-            match rx.try_recv() {
-                Err(TryRecvError::Empty) => {
-                    app.np.reopening = Some(reopen);
-                    return;
-                }
-                Ok(true) => {
-                    let job = pose::prepare_fbx(
-                        &mut app.view3d,
-                        &reopen.path,
-                        pigmentra_model::ModelLimits::default(),
-                    );
-                    reopen.stage = Stage::Loading(job);
-                    app.np.reopening = Some(reopen);
-                    return;
-                }
-                Ok(false) | Err(TryRecvError::Disconnected) => None,
+        Stage::Checking(rx) => match rx.try_recv() {
+            Err(TryRecvError::Empty) => {
+                app.np.reopening = Some(reopen);
+                return;
             }
-        }
+            Ok(true) => {
+                let job = pose::prepare_fbx(
+                    &mut app.view3d,
+                    &reopen.path,
+                    pigmentra_model::ModelLimits::default(),
+                );
+                reopen.stage = Stage::Loading(job);
+                app.np.reopening = Some(reopen);
+                return;
+            }
+            Ok(false) | Err(TryRecvError::Disconnected) => None,
+        },
         Stage::Loading(job) => match job.poll() {
             Some(result) => Some(result),
             None => {
@@ -222,37 +242,61 @@ pub(super) fn poll(app: &mut AppState) {
             }
         },
     };
-    let note = match result {
-        None => lang.pick(
-            format!("モデルが見つかりません: {name}。"),
-            format!("Model not found: {name}."),
+    use crate::notice::Kind;
+    let (note_kind, note) = match result {
+        None => (
+            Kind::Warning,
+            lang.f(
+                "newproject-the-model-was-not-found",
+                &[("name", &lang.quote(&name))],
+            ),
         ),
         Some(Ok(prepared)) => {
             pose::install_prepared(&mut app.view3d, prepared);
             if let Some(session) = app.view3d.pose.session.as_ref() {
-                app.model = Some(SceneModel::from_rig(&session.rig));
+                app.session.model = Some(SceneModel::from_rig(&session.rig));
             }
             let report = app.bind_model_only();
-            let mut text = lang.pick(format!("モデル: {name}。"), format!("Model: {name}."));
+            let mut text = lang.f("newproject-model-2", &[("name", &name)]);
+            let mut kind = Kind::Info;
             if !report.unmatched.is_empty() {
-                text += &lang.pick(
-                    format!(" モデルに無いセット {}。", report.unmatched.len()),
-                    format!(" Not in the model: {}.", report.unmatched.len()),
+                kind = Kind::Warning;
+                text += &lang.f(
+                    "newproject-not-in-the-model-2",
+                    &[("unmatched", &report.unmatched.len())],
                 );
             }
             // ファイルのポーズ（pose.json）を戻す（合わない項目は飛ばして理由をポーズの欄に残す。取り消しの段にも変更の印にもしない）
             if let Some(note) = crate::view3d::pose::stored::restore_from_project(app) {
+                kind = Kind::Warning;
                 text += &format!(" {note}");
             }
-            text
+            // 焼いたマップは、読み終えた（ポーズを戻した）このモデルで照合し直す
+            app.expect_reopen_check();
+            (kind, text)
         }
-        Some(Err(e)) => format!("{name}: {}", lang.view_error(&e)),
+        Some(Err(e)) => (
+            Kind::Error,
+            lang.with_reason(
+                lang.f(
+                    "newproject-cannot-load-the-model",
+                    &[("name", &lang.quote(&name))],
+                ),
+                lang.view_error(&e),
+            ),
+        ),
     };
-    app.message = if reopen.base.is_empty() {
-        note
+    // 注意・失敗はログの行（1 行に切る）に残る。長い開いた知らせの後ろに続けると、モデルの理由が切れて読めないので単独の知らせにする
+    // （開いた知らせは、開いたときに出してある）。残らない知らせ同士は、1 つの文にまとめて状態の帯に出す
+    if note_kind.is_logged() || reopen.base_kind.is_logged() || reopen.base.is_empty() {
+        app.notify(note_kind, crate::notice::Source::Open, note);
     } else {
-        format!("{} {note}", reopen.base)
-    };
+        app.notify(
+            reopen.base_kind.worse(note_kind),
+            crate::notice::Source::Open,
+            format!("{} {note}", reopen.base),
+        );
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +320,66 @@ mod tests {
             );
             let back = resolve_model_path(stored, pgt);
             assert_eq!(back, absolute(Path::new(model)), "{stored}");
+        }
+    }
+
+    /// 退避のフォルダーの中の退避は、元の .pgt のあるフォルダーから解く（本体と同じ view.json の文字列が同じモデルを指す）。保存で書き直す
+    /// 相対のパスも同じ基準。名前が退避に合わないファイルは、置いてあるフォルダーが基準のまま。
+    #[test]
+    fn a_backup_resolves_and_writes_the_model_path_from_the_file_it_backs_up() {
+        let main = Path::new("/work/proj/art/p.pgt");
+        let backup = Path::new("/work/proj/art/p.pgt-backups~/p-20260101T000000000Z.pgt");
+        let model = Path::new("/work/proj/models/body.fbx");
+        for stored in ["../models/body.fbx", "x/../../models/body.fbx"] {
+            assert_eq!(
+                resolve_model_path(stored, backup),
+                resolve_model_path(stored, main),
+                "{stored}"
+            );
+            assert_eq!(resolve_model_path(stored, backup), absolute(model));
+        }
+        assert_eq!(relative_model_path(model, backup), "../models/body.fbx");
+        assert_eq!(
+            relative_model_path(model, backup),
+            relative_model_path(model, main)
+        );
+        // 名前が退避に合わない・退避のフォルダーでない所のファイルは、置いてあるフォルダーが基準
+        for other in [
+            "/work/proj/art/p.pgt-backups~/keep.pgt",
+            "/work/proj/art/backups/p-20260101T000000000Z.pgt",
+        ] {
+            let other = Path::new(other);
+            assert_eq!(
+                resolve_model_path("m.fbx", other),
+                absolute(&other.with_file_name("m.fbx")),
+                "{other:?}"
+            );
+        }
+    }
+
+    /// 退避を開いて上書き保存した前の版のアプリが作った、退避の中の退避（`p.pgt-backups~/p-<時刻>.pgt-backups~/p-<時刻>-<時刻>.pgt`）も、
+    /// 元のファイルまでたどって同じ基準にする（読むときも、保存で書き直す相対のパスも）。
+    #[test]
+    fn a_backup_of_a_backup_is_traced_back_to_the_original_file() {
+        let main = Path::new("/work/proj/art/p.pgt");
+        let first = "/work/proj/art/p.pgt-backups~/p-20260101T000000000Z.pgt";
+        let second = format!("{first}-backups~/p-20260101T000000000Z-20260102T000000000Z.pgt");
+        let third = format!(
+            "{second}-backups~/p-20260101T000000000Z-20260102T000000000Z-20260103T000000000Z.pgt"
+        );
+        let model = Path::new("/work/proj/models/body.fbx");
+        for nested in [first, second.as_str(), third.as_str()] {
+            let nested = Path::new(nested);
+            assert_eq!(
+                resolve_model_path("../models/body.fbx", nested),
+                resolve_model_path("../models/body.fbx", main),
+                "{nested:?}"
+            );
+            assert_eq!(
+                relative_model_path(model, nested),
+                relative_model_path(model, main),
+                "{nested:?}"
+            );
         }
     }
 
@@ -313,9 +417,16 @@ mod tests {
     #[test]
     fn a_relative_path_never_leaves_the_project_folder_for_another_host() {
         let pgt = Path::new("/work/proj/p.pgt");
-        for stored in ["../../../../../nas/share/x.fbx", "models/../../x.fbx", "./x.fbx"] {
+        for stored in [
+            "../../../../../nas/share/x.fbx",
+            "models/../../x.fbx",
+            "./x.fbx",
+        ] {
             let resolved = resolve_model_path(stored, pgt);
-            assert!(resolved.is_absolute() && !is_network_path(&resolved.to_string_lossy()), "{resolved:?}");
+            assert!(
+                resolved.is_absolute() && !is_network_path(&resolved.to_string_lossy()),
+                "{resolved:?}"
+            );
         }
     }
 
@@ -324,13 +435,20 @@ mod tests {
     #[test]
     fn a_network_model_is_kept_as_written_off_windows() {
         let pgt = Path::new("/work/proj/p.pgt");
-        for model in ["//nas/share/models/body.fbx", "\\\\nas\\share\\models\\body.fbx", "//nas/body.fbx"] {
+        for model in [
+            "//nas/share/models/body.fbx",
+            "\\\\nas\\share\\models\\body.fbx",
+            "//nas/body.fbx",
+        ] {
             let stored = relative_model_path(Path::new(model), pgt);
             assert_eq!(stored, model.replace('\\', "/"), "{model}");
             assert!(is_network_path(&stored), "{stored}");
         }
         // ローカルのパスは今までどおり相対にする
-        assert_eq!(relative_model_path(Path::new("/work/models/body.fbx"), pgt), "../models/body.fbx");
+        assert_eq!(
+            relative_model_path(Path::new("/work/models/body.fbx"), pgt),
+            "../models/body.fbx"
+        );
     }
 
     #[cfg(windows)]

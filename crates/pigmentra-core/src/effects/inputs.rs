@@ -1,8 +1,9 @@
 //! 文書の外から渡す効果の入力: 焼いたメッシュマップ・モデルのルートの位置・プロジェクトの画像。
-//! 保存も Undo もしない（派生の入力）。渡し直すと、それを読む層の合成が作り直される。
+//! 保存も Undo もしない（派生の入力）。渡し直すと、それを読むレイヤーの合成が作り直される。
 //!
 //! 使えないマップ（無い・古い・条件を照合できない・大きさが違う）は、使う段が入力をそのまま通して理由を出す。黒として読まない。
 
+use crate::Reason;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -84,11 +85,11 @@ impl MapInput {
     pub fn from_baked(map: &BakedMeshMap, state: MapState) -> Result<Self, CoreError> {
         let p = map.provenance();
         let kind = map_kind_from_index(p.kind as i32)
-            .ok_or(CoreError::InvalidArgument("メッシュマップの種類"))?;
+            .ok_or(CoreError::InvalidArgument(Reason::MeshMapKind))?;
         Self::new(
             kind,
-            u32::try_from(p.width).map_err(|_| CoreError::InvalidArgument("マップの幅"))?,
-            u32::try_from(p.height).map_err(|_| CoreError::InvalidArgument("マップの高さ"))?,
+            u32::try_from(p.width).map_err(|_| CoreError::InvalidArgument(Reason::MapWidth))?,
+            u32::try_from(p.height).map_err(|_| CoreError::InvalidArgument(Reason::MapHeight))?,
             map.data().to_vec(),
             map.coverage().to_vec(),
             p.bounds_min,
@@ -107,7 +108,9 @@ impl MapInput {
             || n != self.coverage.len() as u64
             || n * self.kind.channels() as u64 != self.data.len() as u64
         {
-            return Err(CoreError::InvalidArgument("マップの大きさと長さが合わない"));
+            return Err(CoreError::InvalidArgument(
+                Reason::MapSizeAndLengthDoNotMatch,
+            ));
         }
         let key = &self.condition_key;
         if key.len() != 64
@@ -115,7 +118,7 @@ impl MapInput {
                 .bytes()
                 .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
         {
-            return Err(CoreError::InvalidArgument("マップの条件の鍵"));
+            return Err(CoreError::InvalidArgument(Reason::MapConditionKey));
         }
         if (0..3).any(|i| {
             !self.bounds_min[i].is_finite()
@@ -123,7 +126,7 @@ impl MapInput {
                 || self.bounds_max[i] < self.bounds_min[i]
                 || !(self.bounds_max[i] - self.bounds_min[i]).is_finite()
         }) {
-            return Err(CoreError::InvalidArgument("マップの境界箱"));
+            return Err(CoreError::InvalidArgument(Reason::MapBoundingBox));
         }
         Ok(())
     }
@@ -175,7 +178,7 @@ impl ModelFrame {
             || !len.is_finite()
             || len <= 1e-9
         {
-            return Err(CoreError::InvalidArgument("モデルの位置・回転"));
+            return Err(CoreError::InvalidArgument(Reason::ModelPositionAndRotation));
         }
         Ok(ModelFrame { position, rotation })
     }
@@ -215,7 +218,9 @@ impl ImageInput {
             || height > 8192
             || pixels.len() as u64 != u64::from(width) * u64::from(height) * 4
         {
-            return Err(CoreError::InvalidArgument("画像の大きさと画素の長さ"));
+            return Err(CoreError::InvalidArgument(
+                Reason::ImageSizeAndPixelLengthDoNotMatch,
+            ));
         }
         let mut sha = Sha256::new();
         sha.update(b"PGTRGBA8");
@@ -244,6 +249,8 @@ pub struct EffectInputs {
     /// None はモデルのルートの位置が分からない（形のグラデーション・位置を読む投影は入力のまま通す）。
     pub(crate) frame: Option<ModelFrame>,
     pub(crate) images: HashMap<ImageId, ImageInput>,
+    /// モデルのこのテクスチャセットの UV の位相（アイランド・継ぎ目の対応）。レイヤーのフィルターが UV の継ぎ目をまたぐのに使う（None はモデルが無い）。
+    pub(crate) topology: Option<Arc<crate::geometry::UvTopology>>,
 }
 
 impl Default for EffectInputs {
@@ -252,6 +259,7 @@ impl Default for EffectInputs {
             maps: Vec::new(),
             frame: Some(ModelFrame::default()),
             images: HashMap::new(),
+            topology: None,
         }
     }
 }
@@ -276,8 +284,34 @@ impl EffectInputs {
         self.images.insert(id, image);
         self
     }
-    /// 同じ入力か（画素・画像は共有していれば中身を見ずに同じとする。渡し直しで合成を作り直すかの判断に使う）。
-    pub fn same_as(&self, other: &EffectInputs) -> bool {
+    /// モデルのこのテクスチャセットの UV の位相（None はモデルが無い）。
+    pub fn with_topology(mut self, topology: Option<Arc<crate::geometry::UvTopology>>) -> Self {
+        self.topology = topology;
+        self
+    }
+    /// モデルの UV の位相（アイランドの図・継ぎ目の対応）。
+    pub fn topology(&self) -> Option<&Arc<crate::geometry::UvTopology>> {
+        self.topology.as_ref()
+    }
+    /// 同じ UV の位相か（同じ物を共有している、または同じモデルの組・三角形の並び・UV・スロット・隣り合わせ。位置は見ない）。
+    /// アイランドの図・帯の写しは UV だけで決まるので、位相の同じさにベイクの条件（余白など）・マップ・画像は関わらない。
+    pub(crate) fn same_topology(&self, other: &EffectInputs) -> bool {
+        match (&self.topology, &other.topology) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                Arc::ptr_eq(a, b)
+                    || (a.material() == b.material()
+                        && (Arc::ptr_eq(a.geometry(), b.geometry()) || a.same_layout(b.geometry())))
+            }
+            _ => false,
+        }
+    }
+    /// プロジェクトの画像（ID ごと）。
+    pub fn images(&self) -> &HashMap<ImageId, ImageInput> {
+        &self.images
+    }
+    /// 位相以外の入力（マップ・モデルのルート・画像）が同じか（画素・画像は共有していれば中身を見ずに同じとする）。
+    pub(crate) fn same_data(&self, other: &EffectInputs) -> bool {
         self.frame == other.frame
             && self.maps.len() == other.maps.len()
             && self.maps.iter().all(|m| {
@@ -299,6 +333,10 @@ impl EffectInputs {
                     .get(id)
                     .is_some_and(|o| o.hash == i.hash && o.color_space == i.color_space)
             })
+    }
+    /// 同じ入力か（渡し直しで合成を作り直すかの判断に使う）。
+    pub fn same_as(&self, other: &EffectInputs) -> bool {
+        self.same_topology(other) && self.same_data(other)
     }
     pub fn map(&self, kind: MapKind) -> Option<&MapInput> {
         self.maps.iter().find(|m| m.kind == kind)

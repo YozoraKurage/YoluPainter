@@ -5,59 +5,140 @@ use crate::view3d::model::ViewError;
 use pigmentra_core::generator::{self, anchor};
 use pigmentra_core::geometry::GeometryError;
 use pigmentra_core::skin::RigError;
-use pigmentra_core::{CoreError, FallbackEffect, InactiveEffect, InactiveReason, InactiveTarget};
+use pigmentra_core::{
+    CoreError, FallbackEffect, InactiveEffect, InactiveReason, InactiveTarget, Reason,
+};
 use pigmentra_model::ModelError;
 
-/// 設定の予算で断った理由（pigmentra-io の `OVER_LAYER_PIXELS_*`）の英語。どの予算かだけを言う（数は出さない）。
-pub(crate) fn budget_text(text: &str) -> Option<&'static str> {
-    if text.contains(pigmentra_io::OVER_LAYER_PIXELS_DOCUMENT) {
-        Some("A document exceeds the Layer memory budget")
-    } else if text.contains(pigmentra_io::OVER_LAYER_PIXELS_TOTAL) {
-        Some("The whole exceeds the Layer memory budget")
-    } else if text.contains("グループの入れ子の上限") {
-        Some("Groups are nested too deeply")
-    } else if text.contains("キャンバスの辺の上限") {
-        Some("The canvas edge exceeds the limit (8192)")
-    } else if text.contains("レイヤーの数の上限") {
-        Some("Too many layers (limit 2048)")
-    } else {
-        None
+use crate::library::{REFUSAL_PNG, REFUSAL_PNG_SIZE, REFUSAL_UNSUPPORTED};
+use crate::shelf::Block;
+use crate::update::Failure as UpdateFailure;
+use crate::view3d::pose::hide::store::StoreError as HideStoreError;
+use crate::view3d::pose::presets::store::StoreError as PoseStoreError;
+use pigmentra_core::paths::{self, RebindError};
+use pigmentra_io::brushes::BrushImportError;
+use pigmentra_io::library as files;
+use pigmentra_io::psd::CopyRefusal;
+use pigmentra_io::shelf::{REFUSAL_ARCHIVE_BUDGET, REFUSAL_MEMORY_BUDGET, REFUSAL_RESOURCE_COUNT};
+use pigmentra_io::smart::{
+    REFUSAL_GENERATORS, REFUSAL_IMAGES, REFUSAL_NEW_FILTERS, REFUSAL_PATH_LISTS,
+    REFUSAL_POINT_GRADIENTS, REFUSAL_RUST_ADJUSTMENTS, REFUSAL_RUST_GENERATORS,
+    REFUSAL_USER_CHANNELS,
+};
+
+/// 効いているロックの名前（「すべて」が付いていればそれだけ。複数なら「、」でつなぐ）。名前の表は `layerops::lock_name` の 1 つだけで、
+/// レイヤーの欄の錠の印・プロパティ・ロックの付け外しの状態の文と、断りの文が同じ言い方になる。
+fn lock_list(lang: Lang, lock: pigmentra_core::LayerLocks) -> String {
+    use pigmentra_core::LayerLocks as L;
+    if lock.contains(L::ALL) {
+        return crate::layerops::lock_name(lang, L::ALL).into();
     }
+    crate::layerops::lock_names(lang, lock).join(lang.t("lang-text"))
 }
 
 impl Lang {
+    /// 設定の予算で断った理由のうち、どの予算かを言う文（pigmentra-io の理由の文で見分ける。数は出さない）。日本語は pigmentra-io の文、
+    /// 英語は短い文。どの予算か分からなければ None。
+    pub(crate) fn budget_reason(self, text: &str) -> Option<String> {
+        let key = if text.contains(pigmentra_io::OVER_LAYER_PIXELS_DOCUMENT) {
+            self.f("lang-a-project-exceeds-the-layer", &[("text", &text)])
+        } else if text.contains(pigmentra_io::OVER_LAYER_PIXELS_TOTAL) {
+            self.f("lang-the-whole-exceeds-the-layer", &[("text", &text)])
+        } else if text.contains("グループの入れ子の上限") {
+            self.f("lang-groups-are-nested-too-deeply-2", &[("text", &text)])
+        } else if text.contains("キャンバスの辺の上限") {
+            self.f("lang-the-canvas-edge-exceeds-the", &[("text", &text)])
+        } else if text.contains("レイヤーの数の上限") {
+            self.f("lang-too-many-layers-limit-2048", &[("text", &text)])
+        } else {
+            return None;
+        };
+        Some(key)
+    }
+
     pub fn core_error(self, error: &CoreError) -> String {
         crate::crash::problem(self.core_error_text(error))
     }
+    /// core の誤りの文。同じ誤りはどの操作でも同じ文にする（前は、塗るツール・棚・覚えた選択範囲がそれぞれ別の文を持っていた）。
+    /// 下の個別の文の無い誤りは、日本語は core の文、英語は種類ごとの短い文。
     fn core_error_text(self, error: &CoreError) -> String {
-        if self == Self::Ja { return error.to_string(); }
         match error {
-            CoreError::MergeRefused(reason) => format!("Cannot merge: {}", merge_refusal(*reason)),
-            CoreError::MergeAppearance(report) => format!(
-                "Merge changes the appearance beyond the tolerance ({})",
-                report.max_visible_difference
-            ),
-            CoreError::Cancelled => "Cancelled".into(),
-            CoreError::LayerLocked { .. } => "Layer or parent group is locked".into(),
-            CoreError::InactiveEffect { reason, .. } => {
-                format!("Cannot bake an inactive effect: {}", self.inactive_reason(reason))
+            CoreError::LayerLocked {
+                layer,
+                holder,
+                lock,
+            } => {
+                let locks = self.quote(&lock_list(self, *lock));
+                match (self, layer == holder) {
+                    (Lang::Ja, true) => format!("レイヤーの{locks}がロックされています"),
+                    (Lang::Ja, false) => format!("親グループの{locks}がロックされています"),
+                    (Lang::En, true) => format!("The layer has {locks} locked"),
+                    (Lang::En, false) => format!("A parent group has {locks} locked"),
+                    (Lang::ZhTw, true) => format!("圖層的{locks}已鎖定"),
+                    (Lang::ZhTw, false) => format!("上層群組的{locks}已鎖定"),
+                }
             }
-            CoreError::InvalidArgument(what) => format!("Invalid value: {}", core_reason(what)),
-            CoreError::Unsupported(what) => format!("Unsupported: {}", core_reason(what)),
-            CoreError::LayerNotFound => "Layer not found".into(),
-            CoreError::ChannelNotFound => "Channel not found".into(),
-            CoreError::StrokeActive => "Stroke in progress".into(),
-            CoreError::NoActiveStroke => "Stroke already ended".into(),
-            CoreError::SourceBudgetExceeded => "Pixel budget exceeded (cancelled)".into(),
-            CoreError::StrokeBudgetExceeded => "Stroke budget exceeded (cancelled)".into(),
-            CoreError::WorkingBudgetExceeded => "Working memory budget exceeded".into(),
+            CoreError::Cancelled => self.t("lang-cancelled").into(),
+            CoreError::StrokeActive => super::refusals::during_stroke(self).into(),
+            CoreError::NoActiveStroke => self.t("lang-stroke-already-ended").into(),
+            CoreError::LayerNotFound | CoreError::InvalidArgument(Reason::NoLayersToSave) => {
+                self.t("lang-layer-not-found").into()
+            }
+            CoreError::ChannelNotFound => self.t("lang-channel-not-found").into(),
+            // 予算は設定のウィンドウの名前（レイヤーのメモリ・1 回の操作）で言う
+            CoreError::SourceBudgetExceeded => self.t("lang-over-the-layer-memory-budget").into(),
+            CoreError::StrokeBudgetExceeded => self.t("lang-over-the-memory-budget-of").into(),
+            CoreError::WorkingBudgetExceeded => {
+                self.t("lang-working-memory-budget-exceeded").into()
+            }
+            CoreError::Unsupported(Reason::UserChannelMappingDoesNotMatch) => {
+                self.t("lang-channels-do-not-match").into()
+            }
+            CoreError::InvalidArgument(Reason::TooManyLayers) => {
+                self.t("lang-too-many-layers").into()
+            }
+            CoreError::InvalidArgument(Reason::NoMaskToSave) => self.t("lang-no-mask").into(),
+            CoreError::InvalidArgument(Reason::SmartMaterialName) => {
+                self.t("lang-name-not-allowed").into()
+            }
+            CoreError::InvalidArgument(Reason::TargetNotGroup) => {
+                self.t("lang-target-is-not-a-group").into()
+            }
+            CoreError::InvalidArgument(Reason::SelectionNameTooLong) => self.f(
+                "lang-the-name-is-too-long",
+                &[(
+                    "max_saved_name_chars",
+                    &pigmentra_core::MAX_SAVED_NAME_CHARS,
+                )],
+            ),
+            CoreError::InvalidArgument(Reason::SavedSelectionNameExists) => {
+                self.t("lang-a-saved-selection-with-that").into()
+            }
+            // core の文（「できない: 〜」のようにコロンでつないだ形）は、何が（なぜ）の 1 つの文に組み直す
+            CoreError::MergeRefused(reason) => {
+                self.with_reason(self.t("lang-cannot-merge"), self.merge_refusal(*reason))
+            }
+            CoreError::MergeAppearance(report) => self.with_reason(
+                self.t("lang-merge-changes-the-appearance-beyond"),
+                report.max_visible_difference.to_string(),
+            ),
+            CoreError::InactiveEffect { reason, .. } => self.with_reason(
+                self.t("lang-cannot-bake-an-inactive-effect"),
+                self.inactive_reason(reason),
+            ),
+            CoreError::InvalidArgument(what) => {
+                self.with_reason(self.t("lang-invalid-value"), self.reason(*what))
+            }
+            CoreError::Unsupported(what) => self.with_reason(self.reason(*what), ""),
+            _ if self == Self::Ja => error.to_string(),
             CoreError::Clipboard(reason) => clipboard_refusal(*reason).into(),
             CoreError::BatchActive => "Not allowed inside a batch of edits".into(),
+            CoreError::TileUnreadable => "Cannot read a tile back from the disk cache".into(),
         }
     }
 
     /// .pgt・ファイルの失敗の文。日本語は診断（どの項目か）をそのまま出し、英語は種類ごとの短い文にする
-    /// （診断の本文は日本語なので、英語の窓には出さない）。OS のエラーは番号を添える。
+    /// （診断の本文は日本語なので、英語のウィンドウには出さない）。OS のエラーは番号を添える。
     pub fn io_error(self, error: &pigmentra_io::Error) -> String {
         crate::crash::problem(self.io_error_text(error))
     }
@@ -66,48 +147,69 @@ impl Lang {
         match error {
             Error::Core(e) => self.core_error(e),
             Error::Io(e) => self.file_error(e),
-            Error::Json(e) => self.pick(error.to_string(), format!("Invalid JSON: {e}")),
-            Error::InvalidData(text) => self.pick(text.clone(), "Invalid or unsupported project data".into()),
-            // 設定の予算で断ったものは、どの予算かを英語でも言う（pigmentra-io の理由の文で見分ける）
-            Error::Budget(text) => self.pick(text.clone(), budget_text(text).unwrap_or("Size, count or memory limit exceeded").into()),
-            Error::Unwritable(what) => self.pick(
-                what.to_string(),
-                match what {
-                    Unwritable::ManualIdColors => "Manual ID colors cannot be saved to .pgt yet".into(),
-                    Unwritable::GeneratorRampMixing => "Color mixing in a fill gradient cannot be saved to .pgt".into(),
-                },
+            // 日本語は pigmentra-io が作った診断をそのまま出し（.ftl は `{ $text }`）、英語は種類ごとの短い文（.ftl は
+            // `{ $text -> *[other] 英語の文 }`。`text` は日英で引数の組を揃えるための印で、英語の文には出ない）
+            Error::Json(e) => self.f("lang-invalid-json", &[("e", e)]),
+            Error::InvalidData(text) => self.f(
+                "lang-invalid-or-unsupported-project-data",
+                &[("text", text)],
             ),
+            // 設定の予算で断ったものは、どの予算かを英語でも言う（pigmentra-io の理由の文で見分ける）
+            Error::Budget(text) => self
+                .budget_reason(text)
+                .unwrap_or_else(|| self.f("lang-size-count-or-memory-limit", &[("text", text)])),
+            Error::Unwritable(what) => match what {
+                Unwritable::GeneratorRampMixing => self.f(
+                    "lang-color-mixing-in-a-fill",
+                    &[("text", &what.to_string())],
+                ),
+            },
             // 保存の衝突のうち、保存先が外で変わったのではない理由（pigmentra-io の store.rs）は言い分ける。
             // 別の保存がロックを持っているのは待ち、前の版の置き場とロックの場所の不具合は保存先の周りの事情
-            Error::SaveConflict(text) if text.contains("進行中") => self.pick(text.clone(), "Another save is in progress".into()),
-            Error::SaveConflict(text) if text.contains("バックアップ先がフォルダーではありません") => {
-                self.pick(text.clone(), "Backup location is not a folder".into())
+            Error::SaveConflict(text) if text.contains("進行中") => {
+                self.f("lang-another-save-is-in-progress", &[("text", text)])
+            }
+            Error::SaveConflict(text)
+                if text.contains("バックアップ先がフォルダーではありません") =>
+            {
+                self.f("lang-backup-location-is-not-a", &[("text", text)])
             }
             Error::SaveConflict(text) if text.contains("バックアップ先がシンボリックリンク") => {
-                self.pick(text.clone(), "Backup location is a link".into())
+                self.f("lang-backup-location-is-a-link", &[("text", text)])
             }
             Error::SaveConflict(text) if text.contains("ロックのファイル") => {
-                self.pick(text.clone(), "Save lock file is a link".into())
+                self.f("lang-save-lock-file-is-a", &[("text", text)])
             }
             // 保存先の名前（.pgt で終わらない）と、保存の直前に外から作られた新規の保存先
             Error::SaveConflict(text) if text.contains(".pgt で終わっていません") => {
-                self.pick(text.clone(), "The file name must end with .pgt".into())
+                self.f("lang-the-file-name-must-end", &[("text", text)])
             }
             Error::SaveConflict(text) if text.contains("外部で作られました") => {
-                self.pick(text.clone(), "A file appeared at the save target; not overwritten".into())
+                self.f("lang-a-file-appeared-at-the", &[("text", text)])
             }
             // 保存先が、開いたあとで外で消された・動かされた（変わったのとは言い分ける）
             Error::SaveConflict(text) if text.contains("外部で消されています") => {
-                self.pick(text.clone(), "The save target was deleted or moved outside; not overwritten".into())
+                self.f("lang-the-save-target-was-deleted", &[("text", text)])
             }
             // 開いた .pgt の古い版の写し（置換の規則が POSIX でないファイルシステムで、保存が置き換えるために手放した）
             Error::SaveConflict(text) if text.contains(pigmentra_io::SOURCE_RELEASED) => {
-                self.pick(text.clone(), "The opened .pgt was replaced by a save; this copy can no longer be read".into())
+                self.f("lang-the-opened-pgt-was-replaced", &[("text", text)])
             }
-            Error::SaveConflict(text) => self.pick(text.clone(), "Save target or backup changed".into()),
-            Error::UnsupportedFormat { format, app, version } => self.pick(
-                format!("未対応の .pgt 形式: {format}（{app} {version} で保存。上限 {}）", pigmentra_io::MAX_FORMAT),
-                format!("Unsupported .pgt format: {format} (saved by {app} {version}; maximum {})", pigmentra_io::MAX_FORMAT),
+            Error::SaveConflict(text) => {
+                self.f("lang-save-target-or-backup-changed", &[("text", text)])
+            }
+            Error::UnsupportedFormat {
+                format,
+                app,
+                version,
+            } => self.f(
+                "lang-the-pgt-format-is-not",
+                &[
+                    ("value", &format),
+                    ("app", &app),
+                    ("version", &version),
+                    ("max_format", &pigmentra_io::MAX_FORMAT),
+                ],
             ),
         }
     }
@@ -119,24 +221,51 @@ impl Lang {
     fn file_error_text(self, error: &std::io::Error) -> String {
         use std::io::ErrorKind::*;
         let reason = match error.kind() {
-            NotFound => self.pick("ファイルまたはフォルダーがありません", "File or folder not found"),
-            PermissionDenied => self.pick("アクセスが拒否されました", "Access denied"),
-            AlreadyExists => self.pick("ファイルが既にあります", "File already exists"),
-            InvalidData => self.pick("ファイルのデータが不正です", "Invalid file data"),
-            StorageFull => self.pick("ディスクの空きがありません", "Disk full"),
-            QuotaExceeded => self.pick("容量の割り当てを超えました", "Disk quota exceeded"),
-            ReadOnlyFilesystem => self.pick("読み取り専用の場所です", "Read-only location"),
-            ResourceBusy => self.pick("ファイルが使用中です", "File in use"),
-            FileTooLarge => self.pick("ファイルが大きすぎます", "File too large"),
-            _ => self.pick("ファイルの読み書きに失敗しました", "File I/O failed"),
+            NotFound => self.t("lang-file-or-folder-not-found"),
+            PermissionDenied => self.t("lang-access-denied"),
+            AlreadyExists => self.t("lang-file-already-exists"),
+            InvalidData => self.t("lang-invalid-file-data"),
+            StorageFull => self.t("lang-disk-full"),
+            QuotaExceeded => self.t("lang-disk-quota-exceeded"),
+            ReadOnlyFilesystem => self.t("lang-read-only-location"),
+            ResourceBusy => self.t("lang-file-in-use"),
+            FileTooLarge => self.t("lang-file-too-large"),
+            _ => self.t("lang-file-i-o-failed"),
         };
         match error.raw_os_error() {
-            Some(code) => self.pick(format!("{reason}（OS エラー {code}）"), format!("{reason} (OS error {code})")),
+            Some(code) => self.f("lang-os-error", &[("reason", &reason), ("code", &code)]),
             None => reason.into(),
         }
     }
 
-    /// ステンシルの画像を読めない理由（core の断り・ファイルの失敗は他の窓と同じ文を通す）。
+    /// メッシュマップの誤りの文（英語は理由の種類から引く。スレッドの束の失敗は OS・rayon の文）。
+    pub fn mesh_map_error(self, error: &pigmentra_core::mesh_maps::MeshMapError) -> String {
+        use pigmentra_core::mesh_maps::MeshMapError;
+        crate::crash::problem(match error {
+            MeshMapError::Refused(why) => self.reason(*why).into(),
+            // スレッドの束の失敗は OS・rayon の文（英語ならそのまま）
+            MeshMapError::Threads(why) if self == Lang::Ja || why.is_ascii() => why.clone(),
+            MeshMapError::Threads(why) => {
+                self.f("lang-unsupported-value-or-operation", &[("text", why)])
+            }
+        })
+    }
+
+    /// 別のスレッドを起こせなかった理由（OS の英語の文をそのまま出さず、種類で言い分けて、OS のエラー番号を添える）。
+    /// 何ができなかったかは呼ぶ側が `with_reason` の「何が」で言う。
+    pub fn thread_error(self, error: &std::io::Error) -> String {
+        use std::io::ErrorKind::*;
+        let reason = match error.kind() {
+            WouldBlock | OutOfMemory => self.t("lang-not-enough-system-resources"),
+            _ => self.t("lang-the-system-refused-to-start"),
+        };
+        crate::crash::problem(match error.raw_os_error() {
+            Some(code) => self.f("lang-os-error", &[("reason", &reason), ("code", &code)]),
+            None => reason.into(),
+        })
+    }
+
+    /// ステンシルの画像を読めない理由（core の断り・ファイルの失敗は他のウィンドウと同じ文を通す）。
     pub fn stencil_error(self, error: &StencilError) -> String {
         crate::crash::problem(self.stencil_error_text(error))
     }
@@ -144,12 +273,16 @@ impl Lang {
         match error {
             StencilError::Core(e) => self.core_error(e),
             StencilError::File(e) => self.file_error(e),
-            StencilError::NotPng => self.pick("PNG として読めません", "Not a readable PNG").into(),
-            StencilError::TooLarge { width, height, side } => self.pick(
-                format!("画像が大きすぎます（{width} × {height}、1 辺は {side} まで）"),
-                format!("Image too large ({width} × {height}; maximum side {side})"),
+            StencilError::NotPng => self.t("lang-not-a-readable-png").into(),
+            StencilError::TooLarge {
+                width,
+                height,
+                side,
+            } => self.f(
+                "lang-image-too-large-maximum-side",
+                &[("width", &width), ("height", &height), ("side", &side)],
             ),
-            StencilError::Limits => self.pick("画像が大きすぎます（メモリの上限）", "Image too large (memory limit)").into(),
+            StencilError::Limits => self.t("lang-image-too-large-memory-limit").into(),
         }
     }
 
@@ -161,14 +294,25 @@ impl Lang {
         }
         match note {
             Note::ViewSlotUnreadable(_) => "Unreadable material slot in view.json; using 0".into(),
-            Note::Migrated { format } => format!("Migrated format {format} to the format 7 layout in memory"),
-            Note::MaterialRefsMigrated { format } => format!("Migrated format {format} material references to format 7 in memory"),
+            Note::Migrated { format } => {
+                format!("Migrated format {format} to the format 7 layout in memory")
+            }
+            Note::MaterialRefsMigrated { format } => {
+                format!("Migrated format {format} material references to format 7 in memory")
+            }
             Note::UnknownEntryKept(name) => format!("Unsupported entry kept as is: {name}"),
             Note::SetNotConvertible { set, issue } => {
-                format!("Texture set “{set}” cannot be converted: {}", issue_key(issue))
+                format!(
+                    "Texture set “{set}” cannot be converted: {}",
+                    issue_key(issue)
+                )
             }
-            Note::SmartResourceKept(name) => format!("Smart resource “{name}” kept as a file (no preview expansion)"),
-            Note::BrushKept => "Brush settings and images kept as is (not validated or executed)".into(),
+            Note::SmartResourceKept(name) => {
+                format!("Smart resource “{name}” kept as a file (no preview expansion)")
+            }
+            Note::BrushKept => {
+                "Brush settings and images kept as is (not validated or executed)".into()
+            }
         }
     }
 
@@ -180,38 +324,95 @@ impl Lang {
         }
         match reason {
             InactiveReason::Generator(I::MissingMap(k)) => format!("No {k:?} map"),
-            InactiveReason::Generator(I::StaleMap(k)) => format!("The {k:?} map was baked with other settings"),
-            InactiveReason::Generator(I::UnverifiedMap(k)) => format!("The {k:?} map cannot be verified"),
-            InactiveReason::Generator(I::MapSize(k)) => format!("The {k:?} map size differs from the texture set"),
-            InactiveReason::Generator(I::PinMismatch(k)) => format!("The {k:?} map differs from the pinned bake"),
+            InactiveReason::Generator(I::StaleMap(k)) => {
+                format!("The {k:?} map was baked with other settings")
+            }
+            InactiveReason::Generator(I::UnverifiedMap(k)) => {
+                format!("The {k:?} map cannot be verified")
+            }
+            InactiveReason::Generator(I::MapSize(k)) => {
+                format!("The {k:?} map size differs from the texture set")
+            }
+            InactiveReason::Generator(I::PinMismatch(k)) => {
+                format!("The {k:?} map differs from the pinned bake")
+            }
             InactiveReason::Generator(I::MissingFrame) => "Model root position is unknown".into(),
             InactiveReason::Generator(I::EmptyBounds) => "Position bounds have zero size".into(),
             InactiveReason::Generator(I::NoIdColors) => "No ID colors selected".into(),
-            InactiveReason::Generator(I::Anchor(anchor::Issue::NotChosen)) => "No anchor chosen".into(),
-            InactiveReason::Generator(I::Anchor(anchor::Issue::Missing)) => "The anchor to read is gone".into(),
-            InactiveReason::Generator(I::Anchor(anchor::Issue::NotBelow)) => "The anchor is not below its layer".into(),
+            InactiveReason::Generator(I::Anchor(anchor::Issue::NotChosen)) => {
+                "No anchor chosen".into()
+            }
+            InactiveReason::Generator(I::Anchor(anchor::Issue::Missing)) => {
+                "The anchor to read is gone".into()
+            }
+            InactiveReason::Generator(I::Anchor(anchor::Issue::NotBelow)) => {
+                "The anchor is not below its layer".into()
+            }
+            InactiveReason::Generator(I::NoImage) => "No image chosen".into(),
+            InactiveReason::Generator(I::MissingImage) => {
+                "The image is not in the project or cannot be read".into()
+            }
+            InactiveReason::Generator(I::NoModel) => "No model".into(),
+            InactiveReason::Generator(I::IslandMap) => {
+                "The UV island map does not fit in the memory budget".into()
+            }
             InactiveReason::Rejected(why) if why.is_ascii() => why.clone(),
             InactiveReason::Rejected(_) => "Settings cannot be used".into(),
         }
     }
 
-    /// 効かない効果 1 件の 1 行（日本語は core の文、英語は層の名前・種類・理由）。
+    /// 効かない効果 1 件の 1 文（レイヤーの名前・種類が効いていないことと、その理由）。
     pub fn inactive_effect(self, effect: &InactiveEffect) -> String {
-        if self == Self::Ja {
-            return effect.to_string();
-        }
-        let what = match effect.target {
-            InactiveTarget::Generator { mask, kind } => {
-                format!("{}{}", generator_kind_name(kind), if mask { " (mask)" } else { "" })
+        let name = self.quote(&effect.layer_name);
+        let what = match (self, effect.target) {
+            (Lang::Ja, InactiveTarget::Generator { mask, kind }) => format!(
+                "{name}{}の {} は効いていません",
+                if mask { "（マスク）" } else { "" },
+                pigmentra_core::effects::generator_kind_name(kind)
+            ),
+            (Lang::Ja, InactiveTarget::FillGradient(c)) => {
+                format!("{name}（{c:?}）のグラデーションは値を見せています")
             }
-            InactiveTarget::FillGradient(c) => format!("gradient ({c:?})"),
-            InactiveTarget::Decal => "decal".into(),
-            InactiveTarget::FillImage(c) => format!("image ({c:?})"),
+            (Lang::Ja, InactiveTarget::Decal) => format!("{name}のデカールは出ていません"),
+            (Lang::Ja, InactiveTarget::FillImage(c)) => {
+                format!("{name}（{c:?}）は画像を投影していません")
+            }
+            (Lang::Ja, InactiveTarget::FillPoints(c)) => {
+                format!("{name}（{c:?}）の点のグラデーションは値を見せています")
+            }
+            (Lang::En, target) => {
+                let what = match target {
+                    InactiveTarget::Generator { mask, kind } => format!(
+                        "{}{}",
+                        generator_kind_name(kind),
+                        if mask { " (mask)" } else { "" }
+                    ),
+                    InactiveTarget::FillGradient(c) => format!("gradient ({c:?})"),
+                    InactiveTarget::Decal => "decal".into(),
+                    InactiveTarget::FillImage(c) => format!("image ({c:?})"),
+                    InactiveTarget::FillPoints(c) => format!("point gradient ({c:?})"),
+                };
+                format!("{name} {what} has no effect")
+            }
+            (Lang::ZhTw, target) => {
+                let what = match target {
+                    InactiveTarget::Generator { mask, kind } => format!(
+                        "{}{}",
+                        generator_kind_name(kind),
+                        if mask { "（遮罩）" } else { "" }
+                    ),
+                    InactiveTarget::FillGradient(c) => format!("漸層（{c:?}）"),
+                    InactiveTarget::Decal => "貼花".into(),
+                    InactiveTarget::FillImage(c) => format!("圖片（{c:?}）"),
+                    InactiveTarget::FillPoints(c) => format!("點漸層（{c:?}）"),
+                };
+                format!("{name}的{what}沒有作用")
+            }
         };
-        format!("\"{}\" {what}: {}", effect.layer_name, self.inactive_reason(&effect.reason))
+        self.with_reason(what, self.inactive_reason(&effect.reason))
     }
 
-    /// 位置のマップが使えなくて UV の空間で評価しているノイズ・グランジの段 1 件の 1 行（日本語は core の文、英語は層の名前・種類・理由）。
+    /// 位置のマップが使えなくて UV の空間で評価しているノイズ・グランジの段 1 件の 1 行（日本語は core の文、英語はレイヤーの名前・種類・理由）。
     pub fn fallback_effect(self, effect: &FallbackEffect) -> String {
         if self == Self::Ja {
             return effect.to_string();
@@ -226,23 +427,39 @@ impl Lang {
     }
 
     /// 保存で書き直したセットの効かない効果が、合成の PNG に入っていないことの知らせ（正本には設定が残る）。初めの 1 件の理由を添える。
-    pub fn inactive_effects_not_in_composite(self, set: &str, effects: &[InactiveEffect]) -> String {
-        let first = effects.first().map(|e| self.inactive_effect(e)).unwrap_or_default();
-        match self {
+    pub fn inactive_effects_not_in_composite(
+        self,
+        set: &str,
+        effects: &[InactiveEffect],
+    ) -> String {
+        let first = effects
+            .first()
+            .map(|e| self.inactive_effect(e))
+            .unwrap_or_default();
+        let what = match self {
             Self::Ja => format!(
-                " 「{set}」の効いていない効果 {} 件は合成の PNG に入っていません: {first}。",
+                "「{set}」の効いていない効果 {} 件は合成の PNG に入っていません",
                 effects.len()
             ),
             Self::En => format!(
-                " {} inactive effect(s) in \"{set}\" are not in the composite PNG: {first}.",
+                "{} inactive effect(s) in \"{set}\" are not in the composite PNG",
                 effects.len()
             ),
-        }
+            Self::ZhTw => format!(
+                "「{set}」中 {} 個沒有作用的效果未包含在合成 PNG 中",
+                effects.len()
+            ),
+        };
+        format!(" {}", self.with_reason(what, first))
     }
 
-    /// 文書を core へ変換できない項目の一覧の文（初めの 3 つと数）。項目のキーは英数字なので、英語の窓にもそのまま出す。
+    /// 文書を core へ変換できない項目の一覧の文（初めの 3 つと数）。項目のキーは英数字なので、英語のウィンドウにもそのまま出す。
     pub fn unsupported_features(self, issues: &[String]) -> String {
-        let shown = issues.iter().take(3).map(|i| self.pick(i.as_str(), issue_key(i))).collect::<Vec<_>>();
+        let shown = issues
+            .iter()
+            .take(3)
+            .map(|i| self.pick(i.as_str(), issue_key(i)))
+            .collect::<Vec<_>>();
         let more = issues.len().saturating_sub(3);
         match self {
             Self::Ja => {
@@ -257,7 +474,14 @@ impl Lang {
                 if more > 0 {
                     text += &format!(" and {more} more");
                 }
-                format!("Unsupported document features ({text})")
+                format!("Unsupported project features ({text})")
+            }
+            Self::ZhTw => {
+                let mut text = shown.join("、");
+                if more > 0 {
+                    text += &format!(" 等 {more} 項");
+                }
+                format!("不支援編輯的內容（{text}）")
             }
         }
     }
@@ -281,6 +505,11 @@ fn generator_kind_name(kind: generator::Kind) -> &'static str {
         generator::Kind::Anchor => "Anchor",
         generator::Kind::Noise => "Noise",
         generator::Kind::Grunge => "Grunge",
+        generator::Kind::Image => "Image",
+        generator::Kind::Pattern => "Pattern",
+        generator::Kind::Light => "Light",
+        generator::Kind::MaskBuilder => "Mask builder",
+        generator::Kind::UvIslandVariation => "UV island variation",
     }
 }
 
@@ -296,306 +525,28 @@ fn clipboard_refusal(reason: pigmentra_core::ClipboardRefusal) -> &'static str {
     }
 }
 
-fn merge_refusal(reason: pigmentra_core::MergeRefusal) -> &'static str {
-    use pigmentra_core::MergeRefusal::*;
-    match reason {
-        NoLayerBelow => "No layer below",
-        LayerBelowIsGroup => "The layer below is a group",
-        LayerBelowIsAdjustment => "The layer below is an adjustment layer",
-        HiddenLayer => "A layer is hidden",
-        IsGroup => "The target is a group",
-        NotGroup => "Not a group",
-        EmptyGroup => "The group is empty",
-        NothingVisible => "No visible layers",
-        DifferentGroups => "Layers have different parent groups",
-    }
-}
-
-/// core の理由の文（`&'static str`）の英語。無ければ、英語の文はそのまま、日本語の文は一般の文に落とす。
-fn core_reason(reason: &str) -> &str {
-    known_core_reason(reason).unwrap_or(if reason.is_ascii() { reason } else { "Unsupported value or operation" })
-}
-
-fn known_core_reason(reason: &str) -> Option<&'static str> {
-    Some(match reason {
-        "マスクへのストロークはチャンネルの合成を読めない" => {
-            "A mask stroke cannot read the channel composite"
-        }
-        "合成の参照元はクローンか色の混ぜの最初のダブの前にだけ決められる" => {
-            "The composite source can only be set before the first dab of a clone or color mixing"
-        }
-        "写像されたダブはクローンか指先だけ" => "Mapped dabs need clone or smudge",
-        "写像されたダブはクローン・指先・ぼかし・色の混ぜの伸ばすだけ" => {
-            "Mapped dabs need clone, smudge, blur or the smear of color mixing"
-        }
-        "混ぜるブラシは画素ごとには塗れない（apply_dab で下地を凍結する）" => {
-            "A mixing brush cannot paint pixel by pixel"
-        }
-        "絵の具の量（0〜1）" => "Paint amount (0–1)",
-        "絵の具の濃さ（0〜1）" => "Paint density (0–1)",
-        "色延び（0〜1）" => "Color stretch (0–1)",
-        "写像されたダブの画素" => "Mapped dab pixel",
-        "写像されたダブの参照" => "Mapped dab source",
-        "写像された画素に参照が無い" => "A mapped pixel needs a source",
-        "写像されたダブの画素が重複" => "Duplicate mapped dab pixel",
-        "1 区間のダブが百万を超える" => "More than one million dabs per segment",
-        "1 区間のデュアルブラシのダブが百万を超える" => "More than one million dual brush dabs per segment",
-        "Height → Normal が読むのは Height のチャンネルだけ" => "Height to Normal requires the Height channel",
-        "Height → Normal の強さ（±256）" => "Height to Normal strength (±256)",
-        "Height の合成は幅 × 高さ × 4 バイト" => "Height buffer size must be width × height × 4 bytes",
-        "Normal の合成は幅 × 高さ × 4 バイト" => "Normal buffer size must be width × height × 4 bytes",
-        "PassThrough はグループだけ" => "Pass Through requires a group",
-        "jitter（0〜1）" => "Jitter (0–1)",
-        "purity（−1〜1）" => "Purity (−1–1)",
-        "texture depth（0〜1）" => "Texture depth (0–1)",
-        "texture scale（0.05〜64）" => "Texture scale (0.05–64)",
-        "その番号のチャンネルはもうある" => "Channel ID already exists",
-        "ぼかしの半径（1〜64）" => "Blur radius (1–64)",
-        "ラスターと塗りつぶし以外には、層の出力の画素が無い" => "Only raster and fill layers have layer output pixels",
-        "グループ以外には、グループの出力が無い" => "Only groups have a group output",
-        "調整の層ではない" => "Not an adjustment layer",
-        "筆圧の曲線（点 2〜16・両端は 0 と 1・間隔 0.02 以上・値 0〜1）" => {
-            "Pen pressure curve (2–16 points, ends at 0 and 1, at least 0.02 apart, values 0–1)"
-        }
-        "筆圧の最小値（0〜1）" => "Pen pressure minimum (0–1)",
-        "まとめる層が無い" => "No layers to merge",
-        "ガンマ（0.1〜9.99）" => "Gamma (0.1–9.99)",
-        "クローンの位置（±1e7）" => "Clone position (±1e7)",
-        "グループでない層の中に入っている" => "Parent is not a group",
-        "グループではない" => "Not a group",
-        "グループにだけ入れられる" => "Parent must be a group",
-        "グループには描けない" => "Cannot paint a group",
-        "グループの中身が続いていない" => "Group children are not contiguous",
-        "グループの入れ子が輪になっている" => "Cyclic group hierarchy",
-        "グループの入れ子が深すぎる" => "Group nesting is too deep",
-        "グループを自分の中へは入れられない" => "Cannot move a group into itself",
-        "ステンシルにキャンバスからの写しが無いので、2D のダブは読めない" => "Missing canvas-to-stencil transform for 2D dabs",
-        "ステンシルにキャンバスからの写しが無い（画素ごとにステンシルの上の点を渡す）" => "Missing canvas-to-stencil transform",
-        "ステンシルの footprint" => "Stencil footprint",
-        "ステンシルのミップマップが予算を超える（小さい画像にする）" => "Stencil mipmap budget exceeded",
-        "ステンシルの点は画素ごとに 1 つ" => "Stencil point count must match pixel count",
-        "ステンシルの画像の画素 / 点" => "Stencil image pixels / points",
-        "大きさの変更の準備のあとに文書が変わった" => "The document changed after the resize was prepared",
-        "ステンシルの点（±1e9）" => "Stencil point (±1e9)",
-        "ステンシルの画像のバイト数が幅 × 高さ × 4 でない" => "Stencil buffer size must be width × height × 4 bytes",
-        "ステンシルの画像の大きさ（1〜8192）" => "Stencil image size (1–8192)",
-        "タイルがキャンバスの外" => "Tile outside canvas",
-        "タイルのバイト数が違う" => "Invalid tile byte count",
-        "歩幅がタイルの一辺の約数でない" => "The step does not divide the tile edge",
-        "タイルの座標がキャンバスの外" => "Tile coordinates outside canvas",
-        "タイルの長さ" => "Tile length",
-        "チャンネルの名前" => "Channel name",
-        "チャンネルは 64 まで" => "Maximum 64 channels",
-        "デュアルブラシの半径（0.5〜65536）" => "Dual brush radius (0.5–65536)",
-        "デュアルブラシの散布" => "Dual brush scatter",
-        "デュアルブラシの数" => "Dual brush count",
-        "デュアルブラシの真円率" => "Dual brush roundness",
-        "デュアルブラシの硬さ" => "Dual brush hardness",
-        "デュアルブラシの間隔" => "Dual brush spacing",
-        "フェード（0〜10000）" => "Fade (0–10000)",
-        "マスクの画素の RGB は 0" => "Mask RGB must be zero",
-        "レベル補正の入力の範囲" => "Levels input range",
-        "レベル補正の出力の範囲" => "Levels output range",
-        "予算が今の画素より小さい" => "Budget is smaller than existing pixels",
-        "写した画素のバイト数が幅 × 高さ × 4 でない" => "Copied pixels must be width × height × 4 bytes",
-        "写した文書の大きさ" => "Size of the source document",
-        "写した矩形が文書の外" => "Copied rectangle lies outside the document",
-        "写した矩形が空" => "Copied rectangle is empty",
-        "画素が矩形の外" => "Pixel outside the rectangle",
-        "画素を置き換えられるのはラスターの層だけ" => "Only paint layers have pixels to replace",
-        "画像の大きさが文書と違う" => "Image size differs from the document",
-        "無効のチャンネルは切り取れない" => "Cannot cut a disabled channel",
-        "無効のチャンネルは置き換えられない" => "Cannot replace a disabled channel",
-        "入れ子が輪になっている" => "Cyclic hierarchy",
-        "入力の座標が範囲外" => "Input coordinates out of range",
-        "入力の時刻が戻った" => "Input time moved backwards",
-        "出力の大きさが矩形と違う" => "Output size does not match rectangle",
-        "効果のブラシは消しゴムにできない" => "Effect brushes cannot erase",
-        "効果のブラシは画素ごとには塗れない（apply_dab で読み元を凍結する）" => "Effect brushes require dab painting",
-        "半径（0〜200）" => "Radius (0–200)",
-        "同じグループの中の層だけをまとめられる" => "Merge requires layers in the same group",
-        "同じ名前のチャンネルがある" => "Channel name already exists",
-        "塗りつぶしの層だけが値を持つ" => "Values require a fill layer",
-        "塗りつぶしの層には描けない" => "Cannot paint a fill layer",
-        "塗りつぶしはラスターの層だけ" => "Fill requires a raster layer",
-        "多角形の点が多すぎる（100000 まで）" => "Too many polygon points (maximum 100000)",
-        "大きさ" => "Size",
-        "対称の中心（±1e7）" => "Symmetry center (±1e7)",
-        "層にマスクが無い" => "Layer has no mask",
-        "層はもうマスクを持っている" => "Layer already has a mask",
-        "層はグループの下に並ぶ" => "Layers must follow their group",
-        "手ぶれ補正・入り抜き（0〜10000）" => "Stabilizer and taper (0–10000)",
-        "指先の強さ（0〜1）" => "Smudge strength (0–1)",
-        "指先・クローンは対称と組めない（写しごとに読み元と動きが要る）" => "Smudge and clone do not support symmetry",
-        "放射状の写しの数（2〜16）" => "Radial symmetry count (2–16)",
-        "有効なチャンネルに使えない調整" => "Adjustment not supported by enabled channels",
-        "標準のチャンネルは変えられない" => "Cannot change a built-in channel",
-        "標準のチャンネルは消せない" => "Cannot remove a built-in channel",
-        "無いグループに入っている" => "Parent group not found",
-        "無効のチャンネルには塗れない" => "Cannot fill a disabled channel",
-        "無効のチャンネルには描けない" => "Cannot paint a disabled channel",
-        "キャンバスの外の余白は 0 でなければならない" => "Padding outside canvas must be zero",
-        "画素がキャンバスの外" => "Pixel outside canvas",
-        "矩形がキャンバスの外" => "Rectangle outside canvas",
-        "種がキャンバスの外" => "Seed outside canvas",
-        "筆先の並び（1〜256 枚）" => "Brush tip sequence (1–256)",
-        "筆先の大きさ（1〜2048）" => "Brush tip size (1–2048)",
-        "筆先の覆いの長さが幅 × 高さでない" => "Brush tip coverage size must be width × height",
-        "範囲の大きさが文書と違う" => "Region size does not match document",
-        "色のゆらぎ（0〜1）" => "Color dynamics (0–1)",
-        "色相/彩度の層が有効" => "Hue/Saturation layer enabled",
-        "色相/彩度は色のチャンネルだけ" => "Hue/Saturation requires a color channel",
-        "色相・彩度・明度" => "Hue, saturation and value",
-        "この種類は 8 つの値では組み立てられない（種類ごとの組み立てを使う）" => "This adjustment kind cannot be built from the eight values",
-        "調整の種類と値が合わない" => "The adjustment kind and its values do not match",
-        "カラーバランス（−100〜100）" => "Color balance (−100–100)",
-        "明るさ（−150〜150）・コントラスト（−50〜100）" => "Brightness (−150–150) and contrast (−50–100)",
-        "しきい値（1〜255）" => "Threshold (1–255)",
-        "階調（2〜255）" => "Posterize levels (2–255)",
-        "グラデーションマップとカラーバランスは色のチャンネルだけに適用できます" => "Gradient Map and Color Balance apply only to color channels",
-        "接空間法線には再正規化するぼかしだけを適用できます" => "Only the renormalizing blur applies to tangent-space normals",
-        "親の数が層の数と違う" => "Parent count does not match layer count",
-        "調整の層だけが調整の設定を持つ" => "Adjustment settings require an adjustment layer",
-        "調整の層には描けない" => "Cannot paint an adjustment layer",
-        "速さの上限（0 より大きい）" => "Maximum speed (greater than zero)",
-        "選択範囲のタイルが文書の外" => "Selection tile outside document",
-        "選択範囲のタイルが空" => "Empty selection tile",
-        "選択範囲のタイルが重なっている" => "Overlapping selection tiles",
-        "選択範囲のタイルの余白が 0 でない" => "Selection tile padding must be zero",
-        "選択範囲のタイルの大きさ" => "Selection tile size",
-        "選択範囲のタイルの長さ" => "Selection tile length",
-        "選択範囲の大きさ" => "Selection size",
-        "選択範囲の大きさが文書と違う" => "Selection size does not match document",
-        "選択範囲の名前が空" => "The selection name is empty",
-        "選択範囲の名前が長すぎる" => "The selection name is too long",
-        "選択範囲の名前に制御文字がある" => "The selection name has control characters",
-        "選択範囲の名前が整っていない" => "The selection name has leading or trailing spaces",
-        "選択範囲が無い" => "There is no selection",
-        "残せる選択範囲の数の上限" => "Too many saved selections",
-        "残した選択範囲の番号" => "No such saved selection",
-        "同じ名前の選択範囲がある" => "A saved selection with that name exists",
-        "残した選択範囲を戻せるのは読み込みの直後だけ" => "Saved selections can only be restored right after loading",
-        "選択範囲の大きさが違う" => "Selection size mismatch",
-        "選択範囲を戻せるのは読み込みの直後だけ" => "Selection restore requires a freshly loaded document",
-        "面が無い" => "Surface not found",
-        "UV 比較の解像度" => "UV comparison resolution",
-        "グラデーション" => "Gradient",
-        "三角形の座標" => "Triangle coordinates",
-        "三角形番号" => "Triangle index",
-        "空のマテリアル" => "Empty material",
-        "重複したチャンネル" => "Duplicate channel",
-        "ID 色の復元は読み込み直後だけ" => "ID colors can only be restored right after loading",
-        "グラデーション両端のチャンネル" => "Channels at both ends of the gradient",
-        "保存する層がありません" => "No layers to save",
-        "保存するマスクがありません" => "No mask to save",
-        "空のスマート素材" => "Empty smart material",
-        "スマートマスクの断片が不正" => "Invalid smart mask fragment",
-        "スマートマスクは層に置けません" => "A smart mask cannot be placed on a layer",
-        "配置先がグループではありません" => "The target is not a group",
-        "層は2048個までです" => "Maximum 2048 layers",
-        "スマートマテリアルはマスクに置けません" => "A smart material cannot be placed on a mask",
-        "ユーザーチャンネルの対応が一致しません" => "User channel mapping does not match",
-        "ID マップが必要" => "An ID map is required",
-        "ID マップの大きさ" => "ID map size",
-        "ID の色" => "ID color",
-        "スマート素材の名前" => "Smart material name",
-        "変形は有限値" => "Transform must be finite",
-        "変形が潰れる、または範囲外" => "Transform is degenerate or out of range",
-        "動かすラスター層が無い" => "No raster layer to move",
-        "画像の辺は 1〜8192" => "Image side (1–8192)",
-        "移動先のグループ" => "Destination group",
-        "未知のロック" => "Unknown lock",
-        "結合は 2 層以上" => "Merging requires at least two layers",
-        "1 つのスタックの段は 32 まで" => "Maximum 32 effects per stack",
-        "Anchor のジェネレーターではない" => "Not an anchor generator",
-        "Anchor の ID が空" => "Anchor ID is empty",
-        "Anchor の ID が空か重なっている" => "Anchor ID is empty or duplicated",
-        "Anchor の ID が重なっている" => "Anchor ID is duplicated",
-        "Anchor の名前が空" => "Anchor name is empty",
-        "Anchor の名前が長すぎる" => "Anchor name is too long",
-        "Anchor は Normal を読めない" => "An anchor cannot read Normal",
-        "ジェネレーターではない" => "Not a generator",
-        "ジェネレーターの設定" => "Generator settings",
-        "ジェネレーターは 1 画素に 1 つの値を作るので、接空間の法線には置けない" => "A generator makes one value per pixel and cannot be placed on a tangent-space normal",
-        "ジェネレーターはジェネレーターの設定で置く" => "A generator is placed with generator settings",
-        "グラデーションの設定" => "Gradient settings",
-        "グループの合成へのフィルターは無い" => "Groups have no filters on their composite",
-        "このマスクにはもう Anchor がある" => "This mask already has an anchor",
-        "この層にはもう Anchor がある" => "This layer already has an anchor",
-        "スタックの到達半径の合計が 512 画素を超える" => "Total reach of the stack exceeds 512 pixels",
-        "その Anchor が無い" => "Anchor not found",
-        "そのチャンネルにグラデーションが無い" => "The channel has no gradient",
-        "その層にそのフィルターが無い" => "The layer has no such filter",
-        "パスが参照する三角形が無い" => "The path refers to a missing triangle",
-        "パスで描かれたチャンネルは無効にできない" => "Cannot disable a channel drawn by a path",
-        "パスで描かれた層には手で描けない" => "Cannot paint by hand on a path layer",
-        "パスで描けるのはラスターの層だけ" => "Paths require a raster layer",
-        "パスのチャンネルが層で有効でない" => "The path channel is not enabled on the layer",
-        "パスのチャンネルの面が層に無い" => "The layer has no surface for the path channel",
-        "パスを付けられるのはパスの無いラスターの層だけ" => "A path needs a raster layer without a path",
-        "フィルターの ID" => "Filter ID",
-        "フィルターの ID が空" => "Filter ID is empty",
-        "フィルターの ID が空か重なっている" => "Filter ID is empty or duplicated",
-        "フィルターの ID が重なっている" => "Filter ID is duplicated",
-        "フィルターのチャンネル" => "Filter channels",
-        "フィルターのチャンネルが選ばれていない" => "No filter channel selected",
-        "フィルターのチャンネルが重なっている" => "Filter channels are duplicated",
-        "フィルターの設定" => "Filter settings",
-        "ブラシの間隔に対してパスが長すぎる" => "The path is too long for the brush spacing",
-        "プロジェクトにその画像が無い" => "The project has no such image",
-        "マスクが無い" => "No mask",
-        "マスクのフィルターのチャンネル" => "Mask filter channels",
-        "マスクのフィルターはチャンネルを持たない" => "Mask filters have no channels",
-        "マスクのフィルターはチャンネルを持たない（マスクは全チャンネルで共有）" => "Mask filters have no channels (a mask is shared by all channels)",
-        "マスクの無い層のマスクには Anchor を置けない" => "Cannot place a mask anchor on a layer without a mask",
-        "マップの境界箱" => "Map bounding box",
-        "マップの大きさと長さが合わない" => "Map size and length do not match",
-        "マップの幅" => "Map width",
-        "マップの条件の鍵" => "Map condition key",
-        "マップの高さ" => "Map height",
-        "メッシュマップの種類" => "Mesh map kind",
-        "モデルの位置・回転" => "Model position and rotation",
-        "モデルの指紋がパスを作ったときと違う" => "The model fingerprint differs from when the path was made",
-        "予算が今のフィルターの要る量より小さい" => "Budget is smaller than the current filters need",
-        "効果（フィルター・画像・グラデーション）は標準のチャンネルだけに置ける" => "Effects (filters, images, gradients) can only be placed on standard channels",
-        "塗りつぶしのグラデーションのチャンネル" => "Fill gradient channel",
-        "塗りつぶしのグラデーションはランプ付きの形のグラデーション" => "A fill gradient is a shape gradient with a ramp",
-        "塗りつぶしのグラデーションは置き換え" => "A fill gradient replaces",
-        "塗りつぶしの入力" => "Fill input",
-        "塗りつぶしの層だけが持つ" => "Only fill layers have this",
-        "塗りつぶしの画像のチャンネルか ID" => "Fill image channel or ID",
-        "層のパスはチャンネルを変えない" => "A layer path does not change its channel",
-        "層のパスは種類（モデルの上かキャンバスの上か）を変えない" => "A layer path does not change its kind (model or canvas)",
-        "形のグラデーションは色かスカラーで、法線ではない" => "A shape gradient is a color or scalar, not a normal",
-        "投影の値" => "Projection values",
-        "描いた面のチャンネルが重なっている" => "Painted surface channels are duplicated",
-        "描いた面は、パスのチャンネルごとに、文書と同じ大きさで 1 つ" => "One painted surface per path channel, at the document size",
-        "画像の ID が空" => "Image ID is empty",
-        "画像の大きさ" => "Image size",
-        "画像の大きさと画素の長さ" => "Image size and pixel length do not match",
-        "自分の層の Anchor を読むジェネレーター（値が自分に戻る）" => "A generator reading an anchor on its own layer (the value would feed back)",
-        "調整の層には画素が無い" => "Adjustment layers have no pixels",
-        "面のダブを拒否した" => "The surface dab was refused",
-        "見た目の設定の復元は読み込み直後だけ" => "Look settings can only be restored right after loading",
-        "見た目のシェーダーの名前" => "Look shader name",
-        "見た目のプロパティの数" => "Number of look properties",
-        "見た目のテクスチャの数" => "Number of look textures",
-        "見た目のキーワードの数" => "Number of look keywords",
-        "受けた見た目の出どころ" => "Source of the received look",
-        "受けた見た目の絵の数" => "Number of received look textures",
-        "受けた見た目の絵" => "Received look texture",
-        "受けた見た目のスロットの名前" => "Received look slot name",
-        "見た目のプロパティの名前" => "Look property name",
-        "見た目のプロパティの値" => "Look property value",
-        "見た目のテクスチャの名前" => "Look texture name",
-        "見た目の詰め合わせの成分" => "Look packed texture component",
-        "見た目の画像の ID" => "Look image ID",
-        "見た目のキーワード" => "Look keyword",
-        _ => return None,
-    })
-}
-
 impl Lang {
+    /// 統合を断った理由。日本語は core の文（`MergeRefusal` の `Display`）、英語は種類ごとの短い文。
+    fn merge_refusal(self, reason: pigmentra_core::MergeRefusal) -> String {
+        use pigmentra_core::MergeRefusal::*;
+        let text = reason.to_string();
+        match reason {
+            NoLayerBelow => self.f("lang-no-layer-below", &[("text", &text)]),
+            LayerBelowIsGroup => self.f("lang-the-layer-below-is-a", &[("text", &text)]),
+            LayerBelowIsAdjustment => self.f("lang-the-layer-below-is-an", &[("text", &text)]),
+            HiddenLayer => self.f("lang-a-layer-is-hidden", &[("text", &text)]),
+            IsGroup => self.f("lang-the-target-is-a-group", &[("text", &text)]),
+            NotGroup => self.f("lang-not-a-group", &[("text", &text)]),
+            EmptyGroup => self.f("lang-the-group-is-empty", &[("text", &text)]),
+            NothingVisible => self.f("lang-no-visible-layers", &[("text", &text)]),
+            DifferentGroups => self.f(
+                "lang-layers-have-different-parent-groups",
+                &[("text", &text)],
+            ),
+            TooManyRulers => self.f("lang-the-merged-layer-would-have", &[("text", &text)]),
+        }
+    }
+
     pub fn surface_error(self, error: &pigmentra_core::geometry::SurfaceStrokeError) -> String {
         crate::crash::problem(self.surface_error_text(error))
     }
@@ -604,16 +555,10 @@ impl Lang {
         match error {
             SurfaceStrokeError::Core(e) => self.core_error(e),
             SurfaceStrokeError::Dab(e) => self.dab_refusal(*e).into(),
-            SurfaceStrokeError::TooManyDabs => self
-                .pick("ストロークが長すぎるため、取り消しました", "Cancelled: the stroke is too long")
-                .into(),
+            SurfaceStrokeError::TooManyDabs => self.t("lang-cancelled-the-stroke-is-too").into(),
             SurfaceStrokeError::Sampling(e) => self.sampling_error(*e).into(),
-            SurfaceStrokeError::EffectWithSymmetry => self
-                .pick("指先・クローンでは対称を使えません", "Smudge and clone do not work with symmetry")
-                .into(),
-            SurfaceStrokeError::CloneSource => self
-                .pick("クローンの元が今のモデルの面ではありません", "The clone source is not on this model")
-                .into(),
+            SurfaceStrokeError::EffectWithSymmetry => self.t("lang-smudge-and-clone-do-not").into(),
+            SurfaceStrokeError::CloneSource => self.t("lang-the-clone-source-is-not").into(),
         }
     }
     /// 指先・クローンの読み元を決められなかった理由。どれもストロークごと取り消すので、「取り消し」を言う。内部の言葉（スナップショット・予算・図）は使わない。
@@ -623,57 +568,28 @@ impl Lang {
     fn sampling_error_text(self, error: pigmentra_core::geometry::SamplingError) -> &'static str {
         use pigmentra_core::geometry::SamplingError::*;
         match error {
-            SnapshotChanged => self.pick(
-                "モデルが変わったため、取り消しました",
-                "Cancelled: the model changed",
-            ),
-            BindingMismatch => self.pick(
-                "面がモデルと合わないため、取り消しました",
-                "Cancelled: the surface does not match the model",
-            ),
-            InvalidArguments => self.pick(
-                "ブラシの大きさか位置が範囲外のため、取り消しました",
-                "Cancelled: brush size or position out of range",
-            ),
-            ChartBudget => self.pick(
-                "読み取る面が多すぎるため、取り消しました",
-                "Cancelled: too many faces to read from",
-            ),
-            LookupBudget => self.pick(
-                "読み取る範囲が広すぎるため、取り消しました",
-                "Cancelled: the area to read from is too large",
-            ),
-            Unreachable => self.pick(
-                "読み取り先に届かない画素があるため、取り消しました",
-                "Cancelled: some pixels cannot reach the source",
-            ),
+            SnapshotChanged => self.t("lang-cancelled-the-model-changed"),
+            BindingMismatch => self.t("lang-cancelled-the-surface-does-not"),
+            InvalidArguments => self.t("lang-cancelled-brush-size-or-position"),
+            ChartBudget => self.t("lang-cancelled-too-many-faces-to"),
+            LookupBudget => self.t("lang-cancelled-the-area-to-read"),
+            Unreachable => self.t("lang-cancelled-some-pixels-cannot-reach"),
         }
     }
     /// 対称の写しが塗られなかった理由（短い状態）。
     pub fn mirror_note(self, outcome: pigmentra_core::geometry::MirrorOutcome) -> &'static str {
         use pigmentra_core::geometry::MirrorOutcome::*;
         match outcome {
-            NoSurface => self.pick(
-                "対称: 近くに面が無い写しは飛ばしました",
-                "Symmetry: copies with no surface nearby were skipped",
-            ),
-            OtherSlot => self.pick(
-                "対称: 別のテクスチャセットの写しは飛ばしました",
-                "Symmetry: copies on another texture set were skipped",
-            ),
-            Hidden => self.pick(
-                "対称: 見えない写しは飛ばしました",
-                "Symmetry: copies that cannot be seen were skipped",
-            ),
+            NoSurface => self.t("lang-symmetry-copies-with-no-surface"),
+            OtherSlot => self.t("lang-symmetry-copies-on-another-texture"),
+            Hidden => self.t("lang-symmetry-copies-that-cannot-be"),
+            UvMismatch => self.t("lang-symmetry-copies-with-flat-or"),
             Painted | OnPlane => "",
         }
     }
     /// 指先が、つながらない面で拾い直したときの状態。
     pub fn smudge_lost(self) -> &'static str {
-        self.pick(
-            "指先: つながらない面で拾い直しました",
-            "Smudge picked up again on a disconnected surface",
-        )
+        self.t("lang-smudge-picked-up-again-on")
     }
     pub fn dab_refusal(self, error: pigmentra_core::geometry::DabRefusal) -> &'static str {
         crate::crash::problem(self.dab_refusal_text(error))
@@ -686,79 +602,32 @@ impl Lang {
     fn path_dab_refusal_text(self, error: pigmentra_core::geometry::DabRefusal) -> &'static str {
         use pigmentra_core::geometry::DabRefusal::*;
         match error {
-            SnapshotChanged => self.pick(
-                "モデルが変わったため、塗れませんでした",
-                "Not painted because the model changed",
-            ),
-            InvalidArguments => self.pick(
-                "ブラシの大きさが範囲外のため、塗れませんでした",
-                "Not painted: brush size out of range",
-            ),
-            BindingMismatch => self.pick(
-                "面がモデルと合わないため、塗れませんでした",
-                "Not painted: the surface does not match the model",
-            ),
-            TriangleBudget => self.pick(
-                "ブラシがまたがる面が多すぎるため、塗れませんでした",
-                "Not painted: the brush covers too many faces",
-            ),
-            PixelBudget => self.pick(
-                "ブラシの範囲が広すぎるため、塗れませんでした",
-                "Not painted: the brush area is too large",
-            ),
-            VisibilityBudget => self.pick(
-                "見える面の判定が多すぎるため、塗れませんでした",
-                "Not painted: too many points to check for visibility",
-            ),
-            BvhBudget => self.pick(
-                "重なった面が多すぎるため、塗れませんでした",
-                "Not painted: too many overlapping faces under the brush",
-            ),
-            MemoryBudget => self.pick(
-                "1 回の操作のメモリが足りないため、塗れませんでした",
-                "Not painted: not enough memory for one operation",
-            ),
+            SnapshotChanged => self.t("lang-not-painted-because-the-model"),
+            InvalidArguments => self.t("lang-not-painted-brush-size-out"),
+            BindingMismatch => self.t("lang-not-painted-the-surface-does"),
+            TriangleBudget => self.t("lang-not-painted-the-brush-covers"),
+            PixelBudget => self.t("lang-not-painted-the-brush-area"),
+            VisibilityBudget => self.t("lang-not-painted-too-many-points"),
+            BvhBudget => self.t("lang-not-painted-too-many-overlapping"),
+            MemoryBudget => self.t("lang-not-painted-not-enough-memory"),
         }
     }
-    /// 3D のブラシのストロークで、打ち（ブラシの 1 回分）や対称の写しを塗れなかった理由。どれもその打ち・写しだけを飛ばして
-    /// ストロークは続く（終わったあとに知らせる）。上限の 4 つは、見えない面にも塗る写し（球の中の面）と、写しの点を探す所でだけ
-    /// 起きる。パスの評価はどの断りでも評価ごと失敗するので、その文は `path_dab_refusal`。内部の言葉（BVH・予算・レイ・
-    /// スナップショット）は使わず、原因を使う人の言葉で短く言う。
+    /// 3D のブラシのストロークで、打ち（ブラシの 1 回分。対称の写し・デュアルブラシの 2 つ目の打ちも）を塗れなかった理由。2D の
+    /// ストロークと同じく、どれもストロークごと取り消す（塗り残しを作らない）ので、「取り消し」を言う。1 回の操作のメモリが足りない
+    /// ときは、2D の予算を超えたときと同じ文。パスの評価の文は `path_dab_refusal`。内部の言葉（BVH・予算・レイ・スナップショット）は
+    /// 使わず、原因を使う人の言葉で短く言う。
     fn dab_refusal_text(self, error: pigmentra_core::geometry::DabRefusal) -> &'static str {
         use pigmentra_core::geometry::DabRefusal::*;
         match error {
-            SnapshotChanged => self.pick(
-                "モデルが変わったため、塗れなかった所があります",
-                "Some parts were not painted because the model changed",
-            ),
-            InvalidArguments => self.pick(
-                "ブラシの大きさかカメラが範囲外で、塗れなかった所があります",
-                "Some parts were not painted: brush size or camera out of range",
-            ),
-            BindingMismatch => self.pick(
-                "面がモデルと合わず、塗れなかった所があります",
-                "Some parts were not painted: the surface does not match the model",
-            ),
-            TriangleBudget => self.pick(
-                "写しがまたがる面が多すぎて、塗れなかった所があります",
-                "Some parts were not painted: a copy covers too many faces",
-            ),
-            PixelBudget => self.pick(
-                "写しの範囲が広すぎて、塗れなかった所があります",
-                "Some parts were not painted: a copy covers too large an area",
-            ),
-            VisibilityBudget => self.pick(
-                "見える面の判定が多すぎて、塗れなかった所があります",
-                "Some parts were not painted: too many points to check",
-            ),
-            BvhBudget => self.pick(
-                "重なった面が多すぎて、写しを塗れなかった所があります",
-                "Some parts were not painted: too many overlapping faces",
-            ),
-            MemoryBudget => self.pick(
-                "1 回の操作のメモリが足りず、塗れなかった所があります",
-                "Some parts were not painted: not enough memory for one operation",
-            ),
+            SnapshotChanged => self.t("lang-cancelled-the-model-changed"),
+            InvalidArguments => self.t("lang-cancelled-brush-size-or-camera"),
+            BindingMismatch => self.t("lang-cancelled-the-surface-does-not"),
+            TriangleBudget => self.t("lang-cancelled-the-brush-covers-too"),
+            PixelBudget => self.t("lang-cancelled-the-brush-area-is"),
+            VisibilityBudget => self.t("lang-cancelled-too-many-points-to"),
+            BvhBudget => self.t("lang-cancelled-too-many-overlapping-faces"),
+            // 2D の `CoreError::StrokeBudgetExceeded` と同じ文
+            MemoryBudget => self.t("lang-over-the-memory-budget-of"),
         }
     }
 }
@@ -769,11 +638,15 @@ impl Lang {
         crate::crash::problem(self.view_error_text(error))
     }
     fn view_error_text(self, error: &ViewError) -> String {
+        // モデルの読み込みの誤りは、日本語も「何が（なぜ）」の 1 文に組み直した形で
+        if let ViewError::Model(e) = error {
+            return self.model_error_text(e);
+        }
         if self == Self::Ja {
             return error.to_string();
         }
         match error {
-            ViewError::Stroking => "Cannot change the pose during a stroke.".into(),
+            ViewError::Stroking => super::refusals::during_stroke(self).into(),
             ViewError::NoPoseModel => "No model to pose".into(),
             ViewError::NoPoseEdit => "Pose edit not started".into(),
             ViewError::NoLinkModel => "Pose received before model".into(),
@@ -782,7 +655,10 @@ impl Lang {
             ViewError::NoTriangles => "No triangles".into(),
             ViewError::Cancelled => "Cancelled".into(),
             ViewError::LoadStopped => "Loading stopped".into(),
-            ViewError::PoseGeneration { pose, model: Some(model) } => {
+            ViewError::PoseGeneration {
+                pose,
+                model: Some(model),
+            } => {
                 format!("Pose generation {pose} differs from model generation {model}")
             }
             ViewError::PoseGeneration { pose, model: None } => {
@@ -823,12 +699,12 @@ impl Lang {
     }
     fn geometry_error_text(self, error: GeometryError) -> &'static str {
         match error {
-            GeometryError::NonFinite => self.pick("メッシュの位置か UV に有限でない値があります", "Non-finite position or UV in the mesh"),
-            GeometryError::BoundsOverflow => self.pick("メッシュの大きさが扱える範囲を超えています", "Mesh bounds exceed the supported range"),
-            GeometryError::InvalidTolerance => self.pick("溶接の許しは正の値でなければなりません", "Weld tolerance must be positive"),
-            GeometryError::TooManyTriangles => self.pick("三角形が多すぎます", "Too many triangles"),
-            GeometryError::Canceled => self.pick("取り消しました", "Cancelled"),
-            GeometryError::Mismatch => self.pick("三角形の並びが元のモデルと違います", "Triangle order differs from the original model"),
+            GeometryError::NonFinite => self.t("lang-non-finite-position-or-uv"),
+            GeometryError::BoundsOverflow => self.t("lang-mesh-bounds-exceed-the-supported"),
+            GeometryError::InvalidTolerance => self.t("lang-weld-tolerance-must-be-positive"),
+            GeometryError::TooManyTriangles => self.t("lang-too-many-triangles"),
+            GeometryError::Canceled => self.t("lang-cancelled"),
+            GeometryError::Mismatch => self.t("lang-triangle-order-differs-from-the"),
         }
     }
 
@@ -842,20 +718,21 @@ impl Lang {
         }
     }
     fn model_error_text(self, error: &ModelError) -> String {
-        if self == Self::Ja {
-            return error.to_string();
-        }
         match error {
-            ModelError::Io(e) => format!("Cannot read the file: {e}"),
+            // 「〜できません: 理由」のコロンでつないだ形にしない
+            ModelError::Io(e) => self.with_reason(self.t("lang-cannot-read-the-file"), e),
+            ModelError::Parse(e) => self.with_reason(self.t("lang-invalid-fbx"), e),
+            _ if self == Self::Ja => error.to_string(),
             ModelError::FileTooLarge { bytes, limit } => format!(
                 "File too large ({:.1} MiB, maximum {:.0} MiB)",
                 *bytes as f64 / 1048576.0,
                 *limit as f64 / 1048576.0
             ),
-            ModelError::Parse(e) => format!("Invalid FBX: {e}"),
             ModelError::NoMesh => "No triangle mesh".into(),
             ModelError::Cancelled => "Cancelled".into(),
             ModelError::Rig(e) => self.rig_error(e),
+            ModelError::Changed => "The file has changed since it was loaded".into(),
+            ModelError::NoTake => "The take is not in the file".into(),
         }
     }
 }
@@ -873,15 +750,281 @@ fn rig_what(what: &str) -> &str {
         "ボーンの変換" => "bone transforms",
         "メッシュの位置・法線・UV" => "mesh positions, normals and UVs",
         "ポーズ" => "the pose",
-        "スキンの行列・ウェイト（負のウェイトを含む）" => "skin matrices and weights",
+        "スキンの行列・ウェイト（負のウェイトを含む）" => {
+            "skin matrices and weights"
+        }
         _ if what.is_ascii() => what,
         _ => "values",
     }
 }
 
+/// pigmentra-io の断りの短い理由（読み込み・棚の予算・保存）。
+pub fn shelf_io_error(lang: Lang, e: &pigmentra_io::Error) -> String {
+    if let Some(text) = library_known_error(lang, e) {
+        return text;
+    }
+    let m = e.to_string();
+    if m.contains(REFUSAL_RESOURCE_COUNT) {
+        crate::lang::refusals::shelf_full(lang).into()
+    } else if m.contains(REFUSAL_IMAGES) {
+        Block::Images.reason(lang)
+    } else if m.contains(REFUSAL_GENERATORS) {
+        Block::Generators.reason(lang)
+    } else if m.contains(REFUSAL_MEMORY_BUDGET) {
+        lang.t("lang-over-the-asset-budget").into()
+    } else if m.contains(REFUSAL_ARCHIVE_BUDGET) {
+        lang.t("lang-over-the-file-size-limit").into()
+    } else if m.contains(REFUSAL_USER_CHANNELS) {
+        lang.t("lang-it-uses-user-channels").into()
+    } else if m.contains(REFUSAL_RUST_GENERATORS) {
+        lang.t("lang-it-uses-noise-and-grunge").into()
+    } else if m.contains(REFUSAL_RUST_ADJUSTMENTS) {
+        lang.t("lang-it-uses-colour-adjustments").into()
+    } else if m.contains(REFUSAL_NEW_FILTERS) {
+        lang.t("lang-it-uses-filters-or-generators").into()
+    } else if m.contains(REFUSAL_PATH_LISTS) {
+        lang.t("lang-it-uses-a-path-list").into()
+    } else if m.contains(REFUSAL_POINT_GRADIENTS) {
+        lang.t("lang-it-uses-a-point-gradient").into()
+    } else {
+        lang.io_error(e)
+    }
+}
+
+/// ライブラリのフォルダ・画像の断りの短い文（そうでない断りは None）。
+pub fn library_known_error(lang: Lang, e: &pigmentra_io::Error) -> Option<String> {
+    let m = e.to_string();
+    let has = |text: &str| m.contains(text);
+    let short = if has(files::REFUSAL_ROOT_LINK) {
+        lang.t("lang-the-library-folder-is-a")
+    } else if has(files::REFUSAL_ROOT_NOT_FOLDER) {
+        lang.t("lang-the-library-location-is-not")
+    } else if has(files::REFUSAL_LINK) {
+        lang.t("lang-links-are-not-followed")
+    } else if has(files::REFUSAL_PATH) {
+        lang.t("lang-the-name-has-disallowed-characters")
+    } else if has(files::REFUSAL_NOT_FILE) {
+        lang.t("lang-not-a-file")
+    } else if has(files::REFUSAL_TOO_LARGE) {
+        lang.t("lang-too-large")
+    } else if has(files::REFUSAL_EMPTY) {
+        lang.t("lang-empty-file")
+    } else if has(files::REFUSAL_NO_NAME) {
+        lang.t("lang-cannot-choose-a-name")
+    } else if has(REFUSAL_UNSUPPORTED) {
+        lang.t("lang-png-and-pgsmart-only")
+    } else if has(REFUSAL_PNG_SIZE) {
+        lang.t("lang-image-sides-must-be-1")
+    } else if has(REFUSAL_PNG) {
+        lang.t("lang-not-a-readable-png")
+    } else {
+        return None;
+    };
+    Some(short.to_owned())
+}
+
+/// 断りの理由の短い文（ライブラリのフォルダの断り・画像の断りは言語ごとに、ほかは棚の言い方）。
+pub fn library_io_error(lang: Lang, e: &pigmentra_io::Error) -> String {
+    library_known_error(lang, e).unwrap_or_else(|| shelf_io_error(lang, e))
+}
+
+/// 取り込めない理由の文（言語ごと）。
+pub fn brush_import_error(lang: Lang, error: &BrushImportError) -> String {
+    match error {
+        BrushImportError::Io(e) => lang.file_error(e),
+        other => lang.pick(other.to_string(), other.english()),
+    }
+}
+
+/// パスの評価の失敗の文。
+pub fn path_error(lang: Lang, error: &paths::Error) -> String {
+    use paths::Error;
+    match error {
+        // 点の検査の理由は、そのまま短い理由（「値が範囲外です（…）」で包まない）
+        Error::Invalid(why) => crate::crash::problem(lang.reason(*why)).into(),
+        Error::ModelMismatch => lang.t("lang-the-model-differs-from-the").into(),
+        Error::MissingTriangle => lang.t("lang-the-path-refers-to-a").into(),
+        Error::TooManySamples => lang.t("lang-the-path-is-too-long").into(),
+        Error::Canceled => lang.t("lang-cancelled").into(),
+        Error::Core(e) => lang.core_error(e),
+        Error::Dab(d) => lang.path_dab_refusal(*d).into(),
+        Error::MissingImage => lang.t("lang-the-ribbon-image-is-not").into(),
+        Error::FillIslands => lang.t("lang-the-fill-path-does-not").into(),
+    }
+}
+
+/// 付け直せなかった理由の文（画面の言語で）。
+pub fn rebind_error(lang: Lang, error: RebindError) -> String {
+    match error {
+        RebindError::OtherModel => lang.t("lang-the-path-was-drawn-on").into(),
+        RebindError::NoMaterial => lang.t("lang-its-material-is-not-in").into(),
+        RebindError::MissingTriangle { point } => lang.f(
+            "lang-point-refers-to-a-triangle",
+            &[("point", &(point + 1))],
+        ),
+        RebindError::SearchBudget { point } => {
+            lang.f("lang-finding-point-on-the-new", &[("point", &(point + 1))])
+        }
+        RebindError::NoSurface { point, tolerance } => lang.f(
+            "lang-point-has-no-surface-of",
+            &[
+                ("point", &(point + 1)),
+                ("tolerance", &format!("{:.4}", tolerance)),
+            ],
+        ),
+    }
+}
+
+/// 取り込めない理由（画面の言語。レイヤーの名前は利用者の名前なのでそのまま）。
+pub fn psd_copy_refusal(lang: Lang, why: &CopyRefusal) -> String {
+    match why {
+        CopyRefusal::Malformed(text) => {
+            lang.f("lang-not-a-readable-psd-damaged", &[("text", text)])
+        }
+        CopyRefusal::LargeDocument => lang.t("lang-psb-files-cannot-be-imported").into(),
+        CopyRefusal::ColorFormat { depth, mode } => {
+            let name = crate::psd_import::color_mode_name(lang, *mode);
+            lang.f(
+                "lang-only-rgb-8-bit-psds",
+                &[("name", &name), ("depth", &depth)],
+            )
+        }
+        CopyRefusal::NoLayers => lang.t("lang-no-layers-a-flattened-image").into(),
+        CopyRefusal::TooManyLayers { count, limit } => lang.f(
+            "lang-too-many-layers-limit",
+            &[("value", &count), ("limit", &limit)],
+        ),
+        CopyRefusal::CanvasTooLarge { width, height } => lang.f(
+            "lang-canvas-too-large",
+            &[("width", &width), ("height", &height)],
+        ),
+        CopyRefusal::LayerTooLarge { layer } => {
+            lang.f("lang-has-too-many-pixels", &[("layer", &layer)])
+        }
+        CopyRefusal::BudgetExceeded { layer } => {
+            lang.f("lang-layer-memory-budget-exceeded-at", &[("layer", &layer)])
+        }
+        CopyRefusal::LayerDataTooLarge { layer } => {
+            lang.f("lang-has-too-much-extra-data", &[("layer", &layer)])
+        }
+        CopyRefusal::EdgeOverLimit {
+            width,
+            height,
+            limit,
+        } => lang.f(
+            "lang-canvas-too-large-limit",
+            &[("width", &width), ("height", &height), ("limit", &limit)],
+        ),
+        CopyRefusal::LayerCountOverLimit { count, limit } => lang.f(
+            "lang-too-many-layers-limit",
+            &[("value", &count), ("limit", &limit)],
+        ),
+        CopyRefusal::NestingTooDeep { limit } => {
+            lang.f("lang-groups-are-nested-too-deeply", &[("limit", &limit)])
+        }
+    }
+}
+
+/// 理由のツールチップ（予算で断ったものは、設定で上げられること）。
+pub fn psd_copy_refusal_tooltip(lang: Lang, why: &CopyRefusal) -> Option<String> {
+    why.raised_by_budget()
+        .then(|| lang.t("lang-the-limit-follows-layer-memory-tip").into())
+}
+
+/// 更新の失敗の「何が」（`what` は "check" か "download"）。
+fn update_head(lang: Lang, what: &str) -> &'static str {
+    match what {
+        "check" => lang.t("lang-cannot-check-for-updates"),
+        _ => lang.t("lang-cannot-download-the-update"),
+    }
+}
+
+/// 更新の仕事のスレッドを起こせなかった文。
+pub(crate) fn update_start_failure(lang: Lang, what: &str, error: &std::io::Error) -> String {
+    lang.with_reason(update_head(lang, what), lang.thread_error(error))
+}
+
+pub(crate) fn update_failure(lang: Lang, what: &'static str, failure: UpdateFailure) -> String {
+    let head = update_head(lang, what);
+    let reason = match failure {
+        UpdateFailure::Network => lang.t("lang-connection-failed"),
+        UpdateFailure::Verify => lang.t("lang-verification-failed"),
+        UpdateFailure::NoAsset => lang.t("lang-no-download-for-this-system"),
+        UpdateFailure::Disk => lang.t("lang-cannot-save-the-file"),
+        UpdateFailure::Stopped => lang.t("lang-the-job-stopped"),
+        UpdateFailure::Canceled => return lang.t("lang-download-canceled").into(),
+    };
+    lang.with_reason(head, reason)
+}
+
+/// 効果 1 件の理由。画像は、棚の画像を復号できなかったならその理由（壊れている・予算を超える）を言い、そうでなく棚に無いなら
+/// 設定の不備ではなく画像が無いことを言う。`failure` は、その画像を復号できなかった理由。
+pub(crate) fn inactive_effect_reason(
+    lang: Lang,
+    effect: &InactiveEffect,
+    failure: Option<&str>,
+) -> String {
+    if let (InactiveTarget::FillImage(_), InactiveReason::Rejected(why)) =
+        (&effect.target, &effect.reason)
+    {
+        if let Some(why) = failure {
+            return lang.f("lang-cannot-read-the-image", &[("why", &why)]);
+        }
+        if why.contains("その画像が無い") {
+            return lang.t("lang-the-image-is-not-in").into();
+        }
+    }
+    lang.inactive_reason(&effect.reason)
+}
+
+pub(crate) fn hide_preset_save_error(lang: Lang, e: &HideStoreError) -> String {
+    lang.with_reason(lang.t("lang-cannot-save-the-hide-set"), e.describe(lang))
+}
+
+pub(crate) fn pose_preset_save_error(lang: Lang, e: &PoseStoreError) -> String {
+    lang.with_reason(lang.t("lang-cannot-save-the-pose"), e.describe(lang))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// 処理を始められなかった理由は、OS の英語の文をそのまま出さず、どちらの言語でも言う（OS のエラー番号は手掛かりとして添える）。
+    #[test]
+    fn a_failed_start_is_told_in_both_languages_without_the_os_text() {
+        use std::io::{Error, ErrorKind};
+        // 資源が足りない誤りの番号は OS ごとに違う（Linux の EAGAIN 11・macOS の EAGAIN 35・Windows の WSAEWOULDBLOCK 10035。
+        // Windows の 11 は ERROR_BAD_FORMAT で、資源の不足ではない）
+        let code = if cfg!(windows) {
+            10035
+        } else if cfg!(target_os = "macos") {
+            35
+        } else {
+            11
+        };
+        let busy = Error::from_raw_os_error(code);
+        assert_eq!(busy.kind(), ErrorKind::WouldBlock, "{busy:?}");
+        let (ja, en) = (Lang::Ja.thread_error(&busy), Lang::En.thread_error(&busy));
+        assert_eq!(
+            ja,
+            format!("システムの資源が足りません（OS エラー {code}）")
+        );
+        assert_eq!(en, format!("Not enough system resources (OS error {code})"));
+        let other = Error::from(ErrorKind::InvalidInput);
+        assert_eq!(
+            Lang::En.thread_error(&other),
+            "The system refused to start the task"
+        );
+        assert!(!Lang::Ja.thread_error(&other).is_ascii());
+        for text in [&ja, &en] {
+            assert!(!text.contains("temporarily"), "{text}");
+        }
+        // 「何が」と合わせて 1 つの文
+        assert_eq!(
+            Lang::En.with_reason("Cannot export", &en),
+            format!("Cannot export (Not enough system resources (OS error {code})).")
+        );
+    }
+
     /// 開いた .pgt の古い版の写し（保存が置き換えるために手放した）を読もうとした理由は、どちらの言語でも言う。
     #[test]
     fn a_released_open_file_is_told_in_both_languages() {
@@ -894,12 +1037,27 @@ mod tests {
     fn merge_and_lock_errors_use_the_selected_language() {
         use pigmentra_core::MergeRefusal::*;
         use pigmentra_core::{LayerId, LayerLocks, LayerMergeReport, MergeMethod};
-        let mut errors: Vec<CoreError> = [NoLayerBelow, LayerBelowIsGroup, LayerBelowIsAdjustment, HiddenLayer, IsGroup, NotGroup, EmptyGroup, NothingVisible, DifferentGroups]
-            .into_iter()
-            .map(CoreError::MergeRefused)
-            .collect();
+        let mut errors: Vec<CoreError> = [
+            NoLayerBelow,
+            LayerBelowIsGroup,
+            LayerBelowIsAdjustment,
+            HiddenLayer,
+            IsGroup,
+            NotGroup,
+            EmptyGroup,
+            NothingVisible,
+            DifferentGroups,
+            TooManyRulers,
+        ]
+        .into_iter()
+        .map(CoreError::MergeRefused)
+        .collect();
         errors.push(CoreError::Cancelled);
-        errors.push(CoreError::LayerLocked { layer: LayerId(1), holder: LayerId(2), lock: LayerLocks::ALL });
+        errors.push(CoreError::LayerLocked {
+            layer: LayerId(1),
+            holder: LayerId(2),
+            lock: LayerLocks::ALL,
+        });
         errors.push(CoreError::MergeAppearance(Box::new(LayerMergeReport {
             result_id: LayerId(3),
             method: MergeMethod::Layers,
@@ -912,7 +1070,21 @@ mod tests {
         })));
         let english: Vec<String> = errors.iter().map(|e| Lang::En.core_error(e)).collect();
         for (i, (error, en)) in errors.iter().zip(&english).enumerate() {
-            assert_eq!(Lang::Ja.core_error(error), error.to_string());
+            // 取り消しとロックは、両方の言語で決めた文（ロックはどのロックか・親のグループか）。結合の断りは「何が（なぜ）」の
+            // 1 文に組み直す（core の「結合できない: 理由」のコロンでつないだ形にしない）。ほかは core の文
+            match error {
+                CoreError::Cancelled | CoreError::LayerLocked { .. } => {}
+                CoreError::MergeRefused(reason) => assert_eq!(
+                    Lang::Ja.core_error(error),
+                    format!("結合できません（{reason}）。")
+                ),
+                CoreError::MergeAppearance(_) => assert_eq!(
+                    Lang::Ja.core_error(error),
+                    "結合で見た目が許容差を超えて変わります（7）。"
+                ),
+                _ => assert_eq!(Lang::Ja.core_error(error), error.to_string()),
+            }
+            assert!(!Lang::Ja.core_error(error).contains(": "), "{error:?}");
             assert!(en.is_ascii() && !en.is_empty(), "{en}");
             assert!(english[i + 1..].iter().all(|other| other != en), "{en}");
         }
@@ -936,10 +1108,15 @@ mod tests {
             InactiveReason::Generator(I::Anchor(anchor::Issue::NotChosen)),
             InactiveReason::Generator(I::Anchor(anchor::Issue::Missing)),
             InactiveReason::Generator(I::Anchor(anchor::Issue::NotBelow)),
+            InactiveReason::Generator(I::NoModel),
+            InactiveReason::Generator(I::IslandMap),
             InactiveReason::Rejected("ASCII reason".into()),
             InactiveReason::Rejected("範囲外の値".into()),
         ];
-        let english: Vec<String> = reasons.iter().map(|r| Lang::En.inactive_reason(r)).collect();
+        let english: Vec<String> = reasons
+            .iter()
+            .map(|r| Lang::En.inactive_reason(r))
+            .collect();
         for (i, (reason, en)) in reasons.iter().zip(&english).enumerate() {
             assert_eq!(Lang::Ja.inactive_reason(reason), reason.to_string());
             assert!(en.is_ascii() && !en.is_empty(), "{en}");
@@ -947,21 +1124,37 @@ mod tests {
         }
         assert!(english[0].contains("Thickness") && english[4].contains("pinned"));
         // 結合の断りの文は、断った理由を言語ごとに運ぶ
-        let refused = CoreError::InactiveEffect { layer: LayerId(1), mask: false, reason: Box::new(reasons[0].clone()) };
-        assert_eq!(Lang::Ja.core_error(&refused), refused.to_string());
-        assert_eq!(Lang::En.core_error(&refused), "Cannot bake an inactive effect: No Thickness map");
-        // 1 行の文: 層の名前は利用者の文字列なのでそのまま、種類と理由は英語
+        let refused = CoreError::InactiveEffect {
+            layer: LayerId(1),
+            mask: false,
+            reason: Box::new(reasons[0].clone()),
+        };
+        assert_eq!(
+            Lang::Ja.core_error(&refused),
+            "効いていない効果は焼き込めません（Thickness のマップがありません）。"
+        );
+        assert_eq!(
+            Lang::En.core_error(&refused),
+            "Cannot bake an inactive effect (No Thickness map)."
+        );
+        // 1 行の文: レイヤーの名前は利用者の文字列なのでそのまま、種類と理由は英語
         let effects = [
             InactiveEffect {
                 layer: LayerId(1),
                 layer_name: "Top".into(),
-                target: InactiveTarget::Generator { mask: false, kind: Kind::EdgeWear },
+                target: InactiveTarget::Generator {
+                    mask: false,
+                    kind: Kind::EdgeWear,
+                },
                 reason: reasons[0].clone(),
             },
             InactiveEffect {
                 layer: LayerId(1),
                 layer_name: "Top".into(),
-                target: InactiveTarget::Generator { mask: true, kind: Kind::Anchor },
+                target: InactiveTarget::Generator {
+                    mask: true,
+                    kind: Kind::Anchor,
+                },
                 reason: reasons[8].clone(),
             },
             InactiveEffect {
@@ -983,23 +1176,56 @@ mod tests {
                 reason: reasons[3].clone(),
             },
         ];
-        let lines: Vec<String> = effects.iter().map(|e| Lang::En.inactive_effect(e)).collect();
+        let lines: Vec<String> = effects
+            .iter()
+            .map(|e| Lang::En.inactive_effect(e))
+            .collect();
         for (i, (effect, line)) in effects.iter().zip(&lines).enumerate() {
-            assert_eq!(Lang::Ja.inactive_effect(effect), effect.to_string());
-            assert!(line.is_ascii() && line.contains(&effect.layer_name), "{line}");
+            // 1 つの文（「〜: 〜」のコロンでつながない）
+            let ja = Lang::Ja.inactive_effect(effect);
+            assert!(
+                ja.contains(&effect.layer_name) && !ja.contains(": ") && !line.contains(": "),
+                "{ja} / {line}"
+            );
+            assert!(
+                line.is_ascii() && line.contains(&effect.layer_name),
+                "{line}"
+            );
             assert!(lines[i + 1..].iter().all(|other| other != line), "{line}");
         }
-        assert_eq!(lines[0], "\"Top\" Edge wear: No Thickness map");
-        assert_eq!(lines[1], "\"Top\" Anchor (mask): No anchor chosen");
-        assert!(lines[2].contains("gradient (Color)") && lines[3].contains("decal") && lines[4].contains("image (Roughness)"));
+        assert_eq!(
+            lines[0],
+            "\"Top\" Edge wear has no effect (No Thickness map)."
+        );
+        assert_eq!(
+            lines[1],
+            "\"Top\" Anchor (mask) has no effect (No anchor chosen)."
+        );
+        assert!(
+            lines[2].contains("gradient (Color)")
+                && lines[3].contains("decal")
+                && lines[4].contains("image (Roughness)")
+        );
         // 保存の知らせは、書き直したセットの名前と件数と初めの理由
         let ja = Lang::Ja.inactive_effects_not_in_composite("Skin", &effects);
-        assert!(ja.contains("「Skin」") && ja.contains("5 件") && ja.contains("合成の PNG に入っていません") && ja.contains(&effects[0].to_string()), "{ja}");
+        assert!(
+            ja.contains("「Skin」")
+                && ja.contains("5 件")
+                && ja.contains("合成の PNG に入っていません")
+                && ja.contains(Lang::Ja.inactive_effect(&effects[0]).trim_end_matches('。')),
+            "{ja}"
+        );
         let en = Lang::En.inactive_effects_not_in_composite("Skin", &effects);
-        assert_eq!(en, format!(" 5 inactive effect(s) in \"Skin\" are not in the composite PNG: {}.", lines[0]));
+        assert_eq!(
+            en,
+            format!(
+                " 5 inactive effect(s) in \"Skin\" are not in the composite PNG ({}).",
+                lines[0].trim_end_matches('.')
+            )
+        );
     }
 
-    /// 位置のマップが使えなくて UV の空間で評価しているノイズ・グランジの 1 行が、画面の言語で出る（層の名前はそのまま）。
+    /// 位置のマップが使えなくて UV の空間で評価しているノイズ・グランジの 1 行が、画面の言語で出る（レイヤーの名前はそのまま）。
     #[test]
     fn fallback_effects_are_told_in_both_languages() {
         use pigmentra_core::generator::{Inactive as I, Kind, MapKind};
@@ -1020,27 +1246,80 @@ mod tests {
                 reason: InactiveReason::Generator(I::StaleMap(MapKind::Position)),
             },
         ];
-        let lines: Vec<String> = effects.iter().map(|e| Lang::En.fallback_effect(e)).collect();
+        let lines: Vec<String> = effects
+            .iter()
+            .map(|e| Lang::En.fallback_effect(e))
+            .collect();
         for (i, (effect, line)) in effects.iter().zip(&lines).enumerate() {
             let ja = Lang::Ja.fallback_effect(effect);
             assert_eq!(ja, effect.to_string());
             assert!(ja.contains("UV の空間") && ja.contains("「Top」"), "{ja}");
-            assert!(line.is_ascii() && line.contains("\"Top\"") && line.contains("UV space"), "{line}");
+            assert!(
+                line.is_ascii() && line.contains("\"Top\"") && line.contains("UV space"),
+                "{line}"
+            );
             assert!(lines[i + 1..].iter().all(|other| other != line), "{line}");
         }
-        assert!(lines[0].contains("Noise") && !lines[0].contains("(mask)") && lines[0].contains("No Position map"), "{}", lines[0]);
-        assert!(lines[1].contains("Grunge (mask)") && lines[1].contains("baked with other settings"), "{}", lines[1]);
+        assert!(
+            lines[0].contains("Noise")
+                && !lines[0].contains("(mask)")
+                && lines[0].contains("No Position map"),
+            "{}",
+            lines[0]
+        );
+        assert!(
+            lines[1].contains("Grunge (mask)") && lines[1].contains("baked with other settings"),
+            "{}",
+            lines[1]
+        );
         assert!(Lang::Ja.fallback_effect(&effects[1]).contains("（マスク）"));
     }
 
     #[test]
     fn editing_errors_use_the_selected_language() {
-        for error in [CoreError::LayerNotFound, CoreError::ChannelNotFound, CoreError::StrokeActive, CoreError::NoActiveStroke, CoreError::SourceBudgetExceeded, CoreError::StrokeBudgetExceeded, CoreError::WorkingBudgetExceeded, CoreError::Unsupported("塗りつぶしの層には描けない")] {
-            assert_eq!(Lang::Ja.core_error(&error), error.to_string());
+        for error in [
+            CoreError::LayerNotFound,
+            CoreError::ChannelNotFound,
+            CoreError::StrokeActive,
+            CoreError::NoActiveStroke,
+            CoreError::SourceBudgetExceeded,
+            CoreError::StrokeBudgetExceeded,
+            CoreError::WorkingBudgetExceeded,
+            CoreError::Unsupported(Reason::CannotPaintFillLayer),
+        ] {
+            assert!(!Lang::Ja.core_error(&error).is_empty());
             assert!(Lang::En.core_error(&error).is_ascii());
         }
-        let error = CoreError::Unsupported("塗りつぶしの層には描けない");
-        assert_eq!(Lang::En.core_error(&error), "Unsupported: Cannot paint a fill layer");
+        // 同じ誤りは、どの操作でも同じ文（塗るツール・棚・覚えた選択範囲の別の表は無くした）
+        assert_eq!(
+            Lang::Ja.core_error(&CoreError::LayerNotFound),
+            "レイヤーがありません"
+        );
+        assert_eq!(
+            Lang::En.core_error(&CoreError::LayerNotFound),
+            "Layer not found"
+        );
+        for lang in Lang::ALL {
+            assert_eq!(
+                lang.core_error(&CoreError::StrokeActive),
+                super::super::refusals::during_stroke(lang)
+            );
+        }
+        // できない操作は、core の理由の文をそのまま 1 文に（「できない: 理由」のコロンでつないだ形にしない）
+        assert_eq!(
+            Lang::Ja.core_error(&CoreError::Unsupported(Reason::CannotPaintFillLayer)),
+            "塗りつぶしレイヤーには描けない。"
+        );
+        let error = CoreError::Unsupported(Reason::CannotPaintFillLayer);
+        assert_eq!(Lang::En.core_error(&error), "Cannot paint a fill layer.");
+        assert_eq!(
+            Lang::Ja.core_error(&CoreError::InvalidArgument(Reason::PaintAmountRange)),
+            "値が範囲外です（絵の具の量（0〜1））。"
+        );
+        assert_eq!(
+            Lang::En.core_error(&CoreError::InvalidArgument(Reason::PaintAmountRange)),
+            "Invalid value (Paint amount (0–1))."
+        );
     }
     #[test]
     fn clipboard_refusals_use_the_selected_language() {
@@ -1055,57 +1334,32 @@ mod tests {
         ]
         .into_iter()
         .map(CoreError::Clipboard)
-        .chain([CoreError::BatchActive])
+        .chain([CoreError::BatchActive, CoreError::TileUnreadable])
         .collect();
         let english: Vec<String> = errors.iter().map(|e| Lang::En.core_error(e)).collect();
         for (i, (error, en)) in errors.iter().zip(&english).enumerate() {
-            assert_eq!(Lang::Ja.core_error(error), error.to_string());
+            // 取り消しとロックは、両方の言語で決めた文（ロックはどのロックか・親のグループか）。ほかは core の文
+            if !matches!(error, CoreError::Cancelled | CoreError::LayerLocked { .. }) {
+                assert_eq!(Lang::Ja.core_error(error), error.to_string());
+            }
             assert!(en.is_ascii() && !en.is_empty(), "{en}");
             assert!(english[i + 1..].iter().all(|other| other != en), "{en}");
             // 画面に出す理由に、開発用の数（バイト・MiB）は入れない
-            assert!(!error.to_string().chars().any(|c| c.is_ascii_digit()), "{error}");
+            assert!(
+                !error.to_string().chars().any(|c| c.is_ascii_digit()),
+                "{error}"
+            );
             assert!(!en.chars().any(|c| c.is_ascii_digit()), "{en}");
         }
     }
     #[test]
-    fn every_core_reason_has_an_english_text() {
-        // core が CoreError に渡す理由の文は全部、英語の文を持つ（新しい理由を足したらここで落ちる。core_reason に足す）
-        fn sources(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
-            for entry in std::fs::read_dir(dir).unwrap() {
-                let path = entry.unwrap().path();
-                if path.is_dir() {
-                    sources(&path, out);
-                } else if path.extension().is_some_and(|e| e == "rs") {
-                    out.push(path);
-                }
-            }
-        }
-        let mut files = Vec::new();
-        sources(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../pigmentra-core/src"), &mut files);
-        assert!(files.len() > 10);
-        let (mut found, mut missing) = (0, Vec::new());
-        for file in files {
-            let text = std::fs::read_to_string(&file).unwrap();
-            for head in ["CoreError::InvalidArgument(", "CoreError::Unsupported("] {
-                for (at, _) in text.match_indices(head) {
-                    let rest = text[at + head.len()..].trim_start();
-                    let Some(rest) = rest.strip_prefix('"') else { continue };
-                    let reason = &rest[..rest.find('"').unwrap()];
-                    found += 1;
-                    if known_core_reason(reason).is_none() && !reason.is_ascii() {
-                        missing.push(format!("{}: {reason}", file.file_name().unwrap().to_string_lossy()));
-                    }
-                }
-            }
-        }
-        assert!(found > 100, "{found}");
-        assert!(missing.is_empty(), "英語の文が無い理由: {missing:#?}");
-    }
-
-    #[test]
     fn view_and_surface_errors_are_translated_by_kind() {
         use pigmentra_core::geometry::SurfaceStrokeError;
-        let rig = RigError::TooLarge { what: "ボーン", value: 2, limit: 1 };
+        let rig = RigError::TooLarge {
+            what: "ボーン",
+            value: 2,
+            limit: 1,
+        };
         let mut errors = vec![
             ViewError::Stroking,
             ViewError::NoPoseModel,
@@ -1116,8 +1370,14 @@ mod tests {
             ViewError::NoTriangles,
             ViewError::Cancelled,
             ViewError::LoadStopped,
-            ViewError::PoseGeneration { pose: 2, model: Some(1) },
-            ViewError::PoseGeneration { pose: 2, model: None },
+            ViewError::PoseGeneration {
+                pose: 2,
+                model: Some(1),
+            },
+            ViewError::PoseGeneration {
+                pose: 2,
+                model: None,
+            },
             ViewError::PoseMesh,
             ViewError::PoseVertices,
             ViewError::Rig(rig.clone()),
@@ -1128,11 +1388,16 @@ mod tests {
             ViewError::Rig(RigError::BadSkin { mesh: 1 }),
             ViewError::Rig(RigError::BadBlendShape { mesh: 1, shape: 2 }),
             ViewError::Model(ModelError::Io("denied".into())),
-            ViewError::Model(ModelError::FileTooLarge { bytes: 3 << 20, limit: 1 << 20 }),
+            ViewError::Model(ModelError::FileTooLarge {
+                bytes: 3 << 20,
+                limit: 1 << 20,
+            }),
             ViewError::Model(ModelError::Parse("bad".into())),
             ViewError::Model(ModelError::NoMesh),
             ViewError::Model(ModelError::Cancelled),
             ViewError::Model(ModelError::Rig(rig)),
+            ViewError::Model(ModelError::Changed),
+            ViewError::Model(ModelError::NoTake),
         ];
         for e in [
             GeometryError::NonFinite,
@@ -1146,11 +1411,25 @@ mod tests {
         }
         for e in &errors {
             let (ja, en) = (Lang::Ja.view_error(e), Lang::En.view_error(e));
-            assert_eq!(ja, e.to_string());
+            // 読めない FBX・読めないファイルは「何が（なぜ）」の 1 文に組み直す。ほかは core・モデルの文のまま
+            match e {
+                ViewError::Model(m @ (ModelError::Io(_) | ModelError::Parse(_))) => {
+                    assert!(!ja.contains(": ") && ja.ends_with("）。"), "{ja}");
+                    assert_ne!(ja, m.to_string());
+                }
+                _ => assert_eq!(ja, e.to_string()),
+            }
             assert!(en.is_ascii() && !en.is_empty(), "{en}");
             assert_ne!(ja, en);
         }
-        assert_eq!(Lang::En.view_error(&ViewError::Model(ModelError::Rig(RigError::TooLarge { what: "ボーン", value: 2, limit: 1 }))), "Too many bones (2, maximum 1)");
+        assert_eq!(
+            Lang::En.view_error(&ViewError::Model(ModelError::Rig(RigError::TooLarge {
+                what: "ボーン",
+                value: 2,
+                limit: 1
+            }))),
+            "Too many bones (2, maximum 1)"
+        );
         use pigmentra_core::geometry::SamplingError;
         let mut dabs = vec![
             SurfaceStrokeError::TooManyDabs,
@@ -1179,33 +1458,85 @@ mod tests {
 
     const DAB_REFUSALS: [pigmentra_core::geometry::DabRefusal; 8] = {
         use pigmentra_core::geometry::DabRefusal::*;
-        [SnapshotChanged, InvalidArguments, BindingMismatch, TriangleBudget, PixelBudget, VisibilityBudget, BvhBudget, MemoryBudget]
+        [
+            SnapshotChanged,
+            InvalidArguments,
+            BindingMismatch,
+            TriangleBudget,
+            PixelBudget,
+            VisibilityBudget,
+            BvhBudget,
+            MemoryBudget,
+        ]
     };
 
     /// 3D の塗りの断りの文に、内部の言葉を使わない・短い・日英で別々の文であることを確かめる（共通の見張り）。
-    fn assert_users_words(seen: &mut std::collections::BTreeSet<String>, label: &str, ja: &str, en: &str) {
-        assert!(ja.chars().count() <= 40 && !ja.ends_with('。'), "{label}: {ja}");
-        assert!(en.is_ascii() && en.len() <= 70 && !en.ends_with('.'), "{label}: {en}");
-        assert!(seen.insert(ja.into()) && seen.insert(en.into()), "{label}: 別々の文");
+    fn assert_users_words(
+        seen: &mut std::collections::BTreeSet<String>,
+        label: &str,
+        ja: &str,
+        en: &str,
+    ) {
+        assert!(
+            ja.chars().count() <= 40 && !ja.ends_with('。'),
+            "{label}: {ja}"
+        );
+        assert!(
+            en.is_ascii() && en.len() <= 70 && !en.ends_with('.'),
+            "{label}: {en}"
+        );
+        assert!(
+            seen.insert(ja.into()) && seen.insert(en.into()),
+            "{label}: 別々の文"
+        );
         let lower = en.to_ascii_lowercase();
-        for word in ["bvh", "budget", "ray", "snapshot", "triangle", "mesh", "dab", "chart", "lookup", "sampling", "binding"] {
+        for word in [
+            "bvh", "budget", "ray", "snapshot", "triangle", "mesh", "dab", "chart", "lookup",
+            "sampling", "binding",
+        ] {
             assert!(!lower.contains(word), "{label}: {en}");
         }
-        for word in ["BVH", "予算", "レイ", "スナップショット", "三角形", "メッシュ", "ダブ", "参照", "図"] {
+        for word in [
+            "BVH",
+            "予算",
+            "レイ",
+            "スナップショット",
+            "三角形",
+            "メッシュ",
+            "ダブ",
+            "参照",
+            "図",
+        ] {
             assert!(!ja.contains(word), "{label}: {ja}");
         }
     }
 
-    /// 3D のブラシのストロークで塗れなかった理由の 8 つの文は、内部の言葉（BVH・予算・レイ・スナップショット）を使わず、短く、日英で別々の文になる。
-    /// どれもその打ち・写しだけを飛ばしてストロークは残るので、「取り消し」を言わず、塗れなかった所があると言う。
+    /// 3D のブラシのストロークで塗れなかった理由の 8 つの文。2D のストロークと同じく、どれもストロークごと取り消すので「取り消し」を言う。
+    /// 1 回の操作のメモリが足りないときは、2D の予算を超えたとき（`CoreError::StrokeBudgetExceeded`。設定のウィンドウの名前で言う）と
+    /// 同じ文。ほかの 7 つは内部の言葉（BVH・予算・レイ・スナップショット）を使わず、短く、日英で別々の文になる。
     #[test]
-    fn dab_refusals_are_told_in_the_users_words() {
+    fn dab_refusals_cancel_the_stroke_and_the_memory_one_is_the_2d_sentence() {
+        use pigmentra_core::geometry::{DabRefusal, SurfaceStrokeError};
         let mut seen = std::collections::BTreeSet::new();
         for refusal in DAB_REFUSALS {
             let (ja, en) = (Lang::Ja.dab_refusal(refusal), Lang::En.dab_refusal(refusal));
+            assert!(
+                ja.contains("取り消") && en.to_ascii_lowercase().contains("cancelled"),
+                "{refusal:?}: {ja} / {en}"
+            );
+            for lang in [Lang::Ja, Lang::En] {
+                assert_eq!(
+                    lang.surface_error(&SurfaceStrokeError::Dab(refusal)),
+                    lang.dab_refusal(refusal),
+                    "{refusal:?}"
+                );
+            }
+            if refusal == DabRefusal::MemoryBudget {
+                assert_eq!(ja, Lang::Ja.core_error(&CoreError::StrokeBudgetExceeded));
+                assert_eq!(en, Lang::En.core_error(&CoreError::StrokeBudgetExceeded));
+                continue;
+            }
             assert_users_words(&mut seen, &format!("{refusal:?}"), ja, en);
-            assert!(!ja.contains("取り消") && ja.ends_with("所があります"), "{refusal:?}: {ja}");
-            assert!(en.starts_with("Some parts were not painted"), "{refusal:?}: {en}");
         }
     }
 
@@ -1217,15 +1548,24 @@ mod tests {
         use pigmentra_core::paths::Error;
         let mut seen = std::collections::BTreeSet::new();
         for refusal in DAB_REFUSALS {
-            let (ja, en) = (Lang::Ja.path_dab_refusal(refusal), Lang::En.path_dab_refusal(refusal));
+            let (ja, en) = (
+                Lang::Ja.path_dab_refusal(refusal),
+                Lang::En.path_dab_refusal(refusal),
+            );
             assert_users_words(&mut seen, &format!("{refusal:?}"), ja, en);
             for (lang, text) in [(Lang::Ja, ja), (Lang::En, en)] {
-                assert_eq!(crate::pathtool::path_error_text(lang, &Error::Dab(refusal)), text, "{refusal:?}");
+                assert_eq!(path_error(lang, &Error::Dab(refusal)), text, "{refusal:?}");
             }
             for part in ["一部", "所があります", "Some parts"] {
-                assert!(!ja.contains(part) && !en.contains(part), "{refusal:?}: {ja} / {en}");
+                assert!(
+                    !ja.contains(part) && !en.contains(part),
+                    "{refusal:?}: {ja} / {en}"
+                );
             }
-            assert!(ja.ends_with("塗れませんでした") && en.starts_with("Not painted"), "{refusal:?}: {ja} / {en}");
+            assert!(
+                ja.ends_with("塗れませんでした") && en.starts_with("Not painted"),
+                "{refusal:?}: {ja} / {en}"
+            );
         }
     }
 
@@ -1249,7 +1589,10 @@ mod tests {
         for e in &errors {
             let (ja, en) = (Lang::Ja.surface_error(e), Lang::En.surface_error(e));
             assert_users_words(&mut seen, &format!("{e:?}"), &ja, &en);
-            assert!(ja.contains("取り消") && en.starts_with("Cancelled"), "{e:?}: {ja} / {en}");
+            assert!(
+                ja.contains("取り消") && en.starts_with("Cancelled"),
+                "{e:?}: {ja} / {en}"
+            );
         }
     }
 
@@ -1260,9 +1603,13 @@ mod tests {
         let errors = [
             Error::InvalidData("正本が不正".into()),
             Error::Budget("アーカイブの予算超過です".into()),
-            Error::Unwritable(Unwritable::ManualIdColors),
+            Error::Unwritable(Unwritable::GeneratorRampMixing),
             Error::SaveConflict("保存先が外部で変更されています".into()),
-            Error::UnsupportedFormat { format: 99, app: "FuturePainter".into(), version: "9.0".into() },
+            Error::UnsupportedFormat {
+                format: 99,
+                app: "FuturePainter".into(),
+                version: "9.0".into(),
+            },
             Error::from(std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
             Error::from(CoreError::StrokeActive),
             Error::from(CoreError::SourceBudgetExceeded),
@@ -1284,10 +1631,12 @@ mod tests {
         }
         // 日本語は診断（どの項目か・どの予算か）を保つ。英語は種類を言い、診断の日本語は出さない
         assert!(Lang::Ja.io_error(&errors[0]).contains("正本が不正"));
-        assert!(Lang::Ja.io_error(&errors[1]).contains("アーカイブの予算超過"));
-        assert!(Lang::Ja.io_error(&errors[2]).contains("ID の色"));
+        assert!(Lang::Ja
+            .io_error(&errors[1])
+            .contains("アーカイブの予算超過"));
+        assert!(Lang::Ja.io_error(&errors[2]).contains("混色"));
         assert!(Lang::En.io_error(&errors[1]).contains("limit exceeded"));
-        assert!(Lang::En.io_error(&errors[2]).contains("Manual ID colors"));
+        assert!(Lang::En.io_error(&errors[2]).contains("Color mixing"));
         // 別の保存が進行中の衝突は、外で変わった衝突と日英どちらでも言い分ける
         assert_eq!(Lang::En.io_error(&errors[8]), "Another save is in progress");
         assert!(Lang::En.io_error(&errors[3]).contains("changed"));
@@ -1296,20 +1645,31 @@ mod tests {
         assert!(Lang::En.io_error(&errors[12]).contains("deleted or moved"));
         assert!(Lang::Ja.io_error(&errors[12]).contains("消されています"));
         // 保存先の周りの不具合は、データの不正（InvalidData の汎用文）にも「外で変わった」にも見せず、場所が理由だと言う
-        for (i, key) in [(9, "Backup location is not a folder"), (10, "link"), (11, "lock file")] {
+        for (i, key) in [
+            (9, "Backup location is not a folder"),
+            (10, "link"),
+            (11, "lock file"),
+        ] {
             let en = Lang::En.io_error(&errors[i]);
-            assert!(en.contains(key) && !en.contains("changed") && !en.contains("Invalid"), "{en}");
+            assert!(
+                en.contains(key) && !en.contains("changed") && !en.contains("Invalid"),
+                "{en}"
+            );
         }
     }
 
-    /// 保存が実際に返す「置き場の不具合」の理由が、英語の窓でも言い分けられる（理由の文を書き換えて、表の対応が外れても気づく）。
+    /// 保存が実際に返す「置き場の不具合」の理由が、英語のウィンドウでも言い分けられる（理由の文を書き換えて、表の対応が外れても気づく）。
     #[test]
     fn real_save_refusals_about_the_place_are_told_in_english() {
         use pigmentra_io::{Error, SaveTarget};
-        let dir = std::env::temp_dir().join(format!("pigmentra-app-save-places-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pigmentra-app-save-places-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let sample = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../pigmentra-io/tests/fixtures/format1.pgt"));
+        let sample = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pigmentra-io/tests/fixtures/format1.pgt"
+        ));
         let open = |name: &str| {
             let path = dir.join(name);
             std::fs::write(&path, sample).unwrap();
@@ -1339,22 +1699,39 @@ mod tests {
 
     /// 保存先の名前と、保存の直前に外から作られた新規の保存先の拒否も、日英どちらでも言い分けられる。
     #[test]
-    fn real_save_refusals_about_the_name_and_a_target_created_elsewhere_are_told_in_both_languages() {
+    fn real_save_refusals_about_the_name_and_a_target_created_elsewhere_are_told_in_both_languages()
+    {
         use pigmentra_io::{Error, Project, SaveTarget};
-        let dir = std::env::temp_dir().join(format!("pigmentra-app-save-names-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("pigmentra-app-save-names-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let sample = include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../pigmentra-io/tests/fixtures/format1.pgt"));
+        let sample = include_bytes!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../pigmentra-io/tests/fixtures/format1.pgt"
+        ));
         let project = Project::read(sample).unwrap();
         let error = SaveTarget::create(dir.join("a.txt")).unwrap_err();
         assert!(matches!(error, Error::SaveConflict(_)), "{error:?}");
-        assert!(Lang::Ja.io_error(&error).contains(".pgt") && !Lang::Ja.io_error(&error).is_ascii());
-        assert_eq!(Lang::En.io_error(&error), "The file name must end with .pgt");
+        assert!(
+            Lang::Ja.io_error(&error).contains(".pgt") && !Lang::Ja.io_error(&error).is_ascii()
+        );
+        assert_eq!(
+            Lang::En.io_error(&error),
+            "The file name must end with .pgt"
+        );
         let mut target = SaveTarget::create(dir.join("b.pgt")).unwrap();
         std::fs::write(dir.join("b.pgt"), b"made elsewhere").unwrap();
         let error = target.save(&project).unwrap_err();
-        assert!(Lang::Ja.io_error(&error).contains("外部で作られました"), "{}", Lang::Ja.io_error(&error));
-        assert_eq!(Lang::En.io_error(&error), "A file appeared at the save target; not overwritten");
+        assert!(
+            Lang::Ja.io_error(&error).contains("外部で作られました"),
+            "{}",
+            Lang::Ja.io_error(&error)
+        );
+        assert_eq!(
+            Lang::En.io_error(&error),
+            "A file appeared at the save target; not overwritten"
+        );
         assert_eq!(std::fs::read(dir.join("b.pgt")).unwrap(), b"made elsewhere");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -1374,8 +1751,11 @@ mod tests {
             ErrorKind::FileTooLarge,
             ErrorKind::Other,
         ];
-        for lang in Lang::ALL {
-            let texts: Vec<String> = kinds.iter().map(|k| lang.file_error(&Error::from(*k))).collect();
+        for lang in [Lang::Ja, Lang::En] {
+            let texts: Vec<String> = kinds
+                .iter()
+                .map(|k| lang.file_error(&Error::from(*k)))
+                .collect();
             for (i, a) in texts.iter().enumerate() {
                 assert_eq!(a.is_ascii(), lang == Lang::En, "{lang:?} {a}");
                 assert!(!a.contains("OS"), "{a}");
@@ -1398,28 +1778,44 @@ mod tests {
             Note::Migrated { format: 2 },
             Note::MaterialRefsMigrated { format: 3 },
             Note::UnknownEntryKept("future.bin".into()),
-            Note::SetNotConvertible { set: "Skin".into(), issue: "layers[2].filters（フィルター・ジェネレーター）".into() },
+            Note::SetNotConvertible {
+                set: "Skin".into(),
+                issue: "layers[2].filters（フィルター・ジェネレーター）".into(),
+            },
             Note::SmartResourceKept("Rust".into()),
             Note::BrushKept,
         ];
         let english: Vec<String> = notes.iter().map(|n| Lang::En.project_note(n)).collect();
         for (i, (note, en)) in notes.iter().zip(&english).enumerate() {
             assert_eq!(Lang::Ja.project_note(note), note.to_string());
-            assert!(en.chars().all(|c| (c as u32) < 0x3000) && !en.is_empty(), "{en}");
+            assert!(
+                en.chars().all(|c| (c as u32) < 0x3000) && !en.is_empty(),
+                "{en}"
+            );
             assert!(english[i + 1..].iter().all(|other| other != en));
         }
         // 件数だけでなく、名前・形式・項目のキーが読める
         assert!(english[1].contains('2') && english[2].contains('3'));
         assert!(english[3].contains("future.bin") && english[5].contains("Rust"));
-        assert!(english[4].contains("Skin") && english[4].contains("layers[2].filters") && !english[4].contains("ジェネレーター"));
+        assert!(
+            english[4].contains("Skin")
+                && english[4].contains("layers[2].filters")
+                && !english[4].contains("ジェネレーター")
+        );
 
-        let issues: Vec<String> = ["layers[0].locks（ロック）", "manual_id_colors（手動の ID 色）", "layers[1].filters（フィルター・ジェネレーター）", "layers[2].anchor（Anchor）", "layers[3].anchor（Anchor）"]
-            .into_iter()
-            .map(String::from)
-            .collect();
+        let issues: Vec<String> = [
+            "layers[0].locks（ロック）",
+            "manual_id_colors（手動の ID 色）",
+            "layers[1].filters（フィルター・ジェネレーター）",
+            "layers[2].anchor（Anchor）",
+            "layers[3].anchor（Anchor）",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
         let ja = Lang::Ja.unsupported_features(&issues);
         assert!(ja.contains("ロック") && ja.contains("ほか 2 件"), "{ja}");
         let en = Lang::En.unsupported_features(&issues);
-        assert_eq!(en, "Unsupported document features (layers[0].locks, manual_id_colors, layers[1].filters and 2 more)");
+        assert_eq!(en, "Unsupported project features (layers[0].locks, manual_id_colors, layers[1].filters and 2 more)");
     }
 }

@@ -1,10 +1,15 @@
-//! Unity 版の C# の Core の出力（tests/golden、tools/csharp-golden/run.sh で作る）とのバイト一致。
-//! 台本（golden/cases.txt）を C# と同じ規則で走らせ、出来事の行（ダブの数・Undo の結果・断られた命令）と出力の画素を比べる。
-//! 乱数・台本の読み方は tools/csharp-golden/Golden.cs と揃えてある（片方を変えたら両方を変える）。
+//! 正解の出力（tests/golden）とのバイト一致。台本（golden/cases.txt）を走らせ、出来事の行（ダブの数・Undo の結果・断られた命令）と
+//! 出力の画素を比べる。正解はもと Unity 版の C# の Core の出力を引き継いだ物（作り直すときは Rust の出力から作る）で、合成の式が f32 のこの crate の
+//! 式になってから、合成を通る出力（.rgba と sweeps の行）はこの crate で撮り直した（`PIGMENTRA_GOLDEN_UPDATE=1` で違った正解だけを
+//! 書き直す。撮り直したら差分を見て、意図した変化だけかを確かめる）。Normal のチャンネルの合成も f32 の式になってから撮り直した
+//! （normal_stack・channels・sweeps の nblend・nclip・nfade）。ブラシの画素も f32 の式になってから撮り直した（brush_*・dyn_texture・
+//! fx_blur・stencil_parallel の 1 段の差）。ダブの数・位置・Undo などの出来事の行は C# と同じ。
 //! 一致を確かめたのは同じ libm（Linux の glibc）の上だけ。exp・sin・cos・tan・atan・pow などを通る事例（ブラシの回転・傾き、ぼかしの小さい
 //! 半径、放射状の対称など）は、別の libm（Windows など）では 1 ULP ずれ得る。
+//! 束に入れず直下の 1 本: ワーカーの閾値（`pigmentra_core::brush::set_parallel_dab_pixels`。プロセスで 1 つ）を最初の試験で 1 にして戻さず、並列の経路を通ったダブがあることを確かめる。束のほかの試験の経路を変え、ほかの試験が閾値を変えると外れる。
 #![allow(clippy::chunks_exact_to_as_chunks)]
 
+use pigmentra_core::Reason;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -103,13 +108,45 @@ fn golden_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden")
 }
 
+/// 正解の撮り直しの間か（`PIGMENTRA_GOLDEN_UPDATE`）。撮り直しでは、違った正解を今の出力で書き直し、比べの失敗にしない。
+fn updating() -> bool {
+    std::env::var_os("PIGMENTRA_GOLDEN_UPDATE").is_some()
+}
+
+/// index.txt の事例 `name` の出来事の行を `lines` に書き換える（撮り直し）。
+fn rewrite_case_events(name: &str, lines: &[String]) {
+    let path = golden_dir().join("index.txt");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let mut out = String::new();
+    let mut skipping = false;
+    for line in text.lines() {
+        if line.starts_with("case ") {
+            skipping = line.starts_with(&format!("case {name} params="));
+            out.push_str(line);
+            out.push('\n');
+            if skipping {
+                for l in lines {
+                    out.push_str(l);
+                    out.push('\n');
+                }
+            }
+            continue;
+        }
+        if !skipping {
+            out.push_str(line);
+            out.push('\n');
+        }
+    }
+    std::fs::write(&path, out).unwrap();
+}
+
 /// 事例の名前 → (params の指紋, 出来事の行)。
 type Index = HashMap<String, (String, Vec<String>)>;
 
 /// index.txt: 事例ごとの params の指紋と出来事の行。
 fn read_index() -> (Vec<String>, Index) {
     let text = std::fs::read_to_string(golden_dir().join("index.txt"))
-        .expect("index.txt が無い（tools/csharp-golden/run.sh で作る）");
+        .expect("index.txt が無い（Rust の出力から作る）");
     let mut order = Vec::new();
     let mut map: HashMap<String, (String, Vec<String>)> = HashMap::new();
     let mut current: Option<String> = None;
@@ -201,6 +238,7 @@ impl BrushBuild {
             depth: self.depth,
             scale: self.scale,
             mode: pigmentra_core::TextureMode::Multiply,
+            angle: 0.0,
         });
         self.brush.effect = match self.effect {
             None | Some("Paint") => BrushEffect::Paint,
@@ -219,7 +257,7 @@ fn dual(b: &mut BrushBuild) -> &mut DualBrush {
     b.brush.dual.as_mut().expect("dual= の前に d のキー")
 }
 
-/// M1 より後のブラシのキー（tools/csharp-golden/Golden.cs の BrushKey と同じ並び・同じ読み方）。
+/// M1 より後のブラシのキー。
 fn brush_key(c: &mut CaseRun, b: &mut BrushBuild, k: &str, v: &str) -> bool {
     let br = &mut b.brush;
     match k {
@@ -260,9 +298,9 @@ fn brush_key(c: &mut CaseRun, b: &mut BrushBuild, k: &str, v: &str) -> bool {
         "fadesize" => br.controls.fade_size = int(v) as u32,
         "fadeop" => br.controls.fade_opacity = int(v) as u32,
         "fadeflow" => br.controls.fade_flow = int(v) as u32,
-        "tiltsize" => br.controls.tilt_size = flag(v),
-        "tiltop" => br.controls.tilt_opacity = flag(v),
-        "tiltflow" => br.controls.tilt_flow = flag(v),
+        "tiltsize" => br.influences.size.tilt.on = flag(v),
+        "tiltop" => br.influences.opacity.tilt.on = flag(v),
+        "tiltflow" => br.influences.flow.tilt.on = flag(v),
         "tiltangle" => br.controls.tilt_angle = flag(v),
         "effect" => {
             b.effect = Some(match v {
@@ -317,6 +355,7 @@ fn brush_key(c: &mut CaseRun, b: &mut BrushBuild, k: &str, v: &str) -> bool {
                 mode,
                 center,
                 count,
+                angle: 0.0,
             };
         }
         "dmode" => {
@@ -330,7 +369,7 @@ fn brush_key(c: &mut CaseRun, b: &mut BrushBuild, k: &str, v: &str) -> bool {
     true
 }
 
-/// 中身を書く先: 層のチャンネルか、層のマスク（アルファだけ）。
+/// 中身を書く先: レイヤーのチャンネルか、レイヤーのマスク（アルファだけ）。
 #[derive(Clone, Copy)]
 enum Into {
     Channel(LayerId, Channel),
@@ -423,14 +462,14 @@ fn surface_bytes(surface: &pigmentra_core::Surface) -> Vec<u8> {
     surface.to_canvas_bytes()
 }
 
-/// 層の番号（今の並び、下から 0）か @名前。
+/// レイヤーの番号（今の並び、下から 0）か @名前。
 fn layer_index(doc: &Document, s: &str) -> usize {
     match s.strip_prefix('@') {
         Some(name) => doc
             .layers()
             .iter()
             .position(|l| l.name() == name)
-            .unwrap_or_else(|| panic!("層の名前: {s}")),
+            .unwrap_or_else(|| panic!("レイヤーの名前: {s}")),
         None => int(s) as usize,
     }
 }
@@ -500,7 +539,7 @@ fn channel_word(ch: Channel) -> String {
     }
 }
 
-/// ステンシルの画像（Golden.cs の StencilPixels と同じ）: grey:種:W:H、color:種:W:H、varied:W:H、half:W:H。
+/// ステンシルの画像: grey:種:W:H、color:種:W:H、varied:W:H、half:W:H。
 fn stencil_pixels(spec: &str) -> (Vec<u8>, usize, usize) {
     let q: Vec<&str> = spec.split(':').collect();
     let seeded = q[0] == "grey" || q[0] == "color";
@@ -575,7 +614,11 @@ fn command(c: &mut CaseRun, t: &[&str]) -> Result<(), pigmentra_core::CoreError>
     r
 }
 
-fn command_on(c: &mut CaseRun, doc: &mut Document, t: &[&str]) -> Result<(), pigmentra_core::CoreError> {
+fn command_on(
+    c: &mut CaseRun,
+    doc: &mut Document,
+    t: &[&str],
+) -> Result<(), pigmentra_core::CoreError> {
     match t[0] {
         "layer" => {
             let id = doc.add_layer(t[1])?;
@@ -745,9 +788,9 @@ fn command_on(c: &mut CaseRun, doc: &mut Document, t: &[&str]) -> Result<(), pig
                     "opacity" => s.opacity = num(c, v),
                     "flow" => s.flow = num(c, v),
                     "color" => s.color = color(v),
-                    "psize" => s.pressure_size = v == "1",
-                    "popacity" => s.pressure_opacity = v == "1",
-                    "pflow" => s.pressure_flow = v == "1",
+                    "psize" => b.brush.influences.size.pressure.on = v == "1",
+                    "popacity" => b.brush.influences.opacity.pressure.on = v == "1",
+                    "pflow" => b.brush.influences.flow.pressure.on = v == "1",
                     "erase" => s.erase = v == "1",
                     "channel" => ch = channel(v),
                     _ => {
@@ -983,8 +1026,10 @@ fn command_on(c: &mut CaseRun, doc: &mut Document, t: &[&str]) -> Result<(), pig
                 "layer" => {
                     let ch = t.get(3).map_or(Channel::Color, |s| channel(s));
                     let layer = &doc.layers()[layer_index(doc, t[2])];
+                    // 面の無いチャンネル（ストロークで作った面を Undo で外した後など）は、全部透明の画素として書き出す
+                    let empty = || vec![0; doc.width() as usize * doc.height() as usize * 4];
                     (
-                        surface_bytes(layer.surface(ch).expect("面")),
+                        layer.surface(ch).map_or_else(empty, surface_bytes),
                         format!("layer {} {}{size}", t[2], channel_word(ch)),
                     )
                 }
@@ -1057,7 +1102,7 @@ fn command_on(c: &mut CaseRun, doc: &mut Document, t: &[&str]) -> Result<(), pig
             let sel = doc
                 .selection()
                 .cloned()
-                .ok_or(CoreError::Unsupported("選択範囲が無い"))?;
+                .ok_or(CoreError::Unsupported(Reason::NoSelection))?;
             let budget = pigmentra_core::selection::DEFAULT_WORKING_BUDGET_BYTES;
             let next = match t[1] {
                 "grow" => sel.grow(radius(t[2])?, budget)?,
@@ -1135,10 +1180,10 @@ fn combine_mode(s: &str) -> SelectionCombine {
 
 /// 半径（C# は int を受けて負を断る）。
 fn radius(s: &str) -> Result<u32, CoreError> {
-    u32::try_from(int(s)).map_err(|_| CoreError::InvalidArgument("radius"))
+    u32::try_from(int(s)).map_err(|_| CoreError::InvalidArgument(Reason::Radius))
 }
 
-/// 選択範囲の形（Golden.cs の Shape と同じ書き方）。
+/// 選択範囲の形。
 fn shape(c: &mut CaseRun, doc: &Document, t: &[&str]) -> Result<SelectionMask, CoreError> {
     Ok(match t[0] {
         "rect" => SelectionMask::rectangle(doc, int(t[1]), int(t[2]), int(t[3]), int(t[4])),
@@ -1161,12 +1206,12 @@ fn shape(c: &mut CaseRun, doc: &Document, t: &[&str]) -> Result<SelectionMask, C
                 Some(layer_at(doc, t[1]))
             };
             // C# は int を受けて範囲の外を断る
-            let seed_x =
-                u32::try_from(int(t[3])).map_err(|_| CoreError::InvalidArgument("seed"))?;
-            let seed_y =
-                u32::try_from(int(t[4])).map_err(|_| CoreError::InvalidArgument("seed"))?;
+            let seed_x = u32::try_from(int(t[3]))
+                .map_err(|_| CoreError::InvalidArgument(Reason::SeedOutsideCanvas))?;
+            let seed_y = u32::try_from(int(t[4]))
+                .map_err(|_| CoreError::InvalidArgument(Reason::SeedOutsideCanvas))?;
             let tolerance =
-                u8::try_from(int(t[5])).map_err(|_| CoreError::InvalidArgument("tolerance"))?;
+                u8::try_from(int(t[5])).map_err(|_| CoreError::InvalidArgument(Reason::Amount))?;
             SelectionMask::magic_wand(
                 doc,
                 layer,
@@ -1266,8 +1311,8 @@ fn first_difference(expected: &[u8], actual: &[u8], width: usize) -> String {
 }
 
 #[test]
-fn cases_match_the_csharp_core_byte_for_byte() {
-    // ワーカーで描く経路も C# の出力とバイト一致することを確かめる。既定のしきい値は画素ごとの時間の見積もりで決まり、速いブラシの
+fn cases_match_the_recorded_outputs_byte_for_byte() {
+    // ワーカーで描く経路も正解とバイト一致することを確かめる。既定のしきい値は画素ごとの時間の見積もりで決まり、速いブラシの
     // 大きなダブは直列で描くので、箱の大きさの下限を 1 にして、複数のタイルにかかるダブは全部ワーカーで描かせる（一度だけ決めて戻さない）
     static FORCE_WORKERS: std::sync::Once = std::sync::Once::new();
     FORCE_WORKERS.call_once(|| {
@@ -1278,9 +1323,13 @@ fn cases_match_the_csharp_core_byte_for_byte() {
     let mut failures = String::new();
     let mut outputs = 0;
     let mut bytes = 0;
+    let mut updated = 0;
     for (name, c) in &cases {
         let Some((params, events)) = index.get(name) else {
-            let _ = writeln!(failures, "{name}: index.txt に無い（run.sh で作り直す）");
+            let _ = writeln!(
+                failures,
+                "{name}: index.txt に無い（Rust の出力から作り直す）"
+            );
             continue;
         };
         if *params != c.params.hex() {
@@ -1319,17 +1368,25 @@ fn cases_match_the_csharp_core_byte_for_byte() {
                 .parse()
                 .unwrap();
             if expected != *out {
-                let _ = writeln!(
-                    failures,
-                    "{name} の出力 {n}（{line}）: {}",
-                    first_difference(&expected, out, width)
-                );
+                if updating() {
+                    std::fs::write(&path, out).unwrap();
+                    updated += 1;
+                } else {
+                    let _ = writeln!(
+                        failures,
+                        "{name} の出力 {n}（{line}）: {}",
+                        first_difference(&expected, out, width)
+                    );
+                }
             }
             outputs += 1;
             bytes += out.len();
         }
     }
-    assert!(failures.is_empty(), "C# の Core と違う:\n{failures}");
+    assert!(failures.is_empty(), "正解と違う:\n{failures}");
+    if updated > 0 {
+        eprintln!("正解を撮り直した出力: {updated}");
+    }
     let parallel: u64 = cases.iter().map(|(_, c)| c.parallel_dabs).sum();
     let by_case: Vec<String> = cases
         .iter()
@@ -1346,14 +1403,14 @@ fn cases_match_the_csharp_core_byte_for_byte() {
         cases.len()
     );
     eprintln!(
-        "C# の Core とバイト一致: {} 事例、{outputs} 出力、{bytes} バイト（ワーカーで描いたダブ {parallel}: {}）",
+        "正解とバイト一致: {} 事例、{outputs} 出力、{bytes} バイト（ワーカーで描いたダブ {parallel}: {}）",
         cases.len(),
         by_case.join(", ")
     );
 }
 
 #[test]
-fn pixel_formulas_match_the_csharp_core_on_random_sweeps() {
+fn pixel_formulas_match_the_recorded_sweeps() {
     let (_, index) = read_index();
     let (_, events) = index.get("sweeps").expect("sweeps が無い");
     let mut mine = Vec::new();
@@ -1422,6 +1479,11 @@ fn pixel_formulas_match_the_csharp_core_on_random_sweeps() {
             mine.push(format!("sweep adjust{k}_{} {}", m.name(), f.hex()));
         }
     }
+    if updating() && *events != mine {
+        rewrite_case_events("sweeps", &mine);
+        eprintln!("sweeps の行を撮り直した");
+        return;
+    }
     let wrong: Vec<_> = events
         .iter()
         .zip(&mine)
@@ -1431,7 +1493,7 @@ fn pixel_formulas_match_the_csharp_core_on_random_sweeps() {
     assert_eq!(events.len(), mine.len());
     assert!(
         wrong.is_empty(),
-        "画素の式が C# と違う:\n{}",
+        "画素の式が正解と違う:\n{}",
         wrong.join("\n")
     );
 }
@@ -1448,7 +1510,7 @@ fn region_composite_equals_the_per_pixel_reference() {
     }
 }
 
-/// ブラシの式の掃引（Golden.cs の BrushSweeps と同じ乱数・同じ順）: System.Random の列、組み込みの筆先の画素、筆先の双線形、
+/// ブラシの式の掃引: System.Random の列、組み込みの筆先の画素、筆先の双線形、
 /// 色の変化、デュアルの合わせ方、ペンの傾き、曲線の点、HSV。
 #[test]
 fn brush_formulas_match_the_csharp_core_on_sweeps() {
@@ -1537,6 +1599,7 @@ fn brush_formulas_match_the_csharp_core_on_sweeps() {
                 brightness,
                 purity,
                 per_tip: true,
+                ..ColorDynamics::default()
             };
             let mut r = NetRandom::new((rng.next() & 0x7fffffff) as i32);
             for _ in 0..8 {
@@ -1593,7 +1656,10 @@ fn brush_formulas_match_the_csharp_core_on_sweeps() {
         if bit_exact {
             mine.push(format!("sweep pen_tilt {}", f.hex()));
         } else {
-            assert!(worst <= 4, "ペンの傾きの式が OS に依らない実装から {worst} ulp 離れている");
+            assert!(
+                worst <= 4,
+                "ペンの傾きの式が OS に依らない実装から {worst} ulp 離れている"
+            );
             let expected = events
                 .iter()
                 .find(|e| e.starts_with("sweep pen_tilt "))
@@ -1732,7 +1798,11 @@ fn portable_pen_tilt(tilt_x: f64, tilt_y: f64) -> (f64, f64) {
 fn ulps(a: f64, b: f64) -> u64 {
     let key = |v: f64| {
         let bits = v.to_bits() as i64;
-        if bits < 0 { i64::MIN - bits } else { bits }
+        if bits < 0 {
+            i64::MIN - bits
+        } else {
+            bits
+        }
     };
     key(a).abs_diff(key(b))
 }

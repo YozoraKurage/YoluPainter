@@ -1,8 +1,9 @@
 //! 配布用の写し: 開いている .pgt から、作った人が気づかないまま残る物を除いた写しを作る。
 //!
-//! .pgt は販売物に含まれることがある。作業用のファイルには、取り込んだ PSD の原本・どの層にも使われていない棚の素材・取り込んだ元のパス・モデルの
-//! 場所・焼いたメッシュマップ・Unity のマテリアルの値・古い状態のエントリ・知らないエントリが残るので、写しを書くときに種類ごとに除く
-//! （[`Removal`]。目録は [`Project::distribution_inventory`]、写しは [`Project::for_distribution`]）。作業用のファイルは変えない。
+//! .pgt は販売物に含まれることがある。作業用のファイルには、取り込んだ PSD の原本・どのレイヤーにも使われていない棚の素材・取り込んだ元のパス・モデルの
+//! 場所・焼いたメッシュマップ・Unity のマテリアルの値・古い状態のエントリ・知らないエントリが残るので、写しを書くときに除く
+//! （アセット以外は種類ごと＝[`Removal`]、アセットは 1 つずつ＝ID の集まり。目録は [`Project::distribution_inventory`]、写しは
+//! [`Project::for_distribution`]）。作業用のファイルは変えない。
 //!
 //! 写しは今のファイルと同じ形式（形式 7。名前を付けて残した選択範囲を残す写しは 8。正本の版は変えない）で、除くのは次の物だけ。除くものは、Unity 版（0.2.0）の読み手がどれも無くてよい（PSD の原本・
 //! 状態のエントリ・派生のエントリ）か、索引と合わせて書き直す（棚）物だけで、`resources.json` の並びにある物は並びと中身が必ず揃う（並びが
@@ -11,12 +12,16 @@
 //! Unity 版の読み手のコードと形式の決まりを読んで確かめたもので、Unity では開いていない。スタンドアロン版では、写しを読み直す試験で確かめる。
 //!
 //! - PSD の原本: `sets/<ID>/imported-original.psd`。
-//! - 使っていない棚の物: どのセットの層（正本の ID の項目）からも、見た目の設定（`look.json`）からも指されない `resources.json` の項目と中身。
-//!   使っているかは [`Project::used_resource_ids`] の 1 か所で決める。
+//! - アセット: 呼び出し側が ID で選んだ `resources.json` の項目と中身（使っている物も選べる。選ばれた物を指すレイヤー・見た目の設定は、写しでは
+//!   「無い物」として開く）。使っているかは [`Project::used_resource_ids`] の 1 か所で決め、目録の [`ShelfItem::used`] と、既定の選び
+//!   （[`Project::unused_resources`] ＝使っていない物）に使う。
 //! - 出どころのパス: 棚の項目の `origin` のうち `file`（絶対のパス）・`unityAsset`（Assets の中のパス）・`library`（置き場の相対パス）を `none` に。
-//!   使っている棚の項目は残し、出どころだけを外す。内蔵（`builtIn`）はキーと版だけでパスではないので残す。
+//!   使っている棚の項目は残し、出どころだけを外す。内蔵（`builtIn`）はキーと版だけでパスではないので残す。テキストレイヤーのフォントのファイル
+//!   （`font_kind` 1）の `font_path`（絶対のパス。利用者が入れたフォントは、場所にユーザー名を含みうる）は、ディレクトリを外してファイル名だけにする
+//!   （`font_sha256`・`font_family`・`font_postscript`・`font_weight`・`font_italic` は残す。開くときは中身の SHA-256 と名前で探し、相対の道は使わない）。
 //! - モデルの参照: `view.json` の `standaloneModel` と、モデルの GUID（空にする）、モデルの中のレンダラーの目（空にする）、根の `pose.json`
-//!   （モデルのポーズ。どのモデルのものか分からなくなる）。
+//!   （モデルのポーズ。どのモデルのものか分からなくなる）、根の `livelink.json`（Live Link で開いたモデルの記録。FBX と絵のファイルの絶対の場所・
+//!   Unity のプロジェクトの場所・書き出しの置き場を持つ。ポーズも入っているので、モデルの参照と一緒に除く）。
 //! - メッシュマップ: `sets/<ID>/meshmap-*.bin`（モデルの形から焼いた派生物。焼き直せる）。
 //! - Unity の値: `look.json` の `received`（Live Link で Unity のマテリアルから受けた値）。利用者の設定は残る。
 //! - 名前を付けて残した選択範囲: `sets/<ID>/selections.json` と `selection-*.bin`。作業の補助で、絵ではない。形式 8 のエントリなので、残した写しは
@@ -24,16 +29,17 @@
 //! - 古い状態: 根の `thumbnail.png`・`brush.json`・`model.json`（Unity 版が残したもの。スタンドアロン版は更新しない）。
 //! - 知らないエントリ: 今の形式のどの読み手も知らないエントリ（開くときに「保存すると残らない」と知らせるもの）。
 //!
-//! 保証しないこと: 棚の `.pgsmart`・`.pgbrush` の中身（ファイルごと残すか除くかで、中は書き換えない。中の画像の出どころは触れない）、層の名前・
+//! 保証しないこと: 棚の `.pgsmart`・`.pgbrush` の中身（ファイルごと残すか除くかで、中は書き換えない。中の画像の出どころは触れない）、レイヤーの名前・
 //! セットの名前・マテリアルの参照（作品の一部）、今の選択範囲・合成の PNG（絵そのもの）。
 
 use crate::{
     archive::split_set,
+    bigdoc::native_entries,
     check, guid,
     package::{Blob, Files},
     project::{json, read_view, required, writer_json},
-    shelf::write_index,
-    NativeValue, Project, Resource, Result, TextureSet, WriterInfo,
+    shelf::{write_index, ResourceKind},
+    NativeDocument, NativeValue, Project, Resource, Result, TextureSet, WriterInfo,
 };
 use serde_json::Value;
 use std::collections::{BTreeSet, HashMap};
@@ -43,11 +49,9 @@ use std::collections::{BTreeSet, HashMap};
 pub enum Removal {
     /// 取り込んだ PSD の原本（`imported-original.psd`）。
     PsdOriginals,
-    /// どの層からも使われていない棚の物。
-    UnusedShelf,
     /// 棚の物の出どころのパス。
     SourcePaths,
-    /// モデルの参照（`view.json`）。
+    /// モデルの参照（`view.json`・`pose.json`・`livelink.json`）。
     ModelReference,
     /// 焼いたメッシュマップ。
     MeshMaps,
@@ -61,10 +65,9 @@ pub enum Removal {
     UnknownEntries,
 }
 impl Removal {
-    /// 全部の種類（窓に並べる順）。
-    pub const ALL: [Removal; 9] = [
+    /// 全部の種類（ウィンドウに並べる順）。
+    pub const ALL: [Removal; 8] = [
         Removal::PsdOriginals,
-        Removal::UnusedShelf,
         Removal::SourcePaths,
         Removal::ModelReference,
         Removal::MeshMaps,
@@ -81,16 +84,36 @@ impl Removal {
 pub struct Found {
     pub removal: Removal,
     pub names: Vec<String>,
+    /// この種類で除く・書き直すエントリの長さの合計（バイト）。
+    pub bytes: u64,
+}
+
+/// アセット 1 つ（写しに含めるか外すかを 1 つずつ選べる）。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ShelfItem {
+    /// 索引の ID（[`Project::for_distribution`] の `excluded_resources` に渡すもの）。
+    pub id: String,
+    pub kind: ResourceKind,
+    pub name: String,
+    /// 中身のバイト数。
+    pub bytes: u64,
+    /// どれかのセットのレイヤーか見た目の設定が指しているか（[`Project::used_resource_ids`] と同じ集め方）。
+    pub used: bool,
 }
 
 /// 写しで除ける物の目録（当たるものが 1 つもない種類は含まない）。
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Inventory {
     pub found: Vec<Found>,
+    /// アセット（索引の並び）。
+    pub shelf: Vec<ShelfItem>,
 }
 impl Inventory {
     pub fn is_empty(&self) -> bool {
-        self.found.is_empty()
+        self.found.is_empty() && self.shelf.is_empty()
+    }
+    pub fn shelf_item(&self, id: &str) -> Option<&ShelfItem> {
+        self.shelf.iter().find(|i| i.id == id)
     }
     /// 当たる種類（`Removal::ALL` の順）。
     pub fn kinds(&self) -> Vec<Removal> {
@@ -126,6 +149,22 @@ fn file_name_of(path: &str) -> String {
         .to_owned()
 }
 
+/// テキストレイヤーのフォントのファイルの場所の項目名の終わり（正本の項目の道は `layers[N].text.font_path`）。
+const FONT_PATH_FIELD: &str = ".text.font_path";
+
+/// 正本の骨組みにある、ディレクトリを持つフォントの道（項目の道と、今の値）。ファイル名だけのものは除く。
+fn font_paths_of(document: &NativeDocument) -> Vec<(String, String)> {
+    document
+        .fields()
+        .iter()
+        .filter(|f| f.path.starts_with("layers[") && f.path.ends_with(FONT_PATH_FIELD))
+        .filter_map(|f| match &f.value {
+            NativeValue::Text(p) if file_name_of(p) != *p => Some((f.path.clone(), p.clone())),
+            _ => None,
+        })
+        .collect()
+}
+
 // ───────── 参照の集め（使っている棚の物の判定は、ここ 1 か所） ─────────
 
 /// 棚の ID の照合用の鍵: ハイフンを除いた小文字の 16 進 32 桁（`look.json` の画像の ID は 32 桁、正本は GUID、索引は 36 桁）。
@@ -159,7 +198,7 @@ impl References {
     }
     /// 文字列の中の、16 進とハイフンだけが 32 文字以上続く所を ID の候補として照合する（JSON の構造を見ない: 知らない形のキーの中の
     /// ID も拾い、使っている物を見落とさない）。連なり全体に加え、ID の前後に 16 進の文字（`face<ID>`・`<ID>-1`）やハイフンが隣り合う
-    /// ときのために、36 文字（ハイフンつき）と 32 文字（ハイフン無し）の窓も当てる。長さが 32 文字以上なら、短い連なりでも必ず窓を当てる。
+    /// ときのために、36 文字（ハイフンつき）と 32 文字（ハイフン無し）のウィンドウも当てる。長さが 32 文字以上なら、短い連なりでも必ずウィンドウを当てる。
     fn scan_text(&mut self, bytes: &[u8]) {
         let is_id_byte = |b: &u8| b.is_ascii_hexdigit() || *b == b'-';
         let mut at = 0;
@@ -217,7 +256,7 @@ impl References {
 }
 
 impl Project {
-    /// 棚の項目のうち、どれかのセットの層（正本の中の ID の項目。塗りつぶしの画像・グラデーションの形・Generator・マスクなど、正本が棚を
+    /// 棚の項目のうち、どれかのセットのレイヤー（正本の中の ID の項目。塗りつぶしの画像・グラデーションの形・Generator・マスクなど、正本が棚を
     /// ID で指すもの全部）か、見た目の設定（`look.json` の画像の割り当て。`received` の中も）が指すものの ID。配布用の写しで「使っている」の
     /// 判定は、これと同じ集め方（[`Project::used_in`]）の 1 か所だけで決める。
     pub fn used_resource_ids(&self) -> BTreeSet<String> {
@@ -232,12 +271,62 @@ impl Project {
         references.used
     }
 
+    /// アセットの目録（`remove` を除いた形で、使っているかを決める）。
+    fn shelf_items(&self, remove: &[Removal]) -> Vec<ShelfItem> {
+        // 除けない見た目の設定（読めないもの）は除かずに数える（使っている物を見落とさない）
+        let after = self
+            .stripped_files(remove)
+            .unwrap_or_else(|_| self.original.files.clone());
+        let used = self.used_in(&after);
+        self.resources
+            .iter()
+            .filter_map(|r| {
+                Some(ShelfItem {
+                    id: r.id.clone(),
+                    kind: ResourceKind::parse(&r.kind)?,
+                    name: r.name.clone(),
+                    bytes: self.files.get(&r.entry).map_or(0, Blob::len),
+                    used: used.contains(&r.id),
+                })
+            })
+            .collect()
+    }
+
+    /// 出どころのパスを持つアセットの名前と、テキストレイヤーのフォントのファイル名。
+    fn source_path_names(&self) -> Vec<String> {
+        let mut paths: Vec<String> = self
+            .resources
+            .iter()
+            .filter(|r| r.metadata.get("origin").is_some_and(has_source_path))
+            .map(|r| r.name.clone())
+            .collect();
+        // テキストレイヤーのフォントのファイル（場所を、ファイル名だけにする）
+        for set in &self.sets {
+            if let Ok(skeleton) = set.document.skeleton() {
+                for (_, path) in font_paths_of(&skeleton) {
+                    let name = file_name_of(&path);
+                    if !paths.contains(&name) {
+                        paths.push(name);
+                    }
+                }
+            }
+        }
+        paths
+    }
+
     /// 写しで除ける物の目録。当たる物が無い種類は含まない。何も変えない。`remove` は利用者が選んでいる除く種類: 使っているかは、除いた後に残る
     /// 見た目の設定（Unity の値を除くなら、その中の割り当ては数えない）で決まるので、使っていない棚の物の名前はこれで変わる（残す種類を選べば、
     /// 写しでも残る物と一致する）。ほかの種類は、選びに依らずプロジェクトにあるもの。
     pub fn distribution_inventory(&self, remove: &[Removal]) -> Inventory {
         let mut found = Vec::new();
-        let mut add = |removal: Removal, names: Vec<String>| found.push(Found { removal, names });
+        let len_of = |name: &str| self.files.get(name).map_or(0, Blob::len);
+        let mut add = |removal: Removal, names: Vec<String>, bytes: u64| {
+            found.push(Found {
+                removal,
+                names,
+                bytes,
+            })
+        };
         let sets_with = |has: &dyn Fn(&TextureSet) -> bool| -> Vec<String> {
             self.sets
                 .iter()
@@ -250,33 +339,25 @@ impl Project {
                 .contains_key(&set_entry(&s.id, IMPORTED_ORIGINAL))
         });
         if !psd.is_empty() {
-            add(Removal::PsdOriginals, psd);
+            let bytes = self
+                .sets
+                .iter()
+                .map(|s| len_of(&set_entry(&s.id, IMPORTED_ORIGINAL)))
+                .sum();
+            add(Removal::PsdOriginals, psd, bytes);
         }
-        // 除けない見た目の設定（読めないもの）は除かずに数える（使っている物を見落とさない）
-        let after = self
-            .stripped_files(remove)
-            .unwrap_or_else(|_| self.original.files.clone());
-        let used = self.used_in(&after);
-        let unused: Vec<String> = self
-            .resources
-            .iter()
-            .filter(|r| !used.contains(&r.id))
-            .map(|r| r.name.clone())
-            .collect();
-        if !unused.is_empty() {
-            add(Removal::UnusedShelf, unused);
-        }
-        let paths: Vec<String> = self
-            .resources
-            .iter()
-            .filter(|r| r.metadata.get("origin").is_some_and(has_source_path))
-            .map(|r| r.name.clone())
-            .collect();
+        let shelf = self.shelf_items(remove);
+        let paths = self.source_path_names();
         if !paths.is_empty() {
-            add(Removal::SourcePaths, paths);
+            // 書き直すエントリ: アセットの索引（フォントの場所を持つセットの正本は、名前だけの違いなので数えない）
+            add(Removal::SourcePaths, paths, len_of("resources.json"));
         }
         if let Some(names) = self.model_reference() {
-            add(Removal::ModelReference, names);
+            let bytes = ["view.json", crate::pose::ENTRY, crate::livelink::ENTRY]
+                .into_iter()
+                .map(len_of)
+                .sum();
+            add(Removal::ModelReference, names, bytes);
         }
         let maps = sets_with(&|s| {
             let prefix = set_entry(&s.id, "");
@@ -285,7 +366,13 @@ impl Project {
                 .any(|n| n.strip_prefix(&prefix).is_some_and(is_mesh_map))
         });
         if !maps.is_empty() {
-            add(Removal::MeshMaps, maps);
+            let bytes = self
+                .files
+                .iter()
+                .filter(|(n, _)| split_set(n).is_some_and(|(_, leaf)| is_mesh_map(leaf)))
+                .map(|(_, b)| b.len())
+                .sum();
+            add(Removal::MeshMaps, maps, bytes);
         }
         let received = sets_with(&|s| {
             self.files
@@ -293,16 +380,31 @@ impl Project {
                 .is_some_and(|b| b.bytes().is_ok_and(|b| crate::look::has_received(&b)))
         });
         if !received.is_empty() {
-            add(Removal::UnityValues, received);
+            let bytes = self
+                .sets
+                .iter()
+                .map(|s| len_of(&set_entry(&s.id, crate::look::ENTRY)))
+                .sum();
+            add(Removal::UnityValues, received, bytes);
         }
         let remembered = sets_with(&|s| {
             let prefix = set_entry(&s.id, "");
-            self.files
-                .keys()
-                .any(|n| n.strip_prefix(&prefix).is_some_and(crate::saved_selections::is_entry_leaf))
+            self.files.keys().any(|n| {
+                n.strip_prefix(&prefix)
+                    .is_some_and(crate::saved_selections::is_entry_leaf)
+            })
         });
         if !remembered.is_empty() {
-            add(Removal::SavedSelections, remembered);
+            let bytes = self
+                .files
+                .iter()
+                .filter(|(n, _)| {
+                    split_set(n)
+                        .is_some_and(|(_, leaf)| crate::saved_selections::is_entry_leaf(leaf))
+                })
+                .map(|(_, b)| b.len())
+                .sum();
+            add(Removal::SavedSelections, remembered, bytes);
         }
         let stale: Vec<String> = STALE_ROOT
             .iter()
@@ -310,17 +412,47 @@ impl Project {
             .map(|n| (*n).to_owned())
             .collect();
         if !stale.is_empty() {
-            add(Removal::StaleEntries, stale);
+            let bytes = stale.iter().map(|n| len_of(n)).sum();
+            add(Removal::StaleEntries, stale, bytes);
         }
         if !self.unknown.is_empty() {
-            add(Removal::UnknownEntries, self.unknown.clone());
+            let bytes = self.unknown.iter().map(|n| len_of(n)).sum();
+            add(Removal::UnknownEntries, self.unknown.clone(), bytes);
         }
-        Inventory { found }
+        Inventory { found, shelf }
     }
 
-    /// `view.json` にモデルの参照があれば、その名前（モデルのファイルの名前。名前が無ければ空）。読めない `view.json` は、中を確かめられないので
-    /// 名前 `view.json` で当たる。
+    /// 既定で写しから外すアセット: 使っていない物の ID（`remove` は目録と同じ。Unity の値を除くなら、その中の割り当てだけが指す物も使っていない）。
+    pub fn unused_resources(&self, remove: &[Removal]) -> BTreeSet<String> {
+        let after = self
+            .stripped_files(remove)
+            .unwrap_or_else(|_| self.original.files.clone());
+        let used = self.used_in(&after);
+        self.resources
+            .iter()
+            .filter(|r| !used.contains(&r.id))
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    /// モデルの参照（`view.json` のモデルの場所・Unity のモデルの GUID・レンダラーの目と、Live Link で開いたモデルの記録 `livelink.json`）が
+    /// あれば、その名前（モデルのファイルの名前、記録はエントリの名前 `livelink.json`。名前が無ければ空）。読めない `view.json` は、中を確かめ
+    /// られないので名前 `view.json` で当たる。
     fn model_reference(&self) -> Option<Vec<String>> {
+        let view = self.view_model_reference();
+        let link = self.files.contains_key(crate::livelink::ENTRY);
+        if view.is_none() && !link {
+            return None;
+        }
+        let mut names = view.unwrap_or_default();
+        if link {
+            names.push(crate::livelink::ENTRY.into());
+        }
+        Some(names)
+    }
+
+    /// `view.json` にモデルの参照があれば、その名前（モデルのファイルの名前。名前が無ければ空）。
+    fn view_model_reference(&self) -> Option<Vec<String>> {
         let bytes = self.files.get("view.json")?;
         let Ok(view) = bytes.bytes().and_then(|b| read_view(&b)) else {
             return Some(vec!["view.json".into()]);
@@ -367,20 +499,25 @@ impl Project {
         self.rebuild_at(files)
     }
 
-    /// 配布用の写し: `remove` の種類を除いた形式 7 のプロジェクト。このプロジェクトは変えない。`savedBy` は writer にする。書いたものは読み直して
-    /// 検証する（索引にある物は中身が揃う）。形式 7 だけ（旧形式は先に upgraded）。
-    pub fn for_distribution(&self, writer: WriterInfo, remove: &[Removal]) -> Result<Self> {
+    /// 配布用の写し: `remove` の種類と、`excluded_resources`（アセットの ID。使っている物も外せる。プロジェクトに無い ID は無視する）を除いた形式 7 の
+    /// プロジェクト。このプロジェクトは変えない。`savedBy` は writer にする。書いたものは読み直して検証する（索引にある物は中身が揃う）。
+    /// 形式 7 だけ（旧形式は先に upgraded）。
+    pub fn for_distribution(
+        &self,
+        writer: WriterInfo,
+        remove: &[Removal],
+        excluded_resources: &BTreeSet<String>,
+    ) -> Result<Self> {
         check(
             self.is_current(),
             "配布用の写しを作る前にupgradedで形式7へ移行してください",
         )?;
         let on = |r: Removal| remove.contains(&r);
         let mut files = self.stripped_files(remove)?;
-        self.write_shelf(
-            &mut files,
-            on(Removal::UnusedShelf),
-            on(Removal::SourcePaths),
-        )?;
+        self.write_shelf(&mut files, excluded_resources, on(Removal::SourcePaths))?;
+        if on(Removal::SourcePaths) {
+            self.strip_font_paths(&mut files)?;
+        }
         let mut info = json(&required(&files, "pgt.json")?, 65536)?;
         info["savedBy"] = writer_json(&writer);
         files.insert("pgt.json".into(), Blob::from(serde_json::to_vec(&info)?));
@@ -436,8 +573,10 @@ impl Project {
             }
         }
         if on(Removal::ModelReference) {
-            // モデルのポーズ（pose.json）も、モデルの参照と一緒に除く（どのモデルのポーズか分からなくなる）
+            // モデルのポーズ（pose.json）も、モデルの参照と一緒に除く（どのモデルのポーズか分からなくなる）。Live Link で開いたモデルの記録
+            // （livelink.json）は、FBX と絵のファイルの絶対の場所・Unity のプロジェクトの場所・書き出しの置き場を持つ（ポーズも持つ）ので同じく除く
             files.remove(crate::pose::ENTRY);
+            files.remove(crate::livelink::ENTRY);
             if let Some(blob) = files.get("view.json").cloned() {
                 match blob.bytes().and_then(|b| read_view(&b)) {
                     Ok(mut view) => {
@@ -457,13 +596,45 @@ impl Project {
         Ok(files)
     }
 
-    /// 棚の索引と中身を、使っていない物（`drop_unused`）と出どころのパス（`clear_paths`）を除いて書き直す（変わらなければ元のバイト列のまま）。
-    fn write_shelf(&self, files: &mut Files, drop_unused: bool, clear_paths: bool) -> Result<()> {
-        let used = self.used_in(files);
+    /// テキストレイヤーのフォントのファイルの道を、ファイル名だけにする（正本を書き直す。変わらないセットの正本は元のバイト列のまま）。
+    /// 正本が大きすぎてメモリに読めないセット（512 MiB を超える）は、書き直せないので断る（場所を黙って残さない）。
+    fn strip_font_paths(&self, files: &mut Files) -> Result<()> {
+        for set in &self.sets {
+            let changes: Vec<(String, NativeValue)> = font_paths_of(&*set.document.skeleton()?)
+                .into_iter()
+                .map(|(field, path)| (field, NativeValue::Text(file_name_of(&path))))
+                .collect();
+            if changes.is_empty() {
+                continue;
+            }
+            let rewritten = set
+                .document
+                .to_native()
+                .and_then(|native| native.with_values(&changes))
+                .map_err(|e| {
+                    e.in_context(format!(
+                        "セット「{}」のテキストのフォントの場所を写しから外せません",
+                        set.name
+                    ))
+                })?;
+            let entry = set_entry(&set.id, "document.utpaint");
+            files.retain(|n, _| n != &entry && !n.starts_with(&format!("{entry}.")));
+            files.extend(native_entries(&rewritten, &set_entry(&set.id, "")));
+        }
+        Ok(())
+    }
+
+    /// アセットの索引と中身を、外す物（`excluded`）と出どころのパス（`clear_paths`）を除いて書き直す（変わらなければ元のバイト列のまま）。
+    fn write_shelf(
+        &self,
+        files: &mut Files,
+        excluded: &BTreeSet<String>,
+        clear_paths: bool,
+    ) -> Result<()> {
         let mut kept: Vec<Resource> = Vec::with_capacity(self.resources.len());
         let mut cleared = false;
         for r in &self.resources {
-            if drop_unused && !used.contains(&r.id) {
+            if excluded.contains(&r.id) {
                 continue;
             }
             let mut r = r.clone();

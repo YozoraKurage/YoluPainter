@@ -1,14 +1,15 @@
-//! ポーズの欄（ドックのタブ「ポーズ」）の試験（egui_kittest。描画は wgpu のソフトの描画）: タブの置き場・別の窓・節の開閉・日英
+//! ポーズの欄（ドックのタブ「ポーズ」）の試験（egui_kittest。描画は wgpu のソフトの描画）: タブの置き場・別のウィンドウ・節の開閉・日英
 //! （英語に日本語が残らない・文字が切れない・「…」に詰められない）、ボーンのインスペクター（数値・項目ごと・ボーン・ボーンと子・全部の戻し・
 //! 取り消しの段・描いている間は断る）、BlendShape の戻し、ボーンの影響で面を隠す（ボタン・描かれず当たらない・項目の外し・保存したプリセットを
 //! 入れる/外す・消す・合わないボーンの理由）。試験のモデルは試しの人形（ユーザーの FBX は使わない）。
 use crate::common;
+use crate::common::drive::Drive;
 
 use common::*;
 use egui::accesskit::Role;
 use egui::{epaint::Shape, pos2, vec2, Event, Key, Modifiers, Pos2, Rect};
 use egui_kittest::kittest::{NodeT, Queryable};
-use egui_kittest::{Harness, SnapshotResults};
+use egui_kittest::Harness;
 use pigmentra_app::lang::Lang;
 use pigmentra_app::pen::PenInput;
 use pigmentra_app::state::{Action, AppState};
@@ -18,12 +19,12 @@ use pigmentra_app::view3d::pose::hide::store::PresetEntry;
 use pigmentra_app::view3d::pose::hide::{self, DEFAULT_THRESHOLD};
 use pigmentra_app::view3d::pose::presets;
 use pigmentra_app::view3d::pose::{self, PoseAction};
-use pigmentra_app::{Tab, PigmentraApp};
+use pigmentra_app::{PigmentraApp, Tab};
 use pigmentra_core::glam::{Quat, Vec3};
 
 type H = Harness<'static, PigmentraApp>;
 
-/// 試しの人形を読んだ窓（ポーズのタブはドックの隅のまま）。
+/// 試しの人形を読んだウィンドウ（ポーズのタブはドックの隅のまま）。
 fn figure(doc: u32) -> H {
     let mut h = app(1280.0, 860.0, doc);
     h.state_mut().apply(Action::Pose(PoseAction::LoadFigure));
@@ -31,21 +32,29 @@ fn figure(doc: u32) -> H {
     h
 }
 
-/// ポーズのタブをドックから外して、左の上に浮いた窓にする（egui_dock は外した窓の大きさを渡した矩形の 0.8 倍にする。ドックの隅の狭い場所では節がスクロールになるので、欄が広く見えるように）。
+/// ポーズのタブを外すときに渡す矩形（egui_dock は外したウィンドウの大きさをこの 0.8 倍にする）。
+fn float_rect() -> Rect {
+    Rect::from_min_size(pos2(8.0, 40.0), vec2(400.0, 980.0))
+}
+
+/// `float_pose_tab` で浮かせたポーズのウィンドウの範囲（余白つき）。
+fn pose_window() -> Rect {
+    let r = float_rect();
+    Rect::from_min_size(r.min, r.size() * 0.8).expand(6.0)
+}
+
+/// ポーズのタブをドックから外して、左の上に浮いたウィンドウにする（egui_dock は外したウィンドウの大きさを渡した矩形の 0.8 倍にする。ドックの隅の狭い場所では節がスクロールになるので、欄が広く見えるように）。
 fn float_pose_tab(h: &mut H) {
     {
         let dock = &mut h.state_mut().dock;
         let path = dock.find_tab(&Tab::Pose).expect("ポーズのタブ");
-        dock.detach_tab(
-            path,
-            Rect::from_min_size(pos2(8.0, 40.0), vec2(400.0, 980.0)),
-        );
+        dock.detach_tab(path, float_rect());
     }
     h.run();
 }
 
 fn session(h: &H) -> &pose::PoseSession {
-    h.state().state.view3d.pose.session.as_ref().unwrap()
+    h.view3d().pose.session.as_ref().unwrap()
 }
 
 fn bone(h: &H, name: &str) -> usize {
@@ -61,7 +70,7 @@ fn bone(h: &H, name: &str) -> usize {
 fn select(h: &mut H, name: &str) -> usize {
     let b = bone(h, name);
     {
-        let s = h.state_mut().state.view3d.pose.session.as_mut().unwrap();
+        let s = h.view3d_mut().pose.session.as_mut().unwrap();
         s.selected = Some(b);
         pigmentra_app::view3d::gizmo::reveal(s, b);
     }
@@ -82,22 +91,11 @@ fn undo_len(h: &H) -> usize {
 }
 
 fn full(h: &H) -> usize {
-    h.state()
-        .state
-        .view3d
-        .full_model()
-        .unwrap()
-        .triangle_count()
+    h.view3d().full_model().unwrap().triangle_count()
 }
 
 fn shown(h: &H) -> usize {
-    h.state()
-        .state
-        .view3d
-        .model
-        .as_ref()
-        .unwrap()
-        .triangle_count()
+    h.view3d().model.as_ref().unwrap().triangle_count()
 }
 
 fn disabled(h: &H, label: &str) -> bool {
@@ -170,7 +168,7 @@ fn the_pose_tab_joins_properties_when_a_skinned_model_loads_and_stays_after_the_
     assert!(disabled(&h, "取り消し") && disabled(&h, "やり直し"));
     assert!(!disabled(&h, "FBX を開く"));
     // 英語
-    h.state_mut().state.lang = Lang::En;
+    h.set_lang(Lang::En);
     h.run();
     assert_eq!(Tab::Pose.title_in(Lang::En), "Pose");
     assert_eq!(Tab::Pose.title_in(Lang::Ja), "ポーズ");
@@ -194,7 +192,7 @@ fn the_pose_tab_is_added_back_after_the_layout_is_reset() {
     assert!(h.state().dock.find_tab(&Tab::Pose).is_some());
     // 浮かせたあと、配置を初めに戻すと、ポーズのタブがドックの隅へ戻る（足し直される）
     float_pose_tab(&mut h);
-    h.state_mut().state.reset_layout = true;
+    h.set_reset_layout(true);
     h.run();
     h.run();
     let dock = &h.state().dock;
@@ -208,18 +206,17 @@ fn the_pose_tab_is_added_back_after_the_layout_is_reset() {
 fn the_pose_tab_floats_in_its_own_window_and_keeps_working() {
     let mut h = figure(256);
     float_pose_tab(&mut h);
-    let path = h.state().dock.find_tab(&Tab::Pose).unwrap();
     assert!(
-        path.surface != egui_dock::SurfaceIndex::main(),
-        "ドックから外れて別の窓にいる"
+        h.state().dock.find_tab(&Tab::Pose).is_none() && h.state().detached.contains(Tab::Pose),
+        "ドックから外れて別のウィンドウにいる"
     );
-    // 窓の中で、木も節も使える
+    // ウィンドウの中で、木も節も使える
     for label in ["ボーン", "腰", "背骨", "面を隠す", "BlendShape", "おなか"] {
         assert!(h.query_by_label(label).is_some(), "{label}");
     }
     let hand = bone(&h, "右手");
     {
-        let s = h.state_mut().state.view3d.pose.session.as_mut().unwrap();
+        let s = h.view3d_mut().pose.session.as_mut().unwrap();
         s.selected = Some(hand);
         pigmentra_app::view3d::gizmo::reveal(s, hand);
     }
@@ -244,7 +241,7 @@ fn sections_open_and_close_and_the_choice_is_remembered() {
     // ボーンの節を閉じる: 木が消える
     h.get_by_label("ボーン").click();
     h.run();
-    assert_eq!(h.state().state.sections.get("pose.bones"), Some(&false));
+    assert_eq!(h.ui().sections.get("pose.bones"), Some(&false));
     assert!(h.query_by_label("腰").is_none(), "閉じたら木は出ない");
     assert!(h.query_by_label("面を隠す").is_some(), "ほかの節はそのまま");
     h.get_by_label("ボーン").click();
@@ -255,7 +252,7 @@ fn sections_open_and_close_and_the_choice_is_remembered() {
     h.get_by_label("BlendShape").click();
     h.run();
     assert!(h.query_by_label("おなか").is_none());
-    assert_eq!(h.state().state.sections.get("pose.shapes"), Some(&false));
+    assert_eq!(h.ui().sections.get("pose.shapes"), Some(&false));
     // 面を隠すの節
     assert!(h.query_by_label("選んだボーンの面を隠す").is_some());
     h.get_by_label("面を隠す").click();
@@ -273,7 +270,7 @@ fn sections_open_and_close_and_the_choice_is_remembered() {
 #[test]
 fn the_inspector_edits_a_bone_by_numbers_and_each_change_is_one_pose_undo_step() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.hide", false);
     float_pose_tab(&mut h);
     let upper = select(&mut h, "右上腕");
     let steps = undo_len(&h);
@@ -334,7 +331,7 @@ fn the_inspector_edits_a_bone_by_numbers_and_each_change_is_one_pose_undo_step()
 #[test]
 fn dragging_a_field_and_pressing_escape_puts_the_value_back_without_an_undo_step() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.hide", false);
     float_pose_tab(&mut h);
     let upper = select(&mut h, "右上腕");
     let before = local(&h, upper);
@@ -362,7 +359,7 @@ fn dragging_a_field_and_pressing_escape_puts_the_value_back_without_an_undo_step
 #[test]
 fn losing_focus_in_the_middle_of_a_field_drag_commits_what_was_dragged() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.hide", false);
     float_pose_tab(&mut h);
     let upper = select(&mut h, "右上腕");
     let before = local(&h, upper).translation;
@@ -384,7 +381,7 @@ fn losing_focus_in_the_middle_of_a_field_drag_commits_what_was_dragged() {
 #[test]
 fn the_reset_buttons_restore_a_part_a_bone_its_children_and_everything_in_one_step_each() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.hide", false);
     float_pose_tab(&mut h);
     let (upper, lower, hand) = (bone(&h, "右上腕"), bone(&h, "右前腕"), bone(&h, "右手"));
     select(&mut h, "右上腕");
@@ -394,7 +391,7 @@ fn the_reset_buttons_restore_a_part_a_bone_its_children_and_everything_in_one_st
         p.locals[b].rotation = Quat::from_rotation_z(0.5);
         p.locals[b].scale = Vec3::new(1.0, 1.2, 1.0);
     }
-    pose::set_pose(&mut h.state_mut().state.view3d, p).unwrap();
+    pose::set_pose(h.view3d_mut(), p).unwrap();
     h.run();
     let steps = undo_len(&h);
     // 項目ごと（欄の横の小さなボタン）
@@ -440,7 +437,7 @@ fn the_reset_buttons_restore_a_part_a_bone_its_children_and_everything_in_one_st
     let all = "すべてのボーンを戻す（BlendShape はそのまま）";
     let mut p = session(&h).pose().clone();
     p.blend_weights[0][0] = 40.0;
-    pose::set_pose(&mut h.state_mut().state.view3d, p).unwrap();
+    pose::set_pose(h.view3d_mut(), p).unwrap();
     h.run();
     h.get_by_label(all).click();
     h.run();
@@ -458,13 +455,13 @@ fn the_reset_buttons_restore_a_part_a_bone_its_children_and_everything_in_one_st
 #[test]
 fn blend_shapes_reset_one_by_one_and_all_at_once() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
-    h.state_mut().state.sections.insert("pose.bones", false);
+    h.ui_mut().sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.bones", false);
     float_pose_tab(&mut h);
     let mut p = session(&h).pose().clone();
     p.blend_weights[0][0] = 70.0;
     p.blend_weights[5][0] = 30.0;
-    pose::set_pose(&mut h.state_mut().state.view3d, p).unwrap();
+    pose::set_pose(h.view3d_mut(), p).unwrap();
     h.run();
     let steps = undo_len(&h);
     let one = "この BlendShape を戻す";
@@ -486,7 +483,7 @@ fn blend_shapes_reset_one_by_one_and_all_at_once() {
     let upper = bone(&h, "右上腕");
     let mut p = session(&h).pose().clone();
     p.locals[upper].rotation = Quat::from_rotation_z(0.4);
-    pose::set_pose(&mut h.state_mut().state.view3d, p).unwrap();
+    pose::set_pose(h.view3d_mut(), p).unwrap();
     h.run();
     h.get_by_label("すべての BlendShape を戻す（ボーンはそのまま）")
         .click();
@@ -505,13 +502,13 @@ fn blend_shapes_reset_one_by_one_and_all_at_once() {
 #[test]
 fn nothing_in_the_pose_tab_changes_while_stroking() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.hide", false);
     float_pose_tab(&mut h);
     select(&mut h, "右上腕");
     // 胴に描き始める（本物のポインタで）
     let rect = h.state().view3d_rect().unwrap();
-    let model = h.state().state.view3d.model.clone().unwrap();
-    let cam = h.state().state.view3d.camera.position();
+    let model = h.view3d().model.clone().unwrap();
+    let cam = h.view3d().view.camera.position();
     let n = session(&h).rig.meshes()[0].mesh.triangle_count();
     let t = model.geometry.triangles()[..n]
         .iter()
@@ -526,7 +523,7 @@ fn nothing_in_the_pose_tab_changes_while_stroking() {
     h.step();
     move_to(&h, at + vec2(6.0, 0.0));
     h.step();
-    assert!(h.state().state.is_stroking());
+    assert!(h.app().is_stroking());
     h.run();
     for label in [ROTATION_X, POSITION_X, SCALE_Y] {
         assert!(disabled(&h, label), "{label}: 描いている間は欄を使えない");
@@ -544,7 +541,7 @@ fn nothing_in_the_pose_tab_changes_while_stroking() {
     h.step();
     release(&h, at, egui::PointerButton::Primary);
     h.run();
-    assert!(!h.state().state.is_stroking());
+    assert!(!h.app().is_stroking());
     assert!(!disabled(&h, ROTATION_X));
 }
 
@@ -552,16 +549,9 @@ fn nothing_in_the_pose_tab_changes_while_stroking() {
 fn a_hide_sets_delete_button_waits_for_the_stroke_and_the_file_stays() {
     let dir = temp_dir("delete-while-stroking");
     let mut h = figure(256);
-    h.state_mut()
-        .state
-        .view3d
-        .pose
-        .hide_presets
-        .attach(dir.clone());
+    h.view3d_mut().pose.hide_presets.attach(dir.clone());
     let id = h
-        .state_mut()
-        .state
-        .view3d
+        .view3d_mut()
         .pose
         .hide_presets
         .add(
@@ -577,16 +567,16 @@ fn a_hide_sets_delete_button_waits_for_the_stroke_and_the_file_stays() {
     assert!(!disabled(&h, "この隠し方を消す"));
     // 描いている最中は押せず、ファイルも一覧もそのまま
     {
-        let app = &mut h.state_mut().state;
-        let layer = app.selected_layer.unwrap();
+        let app = h.app_mut();
+        let layer = app.selected_layer().unwrap();
         let settings = app.stroke_settings(false);
-        app.stroke = Some(app.doc.begin_stroke(layer, &settings).unwrap());
+        *app.stroke_mut() = Some(app.doc_mut().begin_stroke(layer, &settings).unwrap());
     }
     h.run();
-    assert!(h.state().state.is_stroking());
+    assert!(h.app().is_stroking());
     assert!(disabled(&h, "この隠し方を消す"));
-    hide::delete_preset(&mut h.state_mut().state, id);
-    assert!(h.state().state.view3d.pose.hide_presets.get(id).is_some());
+    hide::delete_preset(h.app_mut(), id);
+    assert!(h.view3d().pose.hide_presets.get(id).is_some());
     assert!(dir.join(format!("hide-{id}.pghide")).exists());
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -594,24 +584,19 @@ fn a_hide_sets_delete_button_waits_for_the_stroke_and_the_file_stays() {
 // ───────── 面を隠す ─────────
 
 fn screen_of(h: &H, rect: Rect, p: Vec3) -> Pos2 {
-    let view = h
-        .state()
-        .state
-        .view3d
-        .camera
-        .view(rect.width(), rect.height());
+    let view = h.view3d().view.camera.view(rect.width(), rect.height());
     let s = view.to_screen(p).expect("カメラの前");
     pos2(rect.left() + s.x, rect.top() + s.y)
 }
 
 /// 右腕の筒（メッシュ 1）の、カメラに向いた三角形の真ん中の画面の点。
 fn arm_point(h: &H, rect: Rect) -> Pos2 {
-    let app = &h.state().state;
+    let app = h.app();
     let s = session(h);
-    let model = app.view3d.model.as_ref().unwrap();
+    let model = app.view3d().model.as_ref().unwrap();
     let first = s.rig.meshes()[0].mesh.triangle_count();
     let count = s.rig.meshes()[1].mesh.triangle_count();
-    let cam = app.view3d.camera.position();
+    let cam = app.view3d().view.camera.position();
     for i in first..first + count {
         let t = &model.geometry.triangles()[i];
         let c = (t.a + t.b + t.c) / 3.0;
@@ -625,21 +610,17 @@ fn arm_point(h: &H, rect: Rect) -> Pos2 {
 #[test]
 fn hiding_a_bones_surfaces_removes_them_from_the_view_and_from_painting() {
     let mut h = figure(512);
-    h.state_mut().state.color.set_main([0.9, 0.1, 0.1, 1.0]);
-    h.state_mut().state.brush.radius = 4.0;
+    h.color_mut().set_main([0.9, 0.1, 0.1, 1.0]);
+    h.brush_mut().radius = 4.0;
     float_pose_tab(&mut h);
     let rect = h.state().view3d_rect().unwrap();
     let at = arm_point(&h, rect);
     // 隠す前は、腕に描ける
     click(&mut h, at);
-    assert!(
-        h.state().state.doc.can_undo(),
-        "{}",
-        h.state().state.message
-    );
-    h.state_mut().state.apply(Action::Undo);
+    assert!(h.doc().can_undo(), "{}", h.message());
+    h.act(Action::Undo);
     h.run();
-    assert!(!h.state().state.doc.can_undo());
+    assert!(!h.doc().can_undo());
     let total = full(&h);
     // 右上腕を選んで、子を含めて隠す（既定: しきい値 50%・子を含める）
     select(&mut h, "右上腕");
@@ -648,7 +629,7 @@ fn hiding_a_bones_surfaces_removes_them_from_the_view_and_from_painting() {
     h.run();
     assert!(shown(&h) < total, "腕の面が消えた");
     assert_eq!(full(&h), total);
-    let entries = &session(&h).hide.entries;
+    let entries = &h.view3d().view.hide.bones.entries;
     assert_eq!(entries.len(), 1);
     assert_eq!(entries[0].threshold, DEFAULT_THRESHOLD);
     assert!(entries[0].children);
@@ -656,51 +637,53 @@ fn hiding_a_bones_surfaces_removes_them_from_the_view_and_from_painting() {
     assert!(h.query_by_label("この項目を外す").is_some());
     // 隠した面は当たらない: 当たりの幾何にも、スポイトにも無く、そこをなぞっても描かれない
     {
-        let app = &h.state().state;
-        let view = app.view3d.camera.view(rect.width(), rect.height());
+        let app = h.app();
+        let view = app.view3d().view.camera.view(rect.width(), rect.height());
         let local = pigmentra_core::glam::Vec2::new(at.x - rect.left(), at.y - rect.top());
-        let shown_hit =
-            pigmentra_core::geometry::pick(&app.view3d.model.as_ref().unwrap().geometry, &view, local);
-        let full_hit =
-            pigmentra_core::geometry::pick(&app.view3d.full_model().unwrap().geometry, &view, local);
+        let shown_hit = pigmentra_core::geometry::pick(
+            &app.view3d().model.as_ref().unwrap().geometry,
+            &view,
+            local,
+        );
+        let full_hit = pigmentra_core::geometry::pick(
+            &app.view3d().full_model().unwrap().geometry,
+            &view,
+            local,
+        );
         assert!(shown_hit.is_none(), "見せる形に腕の面は無い: {shown_hit:?}");
         assert!(full_hit.is_some(), "受けたままの形には腕がある");
     }
-    h.state_mut().state.message.clear();
-    assert!(!pigmentra_app::eyedrop::pick_surface(
-        &mut h.state_mut().state,
-        rect,
-        at
-    ));
+    h.message_mut().clear();
+    assert!(!pigmentra_app::eyedrop::pick_surface(h.app_mut(), rect, at));
     assert_eq!(
-        h.state().state.message,
+        h.message(),
         "ポインタの下にモデルがありません",
         "スポイトは隠した面を読まない"
     );
     click(&mut h, at);
-    assert!(!h.state().state.doc.can_undo(), "隠した面には描かない");
-    assert!(!h.state().state.is_stroking());
+    assert!(!h.doc().can_undo(), "隠した面には描かない");
+    assert!(!h.app().is_stroking());
     // 外すと元へ（描ける）
     h.get_by_label("この項目を外す").click();
     h.run();
     assert_eq!(shown(&h), total);
     assert!(h.query_by_label("この項目を外す").is_none());
     click(&mut h, at);
-    assert!(h.state().state.doc.can_undo(), "外したらまた描ける");
+    assert!(h.doc().can_undo(), "外したらまた描ける");
 }
 
 /// 人形のメッシュ（0 胴・1 右腕・2 左腕・3 右脚・4 左脚・5 頭）の、カメラに向いた三角形のうち真ん中が `keep` を満たす最初のものの、
 /// 画面の点と受けたままの形の番号。
 fn mesh_point(h: &H, rect: Rect, mesh: usize, keep: impl Fn(Vec3) -> bool) -> (Pos2, u32) {
-    let app = &h.state().state;
+    let app = h.app();
     let s = session(h);
-    let full = app.view3d.full_model().unwrap();
+    let full = app.view3d().full_model().unwrap();
     let first: usize = s.rig.meshes()[..mesh]
         .iter()
         .map(|m| m.mesh.triangle_count())
         .sum();
     let count = s.rig.meshes()[mesh].mesh.triangle_count();
-    let cam = app.view3d.camera.position();
+    let cam = app.view3d().view.camera.position();
     for i in first..first + count {
         let t = &full.geometry.triangles()[i];
         let c = (t.a + t.b + t.c) / 3.0;
@@ -719,9 +702,7 @@ fn selected(h: &H) -> Option<usize> {
 fn pressing_a_hidden_bones_surface_does_not_pick_it_and_the_shifted_faces_pick_the_right_bone() {
     let mut h = figure(256);
     let rect = h.state().view3d_rect().unwrap();
-    h.state_mut()
-        .state
-        .apply(Action::Pose(PoseAction::ToggleMode));
+    h.act(Action::Pose(PoseAction::ToggleMode));
     h.run();
     let far = select(&mut h, "左足");
     let (arm, arm_face) = mesh_point(&h, rect, 1, |c| c.x > 0.25 && c.x < 0.4);
@@ -732,17 +713,14 @@ fn pressing_a_hidden_bones_surface_does_not_pick_it_and_the_shifted_faces_pick_t
     // 右腕を（子まで）隠す: そこの面は当たらないので、押してもボーンは替わらない
     select(&mut h, "左足");
     let upper = bone(&h, "右上腕");
-    hide::hide_bone(&mut h.state_mut().state, upper);
+    hide::hide_bone(h.app_mut(), upper);
     h.run();
-    assert!(
-        h.state().state.view3d.is_face_hidden(arm_face),
-        "腕の面は隠れた"
-    );
+    assert!(h.view3d().is_face_hidden(arm_face), "腕の面は隠れた");
     assert_eq!(selected(&h), Some(far));
     click(&mut h, arm);
     assert_eq!(selected(&h), Some(far), "隠した面は選べない");
     // 右腕の分だけ番号がずれた左腕の面は、受けたままの形の番号へ直されて、左上腕が選ばれる
-    let state = &h.state().state.view3d;
+    let state = h.view3d();
     let removed = full(&h) - shown(&h);
     assert!(removed > 0);
     let shifted = (0..shown(&h) as u32)
@@ -761,27 +739,23 @@ fn pressing_a_hidden_bones_surface_does_not_pick_it_and_the_shifted_faces_pick_t
 fn with_a_material_hidden_the_shown_face_numbers_are_mapped_back_before_picking_the_bone() {
     let mut h = figure(256);
     let rect = h.state().view3d_rect().unwrap();
-    h.state_mut()
-        .state
-        .apply(Action::Pose(PoseAction::ToggleMode));
+    h.act(Action::Pose(PoseAction::ToggleMode));
     h.run();
     let far = select(&mut h, "左足");
     let (arm, arm_face) = mesh_point(&h, rect, 1, |c| c.x > 0.25 && c.x < 0.4);
     let (head, head_face) = mesh_point(&h, rect, 5, |_| true);
     // 「肌」のマテリアル（胴・腕・脚）のテクスチャセットの目を閉じる: 顔の球だけが残る
     let skin = h
-        .state()
-        .state
-        .sets
+        .sets()
         .iter()
-        .find(|s| s.bound == Some(0))
+        .find(|s| s.bound == [0])
         .map(|s| s.uid)
         .expect("肌のマテリアルのセット");
-    h.state_mut().state.toggle_set_visible(skin);
+    h.app_mut().toggle_set_visible(skin);
     h.run();
     let sphere = session(&h).rig.meshes()[5].mesh.triangle_count();
     assert_eq!(shown(&h), sphere, "顔の球だけが残る");
-    let first_shown = h.state().state.view3d.full_triangle(0).unwrap();
+    let first_shown = h.view3d().full_triangle(0).unwrap();
     assert_eq!(
         first_shown as usize,
         full(&h) - sphere,
@@ -792,14 +766,14 @@ fn with_a_material_hidden_the_shown_face_numbers_are_mapped_back_before_picking_
     click(&mut h, arm);
     assert_eq!(selected(&h), Some(far));
     assert!(
-        !h.state().state.view3d.is_face_hidden(arm_face),
+        !h.view3d().is_face_hidden(arm_face),
         "面の印ではなくマテリアルで隠している"
     );
     // 顔の球の面を押すと、番号を直して頭が選ばれる（直さなければ、番号の小さい胴のボーンになる）
     click(&mut h, head);
     assert_eq!(selected(&h), Some(bone(&h, "頭")));
     // 目を開けると、腕も選べる（頭の輪が腕の近くにあるので、遠いボーンを選び直してから押す）
-    h.state_mut().state.toggle_set_visible(skin);
+    h.app_mut().toggle_set_visible(skin);
     h.run();
     assert_eq!(shown(&h), full(&h));
     select(&mut h, "左足");
@@ -817,42 +791,42 @@ fn children_and_the_threshold_are_taken_from_the_fields_for_the_next_entry() {
     h.get_by_role_and_label(Role::CheckBox, "子を含める")
         .click();
     h.run();
-    assert!(!session(&h).hide.children);
+    assert!(!h.view3d().view.hide.bones.children);
     h.get_by_label("選んだボーンの面を隠す").click();
     h.run();
     let alone = total - shown(&h);
-    assert!(!session(&h).hide.entries[0].children);
+    assert!(!h.view3d().view.hide.bones.entries[0].children);
     // 子を含める（同じボーンへ足し直すと入れ替わる）
     h.get_by_role_and_label(Role::CheckBox, "子を含める")
         .click();
     h.run();
     h.get_by_label("選んだボーンの面を隠す").click();
     h.run();
-    assert_eq!(session(&h).hide.entries.len(), 1, "同じボーンは 1 項目");
+    assert_eq!(
+        h.view3d().view.hide.bones.entries.len(),
+        1,
+        "同じボーンは 1 項目"
+    );
     assert!(total - shown(&h) > alone);
     // しきい値の欄（スライダー）の値は次の項目に使われる
-    hide::set_next(&mut h.state_mut().state, 0.9, true);
+    hide::set_next(h.app_mut(), 0.9, true);
     h.run();
     assert!(h.query_by_label("しきい値").is_some());
-    assert!((session(&h).hide.threshold - 0.9).abs() < 1e-6);
+    assert!((h.view3d().view.hide.bones.threshold - 0.9).abs() < 1e-6);
     // 全部が隠れる隠し方は断る（根・子を含める・しきい値 0）
     select(&mut h, "腰");
-    hide::set_next(&mut h.state_mut().state, 0.0, true);
+    hide::set_next(h.app_mut(), 0.0, true);
     let before = shown(&h);
     h.get_by_label("選んだボーンの面を隠す").click();
     h.run();
     assert_eq!(shown(&h), before, "全部は隠さない");
-    assert!(
-        h.state().state.message.contains("すべての面"),
-        "{}",
-        h.state().state.message
-    );
-    assert_eq!(session(&h).hide.entries.len(), 1);
+    assert!(h.message().contains("すべての面"), "{}", h.message());
+    assert_eq!(h.view3d().view.hide.bones.entries.len(), 1);
     // 見出しの「すべて表示する」
     h.get_by_label("すべて表示する").click();
     h.run();
     assert_eq!(shown(&h), total);
-    assert!(session(&h).hide.is_clear());
+    assert!(h.view3d().view.hide.bones.is_clear());
 }
 
 fn temp_dir(tag: &str) -> std::path::PathBuf {
@@ -866,12 +840,7 @@ fn temp_dir(tag: &str) -> std::path::PathBuf {
 fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
     let dir = temp_dir("presets");
     let mut h = figure(256);
-    h.state_mut()
-        .state
-        .view3d
-        .pose
-        .hide_presets
-        .attach(dir.clone());
+    h.view3d_mut().pose.hide_presets.attach(dir.clone());
     float_pose_tab(&mut h);
     let total = full(&h);
     // 頭を隠して、名前をつけて保存
@@ -883,10 +852,10 @@ fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
     assert!(!disabled(&h, "保存"));
     let save = h.get_by_label("保存").rect();
     type_over(&mut h, pos2(save.left() - 80.0, save.center().y), "頭だけ");
-    assert_eq!(h.state().state.view3d.pose.hide_name, "頭だけ");
+    assert_eq!(h.view3d().pose.hide_name, "頭だけ");
     h.get_by_label("保存").click();
     h.run();
-    let presets = &h.state().state.view3d.pose.hide_presets;
+    let presets = &h.view3d().pose.hide_presets;
     assert_eq!(presets.items().len(), 1);
     assert_eq!(presets.items()[0].name, "頭だけ");
     assert_eq!(
@@ -897,7 +866,7 @@ fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
         Some("頭")
     );
     assert!(
-        h.state().state.view3d.pose.hide_name.is_empty(),
+        h.view3d().pose.hide_name.is_empty(),
         "保存したら名前の欄は空へ"
     );
     assert!(
@@ -914,9 +883,7 @@ fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
     h.get_by_label("保存").click();
     h.run();
     let names: Vec<String> = h
-        .state()
-        .state
-        .view3d
+        .view3d()
         .pose
         .hide_presets
         .items()
@@ -946,7 +913,7 @@ fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
         .center();
     click(&mut h, second);
     assert!(total - shown(&h) > head_hidden, "全部の和");
-    assert_eq!(session(&h).hide.presets.len(), 2);
+    assert_eq!(h.view3d().view.hide.bones.presets.len(), 2);
     // 外す
     click(&mut h, second);
     assert_eq!(total - shown(&h), head_hidden);
@@ -956,10 +923,10 @@ fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
         AppState::new(64, 64),
         PenInput::detached(),
     );
-    again.state.view3d.pose.hide_presets.attach(dir.clone());
+    again.view3d_mut().pose.hide_presets.attach(dir.clone());
     assert_eq!(
-        again.state.view3d.pose.hide_presets.items(),
-        h.state().state.view3d.pose.hide_presets.items()
+        again.view3d().pose.hide_presets.items(),
+        h.view3d().pose.hide_presets.items()
     );
     // 消す（入れているものは外れる）
     let delete: Vec<Rect> = h
@@ -968,7 +935,7 @@ fn presets_save_apply_combine_and_delete_from_the_tab_and_survive_a_restart() {
         .collect();
     assert_eq!(delete.len(), 2);
     click(&mut h, delete[0].center());
-    assert_eq!(h.state().state.view3d.pose.hide_presets.items().len(), 1);
+    assert_eq!(h.view3d().pose.hide_presets.items().len(), 1);
     assert_eq!(
         shown(&h),
         total,
@@ -993,9 +960,7 @@ fn a_preset_whose_bones_do_not_fit_is_skipped_with_a_reason_shown_as_a_notice() 
     let mut h = figure(256);
     float_pose_tab(&mut h);
     let total = full(&h);
-    h.state_mut()
-        .state
-        .view3d
+    h.view3d_mut()
         .pose
         .hide_presets
         .add(
@@ -1021,7 +986,7 @@ fn a_preset_whose_bones_do_not_fit_is_skipped_with_a_reason_shown_as_a_notice() 
         .center();
     click(&mut h, at);
     assert!(shown(&h) < total, "合う項目は効く");
-    let skipped = &session(&h).hide.skipped;
+    let skipped = &h.view3d().view.hide.bones.skipped;
     assert_eq!(skipped.len(), 1);
     assert_eq!(skipped[0].path, "別の根/頭");
     assert!(skipped[0].describe(Lang::Ja).contains("ボーンがありません"));
@@ -1042,7 +1007,7 @@ fn bend_arm(h: &mut H) {
     p.locals[arm].rotation = Quat::from_euler(pigmentra_core::glam::EulerRot::XYZ, 0.2, 0.4, -0.9);
     p.locals[arm].translation += Vec3::new(0.02, 0.01, -0.03);
     p.locals[head].rotation = Quat::from_rotation_z(0.3);
-    pose::set_pose(&mut h.state_mut().state.view3d, p).unwrap();
+    pose::set_pose(h.view3d_mut(), p).unwrap();
     h.run();
 }
 
@@ -1066,18 +1031,9 @@ fn pose_preset_files(dir: &std::path::Path) -> usize {
 fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
     let dir = temp_dir("pose-presets");
     let mut h = figure(256);
-    h.state_mut()
-        .state
-        .view3d
-        .pose
-        .pose_presets
-        .attach(dir.clone());
+    h.view3d_mut().pose.pose_presets.attach(dir.clone());
     float_pose_tab(&mut h);
-    let (arm, left_arm, head) = (
-        bone(&h, "右上腕"),
-        bone(&h, "左上腕"),
-        bone(&h, "頭"),
-    );
+    let (arm, left_arm, head) = (bone(&h, "右上腕"), bone(&h, "左上腕"), bone(&h, "頭"));
     // 休みの形では保存できない（保存するものが無い）
     assert!(disabled(&h, "ポーズを保存"));
     bend_arm(&mut h);
@@ -1086,22 +1042,25 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
     // 名前を付けて保存
     let save = h.get_by_label("ポーズを保存").rect();
     type_over(&mut h, pos2(save.left() - 60.0, save.center().y), "構え");
-    assert_eq!(h.state().state.view3d.pose.preset_name, "構え");
+    assert_eq!(h.view3d().pose.preset_name, "構え");
     h.get_by_label("ポーズを保存").click();
     h.run();
     let id = {
-        let presets = &h.state().state.view3d.pose.pose_presets;
+        let presets = &h.view3d().pose.pose_presets;
         assert_eq!(presets.items().len(), 1);
         assert_eq!(presets.items()[0].name, "構え");
         assert_eq!(presets.items()[0].entries.len(), 2, "動かした骨の 2 本だけ");
         presets.items()[0].id
     };
     assert_eq!(pose_preset_files(&dir), 1, "個人の設定のフォルダに書いた");
-    assert!(h.state().state.view3d.pose.preset_name.is_empty(), "保存したら名前の欄は空へ");
+    assert!(
+        h.view3d().pose.preset_name.is_empty(),
+        "保存したら名前の欄は空へ"
+    );
     // 名前の欄が空なら既定の名前
     h.get_by_label("ポーズを保存").click();
     h.run();
-    assert_eq!(h.state().state.view3d.pose.pose_presets.items()[1].name, "ポーズ");
+    assert_eq!(h.view3d().pose.pose_presets.items()[1].name, "ポーズ");
     // 休みの形へ戻して、名前を押して当てる: 取り消しの 1 段
     h.get_by_label("ポーズを戻す（ファイルのポーズへ）").click();
     h.run();
@@ -1109,27 +1068,35 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
     // 休みの形では上書きも押せない（保存したポーズが項目 0 の「休みの形」に置き換わって戻せなくなる）
     let rest_overwrites: Vec<_> = h.get_all_by_label("今のポーズで上書き").collect();
     assert_eq!(rest_overwrites.len(), 2, "プリセットの数だけ並ぶ");
-    assert!(rest_overwrites.iter().all(|n| n.accesskit_node().is_disabled()));
+    assert!(rest_overwrites
+        .iter()
+        .all(|n| n.accesskit_node().is_disabled()));
     let at = rest_overwrites[0].rect().center();
     drop(rest_overwrites);
     click(&mut h, at);
     {
-        let presets = &h.state().state.view3d.pose.pose_presets;
-        assert_eq!(presets.items()[0].entries.len(), 2, "押しても上書きされない");
+        let presets = &h.view3d().pose.pose_presets;
+        assert_eq!(
+            presets.items()[0].entries.len(),
+            2,
+            "押しても上書きされない"
+        );
         assert_eq!(presets.items()[1].entries.len(), 2);
     }
     let steps = undo_len(&h);
     h.get_by_label("構え").click();
     h.run();
     assert_eq!(undo_len(&h), steps + 1, "当てるのは取り消しの 1 段");
-    for (i, (a, b)) in session(&h).pose().locals.iter().zip(&bent.locals).enumerate() {
+    for (i, (a, b)) in session(&h)
+        .pose()
+        .locals
+        .iter()
+        .zip(&bent.locals)
+        .enumerate()
+    {
         assert!(near(a, b), "骨 {i}");
     }
-    assert!(
-        h.state().state.message.contains("構え"),
-        "{}",
-        h.state().state.message
-    );
+    assert!(h.message().contains("構え"), "{}", h.message());
     h.get_by_label("取り消し").click();
     h.run();
     assert!(!session(&h).is_posed(), "取り消すと当てる前");
@@ -1140,10 +1107,20 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
         .next()
         .unwrap();
     click(&mut h, mirror.center());
-    assert!(session(&h).pose().locals[left_arm] != session(&h).rig.bones()[left_arm].rest, "左腕が動く");
-    assert_eq!(session(&h).pose().locals[arm], session(&h).rig.bones()[arm].rest, "右腕は休みのまま");
-    assert!(near(&session(&h).pose().locals[head], &bent.locals[head]), "対にならない頭はそのまま");
-    assert!(h.state().state.message.contains("左右反転"), "{}", h.state().state.message);
+    assert!(
+        session(&h).pose().locals[left_arm] != session(&h).rig.bones()[left_arm].rest,
+        "左腕が動く"
+    );
+    assert_eq!(
+        session(&h).pose().locals[arm],
+        session(&h).rig.bones()[arm].rest,
+        "右腕は休みのまま"
+    );
+    assert!(
+        near(&session(&h).pose().locals[head], &bent.locals[head]),
+        "対にならない頭はそのまま"
+    );
+    assert!(h.message().contains("左右反転"), "{}", h.message());
     // 今のポーズで上書き（名前はそのまま・ほかは変わらない）。左右を反転して当てたあとは休みの形と違うので押せる
     assert!(h
         .get_all_by_label("今のポーズで上書き")
@@ -1155,7 +1132,7 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
         .unwrap();
     click(&mut h, overwrite.center());
     {
-        let presets = &h.state().state.view3d.pose.pose_presets;
+        let presets = &h.view3d().pose.pose_presets;
         assert_eq!(presets.get(id).unwrap().name, "構え");
         let paths: Vec<String> = presets
             .get(id)
@@ -1177,7 +1154,7 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
         .unwrap();
     click(&mut h, edit_button.center());
     h.run();
-    assert_eq!(h.state().state.view3d.pose.preset_rename, Some(id));
+    assert_eq!(h.view3d().pose.preset_rename, Some(id));
     key(&h, Key::A, Modifiers::COMMAND);
     h.step();
     h.event(Event::Text("左を曲げる".to_owned()));
@@ -1186,15 +1163,19 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
     h.run();
     h.run();
     assert_eq!(
-        h.state().state.view3d.pose.pose_presets.get(id).unwrap().name,
+        h.view3d().pose.pose_presets.get(id).unwrap().name,
         "左を曲げる"
     );
-    assert_eq!(h.state().state.view3d.pose.preset_rename, None, "決めたら欄は元の名前の表示へ");
+    assert_eq!(
+        h.view3d().pose.preset_rename,
+        None,
+        "決めたら欄は元の名前の表示へ"
+    );
     assert!(h.query_by_label("左を曲げる").is_some());
     // 読み直しても同じ（名前の変更も上書きもファイルに入っている）
     let mut again = pose_presets_in(&dir);
     assert!(again.problems.is_empty());
-    assert_eq!(again.items(), h.state().state.view3d.pose.pose_presets.items());
+    assert_eq!(again.items(), h.view3d().pose.pose_presets.items());
     // 消す: 選んだ 1 つだけ
     let delete = h
         .get_all_by_label("このポーズを消す")
@@ -1202,8 +1183,8 @@ fn pose_presets_save_apply_mirror_overwrite_rename_and_delete_from_the_tab() {
         .next()
         .unwrap();
     click(&mut h, delete.center());
-    assert!(h.state().state.view3d.pose.pose_presets.get(id).is_none());
-    assert_eq!(h.state().state.view3d.pose.pose_presets.items().len(), 1);
+    assert!(h.view3d().pose.pose_presets.get(id).is_none());
+    assert_eq!(h.view3d().pose.pose_presets.items().len(), 1);
     assert_eq!(pose_preset_files(&dir), 1);
     assert!(h.query_by_label("左を曲げる").is_none());
     again.attach(dir.clone());
@@ -1221,52 +1202,48 @@ fn pose_presets_in(dir: &std::path::Path) -> presets::store::Presets {
 fn pose_preset_buttons_wait_for_the_stroke_and_nothing_is_applied_or_written() {
     let dir = temp_dir("pose-presets-stroking");
     let mut h = figure(256);
-    h.state_mut()
-        .state
-        .view3d
-        .pose
-        .pose_presets
-        .attach(dir.clone());
+    h.view3d_mut().pose.pose_presets.attach(dir.clone());
     float_pose_tab(&mut h);
     bend_arm(&mut h);
-    let id = presets::save_preset(&mut h.state_mut().state, "構え").unwrap();
-    pose::reset(&mut h.state_mut().state.view3d).unwrap();
+    let id = presets::save_preset(h.app_mut(), "構え").unwrap();
+    pose::reset(h.view3d_mut()).unwrap();
     h.run();
-    for label in ["左右を反転して当てる", "名前を変える", "このポーズを消す"] {
+    for label in ["左右を反転して当てる", "名前を変える", "このポーズを消す"]
+    {
         assert!(!disabled(&h, label), "{label}");
     }
-    assert!(disabled(&h, "今のポーズで上書き"), "休みの形では上書きだけ押せない");
+    assert!(
+        disabled(&h, "今のポーズで上書き"),
+        "休みの形では上書きだけ押せない"
+    );
     // 描いている最中は、保存も当てるのも消すのも押せない
     {
-        let app = &mut h.state_mut().state;
-        let layer = app.selected_layer.unwrap();
+        let app = h.app_mut();
+        let layer = app.selected_layer().unwrap();
         let settings = app.stroke_settings(false);
-        app.stroke = Some(app.doc.begin_stroke(layer, &settings).unwrap());
+        *app.stroke_mut() = Some(app.doc_mut().begin_stroke(layer, &settings).unwrap());
     }
     h.run();
-    assert!(h.state().state.is_stroking());
-    for label in [
-        "左右を反転して当てる",
-        "名前を変える",
-        "このポーズを消す",
-    ] {
+    assert!(h.app().is_stroking());
+    for label in ["左右を反転して当てる", "名前を変える", "このポーズを消す"]
+    {
         assert!(disabled(&h, label), "{label}");
     }
     assert!(disabled(&h, "構え"), "名前のボタンも押せない");
     let steps = undo_len(&h);
-    assert!(!presets::apply_preset(&mut h.state_mut().state, id, false));
+    assert!(!presets::apply_preset(h.app_mut(), id, false));
     assert_eq!(undo_len(&h), steps);
     assert!(!session(&h).is_posed());
     assert_eq!(
-        h.state().state.message,
+        h.message(),
         pigmentra_app::view3d::model::ViewError::Stroking.to_string()
     );
     assert_eq!(pose_preset_files(&dir), 1);
     // 終わると使える
     {
-        let app = &mut h.state_mut().state;
-        let stroke = app.stroke.take().unwrap();
-        app.doc.cancel_stroke(stroke);
+        let app = h.app_mut();
+        let stroke = app.stroke_mut().take().unwrap();
+        app.doc_mut().cancel_stroke(stroke);
     }
     h.run();
     assert!(!disabled(&h, "左右を反転して当てる"));
@@ -1278,18 +1255,18 @@ fn pose_preset_buttons_wait_for_the_stroke_and_nothing_is_applied_or_written() {
     assert!(!disabled(&h, "今のポーズで上書き"));
     assert!(!disabled(&h, "ポーズを保存"));
     {
-        let app = &mut h.state_mut().state;
-        let layer = app.selected_layer.unwrap();
+        let app = h.app_mut();
+        let layer = app.selected_layer().unwrap();
         let settings = app.stroke_settings(false);
-        app.stroke = Some(app.doc.begin_stroke(layer, &settings).unwrap());
+        *app.stroke_mut() = Some(app.doc_mut().begin_stroke(layer, &settings).unwrap());
     }
     h.run();
     assert!(disabled(&h, "今のポーズで上書き"));
     assert!(disabled(&h, "ポーズを保存"));
     {
-        let app = &mut h.state_mut().state;
-        let stroke = app.stroke.take().unwrap();
-        app.doc.cancel_stroke(stroke);
+        let app = h.app_mut();
+        let stroke = app.stroke_mut().take().unwrap();
+        app.doc_mut().cancel_stroke(stroke);
     }
     std::fs::remove_dir_all(dir).unwrap();
 }
@@ -1305,9 +1282,7 @@ fn a_pose_preset_whose_bones_do_not_fit_applies_what_fits_and_shows_the_reasons_
         rotation: Quat::from_rotation_y(0.5),
         scale: Vec3::ONE,
     };
-    h.state_mut()
-        .state
-        .view3d
+    h.view3d_mut()
         .pose
         .pose_presets
         .add(
@@ -1326,7 +1301,10 @@ fn a_pose_preset_whose_bones_do_not_fit_applies_what_fits_and_shows_the_reasons_
     h.get_by_label("合わない").click();
     h.run();
     let head = bone(&h, "頭");
-    assert!(session(&h).pose().locals[head] != session(&h).rig.bones()[head].rest, "合う骨は当たる");
+    assert!(
+        session(&h).pose().locals[head] != session(&h).rig.bones()[head].rest,
+        "合う骨は当たる"
+    );
     let notes = &session(&h).preset_notes;
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].path, "別の根/頭");
@@ -1336,31 +1314,32 @@ fn a_pose_preset_whose_bones_do_not_fit_applies_what_fits_and_shows_the_reasons_
         "{:?}",
         texts(&h)
     );
-    assert!(h.state().state.message.contains("飛ばしたボーン 1 件"), "{}", h.state().state.message);
+    assert!(
+        h.message().contains("飛ばしたボーン 1 件"),
+        "{}",
+        h.message()
+    );
     // 1 つも合わないものは、ポーズを変えない
     let before = session(&h).pose().clone();
     let none = h
-        .state_mut()
-        .state
-        .view3d
+        .view3d_mut()
         .pose
         .pose_presets
         .add("全部合わない", vec![entry(&["別の根"])])
         .unwrap();
-    assert!(!presets::apply_preset(&mut h.state_mut().state, none, false));
+    assert!(!presets::apply_preset(h.app_mut(), none, false));
     assert_eq!(session(&h).pose(), &before);
     // 読めなかったファイルも、同じ印で知らせる
     let dir = temp_dir("pose-presets-broken");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("pose-1.pgpose"), "壊れた").unwrap();
-    h.state_mut()
-        .state
-        .view3d
-        .pose
-        .pose_presets
-        .attach(dir.clone());
+    h.view3d_mut().pose.pose_presets.attach(dir.clone());
     h.run();
-    assert!(texts(&h).iter().any(|t| t == "知らせ 2 件"), "{:?}", texts(&h));
+    assert!(
+        texts(&h).iter().any(|t| t == "知らせ 2 件"),
+        "{:?}",
+        texts(&h)
+    );
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1371,11 +1350,19 @@ fn the_app_keeps_pose_presets_in_the_folder_next_to_its_settings_and_reads_them_
     let ctx = egui::Context::default();
     let mut app =
         PigmentraApp::for_context_with_settings(&ctx, Some(settings.clone()), PenInput::detached());
-    app.state.apply(Action::Pose(PoseAction::LoadFigure));
-    let mut p = app.state.view3d.pose.session.as_ref().unwrap().pose().clone();
+    app.act(Action::Pose(PoseAction::LoadFigure));
+    let mut p = app
+        .state
+        .view3d()
+        .pose
+        .session
+        .as_ref()
+        .unwrap()
+        .pose()
+        .clone();
     let arm = app
         .state
-        .view3d
+        .view3d()
         .pose
         .session
         .as_ref()
@@ -1386,25 +1373,33 @@ fn the_app_keeps_pose_presets_in_the_folder_next_to_its_settings_and_reads_them_
         .position(|b| b.name == "右上腕")
         .unwrap();
     p.locals[arm].rotation = Quat::from_rotation_z(-0.8);
-    pose::set_pose(&mut app.state.view3d, p).unwrap();
-    let id = presets::save_preset(&mut app.state, "構え").unwrap();
-    assert!(dir.join("pose_presets").join(format!("pose-{id}.pgpose")).is_file());
+    pose::set_pose(app.view3d_mut(), p).unwrap();
+    let id = presets::save_preset(app.app_mut(), "構え").unwrap();
+    assert!(dir
+        .join("pose_presets")
+        .join(format!("pose-{id}.pgpose"))
+        .is_file());
     // 次の起動で、同じポーズのプリセットが一覧にある（隠し方のフォルダとは別）
-    let again = PigmentraApp::for_context_with_settings(&ctx, Some(settings.clone()), PenInput::detached());
-    assert_eq!(again.state.view3d.pose.pose_presets.items().len(), 1);
-    assert_eq!(again.state.view3d.pose.pose_presets.items()[0].name, "構え");
-    assert!(again.state.view3d.pose.hide_presets.items().is_empty());
+    let again =
+        PigmentraApp::for_context_with_settings(&ctx, Some(settings.clone()), PenInput::detached());
+    assert_eq!(again.view3d().pose.pose_presets.items().len(), 1);
+    assert_eq!(again.view3d().pose.pose_presets.items()[0].name, "構え");
+    assert!(again.view3d().pose.hide_presets.items().is_empty());
     // 壊れたファイルは読み飛ばして理由を残し、ほかは読む
     std::fs::write(dir.join("pose_presets").join("pose-9.pgpose"), "x").unwrap();
-    let broken = PigmentraApp::for_context_with_settings(&ctx, Some(settings), PenInput::detached());
-    assert_eq!(broken.state.view3d.pose.pose_presets.items().len(), 1);
-    assert_eq!(broken.state.view3d.pose.pose_presets.problems.len(), 1);
-    assert_eq!(broken.state.view3d.pose.pose_presets.problems[0].file, "pose-9.pgpose");
+    let broken =
+        PigmentraApp::for_context_with_settings(&ctx, Some(settings), PenInput::detached());
+    assert_eq!(broken.view3d().pose.pose_presets.items().len(), 1);
+    assert_eq!(broken.view3d().pose.pose_presets.problems.len(), 1);
+    assert_eq!(
+        broken.view3d().pose.pose_presets.problems[0].file,
+        "pose-9.pgpose"
+    );
     // 設定が無ければ、この起動の間だけ
     let mut none = PigmentraApp::for_context_with_settings(&ctx, None, PenInput::detached());
-    assert!(none.state.view3d.pose.pose_presets.dir().is_none());
-    none.state.apply(Action::Pose(PoseAction::LoadFigure));
-    assert!(presets::save_preset(&mut none.state, "メモリ").is_some());
+    assert!(none.view3d().pose.pose_presets.dir().is_none());
+    none.act(Action::Pose(PoseAction::LoadFigure));
+    assert!(presets::save_preset(none.app_mut(), "メモリ").is_some());
     std::fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1470,6 +1465,8 @@ fn app_in(width: f32, height: f32, lang: Lang) -> H {
                 cc.wgpu_render_state.as_ref(),
             )
         });
+    // 中央は 1 つの組（`common::app` と同じ並び）
+    h.state_mut().dock = common::tabbed_center_dock(width);
     h.run();
     h
 }
@@ -1478,15 +1475,15 @@ fn app_in(width: f32, height: f32, lang: Lang) -> H {
 fn scan(h: &mut H, what: &str, visit: &mut dyn FnMut(&mut H, &str)) {
     let mut offset = 0.0;
     loop {
-        h.state_mut().state.view3d.pose.panel_scroll = offset;
+        h.view3d_mut().pose.panel_scroll = offset;
         h.run();
         visit(h, &format!("{what} @{offset}"));
-        if offset > h.state().state.view3d.pose.panel_content {
+        if offset > h.view3d().pose.panel_content {
             break;
         }
         offset += 120.0;
     }
-    h.state_mut().state.view3d.pose.panel_scroll = 0.0;
+    h.view3d_mut().pose.panel_scroll = 0.0;
     h.run();
 }
 
@@ -1500,17 +1497,17 @@ fn pose_states(h: &mut H, visit: &mut dyn FnMut(&mut H, &str)) {
     scan(h, "inspector", visit);
     // 隠す: 1 項目、保存したプリセット、合わない項目の知らせ
     {
-        let app = &mut h.state_mut().state;
+        let app = h.app_mut();
         hide::set_next(app, 0.5, true);
         hide::hide_bone(app, upper);
     }
     h.run();
     scan(h, "hide entry", visit);
     {
-        let app = &mut h.state_mut().state;
+        let app = h.app_mut();
         let id = hide::save_preset(app, "").expect("保存できる");
         let other = app
-            .view3d
+            .view3d_mut()
             .pose
             .hide_presets
             .add(
@@ -1530,10 +1527,10 @@ fn pose_states(h: &mut H, visit: &mut dyn FnMut(&mut H, &str)) {
     // ポーズのプリセット: 保存した名前（既定の名前）・飛ばしたボーンの知らせ
     bend_arm(h);
     {
-        let app = &mut h.state_mut().state;
+        let app = h.app_mut();
         let id = presets::save_preset(app, "").expect("保存できる");
         let other = app
-            .view3d
+            .view3d_mut()
             .pose
             .pose_presets
             .add(
@@ -1557,7 +1554,7 @@ fn pose_states(h: &mut H, visit: &mut dyn FnMut(&mut H, &str)) {
 fn the_pose_tab_fits_at_ordinary_window_sizes_in_both_languages_and_english_has_no_japanese() {
     widgets::record_truncations(true);
     for (width, height) in [(1600.0, 960.0), (1280.0, 800.0)] {
-        for lang in Lang::ALL {
+        for lang in [Lang::Ja, Lang::En] {
             let mut h = app_in(width, height, lang);
             let mut data: Vec<String> = Vec::new();
             pose_states(&mut h, &mut |h, what| {
@@ -1601,7 +1598,7 @@ fn the_pose_tab_fits_at_ordinary_window_sizes_in_both_languages_and_english_has_
             });
             // 英語に日本語が無い見張りが働いていること: 日本語に替えると日本語が見つかる
             if lang == Lang::En {
-                h.state_mut().state.lang = Lang::Ja;
+                h.set_lang(Lang::Ja);
                 h.run();
                 assert!(texts(&h)
                     .iter()
@@ -1615,7 +1612,7 @@ fn the_pose_tab_fits_at_ordinary_window_sizes_in_both_languages_and_english_has_
 #[test]
 fn the_floating_pose_window_fits_too() {
     widgets::record_truncations(true);
-    for lang in Lang::ALL {
+    for lang in [Lang::Ja, Lang::En] {
         let mut h = app_in(1280.0, 860.0, lang);
         h.state_mut().apply(Action::Pose(PoseAction::LoadFigure));
         h.run();
@@ -1633,54 +1630,55 @@ fn the_floating_pose_window_fits_too() {
 
 #[test]
 fn pose_tab_snapshots() {
-    let mut snapshots = SnapshotResults::new();
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.shapes", false);
+    h.ui_mut().sections.insert("pose.shapes", false);
     float_pose_tab(&mut h);
     select(&mut h, "右上腕");
     let mut p = session(&h).pose().clone();
     let upper = bone(&h, "右上腕");
-    p.locals[upper].rotation = Quat::from_euler(pigmentra_core::glam::EulerRot::YXZ, 0.3, 0.2, -0.6);
-    pose::set_pose(&mut h.state_mut().state.view3d, p).unwrap();
+    p.locals[upper].rotation =
+        Quat::from_euler(pigmentra_core::glam::EulerRot::YXZ, 0.3, 0.2, -0.6);
+    pose::set_pose(h.view3d_mut(), p).unwrap();
     h.run();
-    snapshots.add(h.try_snapshot("pose_tab_inspector"));
+    // 浮かせたポーズのタブと、ポーズを当てた人形（ポーズのタブの並びを見る、ウィンドウ全体の見本）
+    crate::common::shot::window(&mut h, "pose_tab_inspector");
     // 隠す: 項目とプリセット
-    hide::set_next(&mut h.state_mut().state, 0.5, true);
-    hide::hide_bone(&mut h.state_mut().state, upper);
-    let app = &mut h.state_mut().state;
+    hide::set_next(h.app_mut(), 0.5, true);
+    hide::hide_bone(h.app_mut(), upper);
+    let app = h.app_mut();
     hide::save_preset(app, "右腕").unwrap();
-    h.state_mut().state.sections.insert("pose.bones", false);
+    h.ui_mut().sections.insert("pose.bones", false);
     h.run();
-    snapshots.add(h.try_snapshot("pose_tab_hide"));
+    let rect = pose_window();
+    crate::common::shot::region(&mut h, "pose_tab_hide", rect);
 }
 
 /// ドックの隅（右の列の下。既定の置き場）のまま使うときの見え方。
 #[test]
 fn pose_tab_docked_snapshot() {
-    let mut snapshots = SnapshotResults::new();
     let mut h = figure(256);
     click_tab(&mut h, Tab::Pose);
     select(&mut h, "右上腕");
-    snapshots.add(h.try_snapshot("pose_tab_docked"));
+    // ドックの隅に置いたポーズのタブの並びを見る、ウィンドウ全体の見本
+    crate::common::shot::window(&mut h, "pose_tab_docked");
 }
 
 /// ポーズのプリセットの節: 保存した名前の一覧（左右反転・上書き・名前を変える・消すの印）と、飛ばしたボーンの知らせ。
 #[test]
 fn pose_presets_snapshot() {
     use pigmentra_app::view3d::pose::presets::store::PoseEntry;
-    let mut snapshots = SnapshotResults::new();
     let mut h = figure(256);
     float_pose_tab(&mut h);
     for section in ["pose.bones", "pose.hide", "pose.shapes"] {
-        h.state_mut().state.sections.insert(section, false);
+        h.ui_mut().sections.insert(section, false);
     }
     bend_arm(&mut h);
     {
-        let app = &mut h.state_mut().state;
+        let app = h.app_mut();
         presets::save_preset(app, "右を曲げる").unwrap();
         presets::save_preset(app, "").unwrap();
         let other = app
-            .view3d
+            .view3d_mut()
             .pose
             .pose_presets
             .add(
@@ -1696,13 +1694,14 @@ fn pose_presets_snapshot() {
         presets::apply_preset(app, other, false);
     }
     h.run();
-    snapshots.add(h.try_snapshot("pose_tab_presets"));
+    let rect = pose_window();
+    crate::common::shot::region(&mut h, "pose_tab_presets", rect);
 }
 
 #[test]
 fn a_pose_edit_through_the_inspector_survives_the_undo_redo_buttons() {
     let mut h = figure(256);
-    h.state_mut().state.sections.insert("pose.hide", false);
+    h.ui_mut().sections.insert("pose.hide", false);
     float_pose_tab(&mut h);
     let upper = select(&mut h, "右上腕");
     let at = center_of(&h, ROTATION_Z);
@@ -1728,27 +1727,40 @@ fn a_pose_edit_through_the_inspector_survives_the_undo_redo_buttons() {
 /// 取り消すと読み込み中でなくなる（ポーズのタブは残る）。説明の文は置かない（ボタンの説明はツールチップ）。
 #[test]
 fn the_panel_shows_a_loading_row_with_progress_and_a_cancel_button() {
-    for lang in Lang::ALL {
+    for lang in [Lang::Ja, Lang::En] {
         let mut h = figure(64);
-        h.state_mut().state.lang = lang;
+        h.set_lang(lang);
         click_tab(&mut h, Tab::Pose);
         h.state_mut().apply(Action::LoadDemoModel);
         h.run();
         h.run();
         assert!(h.state().dock.find_tab(&Tab::Pose).is_some());
         let (loading, cancel_label, done) = match lang {
-            Lang::Ja => ("読み込み中: 新.fbx", "読み込みを取り消す", "新.fbxの読み込みを取り消しました。"),
-            Lang::En => ("Loading: 新.fbx", "Cancel loading", "Cancelled loading 新.fbx."),
+            Lang::Ja => (
+                "読み込み中: 新.fbx",
+                "読み込みを取り消す",
+                "新.fbxの読み込みを取り消しました。",
+            ),
+            Lang::En => (
+                "Loading: 新.fbx",
+                "Cancel loading",
+                "Cancelled loading 新.fbx.",
+            ),
+            _ => unreachable!("日英だけの試験"),
         };
         // 割合がまだ分からない間: 名前だけ
         // 読み込み中は描き直しを頼み続けるので、`run` ではなく数フレームだけ回す
-        let hold = pose::park_loading(&mut h.state_mut().state.view3d, "新.fbx", None);
+        let hold = pose::park_loading(h.view3d_mut(), "新.fbx", None);
         h.run_steps(3);
-        assert!(texts(&h).iter().any(|t| t == loading), "{lang:?}: {:?}", texts(&h));
+        assert!(
+            texts(&h).iter().any(|t| t == loading),
+            "{lang:?}: {:?}",
+            texts(&h)
+        );
         assert!(h.query_by_label(cancel_label).is_some(), "{lang:?}");
         // 割合が分かったら添える
         drop(hold);
-        let _hold = pose::park_loading(&mut h.state_mut().state.view3d, "新.fbx", Some(0.42));
+        let _hold = pose::park_loading(h.view3d_mut(), "新.fbx", Some(0.42));
         h.run_steps(3);
         assert!(
             texts(&h).iter().any(|t| *t == format!("{loading} 42%")),
@@ -1759,9 +1771,12 @@ fn the_panel_shows_a_loading_row_with_progress_and_a_cancel_button() {
         // 取り消すと、読み込み中でなくなる
         h.get_by_label(cancel_label).click();
         h.run_steps(3);
-        assert!(!h.state().state.view3d.pose.is_loading(), "{lang:?}");
-        assert_eq!(h.state().state.message, done);
-        assert!(!texts(&h).iter().any(|t| t.starts_with(loading)), "{lang:?}");
+        assert!(!h.view3d().pose.is_loading(), "{lang:?}");
+        assert_eq!(h.message(), done);
+        assert!(
+            !texts(&h).iter().any(|t| t.starts_with(loading)),
+            "{lang:?}"
+        );
         assert!(h.state().dock.find_tab(&Tab::Pose).is_some(), "タブは残る");
     }
 }

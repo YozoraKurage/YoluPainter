@@ -2,18 +2,20 @@
 //! 隣り合わせ・BVH・レイの当たり（重心座標・UV）・最近点・ブラシの半径の中の面のテクセル（面の上のダブ）・範囲（UV アイランドなど）・
 //! 3D ビューのカメラ・画面のストロークの点の並べ方。
 //!
-//! - 参照の写像（`sampling`）: クローン・指先が読む画素を、辺でつながった三角形の局所の展開（UV の島の継ぎ目をまたぐ）で決める。
+//! - 参照の写像（`sampling`）: クローン・指先が読む画素を、辺でつながった三角形の局所の展開（UV アイランドの継ぎ目をまたぐ）で決める。
 //!   対称（`symmetry`）: ダブの中心をモデルの軸に直交する面で映す・軸のまわりに回して面へ投げ直し、写しの画素を大きい方の覆いで 1 つに
 //!   する。`SurfaceStroke` の options（`paint`）が、ぼかし・指先・クローンと 3D の対称をストロークに通す。
 //! - 位置・UV は Unity と同じ単精度で、式の順も同じにする（`unity` の写し）。C# の SurfaceGeometry に同じ入力を通した結果と、
-//!   当たり・隣り合わせ・BVH・ダブの画素と覆いまでビットで一致することを `tests/surface_golden.rs` で確かめる。
+//!   当たり・隣り合わせ・BVH・ダブの画素と覆いまでビットで一致することを `tests/reference/surface_golden.rs` で確かめる。
 //! - 座標は Unity と同じ左手系（Y が上）。UV (0, 0) がテクスチャの左下（文書の画素 (0, 0)）。
 //! - 三角形の番号は入力の並びのまま変わらない。`revision`（スナップショットの世代）が違う当たりでダブは作らない。
 //! - BVH は読むだけなので、レイは並列に撃てる（ダブの遮蔽のレイ）。並列でも結果・数・断る理由は逐次と同じ。
 
 mod build;
 mod camera;
+mod cover;
 mod dab;
+mod materials;
 mod model;
 mod paint;
 mod project;
@@ -22,27 +24,39 @@ mod refit;
 mod regions;
 mod restrict;
 mod sampling;
+mod screen;
+pub(crate) mod seam_band;
 mod stencil;
 mod stroke;
 mod symmetry;
+mod tangent_dab;
 pub(crate) mod unity;
+mod uv_grid;
+mod uv_symmetry;
+mod uv_topology;
 
 use std::sync::atomic::AtomicBool;
 
 use glam::{Vec2, Vec3};
 
-pub use camera::{CameraView, OrbitCamera, DEFAULT_PITCH, DEFAULT_YAW};
+pub use camera::{
+    aligned_axis_view, flicked_orientation, orbited, visible_height, AxisView, CameraView, Flick,
+    OrbitCamera, Projection, Sight, Viewer, DEFAULT_PITCH, DEFAULT_YAW, ORBIT_DEGREES_PER_POINT,
+};
+pub use cover::{CoverParams, CoverPixel, SurfaceCoverStroke};
 pub use dab::{
     DabRefusal, SurfaceBrushBudget, SurfaceDabResult, SurfacePixel, SurfaceVisibilityCache,
 };
+pub use materials::{admits, MaterialSet};
 pub use model::{cube_sphere, demo_cube, model_triangles, ModelMesh, Submesh};
 pub use paint::{
-    pick, world_radius, SurfaceCloneSource, SurfaceEffect, SurfaceStroke, SurfaceStrokeError,
-    SurfaceStrokeOptions, SurfaceStrokeStats, SurfaceSymmetrySetup,
+    pick, world_radius, SurfaceCloneSource, SurfaceEffect, SurfaceInput, SurfaceStroke,
+    SurfaceStrokeError, SurfaceStrokeOptions, SurfaceStrokeStats, SurfaceSymmetrySetup,
+    MAX_QUEUED_DABS,
 };
 pub use project::{
-    CopyTransform, ProjectionSettings, ProjectionStats, SurfaceProjector, MAX_BUCKET,
-    MAX_SEAM_BLEED, MIN_BUCKET,
+    set_parallel_projection_candidates, CopyTransform, ProjectionSettings, ProjectionStats,
+    SurfaceProjector, MAX_BUCKET, MAX_SEAM_BLEED, MIN_BUCKET,
 };
 pub use query::{
     barycentric, closest_point, intersect_triangle, uv_barycentric, NodeBudgetExceeded,
@@ -52,15 +66,28 @@ pub use regions::{region, SurfaceRegionKind};
 pub use sampling::{
     SamplingChart, SamplingError, SAMPLING_CHART_MAX_TRIANGLES, SAMPLING_CHART_TRIANGLE_BYTES,
 };
+pub use screen::{cover_screen, ScreenCoverSettings, ScreenCoverage, ScreenShape};
+pub use seam_band::{seam_band_width, SeamBand, SeamBandStats, MAX_CHART_TRIANGLES};
 pub use stencil::SurfaceStencil;
-pub use stroke::{ScreenStrokeSampler, StrokeCurve, TooManyDabs, SURFACE_DABS_PER_EVENT};
+pub use stroke::DualSink;
+pub use stroke::{
+    ScreenDab, ScreenPoint, ScreenStrokeSampler, SegmentGaps, StrokeCurve, TooManyDabs,
+    SURFACE_DABS_PER_SEGMENT,
+};
 pub use symmetry::{
     build_expanded, build_mirrored, copy_count, copy_hits, find_copy, search_distance, union_dabs,
     CopyHit, DabSide, ExpandedSurfaceDab, MirrorOutcome, MirrorPlane, RadialSymmetry,
     SymmetricSurfaceDab, SymmetryAxis, SymmetryError, MAX_CLOSEST_POINT_NODE_VISITS,
     ON_PLANE_FRACTION,
 };
+pub use tangent_dab::{SurfaceAlignment, FACING_TOLERANCE, MIN_FORESHORTENING};
 pub use unity::{Bounds, Ray};
+pub use uv_grid::UvGrid;
+pub use uv_symmetry::{ModelCopies, ModelSymmetry, UvCopy, MAX_CANVAS_COPY_PIXELS};
+pub use uv_topology::{
+    IslandMap, IslandRun, UvTopology, UvTopologyError, DEFAULT_BUDGET, MAX_SEAM_BAND,
+    MAX_TOPOLOGY_EDGE,
+};
 
 /// スナップショットの三角形 1 つ（位置はモデルの空間、UV は 0 番）。
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,6 +147,21 @@ impl SurfaceTriangle {
             Vec3::new(c.x / length, c.y / length, c.z / length)
         } else {
             Vec3::ZERO
+        }
+    }
+
+    /// テクセル 1 つ（文書の大きさ width × height）の、モデルの単位の大きさ（面積の比の平方根。潰れていれば 0）。
+    pub fn texel_size(&self, width: i32, height: i32) -> f32 {
+        let area = unity::magnitude(unity::cross(self.b - self.a, self.c - self.a)) as f64 * 0.5;
+        let (e1, e2) = (self.uv_b - self.uv_a, self.uv_c - self.uv_a);
+        let uv = (e1.x as f64 * e2.y as f64 - e1.y as f64 * e2.x as f64).abs()
+            * 0.5
+            * width as f64
+            * height as f64;
+        if area > 0.0 && uv > 0.0 && area.is_finite() && uv.is_finite() {
+            (area / uv).sqrt() as f32
+        } else {
+            0.0
         }
     }
 
@@ -210,7 +252,7 @@ pub struct SurfaceGeometry {
     /// ブラシの半径をモデルの単位に直す基準（箱の対角線。`reposition` は元の値を引き継ぐ）。
     pub(crate) brush_scale: f32,
     pub(crate) timings: BuildTimings,
-    /// 投影の塗りの、カメラによらない一覧（UV の覆い・島の縁）の覚え（テクスチャセットと文書の大きさごと。新しい 2 つまで）。
+    /// 投影の塗りの、カメラによらない一覧（UV の覆い・アイランドの縁）の覚え（テクスチャセットと文書の大きさごと。新しい 2 つまで）。
     /// 位置だけ変えたスナップショット（ポーズ）は、UV と隣り合わせが同じなので引き継ぐ。
     pub(crate) projection_cache: std::sync::Mutex<Vec<std::sync::Arc<project::Shared>>>,
 }
@@ -322,3 +364,5 @@ impl SurfaceGeometry {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod uv_parallel_tests;

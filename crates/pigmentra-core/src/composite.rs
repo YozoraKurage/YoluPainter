@@ -1,18 +1,22 @@
 //! CPU の合成（C# の CpuCompositor の Plan・EvaluatePixel と、タイルの経路の Node.Load・EvaluateRect・BlendRect・ClipRect）。
 //!
-//! - 層は下から上へ、透明から始めて 1 段ずつ重ね、段ごとに RGBA8 へ丸める。
-//! - 計画（[`plan`]）: 兄弟の中で一番下でなくクリッピングの印のある層は、すぐ下の印の無い兄弟（下地）の組に入る。見えない下地
-//!   （非表示・そのチャンネルの不透明度 0・中身が無い）は組ごと落とす。調整の層は下地にならない（その上のクリッピングは描かない）。
+//! - レイヤーは下から上へ、透明から始めて 1 段ずつ重ね、段ごとに RGBA8 へ丸める。
+//! - 計画（[`plan`]）: 兄弟の中で一番下でなくクリッピングの印のあるレイヤーは、すぐ下の印の無い兄弟（下地）の組に入る。見えない下地
+//!   （非表示・そのチャンネルの不透明度 0・中身が無い）は組ごと落とす。調整レイヤーは下地にならない（その上のクリッピングは描かない）。
 //!   グループは中身の計画を持ち、見えないグループ・中身の無いグループは落とす。
-//! - 通過のグループ（PassThrough でクリッピングの組を持たない）は中身を下の結果へ重ね、不透明度 × マスクで下とフェードする
+//! - 通過のグループ（PassThrough で、すぐ上にクリッピングされたレイヤーが無い）は中身を下の結果へ重ね、不透明度 × マスクで下とフェードする
 //!   （不透明度 1 でマスクが効かなければ、フェードは中身そのものなので下へそのまま重ねる）。ほかのグループは中身を透明から
-//!   合成して、層と同じように重ねる（クリッピングされたグループは通過の指定でも透明から）。
-//! - マスクの量は層のアルファに掛ける（不透明度 × マスクの値）。何も変えないマスク（無効・濃度 0・空）は掛けない（値はちょうど 1）。
-//! - タイルの経路は、そのタイルに何も無い層（グループは中身に画素も調整も無いもの）を飛ばす（C# と同じ）。
+//!   合成して、レイヤーと同じように重ねる（クリッピングされたグループは通過の指定でも透明から）。通過のグループに上からクリッピングされた
+//!   レイヤーが 1 枚でもあれば、そのレイヤーが見えるか（非表示・そのチャンネルの不透明度 0・チャンネルを切った・中身が無い）によらず、
+//!   グループは分離する（Photoshop と同じ。見えないレイヤー自体は何も描かない）。
+//! - マスクの量はレイヤーのアルファに掛ける（不透明度 × マスクの値）。何も変えないマスク（無効・濃度 0・空）は掛けない（値はちょうど 1）。
+//! - タイルの経路は、そのタイルに何も無いレイヤー（グループは中身に画素も調整も無いもの）を飛ばす（C# と同じ）。
 //! - Normal の種類のチャンネルは [`crate::normal`] のベクトルの式で、ほかは色の式で重ねる。調整はどちらも色の式。
 //! - 画素の値は自分の入力だけで決まるので、どのスレッドがどの行を受け持っても同じバイトになる。
-//! - タイルの経路は行ごとの核（[`crate::blend::blend_row`] など。実行時に AVX2・SSE4.1・スカラーを選ぶ）で重ねる。画素ごとの参照
+//! - タイルの経路は行ごとの核（[`crate::blend::blend_row`] など。実行時に AVX2・SSE4.1・スカラー（aarch64 は NEON・スカラー）を選ぶ）で重ねる。画素ごとの参照
 //!   （`evaluate_pixel`）と同じバイトで、歩幅つきの読み（粗い合成）は 64 画素ずつ詰めて核へ渡す。
+
+use std::sync::{Arc, OnceLock};
 
 use rayon::prelude::*;
 
@@ -23,12 +27,13 @@ pub(crate) use memo::{Memo, MemoRequest};
 use crate::adjust::AdjustKernel;
 use crate::blend::{blend, blend_row, clip_onto, clip_row, fade, fade_row, RowAmount};
 use crate::document::EvalSet;
-use crate::layer::{Layer, LayerId};
+use crate::error::CoreError;
+use crate::layer::{Layer, LayerId, LayerSetId};
 use crate::normal;
-use crate::surface::{Surface, Tile};
+use crate::surface::{Readers, Surface, Tile};
 use crate::types::{BlendMode, Channel, ChannelKind, LayerKind, Rect, Rgba8, RowOrder, TileCoord};
 
-/// 合成の 1 段: 層（またはグループ）と、その組に入るクリッピングされた層（下から上）。グループは中身の計画を持つ。
+/// 合成の 1 段: レイヤー（またはグループ）と、その組に入るクリッピングされたレイヤー（下から上）。グループは中身の計画を持つ。
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     pub layer: usize,
@@ -36,7 +41,10 @@ pub(crate) struct Entry {
     pub opacity: f64,
     /// そのチャンネルでのモード（[`Layer::blend_mode_in`]）。PassThrough はグループだけ。
     pub mode: BlendMode,
+    /// 下地の組に入る（描かれる）クリッピングされたレイヤー。
     pub clips: Vec<Entry>,
+    /// すぐ上にクリッピングされた兄弟が 1 枚でもある（見えるかどうかによらない。描かれない兄弟は `clips` に入らない）。通過のグループを分離させる。
+    pub clipped_above: bool,
     pub children: Vec<Entry>,
 }
 
@@ -49,27 +57,64 @@ impl Entry {
             self.mode
         }
     }
-    /// 通過のグループ（クリッピングの組を持たない）: 中身を下へ直に重ねる。
+    /// 通過のグループ（上にクリッピングされた兄弟が無い）: 中身を下へ直に重ねる。
     fn passes_through(&self, layers: &[Layer]) -> bool {
-        layers[self.layer].is_group()
-            && self.mode == BlendMode::PassThrough
-            && self.clips.is_empty()
+        layers[self.layer].is_group() && self.mode == BlendMode::PassThrough && !self.clipped_above
     }
 }
 
-/// 層の並びと、親ごとの子の並び（下から上）。
+/// レイヤーそのものの画素（`Layer::pixel` の、面を readers で読む形。ディスクから読めない画素は透明で、readers が誤りを覚える）。
+pub(crate) fn raw_layer_pixel<'a>(
+    readers: &mut Readers<'a>,
+    layer: &'a Layer,
+    channel: Channel,
+    x: u32,
+    y: u32,
+) -> Rgba8 {
+    match layer.kind {
+        LayerKind::Raster => layer
+            .surface(channel)
+            .map_or(Rgba8::TRANSPARENT, |s| readers.pixel(s, x, y)),
+        LayerKind::Fill => layer.fill_value(channel).unwrap_or(Rgba8::TRANSPARENT),
+        _ => Rgba8::TRANSPARENT,
+    }
+}
+
+/// レイヤーの並びと、親ごとの子の並び（下から上）。
 pub(crate) struct Stack<'a> {
     pub layers: &'a [Layer],
     children: std::collections::HashMap<Option<LayerId>, Vec<usize>>,
     channel: Channel,
     kind: ChannelKind,
-    /// 評価した層の出力（フィルター・Generator・画像・グラデーションを通したもの）。あれば、元の画素の代わりに読む。
+    /// 評価したレイヤーの出力（フィルター・Generator・画像・グラデーションを通したもの）。あれば、元の画素の代わりに読む。
     eval: Option<&'a EvalSet>,
 }
 
 impl<'a> Stack<'a> {
+    /// 並びの全部のレイヤーの計画（結合の準備のように、1 つのレイヤーセットの中から写した並び）。
     pub(crate) fn new(
         layers: &'a [Layer],
+        channel: Channel,
+        kind: ChannelKind,
+        eval: Option<&'a EvalSet>,
+    ) -> Self {
+        Self::build(layers, None, channel, kind, eval)
+    }
+
+    /// 文書の並びのうち、レイヤーセット `set` のレイヤーだけの計画（ほかのレイヤーセットのレイヤーは段に入れない。番号は並びのまま）。
+    pub(crate) fn in_set(
+        layers: &'a [Layer],
+        set: LayerSetId,
+        channel: Channel,
+        kind: ChannelKind,
+        eval: Option<&'a EvalSet>,
+    ) -> Self {
+        Self::build(layers, Some(set), channel, kind, eval)
+    }
+
+    fn build(
+        layers: &'a [Layer],
+        set: Option<LayerSetId>,
         channel: Channel,
         kind: ChannelKind,
         eval: Option<&'a EvalSet>,
@@ -77,7 +122,9 @@ impl<'a> Stack<'a> {
         let mut children: std::collections::HashMap<Option<LayerId>, Vec<usize>> =
             std::collections::HashMap::new();
         for (i, l) in layers.iter().enumerate() {
-            children.entry(l.parent).or_default().push(i);
+            if set.is_none_or(|s| l.set == s) {
+                children.entry(l.parent).or_default().push(i);
+            }
         }
         Stack {
             layers,
@@ -93,28 +140,41 @@ impl<'a> Stack<'a> {
         self.eval.and_then(|e| e.reduced).map(|s| s as usize)
     }
 
-    /// 層（番号）の評価済みの出力の面（評価が要らない層は None）。
+    /// レイヤー（番号）の評価済みの出力の面（評価が要らないレイヤーは None）。
     fn evaluated_content(&self, layer: usize) -> Option<&'a Surface> {
         self.eval.and_then(|e| e.content.get(&layer))
     }
-    /// 層のマスクの評価済みの隠す量の面（マスクにフィルターが無ければ None）。
+    /// レイヤーのマスクの評価済みの隠す量の面（マスクにフィルターが無ければ None）。
     fn evaluated_mask(&self, layer: usize) -> Option<&'a Surface> {
         self.eval.and_then(|e| e.masks.get(&layer))
     }
-    /// 層の画素（マスク・不透明度・合成の前。評価した出力があればそれ）。
-    pub(crate) fn layer_pixel(&self, layer: usize, x: u32, y: u32) -> Rgba8 {
+    /// レイヤーの画素（マスク・不透明度・合成の前。評価した出力があればそれ。中身の無い所・調整・グループは透明）。面は readers で読む
+    /// （ディスクから読めない画素は透明で、readers が誤りを覚える）。
+    pub(crate) fn layer_pixel(
+        &self,
+        readers: &mut Readers<'a>,
+        layer: usize,
+        x: u32,
+        y: u32,
+    ) -> Rgba8 {
         match self.evaluated_content(layer) {
-            Some(s) => s.pixel(x, y).unwrap_or(Rgba8::TRANSPARENT),
-            None => self.layers[layer].pixel_or_transparent(self.channel, x, y),
+            Some(s) => readers.pixel(s, x, y),
+            None => raw_layer_pixel(readers, &self.layers[layer], self.channel, x, y),
         }
     }
-    /// 層のマスクが層のアルファに掛ける値。
-    pub(crate) fn mask_factor(&self, layer: usize, x: u32, y: u32) -> f64 {
+    /// レイヤーのマスクがレイヤーのアルファに掛ける値。
+    pub(crate) fn mask_factor(
+        &self,
+        readers: &mut Readers<'a>,
+        layer: usize,
+        x: u32,
+        y: u32,
+    ) -> f64 {
         match &self.layers[layer].mask {
             None => 1.0,
             Some(m) => {
                 let surface = self.evaluated_mask(layer).unwrap_or(&m.surface);
-                m.factor(surface.pixel(x, y).map_or(0, |p| p.a))
+                m.factor(readers.pixel(surface, x, y).a)
             }
         }
     }
@@ -123,7 +183,7 @@ impl<'a> Stack<'a> {
         self.children.get(&parent).map_or(&[], |v| v.as_slice())
     }
 
-    /// その層がこのチャンネルで何かを出せるか（C# の Active）。
+    /// そのレイヤーがこのチャンネルで何かを出せるか（C# の Active）。
     fn active(&self, layer: &Layer) -> bool {
         let applies = layer
             .adjustment
@@ -150,6 +210,7 @@ impl<'a> Stack<'a> {
                 opacity: l.opacity_in(self.channel),
                 mode: l.blend_mode_in(self.channel),
                 clips: Vec::new(),
+                clipped_above: false,
                 children,
             });
         }
@@ -158,6 +219,7 @@ impl<'a> Stack<'a> {
             opacity: l.opacity_in(self.channel),
             mode: l.blend_mode_in(self.channel),
             clips: Vec::new(),
+            clipped_above: false,
             children: Vec::new(),
         })
     }
@@ -176,6 +238,7 @@ impl<'a> Stack<'a> {
             if self.layers[i].kind != LayerKind::Adjustment {
                 let mut m = k + 1;
                 while m < siblings.len() && self.layers[siblings[m]].clipping {
+                    entry.clipped_above = true;
                     if let Some(clip) = self.make_entry(siblings[m]) {
                         entry.clips.push(clip);
                     }
@@ -246,8 +309,9 @@ fn stack_fade(normal: bool, backdrop: Rgba8, inner: Rgba8, amount: f64) -> Rgba8
     }
 }
 
-pub(crate) fn evaluate_pixel(
-    stack: &Stack<'_>,
+pub(crate) fn evaluate_pixel<'a>(
+    stack: &Stack<'a>,
+    readers: &mut Readers<'a>,
     plan: &[Entry],
     backdrop: Rgba8,
     x: u32,
@@ -258,33 +322,33 @@ pub(crate) fn evaluate_pixel(
     let mut result = backdrop;
     for entry in plan {
         let layer = &layers[entry.layer];
-        let amount = entry.opacity * stack.mask_factor(entry.layer, x, y);
+        let amount = entry.opacity * stack.mask_factor(readers, entry.layer, x, y);
         if layer.kind == LayerKind::Adjustment {
-            let a = layer.adjustment.as_ref().expect("調整の層は設定を持つ");
+            let a = layer.adjustment.as_ref().expect("調整レイヤーは設定を持つ");
             result = a.composite_in(stack.kind, result, amount, entry.mode);
             continue;
         }
         if entry.passes_through(layers) {
-            let inner = evaluate_pixel(stack, &entry.children, result, x, y);
+            let inner = evaluate_pixel(stack, readers, &entry.children, result, x, y);
             result = stack_fade(normal, result, inner, amount);
             continue;
         }
         let mut group = if layer.is_group() {
-            evaluate_pixel(stack, &entry.children, Rgba8::TRANSPARENT, x, y)
+            evaluate_pixel(stack, readers, &entry.children, Rgba8::TRANSPARENT, x, y)
         } else {
-            stack.layer_pixel(entry.layer, x, y)
+            stack.layer_pixel(readers, entry.layer, x, y)
         };
         for clip in &entry.clips {
             let c = &layers[clip.layer];
-            let clip_amount = clip.opacity * stack.mask_factor(clip.layer, x, y);
+            let clip_amount = clip.opacity * stack.mask_factor(readers, clip.layer, x, y);
             if c.kind == LayerKind::Adjustment {
-                let a = c.adjustment.as_ref().expect("調整の層は設定を持つ");
+                let a = c.adjustment.as_ref().expect("調整レイヤーは設定を持つ");
                 group = a.composite_in(stack.kind, group, clip_amount, clip.mode);
             } else {
                 let over = if c.is_group() {
-                    evaluate_pixel(stack, &clip.children, Rgba8::TRANSPARENT, x, y)
+                    evaluate_pixel(stack, readers, &clip.children, Rgba8::TRANSPARENT, x, y)
                 } else {
-                    stack.layer_pixel(clip.layer, x, y)
+                    stack.layer_pixel(readers, clip.layer, x, y)
                 };
                 group = stack_clip(normal, group, over, clip_amount, clip.blend_mode());
             }
@@ -295,8 +359,11 @@ pub(crate) fn evaluate_pixel(
 }
 
 /// 画素 1 つの合成（C# の CompositePixel。タイルの経路と照らし合わせる参照の式）。
-pub(crate) fn composite_pixel(stack: &Stack<'_>, x: u32, y: u32) -> Rgba8 {
-    evaluate_pixel(stack, &stack.plan(), Rgba8::TRANSPARENT, x, y)
+pub(crate) fn composite_pixel(stack: &Stack<'_>, x: u32, y: u32) -> Result<Rgba8, CoreError> {
+    let mut readers = Readers::default();
+    let p = evaluate_pixel(stack, &mut readers, &stack.plan(), Rgba8::TRANSPARENT, x, y);
+    readers.finish()?;
+    Ok(p)
 }
 
 // ───────── 行の核 ─────────
@@ -397,11 +464,13 @@ struct Plan<'a> {
     tile_size: usize,
     /// 粗い合成の歩幅（1 なら全画素）。
     stride: usize,
+    /// タイルをディスクから読めなかったときの誤り（読めなかったタイルは無いものとして進め、終わりに誤りを返す）。
+    failed: OnceLock<CoreError>,
 }
 
 impl Node<'_> {
-    /// 1 画素あたりの仕事の重み: 不透明で 1 つ上書きするだけの層は 1、重ね方の計算が要る層・調整・グループは 6（実測で、128² のタイル 1 枚が
-    /// 通常モードの不透明な層 24 枚で 0.4 ms 前後、モードや不透明度の違う層 24 枚で 2.7 ms 前後）。
+    /// 1 画素あたりの仕事の重み: 不透明で 1 つ上書きするだけのレイヤーは 1、重ね方の計算が要るレイヤー・調整・グループは 6（実測で、128² のタイル 1 枚が
+    /// 通常モードの不透明なレイヤー 24 枚で 0.4 ms 前後、モードや不透明度の違うレイヤー 24 枚で 2.7 ms 前後）。
     fn weight(&self) -> u64 {
         let copy = matches!(self.content, Content::Raster(_) | Content::Fill(_))
             && self.mode == BlendMode::Normal
@@ -423,13 +492,19 @@ impl<'a> Plan<'a> {
 
     /// 歩幅 stride で拾う計画。`tile_size` は文書のタイルの一辺（評価した面が粗く評価したもの（`EvalSet::reduced`）なら、その面のタイルは
     /// 一辺が tile_size / stride で、全画素を読む）。
-    fn build_strided(stack: &Stack<'a>, plan: &[Entry], stride: usize, tile_size: usize) -> Plan<'a> {
+    fn build_strided(
+        stack: &Stack<'a>,
+        plan: &[Entry],
+        stride: usize,
+        tile_size: usize,
+    ) -> Plan<'a> {
         let mut p = Plan {
             nodes: Vec::new(),
             roots: Vec::new(),
             normal: stack.kind == ChannelKind::Normal,
             tile_size,
             stride,
+            failed: OnceLock::new(),
         };
         p.roots = plan.iter().map(|e| p.add(stack, e)).collect();
         p
@@ -438,7 +513,7 @@ impl<'a> Plan<'a> {
     fn add(&mut self, stack: &Stack<'a>, e: &Entry) -> usize {
         let layers: &'a [Layer] = stack.layers;
         let layer: &'a Layer = &layers[e.layer];
-        // 評価した出力の面（粗く評価したものは、タイルの一辺が歩幅の分だけ小さく、全画素を読む）か、層の保存した画素の面
+        // 評価した出力の面（粗く評価したものは、タイルの一辺が歩幅の分だけ小さく、全画素を読む）か、レイヤーの保存した画素の面
         let reduced = stack.reduced_by();
         let geo_of = |evaluated: bool, this: &Self| -> Geo {
             match reduced {
@@ -460,7 +535,9 @@ impl<'a> Plan<'a> {
                     Content::Raster(surface)
                 }
                 None => Content::Raster(
-                    layer.surface(stack.channel).expect("計画の層は面を持つ"),
+                    layer
+                        .surface(stack.channel)
+                        .expect("計画のレイヤーは面を持つ"),
                 ),
             },
             LayerKind::Fill => match stack.evaluated_content(e.layer) {
@@ -478,7 +555,7 @@ impl<'a> Plan<'a> {
                 layer
                     .adjustment
                     .as_ref()
-                    .expect("調整の層は設定を持つ")
+                    .expect("調整レイヤーは設定を持つ")
                     .kernel(stack.kind),
             ),
             LayerKind::Group => Content::Group,
@@ -490,10 +567,7 @@ impl<'a> Plan<'a> {
             if evaluated.is_some() {
                 mask_px = geo_of(true, self);
             }
-            (
-                evaluated.unwrap_or(&m.surface),
-                Box::new(m.factor_table()),
-            )
+            (evaluated.unwrap_or(&m.surface), Box::new(m.factor_table()))
         });
         let id = self.nodes.len();
         self.nodes.push(Node {
@@ -516,29 +590,19 @@ impl<'a> Plan<'a> {
     }
 }
 
-/// あるタイルでの層の画素・マスクの読み元。
-#[derive(Clone, Copy)]
-enum Src<'a> {
+/// あるタイルでのレイヤーの画素・マスクの読み元（全画素のタイルは読んだ中身を持つ。持っている間はディスクへ逃がさない）。
+#[derive(Clone)]
+enum Src {
     Absent,
     Uniform([u8; 4]),
-    Data(&'a [u8]),
+    Data(Arc<Vec<u8>>),
 }
 
-impl<'a> Src<'a> {
-    fn of(tile: Option<&'a Tile>) -> Src<'a> {
-        match tile {
-            None => Src::Absent,
-            Some(Tile::Uniform(c)) => Src::Uniform(c.to_array()),
-            Some(Tile::Data(d)) => Src::Data(&d[..]),
-        }
-    }
-}
-
-/// 1 つのタイルの、層ごとの有無と読み元（ワーカーごとに 1 つ）。
-struct TileState<'a> {
+/// 1 つのタイルの、レイヤーごとの有無と読み元（ワーカーごとに 1 つ）。
+struct TileState {
     present: Vec<bool>,
-    pixels: Vec<Src<'a>>,
-    masks: Vec<Src<'a>>,
+    pixels: Vec<Src>,
+    masks: Vec<Src>,
 }
 
 /// 計算する矩形（タイルの中の位置: 左の画素 x、下の行 y、行数、画素数）。
@@ -561,8 +625,28 @@ struct Level {
 const ZERO4: [u8; 4] = [0; 4];
 
 impl<'a> Plan<'a> {
+    /// タイルの読み元。ディスクから読めなければ誤りを覚えて無いものとする（合成の終わりに `result` が誤りを返す）。
+    fn src(&self, tile: Option<&Tile>) -> Src {
+        match tile {
+            None => Src::Absent,
+            Some(Tile::Uniform(c)) => Src::Uniform(c.to_array()),
+            Some(Tile::Data(d)) => match d.bytes() {
+                Ok(bytes) => Src::Data(bytes),
+                Err(e) => {
+                    let _ = self.failed.set(e);
+                    Src::Absent
+                }
+            },
+        }
+    }
+
+    /// 合成の間のタイルが全部読めたか。
+    fn result(&self) -> Result<(), CoreError> {
+        self.failed.get().map_or(Ok(()), |e| Err(e.clone()))
+    }
+
     /// タイルを読み込む（C# の Node.Load）。nodes の下に画素（ラスター・塗りつぶし）があれば true。
-    fn load(&self, ids: &[usize], coord: TileCoord, st: &mut TileState<'a>) -> bool {
+    fn load(&self, ids: &[usize], coord: TileCoord, st: &mut TileState) -> bool {
         let mut any = false;
         for &id in ids {
             let n = &self.nodes[id];
@@ -584,7 +668,7 @@ impl<'a> Plan<'a> {
                     pixels = false;
                 }
                 Content::Raster(s) => {
-                    let src = Src::of(s.tile(coord));
+                    let src = self.src(s.tile(coord));
                     st.present[id] = !matches!(src, Src::Absent);
                     st.pixels[id] = src;
                     pixels = st.present[id];
@@ -597,7 +681,7 @@ impl<'a> Plan<'a> {
             }
             if st.present[id] {
                 if let Some((m, _)) = &n.mask {
-                    st.masks[id] = match Src::of(m.tile(coord)) {
+                    st.masks[id] = match self.src(m.tile(coord)) {
                         Src::Absent => Src::Uniform(ZERO4), // 無いタイル = 何も隠さない
                         s => s,
                     };
@@ -609,7 +693,7 @@ impl<'a> Plan<'a> {
         any
     }
 
-    /// 矩形の仕事の見積り（画素 × そのタイルで画素のある層・調整の重みの和）。タイルが少ない矩形は、タイルごとに読んで本当に画素のある層を数える
+    /// 矩形の仕事の見積り（画素 × そのタイルで画素のあるレイヤー・調整の重みの和）。タイルが少ない矩形は、タイルごとに読んで本当に画素のあるレイヤーを数える
     /// （空のタイルの多い文書で、小さな合成を分けて高くつくのを避ける）。多い矩形はどのタイルも詰まっているとみなす（`layer_count` 枚）。
     fn work(&self, rect: Rect, layer_count: u64, run: Option<&memo::MemoRun>) -> u64 {
         let ts = self.tile_size as u32;
@@ -635,7 +719,7 @@ impl<'a> Plan<'a> {
                 }
                 let w = ((tx + 1) * ts).min(rx1) - (tx * ts).max(rect.x);
                 let h = ((ty + 1) * ts).min(ry1) - (ty * ts).max(rect.y);
-                // 覚えから続けるタイルは、描く層以降の段だけが仕事
+                // 覚えから続けるタイルは、描くレイヤー以降の段だけが仕事
                 let only = run.and_then(|r| r.suffix_of(TileCoord::new(tx, ty)));
                 let weight: u64 = st
                     .present
@@ -650,10 +734,10 @@ impl<'a> Plan<'a> {
         work
     }
 
-    fn rows<'s>(&self, src: &'s Src<'a>, g: Geom, geo: Geo) -> Rows<'s> {
+    fn rows<'s>(&self, src: &'s Src, g: Geom, geo: Geo) -> Rows<'s> {
         match src {
             Src::Data(d) => Rows {
-                bytes: d,
+                bytes: &d[..],
                 off: (g.y * geo.sample * geo.tile + g.x * geo.sample) * 4,
                 stride: geo.tile * geo.sample * 4,
                 step: 4 * geo.sample,
@@ -668,7 +752,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    fn amount<'s>(&'s self, id: usize, g: Geom, st: &'s TileState<'a>) -> Amount<'s> {
+    fn amount<'s>(&'s self, id: usize, g: Geom, st: &'s TileState) -> Amount<'s> {
         let n = &self.nodes[id];
         Amount {
             opacity: n.opacity,
@@ -687,7 +771,7 @@ impl<'a> Plan<'a> {
         res: &mut [u8],
         out: Out,
         g: Geom,
-        st: &TileState<'a>,
+        st: &TileState,
         scratch: &mut [Level],
     ) {
         for &id in ids {
@@ -695,7 +779,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// 段の子の並びを重ねる。描いている層への道をたどるとき（`resume` がある）は、その段の手前までの覚えから続ける。
+    /// 段の子の並びを重ねる。描いているレイヤーへの道をたどるとき（`resume` がある）は、その段の手前までの覚えから続ける。
     #[allow(clippy::too_many_arguments)]
     fn eval_children(
         &self,
@@ -703,7 +787,7 @@ impl<'a> Plan<'a> {
         res: &mut [u8],
         out: Out,
         g: Geom,
-        st: &TileState<'a>,
+        st: &TileState,
         scratch: &mut [Level],
         resume: Option<memo::Resume<'_>>,
     ) {
@@ -713,7 +797,7 @@ impl<'a> Plan<'a> {
         }
     }
 
-    /// 段 1 つを res へ重ねる。`resume` は、この段が描いている層への道の途中の段（グループ）のとき、その中身の評価を覚えから続ける印。
+    /// 段 1 つを res へ重ねる。`resume` は、この段が描いているレイヤーへの道の途中の段（グループ）のとき、その中身の評価を覚えから続ける印。
     #[allow(clippy::too_many_arguments)]
     fn eval_node(
         &self,
@@ -721,7 +805,7 @@ impl<'a> Plan<'a> {
         res: &mut [u8],
         out: Out,
         g: Geom,
-        st: &TileState<'a>,
+        st: &TileState,
         scratch: &mut [Level],
         resume: Option<memo::Resume<'_>>,
     ) {
@@ -748,11 +832,19 @@ impl<'a> Plan<'a> {
                 inner[r * packed..(r + 1) * packed]
                     .copy_from_slice(&res[out.row(r)..out.row(r) + packed]);
             }
-            self.eval_children(&n.children, inner, Out::packed(packed), g, st, deeper, resume);
+            self.eval_children(
+                &n.children,
+                inner,
+                Out::packed(packed),
+                g,
+                st,
+                deeper,
+                resume,
+            );
             fade_rows(res, out, inner, g, amount, self.normal);
             return;
         }
-        // 下地: グループは中身を透明から、クリッピングの組は層の画素の写し、ほかは層の画素をそのまま読む
+        // 下地: グループは中身を透明から、クリッピングの組はレイヤーの画素の写し、ほかはレイヤーの画素をそのまま読む
         let base: &mut [u8] = match &n.content {
             Content::Group => {
                 let gb = grow(&mut level.group, area);
@@ -814,13 +906,21 @@ impl<'a> Plan<'a> {
             for r in 0..g.rows {
                 let row = &mut base[r * packed..(r + 1) * packed];
                 if self.normal {
-                    over_row(row, over.row(r), over.step, camount.row(r), |g, s, step, a| {
-                        normal::clip_row(g, s, step, a, mode)
-                    });
+                    over_row(
+                        row,
+                        over.row(r),
+                        over.step,
+                        camount.row(r),
+                        |g, s, step, a| normal::clip_row(g, s, step, a, mode),
+                    );
                 } else {
-                    over_row(row, over.row(r), over.step, camount.row(r), |g, s, step, a| {
-                        clip_row(g, s, step, a, mode)
-                    });
+                    over_row(
+                        row,
+                        over.row(r),
+                        over.step,
+                        camount.row(r),
+                        |g, s, step, a| clip_row(g, s, step, a, mode),
+                    );
                 }
             }
         }
@@ -858,13 +958,21 @@ fn blend_rows(
     for r in 0..g.rows {
         let row = &mut res[out.row(r)..out.row(r) + packed];
         if normal {
-            over_row(row, over.row(r), over.step, amount.row(r), |d, s, step, a| {
-                normal::blend_row(d, s, step, a, mode)
-            });
+            over_row(
+                row,
+                over.row(r),
+                over.step,
+                amount.row(r),
+                |d, s, step, a| normal::blend_row(d, s, step, a, mode),
+            );
         } else {
-            over_row(row, over.row(r), over.step, amount.row(r), |d, s, step, a| {
-                blend_row(d, s, step, a, mode)
-            });
+            over_row(
+                row,
+                over.row(r),
+                over.step,
+                amount.row(r),
+                |d, s, step, a| blend_row(d, s, step, a, mode),
+            );
         }
     }
 }
@@ -926,8 +1034,8 @@ fn fade_rows(res: &mut [u8], out: Out, inner: &[u8], g: Geom, amount: Amount<'_>
     }
 }
 
-/// これより仕事（画素 × 画素のある層）が少ない合成は、呼んだスレッドだけで行う（ワーカーを起こす・分けたタイルを読み直す費用が、
-/// 計算より高くつく。1 タイル 128² を 7 層で 0.1 ms 足らずの計算に、8 本へ分ける費用が 0.4 ms 前後かかる）。
+/// これより仕事（画素 × 画素のあるレイヤー）が少ない合成は、呼んだスレッドだけで行う（ワーカーを起こす・分けたタイルを読み直す費用が、
+/// 計算より高くつく。1 タイル 128² を 7 レイヤーで 0.1 ms 足らずの計算に、8 本へ分ける費用が 0.4 ms 前後かかる）。
 const PARALLEL_MINIMUM_WORK: u64 = 1 << 19;
 
 /// 1 つの帯に持たせる仕事の下限（これより小さく割らない）。
@@ -936,13 +1044,13 @@ const MINIMUM_BAND_WORK: u64 = 1 << 18;
 /// 仕事を数えるためにタイルを読んで見る上限の枚数（これより多い矩形は、どのタイルも詰まっているとみなす）。
 const WORK_SCAN_TILES: u64 = 256;
 
-/// ワーカーごとの道具（タイルの状態と深さごとの作業の矩形）。
-struct Worker<'a> {
-    st: TileState<'a>,
+/// ワーカーごとのツール（タイルの状態と深さごとの作業の矩形）。
+struct Worker {
+    st: TileState,
     scratch: Vec<Level>,
 }
 
-impl<'a> Worker<'a> {
+impl Worker {
     fn new(nodes: usize, depth: usize) -> Self {
         Worker {
             st: TileState {
@@ -963,11 +1071,11 @@ pub(crate) fn composite_into(
     rect: Rect,
     out: &mut [u8],
     order: RowOrder,
-) {
+) -> Result<(), CoreError> {
     composite_entries_into(stack, &stack.plan(), tile_size, rect, out, order)
 }
 
-/// `composite_into` の、描いている間の下の覚えを使える形（覚えが使えない・描く層が計画に無いときは `composite_into` と同じ道）。
+/// `composite_into` の、描いている間の下の覚えを使える形（覚えが使えない・描くレイヤーが計画に無いときは `composite_into` と同じ道）。
 pub(crate) fn composite_into_memo(
     stack: &Stack<'_>,
     tile_size: u32,
@@ -975,8 +1083,16 @@ pub(crate) fn composite_into_memo(
     out: &mut [u8],
     order: RowOrder,
     memo: &MemoRequest<'_>,
-) {
-    composite_entries_with(stack, &stack.plan(), tile_size, rect, out, order, Some(memo))
+) -> Result<(), CoreError> {
+    composite_entries_with(
+        stack,
+        &stack.plan(),
+        tile_size,
+        rect,
+        out,
+        order,
+        Some(memo),
+    )
 }
 
 /// `composite_into` の、計画（段の並び）を渡す形。グループの中身だけを透明から重ねるとき（グループの出力）に、そのグループの子の計画を渡す。
@@ -987,7 +1103,7 @@ pub(crate) fn composite_entries_into(
     rect: Rect,
     out: &mut [u8],
     order: RowOrder,
-) {
+) -> Result<(), CoreError> {
     composite_entries_with(stack, entries, tile_size, rect, out, order, None)
 }
 
@@ -999,13 +1115,13 @@ fn composite_entries_with(
     out: &mut [u8],
     order: RowOrder,
     memo: Option<&MemoRequest<'_>>,
-) {
+) -> Result<(), CoreError> {
     if rect.is_empty() {
-        return;
+        return Ok(());
     }
     if entries.is_empty() {
         out.fill(0);
-        return;
+        return Ok(());
     }
     let plan = Plan::build(stack, entries, tile_size);
     let depth = plan_depth(entries);
@@ -1021,6 +1137,7 @@ fn composite_entries_with(
     });
     let work = plan.work(rect, layer_count, run.as_ref());
     composite_plan_into(&plan, depth, work, rect, out, order, run.as_ref());
+    plan.result()
 }
 
 /// 計画を、矩形を行の帯に割って重ねる（仕事が小さければ、呼んだスレッドだけで）。work は `Plan::work` の見積り。
@@ -1092,37 +1209,27 @@ fn composite_plan_into(
     }
 }
 
-/// 散らばったタイルの合成（1 つの計画を使い回し、タイルごとにワーカーへ分ける）。regions のどれも 1 枚のタイルの中の矩形で、結果は
-/// regions と同じ並びの straight RGBA8（行は下から上）。矩形ごとに合成の関数を呼ぶ（その度に計画を作り、タイルの行ごとに帯へ分ける）より、
-/// 計画を 1 回で組み、タイルをまとめてワーカーへ分けるので、1 枚あたりの時間が短い（比は文書と負荷による。計測の台 `comp2d_bench --only call` の
-/// 「1 枚ずつ ÷ 束」）。画素の値は `composite_into` と同じ（矩形の分け方によらない）。
-pub(crate) fn composite_tiles_into(
-    stack: &Stack<'_>,
-    tile_size: u32,
-    regions: &[Rect],
-    memo: Option<&MemoRequest<'_>>,
-) -> Vec<Vec<u8>> {
-    composite_tiles_with(stack, tile_size, regions, memo, |_, image| image)
-}
-
-/// `composite_tiles_into` の、矩形ごとの仕上げ `finish(矩形の番号, 合成した画素)` を、その矩形を合成したワーカーがそのまま行う形（結果は
-/// regions と同じ並びの仕上げの戻り値）。合成のあとに別の並列の段を挟むと、ワーカーを起こして待つ費用が段の数だけかかるので、
-/// 画素を別の形（圧縮したタイルなど）へ変える仕事は仕上げに入れる。
+/// 散らばったタイルの合成（1 つの計画を使い回し、タイルごとにワーカーへ分ける）。regions のどれも 1 枚のタイルの中の矩形で、合成した
+/// straight RGBA8（行は下から上）を、矩形ごとの仕上げ `finish(矩形の番号, 合成した画素)` へ渡し、結果は regions と同じ並びの仕上げの戻り値。
+/// 矩形ごとに合成の関数を呼ぶ（その度に計画を作り、タイルの行ごとに帯へ分ける）より、計画を 1 回で組み、タイルをまとめてワーカーへ分けるので、
+/// 1 枚あたりの時間が短い（比は文書と負荷による。計測の台 `comp2d_bench --only call` の「1 枚ずつ ÷ 束」）。画素の値は `composite_into` と
+/// 同じ（矩形の分け方によらない）。仕上げはその矩形を合成したワーカーがそのまま行う。合成のあとに別の並列の段を挟むと、ワーカーを起こして
+/// 待つ費用が段の数だけかかるので、画素を別の形（圧縮したタイルなど）へ変える・比べる仕事は仕上げに入れる。
 pub(crate) fn composite_tiles_with<R: Send>(
     stack: &Stack<'_>,
     tile_size: u32,
     regions: &[Rect],
     memo: Option<&MemoRequest<'_>>,
     finish: impl Fn(usize, Vec<u8>) -> R + Sync,
-) -> Vec<R> {
+) -> Result<Vec<R>, CoreError> {
     let size = |r: &Rect| r.width as usize * r.height as usize * 4;
     let entries = stack.plan();
     if entries.is_empty() {
-        return regions
+        return Ok(regions
             .iter()
             .enumerate()
             .map(|(i, r)| finish(i, vec![0u8; size(r)]))
-            .collect();
+            .collect());
     }
     let plan = Plan::build(stack, &entries, tile_size);
     let depth = plan_depth(&entries);
@@ -1136,23 +1243,27 @@ pub(crate) fn composite_tiles_with<R: Send>(
         memo::prepare(&plan, &entries, m, &coords, depth)
     });
     let run = run.as_ref();
-    fn one<'a>(
-        plan: &Plan<'a>,
-        w: &mut Worker<'a>,
-        r: &Rect,
-        run: Option<&memo::MemoRun>,
-    ) -> Vec<u8> {
+    fn one<'a>(plan: &Plan<'a>, w: &mut Worker, r: &Rect, run: Option<&memo::MemoRun>) -> Vec<u8> {
         let mut out = vec![0u8; r.width as usize * r.height as usize * 4];
         if !r.is_empty() {
             let ts = plan.tile_size as u32;
             debug_assert!(r.x / ts == (r.x + r.width - 1) / ts);
             debug_assert!(r.y / ts == (r.y + r.height - 1) / ts);
-            composite_band(plan, w, *r, r.y, r.y + r.height, &mut out, RowOrder::BottomUp, run);
+            composite_band(
+                plan,
+                w,
+                *r,
+                r.y,
+                r.y + r.height,
+                &mut out,
+                RowOrder::BottomUp,
+                run,
+            );
         }
         out
     }
     let plan = &plan;
-    if regions.len() < PARALLEL_MINIMUM_TILES {
+    let results = if regions.len() < PARALLEL_MINIMUM_TILES {
         // 少ない枚数でも、1 枚の仕事が大きければ（詰まった文書）、そのタイルを帯に割ってワーカーへ分ける
         let layer_count = count_entries(&entries).max(1);
         let mut w = Worker::new(nodes, depth);
@@ -1160,12 +1271,24 @@ pub(crate) fn composite_tiles_with<R: Send>(
             .iter()
             .enumerate()
             .map(|(i, r)| {
-                let work = if r.is_empty() { 0 } else { plan.work(*r, layer_count, run) };
+                let work = if r.is_empty() {
+                    0
+                } else {
+                    plan.work(*r, layer_count, run)
+                };
                 finish(
                     i,
                     if work >= PARALLEL_MINIMUM_WORK {
                         let mut out = vec![0u8; r.width as usize * r.height as usize * 4];
-                        composite_plan_into(plan, depth, work, *r, &mut out, RowOrder::BottomUp, run);
+                        composite_plan_into(
+                            plan,
+                            depth,
+                            work,
+                            *r,
+                            &mut out,
+                            RowOrder::BottomUp,
+                            run,
+                        );
                         out
                     } else {
                         one(plan, &mut w, r, run)
@@ -1182,7 +1305,9 @@ pub(crate) fn composite_tiles_with<R: Send>(
                 |w, (i, r)| finish(i, one(plan, w, r, run)),
             )
             .collect()
-    }
+    };
+    plan.result()?;
+    Ok(results)
 }
 
 /// 散らばったタイルの、歩幅 stride で拾った粗い合成（表示の仮の絵）。regions のどれも 1 枚のタイルの中の矩形で、結果は regions と同じ並びの
@@ -1193,7 +1318,7 @@ pub(crate) fn composite_coarse_tiles_into(
     tile_size: u32,
     regions: &[Rect],
     stride: u32,
-) -> Vec<Vec<u8>> {
+) -> Result<Vec<Vec<u8>>, CoreError> {
     let dims = |r: &Rect| {
         (
             r.width.div_ceil(stride) as usize,
@@ -1202,18 +1327,18 @@ pub(crate) fn composite_coarse_tiles_into(
     };
     let entries = stack.plan();
     if entries.is_empty() {
-        return regions
+        return Ok(regions
             .iter()
             .map(|r| {
                 let (w, h) = dims(r);
                 vec![0u8; w * h * 4]
             })
-            .collect();
+            .collect());
     }
     let plan = Plan::build_strided(stack, &entries, stride as usize, tile_size as usize);
     let depth = plan_depth(&entries);
     let nodes = plan.nodes.len();
-    fn one<'a>(plan: &Plan<'a>, w: &mut Worker<'a>, r: &Rect, stride: u32) -> Vec<u8> {
+    fn one<'a>(plan: &Plan<'a>, w: &mut Worker, r: &Rect, stride: u32) -> Vec<u8> {
         let (ow, oh) = (
             r.width.div_ceil(stride) as usize,
             r.height.div_ceil(stride) as usize,
@@ -1234,19 +1359,31 @@ pub(crate) fn composite_coarse_tiles_into(
             rows: oh,
             count: ow,
         };
-        plan.eval_rect(&plan.roots, &mut out, Out::packed(ow * 4), g, &w.st, &mut w.scratch);
+        plan.eval_rect(
+            &plan.roots,
+            &mut out,
+            Out::packed(ow * 4),
+            g,
+            &w.st,
+            &mut w.scratch,
+        );
         out
     }
     let plan = &plan;
-    if regions.len() < PARALLEL_MINIMUM_TILES {
+    let results = if regions.len() < PARALLEL_MINIMUM_TILES {
         let mut w = Worker::new(nodes, depth);
-        regions.iter().map(|r| one(plan, &mut w, r, stride)).collect()
+        regions
+            .iter()
+            .map(|r| one(plan, &mut w, r, stride))
+            .collect()
     } else {
         regions
             .par_iter()
             .map_init(|| Worker::new(nodes, depth), |w, r| one(plan, w, r, stride))
             .collect()
-    }
+    };
+    plan.result()?;
+    Ok(results)
 }
 
 /// タイルの束がこの枚数より少ないときは、呼んだスレッドだけで合成する（1 枚が 0.1 ms 前後で、ワーカーを起こす費用に見合わない）。
@@ -1256,7 +1393,7 @@ const PARALLEL_MINIMUM_TILES: usize = 4;
 #[allow(clippy::too_many_arguments)]
 fn composite_band<'a>(
     plan: &Plan<'a>,
-    w: &mut Worker<'a>,
+    w: &mut Worker,
     rect: Rect,
     y0: u32,
     y1: u32,
@@ -1288,7 +1425,7 @@ fn composite_band<'a>(
             flip: (order == RowOrder::TopDown).then_some(rows - 1),
         };
         match memo.and_then(|m| m.resume(coord)) {
-            // 描く層より下は覚えから、描く層と上の層だけを重ねる
+            // 描くレイヤーより下は覚えから、描くレイヤーと上のレイヤーだけを重ねる
             Some(r) => plan.eval_resume(&plan.roots, r, res, out, g, &w.st, &mut w.scratch),
             None => plan.eval_rect(&plan.roots, res, out, g, &w.st, &mut w.scratch),
         }
@@ -1298,6 +1435,7 @@ fn composite_band<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::document::Document;
     use crate::math::to_byte;
     use crate::math::UNIT;
 
@@ -1325,6 +1463,137 @@ mod tests {
             opacity,
             mask: None,
         }
+    }
+
+    /// 粗い合成の確かめ用の文書: 3 × 1 枚のタイル（右端は部分。3 枚以下のタイルは呼んだスレッドだけで合成する）に、合成モード・不透明度・
+    /// マスク・クリッピング・通過のグループ・調整・塗りつぶし・Normal のチャンネルを重ねる。
+    fn coarse_document() -> Document {
+        use crate::adjust::AdjustmentSettings;
+        let mut doc = Document::with_tile_size(300, 100, 128).unwrap();
+        let mut rng = Rng(11);
+        let ts = doc.tile_size() as usize;
+        let coords: Vec<TileCoord> = doc.canvas_tiles().collect();
+        let mut random_tiles = |doc: &mut Document, id: LayerId, channel: Channel, mask: bool| {
+            let mut bytes = vec![0u8; ts * ts * 4];
+            for c in &coords {
+                for (i, p) in bytes.chunks_exact_mut(4).enumerate() {
+                    // キャンバスの外の余白は 0（読み込みの決まり）
+                    let x = c.x * ts as u32 + (i % ts) as u32;
+                    let y = c.y * ts as u32 + (i / ts) as u32;
+                    if x >= doc.width() || y >= doc.height() {
+                        p.copy_from_slice(&[0; 4]);
+                        continue;
+                    }
+                    let a = rng.byte();
+                    let rgb = if mask {
+                        [0, 0, 0]
+                    } else {
+                        [rng.byte(), rng.byte(), rng.byte()]
+                    };
+                    p.copy_from_slice(&[rgb[0], rgb[1], rgb[2], a]);
+                }
+                if mask {
+                    doc.import_mask_tile(id, *c, &bytes).unwrap();
+                } else {
+                    doc.import_tile(id, channel, *c, &bytes).unwrap();
+                }
+            }
+        };
+        let modes = [
+            BlendMode::Normal,
+            BlendMode::Multiply,
+            BlendMode::Overlay,
+            BlendMode::SoftLight,
+            BlendMode::ColorDodge,
+            BlendMode::Hue,
+            BlendMode::Luminosity,
+            BlendMode::Screen,
+        ];
+        let mut ids = Vec::new();
+        for (i, mode) in modes.into_iter().enumerate() {
+            let id = doc.add_layer(&format!("l{i}")).unwrap();
+            random_tiles(&mut doc, id, Channel::Color, false);
+            doc.set_layer_blend_mode(id, mode).unwrap();
+            doc.set_layer_opacity(id, [1.0, 0.7, 0.35][i % 3], false)
+                .unwrap();
+            if i % 3 == 1 {
+                doc.add_layer_mask(id).unwrap();
+                random_tiles(&mut doc, id, Channel::Color, true);
+            }
+            if i % 4 == 2 {
+                doc.set_layer_clipping(id, true).unwrap();
+            }
+            if i % 2 == 0 {
+                doc.set_channel_enabled(id, Channel::Normal, true).unwrap();
+                random_tiles(&mut doc, id, Channel::Normal, false);
+            }
+            ids.push(id);
+        }
+        doc.add_adjustment_layer(
+            "levels",
+            AdjustmentSettings::levels(0.1, 0.9, 1.4, 0.05, 0.95).unwrap(),
+            None,
+            None,
+        )
+        .unwrap();
+        let group = doc.group_layers(&ids[5..8], "group").unwrap();
+        doc.set_layer_opacity(group, 0.6, false).unwrap();
+        let fill = doc
+            .add_fill_layer(
+                "fill",
+                &[(Channel::Color, Rgba8::new(30, 90, 200, 255))],
+                None,
+            )
+            .unwrap();
+        doc.set_layer_blend_mode(fill, BlendMode::Multiply).unwrap();
+        doc.set_layer_opacity(fill, 0.25, false).unwrap();
+        doc
+    }
+
+    /// 粗い合成（読み元の刻みが 4 より大きい）は、歩幅つきの読み元を詰めてから行の核へ渡す。歩幅つきのまま渡すとスカラーの道に落ちて遅くなるので、
+    /// 核が SIMD に入れない刻みで呼ばれないことと、画素が全体の合成のその位置の画素と同じバイトであることを、歩幅・チャンネル・タイルの端で確かめる。
+    #[test]
+    fn a_coarse_composite_hands_the_row_kernels_only_packed_sources() {
+        // 対照: 歩幅つきの読み元を核へ直に渡すと数える（数える仕組みが働いていることの確かめ）
+        let (mut dst, src) = (vec![0u8; 16 * 4], vec![255u8; 16 * 8]);
+        let before = crate::blend::scalar_steps::count();
+        blend_row(&mut dst, &src, 8, whole(1.0), BlendMode::Normal);
+        assert_eq!(crate::blend::scalar_steps::count(), before + 1);
+
+        let doc = coarse_document();
+        let coords: Vec<TileCoord> = doc.canvas_tiles().collect();
+        assert!(
+            coords.len() < PARALLEL_MINIMUM_TILES,
+            "呼んだスレッドだけで合成する"
+        );
+        let before = crate::blend::scalar_steps::count();
+        for channel in [Channel::Color, Channel::Normal] {
+            for stride in [2, 4, 8, 16] {
+                for tile in doc
+                    .composite_coarse_tiles(channel, &coords, stride)
+                    .unwrap()
+                {
+                    let (w, h) = tile.size();
+                    for j in 0..h {
+                        for i in 0..w {
+                            let (x, y) = (tile.rect.x + i * stride, tile.rect.y + j * stride);
+                            let want = doc.composite_pixel(channel, x, y).unwrap().to_array();
+                            let at = ((j * w + i) * 4) as usize;
+                            assert_eq!(
+                                &tile.pixels[at..at + 4],
+                                &want,
+                                "{channel:?} 歩幅 {stride} ({x},{y})"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(
+            crate::blend::scalar_steps::count(),
+            before,
+            "粗い合成が、歩幅つきの読み元を行の核へ直に渡した"
+        );
     }
 
     /// 行の核が画素ごとの式（blend・clip_onto）と同じバイトを出すか、近道の境（透明・不透明・量 1・極小の量）とマスクを含めて。

@@ -1,9 +1,9 @@
 //! C# と同じ合成入力の 4096²。入力作成・プール構築を計測から除き、束縛・返却画像の確保を含む。
 #[path = "../tests/generator_support/mod.rs"]
 mod support;
+use pigmentra_core::{generator::*, Rect};
 use sha2::{Digest, Sha256};
 use std::time::Instant;
-use pigmentra_core::{generator::*, Rect};
 fn main() {
     let threads = std::env::var("GEN_THREADS")
         .unwrap_or("4".into())

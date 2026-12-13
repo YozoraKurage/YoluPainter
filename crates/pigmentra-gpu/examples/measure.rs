@@ -1,7 +1,7 @@
-//! 4096²、4 層の全面と 1 タイル。転送・読み戻し込みの時間を同じ矩形の CPU と比べる。
-use std::time::Instant;
+//! 4096²、4 レイヤーの全面と 1 タイル。転送・読み戻し込みの時間を同じ矩形の CPU と比べる。
 use pigmentra_core::{BlendMode, BrushSettings, Channel, Document, TileCoord};
 use pigmentra_gpu::{GpuPainter, Options};
+use std::time::Instant;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut gpu = GpuPainter::new(Options::default())?;
     println!("GPU: {:?}", gpu.adapter_info());

@@ -10,8 +10,8 @@
 //! GL・D3D・Vulkan のキューブの表（+X 面は sc = −rz、tc = −ry）と同じで、wgpu の `texture_cube` の参照と一致する。
 
 use half::f16;
-use rayon::prelude::*;
 use pigmentra_core::glam::Vec3;
+use rayon::prelude::*;
 
 use super::brdf::{roughness_of_mip, srgb_to_linear, REFLECTION_STEPS};
 

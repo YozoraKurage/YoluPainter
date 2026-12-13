@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use crate::common::drive::Drive;
 use pigmentra_app::{
     colorsets::{
         self, format, ColorSets, Edit, Error, Palette, Swatch, MAX_COLORS, MAX_FILE_BYTES,
@@ -7,10 +7,11 @@ use pigmentra_app::{
     lang::Lang,
     state::ColorState,
 };
+use std::path::PathBuf;
 
 fn palette() -> Palette {
     Palette {
-        name: "試験 Sample".into(),
+        name: "テスト Sample".into(),
         colors: vec![
             Swatch {
                 name: "透明色".into(),
@@ -322,7 +323,7 @@ fn folder_scan_limit_blocks_writes_and_preserves_existing_files() {
 #[test]
 fn startup_preserves_settings_and_brush_errors_when_color_set_loading_also_fails() {
     use pigmentra_app::{pen::PenInput, settings::Problem, PigmentraApp};
-    for lang in Lang::ALL {
+    for lang in [Lang::Ja, Lang::En] {
         let dir = directory(lang.pick("startup-errors-ja", "startup-errors-en"));
         let settings = dir.join("settings.conf");
         std::fs::write(
@@ -352,7 +353,7 @@ fn startup_preserves_settings_and_brush_errors_when_color_set_loading_also_fails
             .brush_problem_message()
             .expect("ブラシの読込エラー");
         let color_reason = Error::Header.message(lang);
-        let message = &app.state.message;
+        let message = app.message();
         for reason in [&settings_reason, &brush_reason, &color_reason] {
             assert!(
                 message.contains(reason),

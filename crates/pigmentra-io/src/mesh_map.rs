@@ -1,8 +1,8 @@
 //! .pgt 内の meshmap-*.bin。形式1〜3を読み、形式3で書く。
 use crate::{check, check_budget, Error, Result};
 use flate2::{read::DeflateDecoder, write::DeflateEncoder, Compression};
-use std::io::{Read, Write};
 use pigmentra_core::mesh_maps::{BakedMeshMap, MeshMapKind, MeshMapProvenance};
+use std::io::{Read, Write};
 
 pub const FORMAT_VERSION: i32 = 3;
 pub fn entry_name(kind: MeshMapKind) -> String {

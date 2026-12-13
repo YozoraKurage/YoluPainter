@@ -126,7 +126,10 @@ pub fn can_reset(rig: &Rig, pose: &Pose, what: Reset) -> bool {
 /// 戻す（取り消しの並びに 1 段。変わらなければ積まない）。描いている最中と、続けて変える操作の途中は断る。
 pub fn reset(app: &mut AppState, what: Reset) {
     if app.is_stroking() {
-        app.message = app.lang.view_error(&super::ViewError::Stroking);
+        app.refuse(
+            crate::notice::Source::Pose,
+            app.lang.view_error(&super::ViewError::Stroking),
+        );
         return;
     }
     let Some(s) = app.view3d.pose.session.as_ref() else {
@@ -137,7 +140,11 @@ pub fn reset(app: &mut AppState, what: Reset) {
     }
     let next = apply_reset(&s.rig, s.pose(), what);
     if let Err(e) = set_pose(&mut app.view3d, next) {
-        app.message = app.lang.view_error(&e);
+        app.notify(
+            e.notice_kind(),
+            crate::notice::Source::Pose,
+            app.lang.view_error(&e),
+        );
     }
 }
 
@@ -154,7 +161,10 @@ pub enum Field {
 /// 描いている最中は断って理由を知らせる。
 pub fn set_field(app: &mut AppState, bone: usize, field: Field) {
     if app.is_stroking() {
-        app.message = app.lang.view_error(&super::ViewError::Stroking);
+        app.refuse(
+            crate::notice::Source::Pose,
+            app.lang.view_error(&super::ViewError::Stroking),
+        );
         return;
     }
     let Some(s) = app.view3d.pose.session.as_ref() else {
@@ -210,13 +220,18 @@ fn live_edit(app: &mut AppState, next: Pose) {
     }
     .and_then(|()| edit(&mut app.view3d, next));
     if let Err(e) = result {
-        app.message = app.lang.view_error(&e);
+        app.notify(
+            e.notice_kind(),
+            crate::notice::Source::Pose,
+            app.lang.view_error(&e),
+        );
     }
 }
 
 /// 続けて変える操作を、ポインタのボタンが離れていれば確定する（欄のドラッグを離した・打ち込んだ値）。ギズモのドラッグは自分で終える。
 pub fn finish_live_edit(app: &mut AppState, pointer_down: bool) {
-    if pointer_down || app.view3d.pose.drag.is_some() {
+    // G/R/S の途中は、決める・やめるときに自分で終える
+    if pointer_down || app.view3d.pose.drag.is_some() || crate::objects::transforming(app) {
         return;
     }
     if app
@@ -371,7 +386,11 @@ mod tests {
         assert_ne!(local(&app, hand), rest(&app, hand), "子はそのまま");
         reset(&mut app, Reset::Subtree(lower));
         assert_eq!(local(&app, hand), rest(&app, hand), "子まで戻る");
-        assert_ne!(local(&app, spine), rest(&app, spine), "ほかの枝は動かない");
+        assert_ne!(
+            local(&app, spine),
+            rest(&app, spine),
+            "ほかの分岐は動かない"
+        );
         // 戻す余地が無ければ積まない
         let n = undo_len(&app);
         reset(&mut app, Reset::Bone(upper));
@@ -434,19 +453,19 @@ mod tests {
     fn edits_and_resets_are_refused_while_stroking_and_while_a_drag_is_open() {
         let mut app = app();
         let upper = bone(&app, "右上腕");
-        let layer = app.selected_layer.unwrap();
+        let layer = app.session.selected_layer.unwrap();
         let settings = app.stroke_settings(false);
-        let stroke = app.doc.begin_stroke(layer, &settings).unwrap();
-        app.stroke = Some(stroke);
-        app.view3d.input.stroke = Some(crate::state::StrokeSource::Mouse);
+        let stroke = app.session.doc.begin_stroke(layer, &settings).unwrap();
+        app.session.stroke = Some(stroke);
+        app.view3d.view.input.stroke = Some(crate::state::StrokeSource::Mouse);
         set_field(&mut app, upper, Field::Position(Vec3::X));
         assert_eq!(app.message, super::super::ViewError::Stroking.to_string());
         assert_eq!(local(&app, upper), rest(&app, upper));
         app.message.clear();
         reset(&mut app, Reset::AllBones);
         assert_eq!(app.message, super::super::ViewError::Stroking.to_string());
-        let stroke = app.stroke.take().unwrap();
-        app.doc.cancel_stroke(stroke);
+        let stroke = app.session.stroke.take().unwrap();
+        app.session.doc.cancel_stroke(stroke);
         app.view3d.stroke_ended();
         // 続けて変えている途中は、戻しで段を割らない
         set_field(&mut app, upper, Field::Position(Vec3::X));

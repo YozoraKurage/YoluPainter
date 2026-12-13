@@ -1,7 +1,7 @@
 //! C# MeshGolden の自作モデルと同じ69312面・2048²の計測。各行は 種類,秒,レイ数,中身の SHA-256
 //! （テクセルの由来の並び + 16 bit の値のリトルエンディアン。C# の bench も同じ列を出す）。
-use sha2::{Digest, Sha256};
 use pigmentra_core::mesh_maps::*;
+use sha2::{Digest, Sha256};
 fn main() {
     let divisions = 76;
     let triangles = 12 * divisions * divisions;

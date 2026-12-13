@@ -8,8 +8,8 @@
 
 use std::io::Cursor;
 
-use sha2::{Digest, Sha256};
 use pigmentra_core::BrushTip;
+use sha2::{Digest, Sha256};
 
 use super::store::StoreError;
 

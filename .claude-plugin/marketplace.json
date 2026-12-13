@@ -1,0 +1,16 @@
+{
+  "name": "pigmentra",
+  "owner": {
+    "name": "Puetsua",
+    "url": "https://github.com/puetsua/Pigmentra"
+  },
+  "description": "Plugins for Pigmentra, a texture painting app for 3D models",
+  "plugins": [
+    {
+      "name": "pigmentra",
+      "source": "./plugin",
+      "description": "Work on the project open in Pigmentra from an AI assistant: read and edit layers, masks and effects, preview channels, export and save.",
+      "category": "Design"
+    }
+  ]
+}
