@@ -1,41 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
   <title>Pigmentra Logo</title>
-  <desc>Stylized sculptural pigment ribbon forming a P emblem in ultramarine, turquoise, magenta-crimson, and amber-gold.</desc>
-  <defs>
-    <linearGradient id="indigoStem" x1="260" y1="300" x2="460" y2="910" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#382285"/>
-      <stop offset="50%" stop-color="#2544ad"/>
-      <stop offset="100%" stop-color="#1b3088"/>
-    </linearGradient>
-    <linearGradient id="cyanRibbon" x1="210" y1="640" x2="720" y2="260" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#1d8cd8"/>
-      <stop offset="45%" stop-color="#22d3d1"/>
-      <stop offset="100%" stop-color="#1fb9b3"/>
-    </linearGradient>
-    <linearGradient id="crimsonLoop" x1="300" y1="220" x2="790" y2="620" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ff6b6b"/>
-      <stop offset="45%" stop-color="#e91e63"/>
-      <stop offset="100%" stop-color="#b61856"/>
-    </linearGradient>
-    <linearGradient id="amberCrest" x1="470" y1="130" x2="770" y2="390" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#ff9a3c"/>
-      <stop offset="55%" stop-color="#ffd03b"/>
-      <stop offset="100%" stop-color="#ff6f59"/>
-    </linearGradient>
-    <linearGradient id="violetBridge" x1="310" y1="760" x2="760" y2="430" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#3b3fa6"/>
-      <stop offset="45%" stop-color="#8b3b9f"/>
-      <stop offset="100%" stop-color="#ea2c6c"/>
-    </linearGradient>
-  </defs>
-  <!-- Deep indigo lower stem & inner shadow -->
-  <path d="M235 450 C205 635 280 825 412 888 C474 916 544 878 525 802 C508 734 456 642 438 545 C422 456 445 360 508 308 C398 300 264 345 235 450 Z" fill="url(#indigoStem)"/>
-  <!-- Vivid cyan inner ribbon -->
-  <path d="M222 575 C215 445 322 308 492 262 C618 228 708 286 688 378 C668 468 580 515 495 548 C595 498 634 422 630 356 C624 290 546 278 468 320 C374 372 308 498 282 642 C250 632 226 608 222 575 Z" fill="url(#cyanRibbon)"/>
-  <!-- Crimson & amber upper crest -->
-  <path d="M228 495 C242 296 392 145 572 142 C725 140 825 262 812 414 C798 564 662 632 518 672 C645 590 732 504 734 388 C736 276 648 214 542 224 C405 238 294 346 228 495 Z" fill="url(#crimsonLoop)"/>
-  <!-- Amber-gold luminous top highlight -->
-  <path d="M468 156 C552 134 654 148 726 214 C770 256 792 318 784 376 C754 294 696 244 624 226 C570 212 514 188 468 156 Z" fill="url(#amberCrest)"/>
-  <!-- Front sweeping magenta-violet bridge forming the P bowl -->
-  <path d="M362 794 C312 720 335 588 446 522 C560 454 714 434 776 312 C812 390 788 515 704 584 C612 658 462 680 412 778 C398 806 376 814 362 794 Z" fill="url(#violetBridge)"/>
+  <desc>Minimalist geometric Pigmentra icon with four flat pigment colors on a deep studio background.</desc>
+  <!-- Background tile -->
+  <rect x="48" y="48" width="928" height="928" rx="216" fill="#1E1233"/>
+  <!-- 1. Ultramarine Blue: Lower stem -->
+  <path d="M286 590 H422 V756 A68 68 0 0 1 286 756 Z" fill="#4B7BEC"/>
+  <!-- 2. Teal: Mid horizontal bar & left junction -->
+  <path d="M286 454 H548 V590 H286 Z" fill="#2BCBBA"/>
+  <!-- 3. Vermilion Red: Upper-left corner & top bar -->
+  <path d="M286 268 A68 68 0 0 1 354 200 H548 V336 H422 V454 H286 Z" fill="#F24E5E"/>
+  <!-- 4. Amber Gold: Right semicircular bowl -->
+  <path d="M548 200 A195 195 0 0 1 548 590 V454 A59 59 0 0 0 548 336 Z" fill="#F7B731"/>
 </svg>

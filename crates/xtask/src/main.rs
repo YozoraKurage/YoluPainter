@@ -924,7 +924,7 @@ struct DirectoryTransport {
 impl Transport for DirectoryTransport {
     fn get(&self, url: &str, max_bytes: usize) -> std::result::Result<Vec<u8>, pigmentra_update::Error> {
         let fail = |message: &str| pigmentra_update::Error(message.into());
-        let prefix = format!("{RELEASE_BASE}/v{}/", self.version);
+        let prefix = format!("{RELEASE_BASE}/{}/", self.version);
         let name = if url == VERIFY_URL {
             UPDATER_FILE
         } else {

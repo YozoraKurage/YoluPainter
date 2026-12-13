@@ -65,15 +65,15 @@ def check_beta_channel(root, document):
                         '（Draft のうちは置き場を動かさない。prereleased は Draft からの公開では起こらない）')
     if (document.get('permissions') or {}) != {'contents': 'read'}:
         problems.append(f'{BETA_CHANNEL}: 全体の権限は contents: read だけにする（書き込みはジョブに限る）')
-    conditions = ' '.join(str(job.get('if', '')) for job in document['jobs'].values())
-    for needle in ('github.event.release.prerelease', "startsWith(github.event.release.tag_name, 'v')"):
-        if needle not in conditions:
-            problems.append(f'{BETA_CHANNEL}: 条件に {needle} がありません（試験版の Release だけで動かす。置き場の Release 自身では動かさない）')
     tag = library_constant(root, 'BETA_CHANNEL_TAG')
     name = library_constant(root, 'UPDATER_FILE')
     if tag is None or name is None:
         problems.append(f'{UPDATE_LIBRARY}: BETA_CHANNEL_TAG・UPDATER_FILE が読めません')
         return problems
+    conditions = ' '.join(str(job.get('if', '')) for job in document['jobs'].values())
+    for needle in ('github.event.release.prerelease', f"github.event.release.tag_name != '{tag}'"):
+        if needle not in conditions:
+            problems.append(f'{BETA_CHANNEL}: 条件に {needle} がありません（試験版の Release だけで動かす。置き場の Release 自身では動かさない）')
     if (document.get('env') or {}).get('CHANNEL_TAG') != tag:
         problems.append(f'{BETA_CHANNEL}: env の CHANNEL_TAG が {UPDATE_LIBRARY} の BETA_CHANNEL_TAG（{tag}）と違います')
     names = set(re.findall(r'updater-v[0-9]+\.json', json.dumps(document, ensure_ascii=False)))

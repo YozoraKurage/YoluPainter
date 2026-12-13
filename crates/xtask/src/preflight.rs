@@ -407,9 +407,9 @@ fn check_nsis(root: &Path) -> Outcome {
     }
 }
 
-/// `remote` にタグ `v<版>` があるか。問い合わせられなければ `Err`（ネットが無い・origin が無い）。
+/// `remote` にタグ `<版>` があるか。問い合わせられなければ `Err`（ネットが無い・origin が無い）。
 fn tag_exists(root: &Path, remote: &str, version: &Version) -> std::result::Result<bool, String> {
-    let reference = format!("refs/tags/v{version}");
+    let reference = format!("refs/tags/{version}");
     let output = Command::new("git")
         .current_dir(root)
         // 認証の入力待ちや、返ってこない通信で止まらない。
@@ -450,7 +450,7 @@ fn version_outcome(
     }
     if tag == Ok(true) {
         problems.push(format!(
-            "タグ v{version} が origin に既にあります（版を上げてください）"
+            "タグ {version} が origin に既にあります（版を上げてください）"
         ));
     }
     if !problems.is_empty() {
@@ -458,9 +458,9 @@ fn version_outcome(
     }
     match tag {
         Err(why) => Skipped(format!(
-            "origin に問い合わせられず、タグ v{version} がまだ無いことは確かめていません（{why}）"
+            "origin に問い合わせられず、タグ {version} がまだ無いことは確かめていません（{why}）"
         )),
-        Ok(_) => Passed(format!("版 {version}・タグ v{version} はまだ無い")),
+        Ok(_) => Passed(format!("版 {version}・タグ {version} はまだ無い")),
     }
 }
 
@@ -917,7 +917,7 @@ mod tests {
         ));
         // タグが既にある。
         match version_outcome(&release, Some(Kind::Stable), Ok(true)) {
-            Failed(p) => assert!(p[0].contains("v1.2.3")),
+            Failed(p) => assert!(p[0].contains("1.2.3")),
             other => panic!("{other:?}"),
         }
         // stable にプレリリースの版。
@@ -946,14 +946,14 @@ mod tests {
         let s = Scratch::new();
         git(&s.0, &["init", "-q"]);
         git(&s.0, &["commit", "-q", "--allow-empty", "-m", "初回"]);
-        git(&s.0, &["tag", "v1.2.3"]);
-        git(&s.0, &["tag", "-a", "-m", "注釈つき", "v2.0.0"]);
+        git(&s.0, &["tag", "1.2.3"]);
+        git(&s.0, &["tag", "-a", "-m", "注釈つき", "2.0.0"]);
         let remote = s.0.to_str().unwrap();
         let v = |text: &str| Version::parse(text).unwrap();
         assert_eq!(tag_exists(&s.0, remote, &v("1.2.3")), Ok(true));
         assert_eq!(tag_exists(&s.0, remote, &v("2.0.0")), Ok(true));
         assert_eq!(tag_exists(&s.0, remote, &v("1.2.4")), Ok(false));
-        // v1.2 は v1.2.3 の前方一致ではない（refs/tags/v1.2 の完全一致だけ）。
+        // 1.2 は 1.2.3 の前方一致ではない（refs/tags/1.2 の完全一致だけ）。
         assert_eq!(tag_exists(&s.0, remote, &v("1.2.0")), Ok(false));
         let missing = s.0.join("nothing-here");
         assert!(tag_exists(&s.0, missing.to_str().unwrap(), &v("1.2.3")).is_err());

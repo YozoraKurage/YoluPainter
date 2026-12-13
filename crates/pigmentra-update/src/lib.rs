@@ -119,14 +119,14 @@ pub fn asset_name(version: &Version, target: &str) -> Result<String, Error> {
     Ok(format!("pigmentra-{version}-{target}.{extension}"))
 }
 pub fn asset_url(version: &Version, name: &str) -> String {
-    format!("{RELEASE_BASE}/v{version}/{name}")
+    format!("{RELEASE_BASE}/{version}/{name}")
 }
 /// その版の Release のページ（アプリを自動で入れ替えない環境で、利用者に開いてもらう）。
 pub fn release_page(version: &Version) -> String {
     let releases = RELEASE_BASE
         .strip_suffix("/download")
         .unwrap_or(RELEASE_BASE);
-    format!("{releases}/tag/v{version}")
+    format!("{releases}/tag/{version}")
 }
 pub fn sha256(bytes: &[u8]) -> String {
     hex::encode(Sha256::digest(bytes))
@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(UPDATER_FILE, format!("updater-v{UPDATER_SCHEMA}.json"));
         assert_eq!(
             release_page(&Version::parse("1.2.0-rc.1").unwrap()),
-            format!("{releases}/tag/v1.2.0-rc.1")
+            format!("{releases}/tag/1.2.0-rc.1")
         );
     }
     #[test]

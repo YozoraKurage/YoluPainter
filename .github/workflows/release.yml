@@ -197,4 +197,4 @@ jobs:
         run: |
           args=(--draft --target "$GITHUB_SHA" --title "Pigmentra $VERSION" --notes '')
           if [ "$RELEASE_KIND" = prerelease ]; then args+=(--prerelease); fi
-          gh release create "v$VERSION" "${args[@]}" target/dist/*
+          gh release create "$VERSION" "${args[@]}" target/dist/*

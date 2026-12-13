@@ -596,7 +596,7 @@ class Workflows(unittest.TestCase):
 
         def beta_no_prefix(document):
             for job in document['jobs'].values():
-                job['if'] = str(job['if']).replace(" && startsWith(github.event.release.tag_name, 'v')", '')
+                job['if'] = str(job['if']).replace(" && github.event.release.tag_name != 'updater-beta'", '')
 
         def beta_stable_too(document):
             for job in document['jobs'].values():
@@ -612,7 +612,7 @@ class Workflows(unittest.TestCase):
             'beta channel: also on dispatch': ('beta-channel.yml', yaml_edit(beta_dispatch), 'published だけ'),
             'beta channel: prereleased': ('beta-channel.yml', yaml_edit(beta_prereleased), 'published だけ'),
             'beta channel: write everywhere': ('beta-channel.yml', yaml_edit(beta_write_everywhere), 'contents: read だけ'),
-            'beta channel: runs on its own release': ('beta-channel.yml', yaml_edit(beta_no_prefix), "startsWith(github.event.release.tag_name, 'v')"),
+            'beta channel: runs on its own release': ('beta-channel.yml', yaml_edit(beta_no_prefix), "github.event.release.tag_name != 'updater-beta'"),
             'beta channel: runs for stable': ('beta-channel.yml', yaml_edit(beta_stable_too), 'github.event.release.prerelease'),
             'beta channel: tag drift': ('beta-channel.yml', yaml_edit(beta_other_tag), 'BETA_CHANNEL_TAG'),
             'beta channel: schema drift': ('beta-channel.yml', lambda t: t.replace('updater-v1.json', 'updater-v2.json'), 'UPDATER_FILE'),

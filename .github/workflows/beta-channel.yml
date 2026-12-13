@@ -29,8 +29,8 @@ env:
 jobs:
   channel:
     name: 試験版の置き場へ
-    # 試験版の Release（タグ v<版>）だけ。置き場自身（updater-beta）は対象外。
-    if: ${{ github.event.release.prerelease && startsWith(github.event.release.tag_name, 'v') }}
+    # 試験版の Release（タグ <版>）だけ。置き場自身（updater-beta）は対象外。
+    if: ${{ github.event.release.prerelease && github.event.release.tag_name != 'updater-beta' }}
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -79,7 +79,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          args=(--version "${VERSION_TAG#v}" --assets target/dist --public-key "$PUBLIC_KEY" --output target/channel)
+          args=(--version "$VERSION_TAG" --assets target/dist --public-key "$PUBLIC_KEY" --output target/channel)
           if [ -f target/held/updater-v1.json ]; then args+=(--existing target/held/updater-v1.json); fi
           target/debug/xtask beta-channel "${args[@]}" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: 置き場の Release に置く
