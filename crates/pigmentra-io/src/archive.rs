@@ -34,6 +34,15 @@ impl Archive {
         let files: Files = files.into_iter().map(|(k, v)| (k, Arc::from(v))).collect();
         Self::build(files, 3, "application/x-pigmentra", "PIGMENTRA-PGT-")
     }
+    pub fn from_entries_profile(
+        files: BTreeMap<String, Vec<u8>>,
+        level: u32,
+        mime: &str,
+        prefix: &str,
+    ) -> Result<Self> {
+        let files: Files = files.into_iter().map(|(k, v)| (k, Arc::from(v))).collect();
+        Self::build(files, level, mime, prefix)
+    }
     pub(crate) fn build(files: Files, level: u32, mime: &str, prefix: &str) -> Result<Self> {
         check_budget(files.len() <= 1000, "エントリが1000個を超えています")?;
         let mut manifest = format!("{prefix}{level}\n");
@@ -377,12 +386,12 @@ fn check_extra(b: &[u8]) -> Result<()> {
 }
 fn complete(f: &Files, level: u32, prefix: &str) -> Result<()> {
     check(
-        if prefix == "PIGMENTRA-PGT-" {
+        if matches!(prefix, "PIGMENTRA-PGT-" | "YOLUPAINTER-YLP-") {
             f.keys().any(|n| {
                 n == "document.utpaint"
                     || level >= 2 && split_set(n).is_some_and(|(_, s)| s == "document.utpaint")
             })
-        } else if prefix == "PIGMENTRA-SMART-" {
+        } else if matches!(prefix, "PIGMENTRA-SMART-" | "YOLUPAINTER-SMART-") {
             f.contains_key("smart.json") && f.contains_key("layers.utpaint")
         } else {
             f.contains_key("state.json")
@@ -406,7 +415,7 @@ pub(crate) fn split_set(n: &str) -> Option<(&str, &str)> {
     valid_id(id).then_some((id, rest))
 }
 pub(crate) fn name_check(n: &str, level: u32, prefix: &str) -> Result<()> {
-    if prefix == "PIGMENTRA-BRUSH-" {
+    if matches!(prefix, "PIGMENTRA-BRUSH-" | "YOLUPAINTER-BRUSH-") {
         return check(
             ["manifest.sha256", "state.json", "texture.png", "dual.png"].contains(&n)
                 || n.strip_prefix("tip-")
@@ -417,7 +426,7 @@ pub(crate) fn name_check(n: &str, level: u32, prefix: &str) -> Result<()> {
         );
     }
     let mut leaf = n;
-    if prefix == "PIGMENTRA-PGT-" {
+    if matches!(prefix, "PIGMENTRA-PGT-" | "YOLUPAINTER-YLP-") {
         if level >= 2 {
             if let Some((_, v)) = split_set(n) {
                 leaf = v;
@@ -427,7 +436,7 @@ pub(crate) fn name_check(n: &str, level: u32, prefix: &str) -> Result<()> {
             leaf = v;
         }
     }
-    if level >= 3 || prefix == "PIGMENTRA-SMART-" {
+    if level >= 3 || matches!(prefix, "PIGMENTRA-SMART-" | "YOLUPAINTER-SMART-") {
         if let Some(v) = n.strip_prefix("resources/") {
             leaf = v;
         }

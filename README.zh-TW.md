@@ -20,7 +20,7 @@ Pigmentra 是一款可在 2D 畫布與 3D 模型上繪製貼圖的繪圖軟體�
 - 濾鏡、可讀取烘焙網格貼圖（AO、曲率、厚度、ID 等）的產生器（Generator）、雜訊與舊化（Grunge）、智慧材質
 - 3D 檢視器內建 lilToon 渲染外觀預覽
 - Unity Live Link：一鍵開啟模型並將繪製結果即時同步到場景中的材質（不會修改原始素材檔案）
-- 支援 PSD 圖層、群組、遮色片與調整圖層的匯入／匯出；支援匯入 ABR 與 CLIP STUDIO（`.sut`）筆刷
+- 支援 PSD 圖層、群組、遮色片與調整圖層的匯入／匯出；支援匯入舊版 YoluPainter（`.ylp`）專案，以及 ABR 與 CLIP STUDIO（`.sut`）筆刷
 - 支援各通道 PNG 匯出，以及 Unity Standard、URP、HDRP 與 lilToon 的匯出範本
 - 發生當機時自動復原作業進度
 

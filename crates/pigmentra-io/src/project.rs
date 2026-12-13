@@ -218,6 +218,18 @@ impl Project {
     pub fn open(path: &std::path::Path, limits: &Limits) -> Result<Self> {
         Self::from_package(Package::open(path, limits)?, &[])
     }
+    /// YoluPainter の `.ylp` ファイルを読み込み、Pigmentra の `Project` へ変換して開く。
+    pub fn import_ylp(path: &std::path::Path, limits: &Limits) -> Result<Self> {
+        crate::import_ylp::open_ylp(path, limits)
+    }
+    /// メモリ上の YoluPainter `.ylp` バイト列を読み込み、Pigmentra の `Project` へ変換して開く。
+    pub fn import_ylp_bytes(bytes: &[u8], limits: &Limits) -> Result<Self> {
+        crate::import_ylp::read_ylp_bytes(bytes, limits)
+    }
+    /// 変換済み・構築済みの `Package` から `Project` を作る。
+    pub(crate) fn from_converted_package(package: Package) -> Result<Self> {
+        Self::from_package(package, &[])
+    }
     /// 全エントリ（`.pgt` のエントリ名 → 中身。`pgt.json` を含み、`mimetype` と manifest は含まない）から開く。復旧の世代
     /// （`GenerationStore`）から読んだエントリを、ZIP に詰め直さずに `Project` にする。検証は `read` と同じ。
     pub fn from_entries(entries: Files) -> Result<Self> {

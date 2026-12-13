@@ -94,7 +94,7 @@ impl Redactor {
             .map(|line| {
                 let lower = line.to_ascii_lowercase();
                 if [
-                    ".pgt", ".pgbrush", ".pgsmart", ".fbx", ".psd", ".psb", ".obj", ".gltf",
+                    ".pgt", ".ylp", ".pgbrush", ".pgsmart", ".fbx", ".psd", ".psb", ".obj", ".gltf",
                     ".glb", ".png", ".jpg", ".jpeg", ".tga", ".exr", ".hdr", ".kra", ".abr",
                     ".blend",
                 ]

@@ -373,7 +373,7 @@ unsafe extern "system" fn filter(
                     });
                     let _ = file.write_all(b"Module: ");
                     let private_extension = [
-                        ".pgt", ".pgbrush", ".pgsmart", ".fbx", ".psd", ".psb", ".obj", ".gltf",
+                        ".pgt", ".ylp", ".pgbrush", ".pgsmart", ".fbx", ".psd", ".psb", ".obj", ".gltf",
                         ".glb", ".png", ".jpg", ".jpeg", ".tga", ".exr", ".hdr", ".kra", ".abr",
                         ".blend",
                     ]

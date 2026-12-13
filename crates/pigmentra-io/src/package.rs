@@ -757,6 +757,38 @@ impl Package {
         }
         Ok(p)
     }
+    /// メモリの中のバイト列から、指定の MIME・manifest 接頭辞で読む（`.ylp` 取り込み用）。
+    pub(crate) fn read_bytes_profile(
+        bytes: &[u8],
+        limits: &Limits,
+        mime: &str,
+        prefix: &str,
+    ) -> Result<Self> {
+        let source = Source::Bytes(Arc::from(bytes));
+        let mut p = read_profile(&source, limits, u64::MAX, mime, prefix, false)?;
+        for blob in p.files.values_mut() {
+            if blob.in_memory().is_none() {
+                *blob = Blob::from(blob.bytes()?);
+            }
+        }
+        Ok(p)
+    }
+    /// ファイルから流して読む（指定の MIME・manifest 接頭辞。`.ylp` 取り込み用）。
+    pub(crate) fn open_profile(
+        path: &Path,
+        limits: &Limits,
+        mime: &str,
+        prefix: &str,
+    ) -> Result<Self> {
+        read_profile(
+            &Source::open_file(path)?,
+            limits,
+            Thresholds::current().keep_in_memory,
+            mime,
+            prefix,
+            false,
+        )
+    }
     /// ファイルから流して読む（全エントリを確かめる。小さなものだけメモリに残す）。
     pub fn open(path: &Path, limits: &Limits) -> Result<Self> {
         Self::open_keeping(path, limits, Thresholds::current().keep_in_memory)
@@ -1434,9 +1466,19 @@ struct Listed {
 }
 
 fn read(source: &Source, limits: &Limits, keep: u64) -> Result<Package> {
+    read_profile(source, limits, keep, PGT_MIME, PGT_PREFIX, true)
+}
+
+fn read_profile(
+    source: &Source,
+    limits: &Limits,
+    keep: u64,
+    mime: &str,
+    prefix: &str,
+    parse_skeletons: bool,
+) -> Result<Package> {
     let mut f = source.open()?;
     let file_len = f.seek(SeekFrom::End(0))?;
-    let mime = PGT_MIME;
     // 先頭は無圧縮の mimetype
     let mut head = vec![0u8; 38 + mime.len()];
     f.seek(SeekFrom::Start(0))?;
@@ -1670,11 +1712,11 @@ fn read(source: &Source, limits: &Limits, keep: u64) -> Result<Package> {
     let mut lines = text.split('\n');
     let head_line = lines.next().unwrap_or("");
     let level = head_line
-        .strip_prefix(PGT_PREFIX)
+        .strip_prefix(prefix)
         .and_then(|v| v.parse::<u32>().ok())
         .ok_or_else(|| Error::InvalidData("未知のmanifestです".into()))?;
     check(
-        (1..=4).contains(&level) && head_line == format!("{PGT_PREFIX}{level}"),
+        (1..=4).contains(&level) && head_line == format!("{prefix}{level}"),
         format!("manifest {head_line} は未対応です。対応上限は4です"),
     )?;
     let classic = level <= 3;
@@ -1697,7 +1739,7 @@ fn read(source: &Source, limits: &Limits, keep: u64) -> Result<Package> {
         let parts: Vec<_> = line.split(' ').collect();
         check(parts.len() == 3, "manifestの行が不正です")?;
         let (digest, name) = (parts[0], parts[2]);
-        archive::name_check(name, level.min(3), PGT_PREFIX)?;
+        archive::name_check(name, level.min(3), prefix)?;
         check(
             is_hash(digest) && !parts[1].is_empty() && parts[1].bytes().all(|b| b.is_ascii_digit()),
             "manifestのハッシュまたは長さが不正です",
@@ -1751,7 +1793,7 @@ fn read(source: &Source, limits: &Limits, keep: u64) -> Result<Package> {
         let blob = zip_blob(source, l, Some(digest.clone()));
         // 1 回流して確かめる（小さなものはそのときメモリに残す）
         let mut r = blob.reader()?;
-        if *len > keep && is_whole_document(name, &entries) {
+        if parse_skeletons && *len > keep && is_whole_document(name, &entries) {
             // 分けない大きな正本は、確かめながら骨組みも読む（開くときに同じ中身を 2 度流さない）
             let parsed = {
                 let mut src = crate::native::StreamSource::new(&mut r);

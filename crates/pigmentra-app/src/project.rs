@@ -192,7 +192,15 @@ pub(crate) fn preview_document(png: Option<&[u8]>, width: u32, height: u32, lang
     (doc, None)
 }
 
-/// .pgt を開いて今の状態を置き換える。開けなければ何も変えずに理由を出す。層の画素は、設定の予算（256 MiB を下回らない）まで読む。
+/// 開き方（通常の .pgt・YoluPainter .ylp の取り込み・復旧）。
+enum OpenSource {
+    File(PathBuf, SaveTarget),
+    ImportedYlp(PathBuf),
+    Recovered,
+}
+
+/// .pgt を開いて今の状態を置き換える（`.ylp` が渡された場合は取り込みとして開く）。開けなければ何も変えずに理由を出す。
+/// 層の画素は、設定の予算（256 MiB を下回らない）まで読む。
 pub fn open_into(state: &mut AppState, path: &Path) {
     let budget = state.load_source_bytes();
     open_within(state, path, budget);
@@ -200,6 +208,13 @@ pub fn open_into(state: &mut AppState, path: &Path) {
 
 /// `open_into` の、1 つのテクスチャセットの層の画素に許すバイト数を指定する形。超えるセットは読むだけにして、理由（予算）を出す。
 pub(crate) fn open_within(state: &mut AppState, path: &Path, budget: u64) {
+    if path
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ylp"))
+    {
+        import_ylp_within(state, path, budget);
+        return;
+    }
     if state.is_saving() {
         state.message = format!(
             "{}: {}: {}",
@@ -218,7 +233,40 @@ pub(crate) fn open_within(state: &mut AppState, path: &Path, budget: u64) {
             return;
         }
     };
-    open_project(state, project, Some((path.to_path_buf(), target)), budget);
+    open_project(state, project, OpenSource::File(path.to_path_buf(), target), budget);
+}
+
+/// YoluPainter の `.ylp` プロジェクトを取り込んで今の状態を置き換える。元の `.ylp` ファイルには書き込まず、
+/// 未保存の Pigmentra プロジェクトとして開く（保存時は `.pgt` として保存先を選ぶ）。
+pub fn import_ylp_into(state: &mut AppState, path: &Path) {
+    let budget = state.load_source_bytes();
+    import_ylp_within(state, path, budget);
+}
+
+pub(crate) fn import_ylp_within(state: &mut AppState, path: &Path, budget: u64) {
+    if state.is_saving() {
+        state.message = format!(
+            "{}: {}: {}",
+            state.lang.pick("取り込めません", "Cannot import"),
+            path.display(),
+            busy_reason(state.lang)
+        );
+        return;
+    }
+    let limits = pigmentra_io::Limits::from_layer_pixels(budget);
+    let project = match Project::import_ylp(path, &limits) {
+        Ok(p) => p,
+        Err(e) => {
+            state.message = format!(
+                "{}: {}: {}",
+                state.lang.pick("取り込めません", "Cannot import"),
+                path.display(),
+                state.lang.io_error(&e)
+            );
+            return;
+        }
+    };
+    open_project(state, project, OpenSource::ImportedYlp(path.to_path_buf()), budget);
 }
 
 /// 復旧の世代から読んだプロジェクトで今の状態を置き換える。保存していない「名称未設定（復旧）」として開き、元の .pgt には
@@ -229,11 +277,11 @@ pub fn open_recovered(state: &mut AppState, project: Project) {
         return;
     }
     let budget = state.load_source_bytes();
-    open_project(state, project, None, budget);
+    open_project(state, project, OpenSource::Recovered, budget);
 }
 
 /// 開いた中身（ファイルなら保存先と印つき）で今の状態を置き換える。
-fn open_project(state: &mut AppState, project: Project, file: Option<(PathBuf, SaveTarget)>, budget: u64) {
+fn open_project(state: &mut AppState, project: Project, source: OpenSource, budget: u64) {
     let entries = project.migrated_entries();
     let mut parts = Vec::with_capacity(project.sets().len());
     let mut read_only = Vec::new();
@@ -347,8 +395,8 @@ fn open_project(state: &mut AppState, project: Project, file: Option<(PathBuf, S
     }
     state.replace_sets(sets, doc);
     state.shelf = ShelfState::from_project(&project).inherit_running_from(&state.shelf);
-    let mut text = match &file {
-        Some((path, _)) => {
+    let mut text = match &source {
+        OpenSource::File(path, _) => {
             state.project_name = path
                 .file_stem()
                 .map(|s| s.to_string_lossy().into_owned())
@@ -360,7 +408,23 @@ fn open_project(state: &mut AppState, project: Project, file: Option<(PathBuf, S
                 .unwrap_or_else(|| path.display().to_string());
             state.lang.pick(format!("開きました: {name}。"), format!("Opened: {name}."))
         }
-        None => {
+        OpenSource::ImportedYlp(path) => {
+            state.project_name = path
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_else(|| state.lang.pick("名称未設定", "Untitled").into());
+            // .ylp からの取り込みは未保存の .pgt として開く（元の .ylp は変更せず、保存時に .pgt として保存先を選ぶ）
+            state.modified = true;
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.display().to_string());
+            state.lang.pick(
+                format!("取り込みました: {name}（.pgt として保存してください）。"),
+                format!("Imported: {name} (save as .pgt)."),
+            )
+        }
+        OpenSource::Recovered => {
             state.project_name = crate::recovery::recovered_name(state.lang).into();
             // 書き置きの正本から開いた文書は、保存した .pgt とは別物（保存していない）。合成の PNG も無いので、全セットを書き直す
             state.modified = true;
@@ -414,11 +478,14 @@ fn open_project(state: &mut AppState, project: Project, file: Option<(PathBuf, S
     }
     let view_model = project.view_model();
     state.message = text;
-    let (path, target) = match file {
-        Some((path, target)) => (path, Some(target)),
-        None => (PathBuf::new(), None),
+    let (path, target, model_base_path) = match source {
+        OpenSource::File(path, target) => {
+            let base = path.clone();
+            (path, Some(target), base)
+        }
+        OpenSource::ImportedYlp(ylp_path) => (PathBuf::new(), None, ylp_path),
+        OpenSource::Recovered => (PathBuf::new(), None, PathBuf::new()),
     };
-    let file_path = path.clone();
     state.project = Some(ProjectFile {
         path,
         target,
@@ -432,12 +499,12 @@ fn open_project(state: &mut AppState, project: Project, file: Option<(PathBuf, S
             format!(" Read-only texture sets with missing effect inputs ({}): {}.", waiting.len(), waiting.join(", ")),
         );
     }
-    // モデルのファイルの参照（view.json）があれば、別のスレッドで読み直す（読み終えたら結び付ける）。参照は .pgt からの相対の
+    // モデルのファイルの参照（view.json）があれば、別のスレッドで読み直す（読み終えたら結び付ける）。参照は .pgt/.ylp からの相対の
     // パスなので、ファイルの無いプロジェクト（復旧した世代）では読み直さない（保存し直した後に開けば読む）
     let base = state.message.clone();
     let note = match view_model {
-        Ok(Some(_)) if file_path.as_os_str().is_empty() => None,
-        Ok(Some(stored)) => crate::newproject::reopen::start(state, &file_path, &stored, &base),
+        Ok(Some(_)) if model_base_path.as_os_str().is_empty() => None,
+        Ok(Some(stored)) => crate::newproject::reopen::start(state, &model_base_path, &stored, &base),
         Ok(None) => None,
         Err(e) => Some(state.lang.pick(
             format!("モデルの参照を読めません（{}）。", state.lang.io_error(&e)),
@@ -697,5 +764,84 @@ mod tests {
         let (doc, note) = preview_document(None, 8, 8, Lang::Ja);
         assert!(note.is_some());
         assert_eq!((doc.width(), doc.layers().len()), (8, 1));
+    }
+
+    #[test]
+    fn importing_a_ylp_opens_unsaved_and_saves_as_pgt_without_touching_original() {
+        use pigmentra_core::Rgba8;
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../target/project-import-ylp-tests")
+            .join(std::process::id().to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // まず Pigmentra で 1 枚塗って .pgt を作り、それを本物と同じ YoluPainter .ylp 形式へ変換して用意する
+        let src_pgt = dir.join("source.pgt");
+        let mut author = AppState::new(32, 32);
+        let layer = author.selected_layer.unwrap();
+        author
+            .doc
+            .set_pixel(layer, 5, 7, Rgba8::new(210, 60, 140, 255))
+            .unwrap();
+        author.apply(crate::state::Action::SaveProjectAs(src_pgt.clone()));
+        assert!(!author.modified, "{}", author.message);
+
+        let pgt_bytes = std::fs::read(&src_pgt).unwrap();
+        let pkg = pigmentra_io::Package::read_bytes(&pgt_bytes, &pigmentra_io::Limits::default()).unwrap();
+        let mut ylp_entries = std::collections::BTreeMap::new();
+        for (name, blob) in pkg.entries() {
+            let new_name = if name == "pgt.json" {
+                "ylp.json".to_owned()
+            } else {
+                name.clone()
+            };
+            ylp_entries.insert(new_name, blob.bytes().unwrap().to_vec());
+        }
+        let ylp_bytes = pigmentra_io::Archive::from_entries_profile(
+            ylp_entries,
+            3,
+            "application/x-yolupainter",
+            "YOLUPAINTER-YLP-",
+        )
+        .unwrap()
+        .to_bytes()
+        .unwrap();
+        let ylp_path = dir.join("LegacyAvatar.ylp");
+        std::fs::write(&ylp_path, &ylp_bytes).unwrap();
+
+        // Action::ImportYlp で取り込む: 未保存プロジェクトとして開き、元の .ylp へは結び付けない
+        let mut app = AppState::new(64, 64);
+        app.apply(crate::state::Action::ImportYlp(ylp_path.clone()));
+        assert_eq!(app.project_name, "LegacyAvatar");
+        assert!(app.modified, "未保存として開く");
+        assert!(!app.project.as_ref().unwrap().is_file(), "元の .ylp へ上書きしない");
+        assert_eq!(
+            crate::engine::layer_pixel(&app.doc.layers()[0], 5, 7),
+            [210, 60, 140, 255]
+        );
+        // そのまま SaveProject を呼ぶと .ylp を上書きせず SaveAs ダイアログを要求する
+        app.apply(crate::state::Action::SaveProject);
+        assert_eq!(app.dialog_request, Some(crate::state::DialogRequest::SaveAs));
+        assert_eq!(std::fs::read(&ylp_path).unwrap(), ylp_bytes, "元の .ylp は変更されない");
+
+        // .pgt として別名保存し、開き直しても画素が保たれる
+        let out_pgt = dir.join("LegacyAvatar.pgt");
+        app.apply(crate::state::Action::SaveProjectAs(out_pgt.clone()));
+        assert!(!app.modified, "{}", app.message);
+        let mut reopened = AppState::new(64, 64);
+        reopened.apply(crate::state::Action::OpenProject(out_pgt));
+        assert_eq!(
+            crate::engine::layer_pixel(&reopened.doc.layers()[0], 5, 7),
+            [210, 60, 140, 255]
+        );
+
+        // OpenProject に .ylp を直接渡しても同様に取り込まれる
+        let mut via_open = AppState::new(64, 64);
+        via_open.apply(crate::state::Action::OpenProject(ylp_path.clone()));
+        assert_eq!(via_open.project_name, "LegacyAvatar");
+        assert!(via_open.modified);
+        assert!(!via_open.project.as_ref().unwrap().is_file());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

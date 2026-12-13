@@ -2,6 +2,32 @@
 
 > Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (v0.4.0). Versions 0.4.0 and earlier below document the upstream YoluPainter history.
 
+## 0.1.0
+
+### English
+
+- **Initial Pigmentra release** (forked from YoluPainter v0.4.0, maintained by Puetsua).
+- **Rebranding & independent formats**: Renamed application, binaries (`pigmentra`, `pigmentra-cli`), installer, Unity Live Link bridge (`pigmentra_bridge`), and project/asset formats (`.pgt`, `.pgsmart`, `.pgbrush`, `.pgsubtool`, `.pghide`, `.pgpose`, `.pggrad`, `.pgmaterial`, `.pcolors`).
+- **Redesigned Pigmentra icon**: Brand-new sculptural pigment ribbon "P" icon across app, installer, and `.mcpb`.
+- **Import `.ylp` projects**: Import legacy YoluPainter (`.ylp`) projects (formats 1–8, including layers, masks, selections, saved selections, mesh maps, shelf images, `.ylsmart`, and `.ylbrush`) directly via File → Import → YoluPainter Project (`.ylp`)…, File → Open…, or drag-and-drop without modifying the original `.ylp` file.
+- **Multilingual READMEs**: English default `README.md`, Traditional Chinese (Taiwan) `README.zh-TW.md`, and Japanese `README.ja.md`.
+
+### 繁體中文（台灣）
+
+- **Pigmentra 首版釋出**（分支自 YoluPainter v0.4.0，由 Puetsua 維護開發）。
+- **全面更名與獨立格式**：應用程式、執行檔（`pigmentra`、`pigmentra-cli`）、安裝程式、Unity Live Link Bridge（`pigmentra_bridge`）與專案／素材格式（`.pgt`、`.pgsmart`、`.pgbrush` 等）全面改名為 Pigmentra。
+- **全新設計 Pigmentra 圖示**：重新設計流體色帶「P」造型應用程式與安裝程式圖示。
+- **支援匯入 `.ylp` 專案**：可透過「匯入 → YoluPainter 專案 (.ylp)…」、「開啟…」或拖放檔案無損匯入舊版 YoluPainter `.ylp` 專案（格式 1–8，含圖層、遮色片、選取範圍、網格貼圖與素材庫），且不更動原始 `.ylp` 檔案。
+- **多語系 README**：預設英文 `README.md`、台灣正體中文 `README.zh-TW.md` 與日文 `README.ja.md`。
+
+### 日本語
+
+- **Pigmentra 初回リリース**（YoluPainter v0.4.0 からフォーク、Puetsua により開発・保守）。
+- **全面リブランドと独自形式**：アプリ名、実行ファイル（`pigmentra`・`pigmentra-cli`）、インストーラー、Unity Live Link ブリッジ（`pigmentra_bridge`）、プロジェクト・素材形式（`.pgt`・`.pgsmart`・`.pgbrush` 等）を Pigmentra へ一新。
+- **Pigmentra アイコンの新規デザイン**：アプリ・インストーラー・`.mcpb` のロゴを刷新。
+- **`.ylp` プロジェクトの取り込み**：従来の YoluPainter（`.ylp`）プロジェクト（形式 1〜8）を「ファイル → 読み込み → YoluPainter プロジェクト (.ylp)…」「開く…」またはドラッグ＆ドロップで元の `.ylp` を変更せずに取り込み可能。
+- **多言語 README**：英語を既定の `README.md` とし、日本語（`README.ja.md`）・台湾繁体字中国語（`README.zh-TW.md`）を整備。
+
 ## 0.4.0
 
 ### 日本語

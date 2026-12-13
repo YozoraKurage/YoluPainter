@@ -768,10 +768,27 @@ impl PigmentraApp {
                 if self.confirm_discard() {
                     if let Some(path) = crate::dialog::file()
                         .set_title(lang.pick("プロジェクトを開く", "Open Project"))
+                        .add_filter(
+                            lang.pick("Pigmentra / YoluPainter プロジェクト", "Pigmentra / YoluPainter Project"),
+                            &["pgt", "ylp"],
+                        )
                         .add_filter(lang.pick("Pigmentra プロジェクト", "Pigmentra Project"), &["pgt"])
+                        .add_filter(lang.pick("YoluPainter プロジェクト", "YoluPainter Project"), &["ylp"])
                         .pick_file()
                     {
                         self.state.apply(Action::OpenProject(path));
+                    }
+                }
+            }
+            Some(DialogRequest::ImportYlp) => {
+                let lang = self.state.lang;
+                if self.confirm_discard() {
+                    if let Some(path) = crate::dialog::file()
+                        .set_title(lang.pick("YoluPainter プロジェクト (.ylp) を取り込む", "Import YoluPainter Project (.ylp)"))
+                        .add_filter(lang.pick("YoluPainter プロジェクト", "YoluPainter Project"), &["ylp"])
+                        .pick_file()
+                    {
+                        self.state.apply(Action::ImportYlp(path));
                     }
                 }
             }
@@ -1035,14 +1052,22 @@ impl PigmentraApp {
         if dropped.is_empty() {
             return;
         }
-        let project = dropped
-            .iter()
-            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pgt")));
+        let project = dropped.iter().find(|p| {
+            p.extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("pgt") || e.eq_ignore_ascii_case("ylp"))
+        });
         if let Some(path) = project {
             if self.state.is_stroking() {
                 self.state.message = self.state.lang.pick("描いている間は開きません。", "Cannot open during a stroke.").into();
             } else if self.confirm_discard() {
-                self.state.apply(Action::OpenProject(path.clone()));
+                if path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("ylp"))
+                {
+                    self.state.apply(Action::ImportYlp(path.clone()));
+                } else {
+                    self.state.apply(Action::OpenProject(path.clone()));
+                }
             }
             return;
         }
@@ -1750,7 +1775,7 @@ fn canvas_backend(setting: crate::settings::Compositing) -> crate::canvas::gpu::
 fn startup_project(args: impl Iterator<Item = std::ffi::OsString>) -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(args.skip(1).find(|arg| arg != "--livelink")?);
     path.extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("pgt"))
+        .is_some_and(|e| e.eq_ignore_ascii_case("pgt") || e.eq_ignore_ascii_case("ylp"))
         .then_some(path)
 }
 

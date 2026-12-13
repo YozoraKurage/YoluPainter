@@ -48,13 +48,28 @@ pub fn menu_titles(lang: Lang) -> [&'static str; 7] {
     ]
 }
 
-/// ファイルメニューの読み込み（PSD）と書き出し（テンプレートの画像・PSD）。
+/// ファイルメニューの読み込み（.ylp・PSD）と書き出し（テンプレートの画像・PSD）。
 fn import_export_entries(app: &AppState) -> Vec<Entry<Action>> {
     let free = !app.is_stroking();
+    let idle = free && !app.is_saving();
     let l = app.lang;
+    let ylp_entry = Entry::item(
+        l.pick(
+            "YoluPainter プロジェクト (.ylp)…",
+            "YoluPainter Project (.ylp)…",
+        ),
+        Action::ImportYlpDialog,
+    )
+    .enabled(idle);
+    let ylp_entry = if app.is_saving() {
+        ylp_entry.tooltip(crate::project::busy_reason(l))
+    } else {
+        ylp_entry
+    };
     let mut entries = vec![
         Entry::Separator,
         Entry::Heading(l.pick("読み込み", "Import").to_owned()),
+        ylp_entry,
         Entry::item(
             l.pick(
                 "PSD を新しいテクスチャセットへ…",

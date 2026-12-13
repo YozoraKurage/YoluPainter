@@ -499,6 +499,8 @@ pub enum Action {
     /// .pgt を選んで開く（ファイルの窓）。
     OpenProjectDialog,
     OpenProject(PathBuf),
+    ImportYlpDialog,
+    ImportYlp(PathBuf),
     /// 開いた .pgt に上書きで保存する（まだ無ければ別名で）。
     SaveProject,
     SaveProjectAsDialog,
@@ -586,6 +588,8 @@ impl Action {
             Self::NewProject => "NewProject",
             Self::OpenProjectDialog => "OpenProjectDialog",
             Self::OpenProject(..) => "OpenProject",
+            Self::ImportYlpDialog => "ImportYlpDialog",
+            Self::ImportYlp(..) => "ImportYlp",
             Self::SaveProject => "SaveProject",
             Self::SaveProjectAsDialog => "SaveProjectAsDialog",
             Self::SaveProjectAs(..) => "SaveProjectAs",
@@ -783,6 +787,7 @@ pub struct AppState {
 pub enum DialogRequest {
     New,
     Open,
+    ImportYlp,
     SaveAs,
     /// 3D ビューに開くモデル（FBX）を選ぶ。
     OpenModel,
@@ -1408,6 +1413,21 @@ impl AppState {
                     return refuse(self);
                 }
                 crate::project::open_into(self, &path);
+            }
+            Action::ImportYlpDialog => {
+                if stroking {
+                    return refuse(self);
+                }
+                if self.refuse_while_saving(self.lang.pick("取り込めません", "Cannot import")) {
+                    return;
+                }
+                self.dialog_request = Some(DialogRequest::ImportYlp);
+            }
+            Action::ImportYlp(path) => {
+                if stroking {
+                    return refuse(self);
+                }
+                crate::project::import_ylp_into(self, &path);
             }
             Action::SaveProject => {
                 if stroking {
