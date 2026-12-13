@@ -157,7 +157,8 @@ impl FileHost {
 /// 2 つのパスが同じファイルを指すか。書き方の違い（`..`・大文字小文字だけの違い・リンク・ハードリンク）に依らない。
 /// どちらかがまだ無いときは、親のフォルダを実体にしたものと名前で比べる（`..` や上のフォルダのリンクは畳める。
 /// 無いファイルの名前の大文字小文字の違いは、実体が無いので同じとは言えない）。
-fn is_same_file(a: &Path, b: &Path) -> bool {
+#[doc(hidden)]
+pub fn is_same_file(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
@@ -638,125 +639,5 @@ impl OpHost for FileHost {
             backup: report.backup.map(|b| b.display().to_string()),
             notes,
         }))
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_io::MaterialRef;
-
-    fn two_set_project(dir: &Path) -> Opened {
-        let spec = |id: &str, name: &str| {
-            let doc = Document::new(8, 8).unwrap();
-            SetSpec {
-                id: id.into(),
-                name: name.into(),
-                materials: vec![MaterialRef::Material {
-                    name: name.into(),
-                    asset: None,
-                }],
-                composites: composite_pngs(&doc).unwrap(),
-                document: Some(DocumentSource::from_core(Arc::new(doc)).unwrap()),
-            }
-        };
-        let (a, b) = (
-            "11111111-1111-4111-8111-111111111111",
-            "22222222-2222-4222-8222-222222222222",
-        );
-        let project = Project::create(writer(), &[spec(a, "First"), spec(b, "Second")], a).unwrap();
-        let path = dir.join("x.pgt");
-        let target = SaveTarget::create(&path).unwrap();
-        Opened::from_project(&path, project, target)
-    }
-
-    /// 保存の返事の知らせは、.pgt を開く Unity のパッケージ（0.4.x まで。0.5.0 からは .pgt を開かない）が開けない版のセットだけに付き、
-    /// 日英とも読み手を「0.4.x までの Unity 版」と言う（古い 0.2.0 や「Rust 版」とは言わない）。
-    #[test]
-    fn the_newer_version_note_names_the_unity_versions_that_cannot_open_the_file() {
-        assert!(newer_version_note("Body", pigmentra_io::UNITY_NATIVE_VERSION).is_none());
-        let note = newer_version_note("Body", pigmentra_io::UNITY_NATIVE_VERSION + 1).unwrap();
-        for text in [&note.ja, &note.en] {
-            assert!(text.contains("Body") && text.contains("0.4.x"), "{text}");
-            assert!(
-                !text.contains("0.2.0") && !text.contains("Rust") && !text.contains("this editor"),
-                "{text}"
-            );
-        }
-        assert!(note.ja.contains("Unity ブリッジ") && note.en.contains("Unity version"));
-    }
-
-    /// pigmentra-io は名前の重なるセットのファイルを開かせないので、名前で引いて重なることは今は無い。それでも、重なったら候補を
-    /// レイヤー・チャンネルと同じ鍵（`candidates`）で返す。
-    #[test]
-    fn ambiguous_set_names_list_their_candidates_under_the_same_key_as_layers() {
-        let dir = std::env::temp_dir();
-        let mut opened = two_set_project(&dir);
-        assert_eq!(opened.resolve_set(Some("Second")).unwrap(), 1);
-        opened.sets[1].name = "First".into();
-        let e = opened.resolve_set(Some("First")).unwrap_err();
-        assert_eq!(e.code, ErrorCode::Ambiguous);
-        let data = e.data.unwrap();
-        assert!(data.get("sets").is_none());
-        assert_eq!(
-            data["candidates"],
-            json!([
-                {"id": "11111111-1111-4111-8111-111111111111", "name": "First"},
-                {"id": "22222222-2222-4222-8222-222222222222", "name": "First"},
-            ])
-        );
-        // ID なら引ける
-        assert_eq!(
-            opened
-                .resolve_set(Some("22222222-2222-4222-8222-222222222222"))
-                .unwrap(),
-            1
-        );
-    }
-
-    #[test]
-    fn the_same_file_is_recognized_however_the_path_is_written() {
-        let dir =
-            std::env::temp_dir().join(format!("pigmentra-ops-samefile-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("sub")).unwrap();
-        let file = dir.join("a.pgt");
-        std::fs::write(&file, b"x").unwrap();
-        std::fs::write(dir.join("b.pgt"), b"x").unwrap();
-        assert!(is_same_file(&file, &file));
-        assert!(is_same_file(
-            &dir.join("sub").join("..").join("a.pgt"),
-            &file
-        ));
-        assert!(is_same_file(&file, &dir.join(".").join("a.pgt")));
-        assert!(
-            !is_same_file(&dir.join("b.pgt"), &file),
-            "中身が同じでも別のファイル"
-        );
-        assert!(!is_same_file(&dir.join("c.pgt"), &file), "まだ無いファイル");
-        // まだ無いファイルどうしも、上のフォルダの書き方の違いは畳む
-        assert!(is_same_file(
-            &dir.join("sub").join("..").join("gone.pgt"),
-            &dir.join("gone.pgt")
-        ));
-        assert!(!is_same_file(
-            &dir.join("sub").join("gone.pgt"),
-            &dir.join("gone.pgt")
-        ));
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&dir, dir.join("dirlink")).unwrap();
-            std::os::unix::fs::symlink(&file, dir.join("filelink.pgt")).unwrap();
-            std::fs::hard_link(&file, dir.join("hard.pgt")).unwrap();
-            assert!(is_same_file(&dir.join("dirlink").join("a.pgt"), &file));
-            assert!(is_same_file(&dir.join("filelink.pgt"), &file));
-            assert!(is_same_file(&dir.join("hard.pgt"), &file));
-        }
-        #[cfg(windows)]
-        assert!(is_same_file(
-            &PathBuf::from(file.to_string_lossy().to_uppercase()),
-            &file
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

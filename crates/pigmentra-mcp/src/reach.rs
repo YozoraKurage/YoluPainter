@@ -59,19 +59,3 @@ pub fn no_reply(timeout: Duration) -> OpError {
         format!("No reply from the running Pigmentra within {} s (it is unknown whether the command ran)", timeout.as_secs_f64()),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_busy_status_is_the_one_the_listener_answers_with() {
-        assert_eq!(hyper::StatusCode::SERVICE_UNAVAILABLE.as_u16(), BUSY_STATUS);
-        let error = too_many_connections();
-        assert_eq!(error.code, ErrorCode::Busy);
-        assert!(
-            !is_unreachable(&error),
-            "つながれないのではなく、混んでいる"
-        );
-    }
-}

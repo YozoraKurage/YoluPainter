@@ -192,7 +192,8 @@ mod imp {
 
 /// Windows のセキュリティの手伝い（自分の SID と、自分だけを許す SDDL）。
 #[cfg(windows)]
-mod win {
+#[doc(hidden)]
+pub mod win {
     use std::io;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
@@ -242,7 +243,6 @@ mod win {
     }
 
     /// パスのもの（ファイル・フォルダ）の DACL を SDDL の文字列で（試験用）。
-    #[cfg(test)]
     pub fn dacl_sddl(path: &str) -> io::Result<String> {
         use windows_sys::Win32::Security::Authorization::{
             ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
@@ -290,7 +290,6 @@ mod win {
     }
 
     /// Wine の上で動いているか（Wine は DACL をファイルやフォルダに保存せず、既定の許しを返す。DACL の試験は本物の Windows だけで確かめる）。
-    #[cfg(test)]
     pub fn is_wine() -> bool {
         use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
         let ntdll: Vec<u16> = "ntdll.dll".encode_utf16().chain(Some(0)).collect();
@@ -360,128 +359,5 @@ mod win {
         fn drop(&mut self) {
             unsafe { LocalFree(self.0) };
         }
-    }
-}
-
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-    use std::os::unix::fs::{MetadataExt, PermissionsExt};
-    use std::path::PathBuf;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("pgt-private-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
-    }
-
-    #[test]
-    fn a_private_dir_and_file_are_only_for_the_user() {
-        let d = scratch("ok");
-        ensure_private_dir(&d).unwrap();
-        assert_eq!(std::fs::metadata(&d).unwrap().mode() & 0o777, 0o700);
-        // 2 度目は確かめるだけ
-        ensure_private_dir(&d).unwrap();
-        let f = d.join("a.json");
-        let file = create_private_file(&f, false).unwrap();
-        assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
-        assert!(
-            create_private_file(&f, false).is_err(),
-            "新しいファイルだけを作る"
-        );
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn a_dir_others_can_open_or_a_link_to_one_is_refused() {
-        let d = scratch("open");
-        std::fs::create_dir(&d).unwrap();
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let e = ensure_private_dir(&d).unwrap_err();
-        assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
-        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
-        // 名前の付いたリンクも使わない（ほかの人の場所へ向けられる）
-        let link = scratch("link");
-        std::os::unix::fs::symlink(&d, &link).unwrap();
-        assert!(ensure_private_dir(&link).is_err());
-        std::fs::remove_file(&link).unwrap();
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-}
-
-#[cfg(all(test, windows))]
-mod windows_tests {
-    use super::*;
-    use std::path::PathBuf;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("pgt-private-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        d
-    }
-
-    /// DACL が「受け継がない保護」で、許しが自分の SID の 1 つだけ（Everyone・Users・Administrators などが付いていない）。
-    fn assert_only_me(sddl: &str, what: &str) {
-        if win::is_wine() {
-            eprintln!("Wine は DACL を保存しないので、{what} の DACL は確かめません（{sddl}）");
-            return;
-        }
-        let sid = win::user_sid().unwrap();
-        assert!(
-            sddl.starts_with("D:P"),
-            "{what}: 受け継ぎを止めていない {sddl}"
-        );
-        assert_eq!(
-            sddl.matches("(A;").count(),
-            1,
-            "{what}: 許しが 1 つでない {sddl}"
-        );
-        assert_eq!(
-            sddl.matches('(').count(),
-            1,
-            "{what}: 拒否などが混ざる {sddl}"
-        );
-        // SDDL は既知の SID を短い別名で書く。組み込みの Administrator（RID 500。CI の Windows の実行ユーザー）は「LA」
-        let alias = sid.ends_with("-500").then_some("LA");
-        assert!(
-            [Some(sid.as_str()), alias]
-                .into_iter()
-                .flatten()
-                .any(|me| sddl.contains(&format!(";;;{me})"))),
-            "{what}: 自分でない {sddl}"
-        );
-    }
-
-    #[test]
-    fn a_private_dir_and_file_have_only_my_sid_in_the_dacl() {
-        let d = scratch("acl");
-        ensure_private_dir(&d).unwrap();
-        assert_only_me(&win::dacl_sddl(d.to_str().unwrap()).unwrap(), "フォルダ");
-        // 2 度目（前からあるフォルダ）も当て直して確かめる
-        ensure_private_dir(&d).unwrap();
-        let f = d.join("a.json");
-        let file = create_private_file(&f, false).unwrap();
-        assert_only_me(&win::dacl_sddl(f.to_str().unwrap()).unwrap(), "ファイル");
-        assert!(
-            create_private_file(&f, false).is_err(),
-            "新しいファイルだけを作る"
-        );
-        drop(file);
-        std::fs::remove_dir_all(&d).unwrap();
-    }
-
-    #[test]
-    fn the_live_link_folder_and_its_boxes_have_only_my_sid_in_the_dacl() {
-        let root = scratch("folder");
-        let folder = crate::files::Folder::open(&root).unwrap();
-        for (dir, what) in [
-            (folder.root().to_path_buf(), "Live Link のフォルダ"),
-            (folder.inbox(), "inbox"),
-            (folder.claimed(), "claimed"),
-            (folder.outbox(), "outbox"),
-        ] {
-            assert_only_me(&win::dacl_sddl(dir.to_str().unwrap()).unwrap(), what);
-        }
-        std::fs::remove_dir_all(&root).unwrap();
     }
 }
