@@ -189,27 +189,3 @@ impl eframe::App for SketchApp {
         egui::Rgba::from(t::WINDOW_BG).to_array()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn values_start_at_the_default_and_keep_what_was_set() {
-        let mut values = Values::default();
-        assert!(values.bool("a", true));
-        assert_eq!(values.float("b", 3.0), 3.0);
-        assert_eq!(values.index("c", 2), 2);
-        assert_eq!(values.text("d", "x"), "x");
-        values.set_bool("a", false);
-        values.set_float("b", 7.5);
-        values.set_index("c", 0);
-        values.set_text("d", "y");
-        assert!(!values.bool("a", true));
-        assert_eq!(values.float("b", 3.0), 7.5);
-        assert_eq!(values.index("c", 2), 0);
-        assert_eq!(values.text("d", "x"), "y");
-        // 名前が同じでも、型の違う読みは既定に戻る（別の値を壊さない）
-        assert_eq!(values.float("a", 1.0), 1.0);
-    }
-}

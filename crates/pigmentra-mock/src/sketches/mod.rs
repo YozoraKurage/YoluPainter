@@ -295,29 +295,3 @@ pub const SKETCHES: &[Sketch] = &[
 pub fn find(name: &str) -> Option<&'static Sketch> {
     SKETCHES.iter().find(|s| s.name == name)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_are_unique_and_callable() {
-        for (i, a) in SKETCHES.iter().enumerate() {
-            assert!(!a.name.is_empty() && !a.name.contains(char::is_whitespace));
-            assert!(
-                SKETCHES[i + 1..].iter().all(|b| b.name != a.name),
-                "{}",
-                a.name
-            );
-            assert_eq!(find(a.name).map(|s| s.name), Some(a.name));
-        }
-        assert!(find("nope").is_none());
-    }
-
-    #[test]
-    fn the_names_do_not_collide_with_the_panel_names() {
-        for sketch in SKETCHES {
-            assert!(pigmentra_app::app::Tab::from_key(sketch.name).is_none());
-        }
-    }
-}

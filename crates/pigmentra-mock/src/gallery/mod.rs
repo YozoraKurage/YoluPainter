@@ -13,7 +13,8 @@ use crate::page::SketchCtx;
 mod buttons;
 mod colors;
 mod curves;
-mod icons;
+#[doc(hidden)]
+pub mod icons;
 mod lists;
 mod numbers;
 mod panel_parts;
@@ -235,50 +236,4 @@ pub fn remember<T: Clone + Send + Sync + 'static>(
 pub fn store<T: Clone + Send + Sync + 'static>(ui: &Ui, key: &str, value: T) {
     let id = ui.id().with(("gallery.remember", key));
     ui.data_mut(|d| d.insert_temp(id, value));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn entry_names_are_unique_and_every_section_has_entries() {
-        let mut seen = std::collections::HashSet::new();
-        for section in sections() {
-            assert!(!section.entries.is_empty(), "{}", section.title.0);
-            for entry in &section.entries {
-                assert!(seen.insert(entry.name), "名前が重なる: {}", entry.name);
-                assert!(entry.height > 0.0, "{}", entry.name);
-                assert!(!entry.note.0.is_empty() && !entry.note.1.is_empty());
-            }
-        }
-    }
-
-    /// 用途は見本の上の 1 行（幅 300 点）に収める。日本語は 26 字、英語は 52 字まで。
-    #[test]
-    fn notes_fit_one_line() {
-        for section in sections() {
-            for entry in &section.entries {
-                assert!(entry.note.0.chars().count() <= 26, "{}", entry.name);
-                assert!(entry.note.1.chars().count() <= 52, "{}", entry.name);
-            }
-        }
-    }
-
-    #[test]
-    fn the_sections_are_the_ones_the_gallery_promises() {
-        let titles: Vec<_> = sections().iter().map(|s| s.title.0).collect();
-        for want in [
-            "色と文字",
-            "ボタンと切り替え",
-            "数の入力とスライダー",
-            "選びとメニュー",
-            "一覧とサムネイル",
-            "ウィンドウ",
-            "曲線とランプ",
-            "アイコン",
-        ] {
-            assert!(titles.contains(&want), "{want}");
-        }
-    }
 }

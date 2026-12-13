@@ -139,7 +139,8 @@ fn columns(width: f32) -> usize {
 }
 
 /// 幅に合わせた見本の高さ。
-fn height_at(width: f32) -> f32 {
+#[doc(hidden)]
+pub fn height_at(width: f32) -> f32 {
     NAMES.len().div_ceil(columns(width)) as f32 * CELL.y + 12.0
 }
 
@@ -184,34 +185,5 @@ fn grid(ui: &mut Ui, sample: Rect, _: &mut SketchCtx) {
         );
         let at = pos2(cell.center().x - galley.size().x / 2.0, cell.top() + 28.0);
         p.galley(at, galley, t::LABEL_SMALL.color);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_height_grows_as_the_width_shrinks() {
-        assert!(height_at(300.0) > height_at(600.0));
-        assert!(height_at(600.0) >= height_at(1200.0));
-        assert!(height_at(10.0).is_finite());
-    }
-
-    #[test]
-    fn names_match_the_icons_the_app_loads() {
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../pigmentra-app/src/ui/icons.rs"
-        ))
-        .expect("pigmentra-app の ui/icons.rs が読めない");
-        let start = source.find("icon_files!(").expect("icon_files! が無い");
-        let body = &source[start..];
-        let end = body.find("\n);").expect("icon_files! の終わりが無い");
-        let loaded: Vec<&str> = body[..end]
-            .lines()
-            .filter_map(|l| l.trim().strip_prefix('"')?.strip_suffix("\","))
-            .collect();
-        assert_eq!(loaded, NAMES);
     }
 }
