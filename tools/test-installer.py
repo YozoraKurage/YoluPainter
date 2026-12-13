@@ -36,7 +36,7 @@ PRODUCT_KEY = r'HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Pigment
 SCRIPT = ROOT / 'installer/pigmentra.nsi'
 # 入れる実行ファイル（アプリと、コマンドライン・MCP サーバー）
 EXES = ['pigmentra.exe', 'pigmentra-cli.exe']
-ROOT_FILES = ['LICENSE', 'README.md', 'README.en.md', 'THIRD_PARTY.md', 'DEPENDENCIES.md', 'THIRD_PARTY_LICENSES.txt']
+ROOT_FILES = ['LICENSE', 'README.md', 'README.ja.md', 'README.zh-TW.md', 'THIRD_PARTY.md', 'DEPENDENCIES.md', 'THIRD_PARTY_LICENSES.txt']
 # アプリが %APPDATA%\Pigmentra（設定のフォルダ）と %LOCALAPPDATA%\Pigmentra に作る物。どれがどちらかは docs/INSTALL.md の表と同じ。
 # 作り直せる物（/DELETEDATA で消える）
 REBUILDABLE_ROAMING = ['settings.conf', 'recovery.conf', 'update.conf', 'layout.json', 'settings.4242.pending', 'layout.json.4242.pending',
@@ -44,7 +44,7 @@ REBUILDABLE_ROAMING = ['settings.conf', 'recovery.conf', 'update.conf', 'layout.
 REBUILDABLE_LOCAL = ['thumbnails/ab/cd.png', 'LiveLink/link.sock']
 # 利用者が作った物と、知らないファイル（どちらの答えでも消えない）
 USER_MADE = ['Library/picture.png', 'Library/sub/material.pgsmart', 'brushes/mine.pgbrush', 'subtools/mine.pgsubtool',
-             'gradients/mine.pggradients', 'hide_presets/mine.pghide', 'pose_presets/mine.pgpose', 'colorsets/mine.ylcolors']
+             'gradients/mine.pggradients', 'hide_presets/mine.pghide', 'pose_presets/mine.pgpose', 'colorsets/mine.pcolors']
 UNKNOWN = ['future-folder/thing.bin', 'notes.txt']
 STAGED_UPDATE = 'updates/pigmentra-0.9.0-x86_64-pc-windows-msvc-setup.exe'
 FAKE_APP = r'''
@@ -331,7 +331,8 @@ def run(args):
           f'/RUN で起きたアプリの作業フォルダは入れ先（{started_in}）')
     check(registry(r'HKCU\Software\Classes\.pgt') is None, '更新で、無かった関連付けを勝手に付けない')
     check((install / 'docs/GUIDE.md').read_text() == 'docs\\GUIDE.md 0.2.0-rc.1\n'
-          and (install / 'README.en.md').read_text() == 'README.en.md 0.2.0-rc.1\n', '更新で、文書も新しい版の中身に置き換わる')
+          and (install / 'README.ja.md').read_text() == 'README.ja.md 0.2.0-rc.1\n'
+          and (install / 'README.zh-TW.md').read_text() == 'README.zh-TW.md 0.2.0-rc.1\n', '更新で、文書も新しい版の中身に置き換わる')
 
     # 2b. 前の版にだけあった文書は、更新で消える。利用者が docs\ に置いたファイルと、記録が書き換えられていても入れ先の外は、消えない
     code, _ = run_silent(vold)

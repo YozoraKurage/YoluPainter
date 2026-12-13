@@ -265,7 +265,8 @@ const LEFT_OUT_DOCS: &[&str] = &["docs/DEVELOPMENT.md", "docs/RELEASING.md"];
 const ROOT_FILES: &[&str] = &[
     "LICENSE",
     "README.md",
-    "README.en.md",
+    "README.ja.md",
+    "README.zh-TW.md",
     "THIRD_PARTY.md",
     "DEPENDENCIES.md",
     "THIRD_PARTY_LICENSES.txt",
@@ -1219,7 +1220,7 @@ mod tests {
         }
         // 文書はフォルダつきの名前で入る（README からの相対のリンクがそのまま効く）。
         assert!(zip.by_name("docs/GUIDE.md").is_ok() && zip.by_name("docs/en/GUIDE.md").is_ok());
-        assert!(zip.by_name("README.en.md").is_ok());
+        assert!(zip.by_name("README.ja.md").is_ok() && zip.by_name("README.zh-TW.md").is_ok());
     }
     #[test]
     fn tar_preserves_executable_mode() {
@@ -2318,7 +2319,8 @@ mod tests {
                 cli,
                 "LICENSE",
                 "README.md",
-                "README.en.md",
+                "README.ja.md",
+                "README.zh-TW.md",
                 "THIRD_PARTY.md",
                 "DEPENDENCIES.md",
                 "THIRD_PARTY_LICENSES.txt",
@@ -2538,7 +2540,7 @@ mod tests {
         for target in [WINDOWS_ARCHIVE, LINUX_ARCHIVE] {
             check_archive_contents(target, &fake_archive(target, &[], &[])).unwrap();
             // 文書が 1 つ欠けても、README が欠けても断る（名前つきで）。
-            for missing in ["docs/en/GUIDE.md", "docs/PSD.md", "README.en.md"] {
+            for missing in ["docs/en/GUIDE.md", "docs/PSD.md", "README.ja.md", "README.zh-TW.md"] {
                 let error = check_archive_contents(target, &fake_archive(target, &[missing], &[]))
                     .unwrap_err()
                     .to_string();

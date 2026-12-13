@@ -1,60 +1,60 @@
-[English](README.en.md)
+English | [繁體中文（台灣）](README.zh-TW.md) | [日本語](README.ja.md)
 
 # Pigmentra
 
 [![CI](https://github.com/puetsua/Pigmentra/actions/workflows/main-tested.yml/badge.svg?branch=main)](https://github.com/puetsua/Pigmentra/actions/workflows/main-tested.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-Pigmentra は、2D のキャンバスと 3D のモデルにテクスチャを描くペイントアプリです。
-Unity とつなぐと、描いた色をシーンのアバターの本物のマテリアルで見ながら描けます。
+Pigmentra is a painting application for textures on a 2D canvas and on 3D models.
+Connect it to Unity to paint while seeing your colors on the real materials of an avatar in the scene.
 
-> 本プロジェクトは [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter)（作者: Yozolab）からフォークして [Puetsua](https://github.com/puetsua) が継続開発している派生版です。
+> Pigmentra is a fork of [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (originally created by Yozolab), maintained and developed by [Puetsua](https://github.com/puetsua).
 
-Windows を主な対象にしています。Mac と Linux は試用向けです。
+Windows is the primary platform. Mac and Linux support is experimental.
 
-## 主な機能
+## Features
 
-- 2D と 3D のペイント。筆圧と傾きに応えるブラシ、色の混ぜ、ぼかし・指先・クローン、対称、ステンシル
-- レイヤー、グループ、マスク、クリッピング、26 の合成モード、調整レイヤー、ロック
-- Color・Roughness・Metallic・Height・Normal・Emission とユーザーチャンネルを 1 回のストロークでまとめて描くマテリアルのペイント
-- フィルター、焼いたメッシュマップ（AO・曲率・厚み・ID など）を読む Generator、ノイズとグランジ、スマートマテリアル
-- 3D ビューでの lilToon の見た目
-- Unity との Live Link。モデルを 1 回の操作で開き、描いた色をシーンのマテリアルに映します（元のアセットは変えません）
-- PSD のレイヤー・グループ・マスク・調整の読み書き、ABR のブラシと CLIP STUDIO のブラシ（.sut）の取り込み
-- チャンネルごとの PNG と、Unity Standard・URP・HDRP・lilToon 向けのテンプレートの書き出し
-- 落ちたときの自動の復旧
+- 2D and 3D painting: brushes that respond to pressure and tilt, color mixing, blur, smudge and clone, symmetry, and stencils
+- Layers, groups, masks, clipping, 26 blend modes, adjustment layers, and locks
+- Material painting: Color, Roughness, Metallic, Height, Normal, Emission, and user channels in a single stroke
+- Filters, generators that read baked mesh maps (AO, curvature, thickness, ID, and more), noise and grunge, and smart materials
+- The lilToon look in the 3D view
+- Live Link with Unity: open a model in one step and see your colors on the scene's materials (original assets are never modified)
+- PSD layers, groups, masks, and adjustments in and out; import of ABR and CLIP STUDIO (.sut) brushes
+- Export of per-channel PNGs and templates for Unity Standard, URP, HDRP, and lilToon
+- Automatic recovery after a crash
 
-## ダウンロード
+## Download
 
-Windows（64 ビット）のインストーラーと zip は [Releases](https://github.com/puetsua/Pigmentra/releases) にあります。
-インストールの選択肢と更新は [docs/INSTALL.md](docs/INSTALL.md) を見てください。
+The Windows (64-bit) installer and zip are on the [Releases](https://github.com/puetsua/Pigmentra/releases) page.
+See [docs/en/INSTALL.md](docs/en/INSTALL.md) for installer options and updates.
 
-## ソースからのビルド
+## Building from source
 
-Rust の stable と C/C++ のビルド環境が要ります。
+You need stable Rust and a C/C++ build environment.
 
 ```sh
 cargo build --release -p pigmentra-app --locked
 ```
 
-OS ごとの準備は [docs/BUILDING.md](docs/BUILDING.md)、試験と Unity 用のブリッジは [docs/DEVELOPMENT.md](https://github.com/puetsua/Pigmentra/blob/main/docs/DEVELOPMENT.md) にあります。
+See [docs/en/BUILDING.md](docs/en/BUILDING.md) for each operating system, and [docs/DEVELOPMENT.md](https://github.com/puetsua/Pigmentra/blob/main/docs/DEVELOPMENT.md) (Japanese) for tests and the Unity bridge.
 
-## 文書
+## Documentation
 
-- [機能と操作](docs/GUIDE.md)
-- [Unity との連携](docs/UNITY.md)（Live Link・Unity 版との `.pgt` の受け渡し）
-- [コマンドラインと AI からの操作](docs/CLI.md)（`pigmentra-cli`・[MCP サーバー](docs/MCP.md)）
-- [PSD](docs/PSD.md)、[ブラシ](docs/BRUSH.md)、[ブラシの取り込み](docs/BRUSH_IMPORT.md)、[サブツール](docs/SUBTOOLS.md)、[グラデーションマップ](docs/GRADIENT_MAP.md)、[3D ビュー](docs/PREVIEW.md)、[復旧](docs/RECOVERY.md)、[画面](docs/WINDOW.md)、[配布用に保存](docs/SAVE_FOR_DISTRIBUTION.md)、[.pgt の形式](docs/PGT_FORMAT.md)
-- [変更の記録](https://github.com/puetsua/Pigmentra/blob/main/CHANGELOG.md)
+- [Features and controls](docs/en/GUIDE.md)
+- [Working with Unity](docs/en/UNITY.md) (Live Link, exchanging `.pgt` files with the Unity version)
+- [Command line and AI assistants](docs/en/CLI.md) (`pigmentra-cli`, the [MCP server](docs/en/MCP.md))
+- In Japanese: [PSD](docs/PSD.md), [brushes](docs/BRUSH.md), [brush import](docs/BRUSH_IMPORT.md), [sub tools](docs/SUBTOOLS.md), [gradient map](docs/GRADIENT_MAP.md), [3D view](docs/PREVIEW.md), [recovery](docs/RECOVERY.md), [window](docs/WINDOW.md), [save for distribution](docs/SAVE_FOR_DISTRIBUTION.md), [the .pgt format](docs/PGT_FORMAT.md)
+- [Changelog](https://github.com/puetsua/Pigmentra/blob/main/CHANGELOG.md)
 
-## お問い合わせ
+## Contact
 
-不具合の報告、開発に関する質問、機能の要望は [GitHub Issues](https://github.com/puetsua/Pigmentra/issues) へどうぞ。
+For bug reports, development discussion, and feature requests, please use [GitHub Issues](https://github.com/puetsua/Pigmentra/issues).
 
-## プライバシー
+## Privacy
 
-更新の確認を選んだときに GitHub へ最新の版を問い合わせるほかは、ネットワークへ情報を送りません。Live Link は同じ PC の中だけで通信します。
+The application sends nothing over the network except a query to GitHub for the latest version when you choose to check for updates. Live Link only communicates within the same PC.
 
-## 許諾・謝辞
+## License & Attribution
 
-[MIT License](LICENSE)。Pigmentra は [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter)（Copyright (c) 2026 Yozolab）からのフォークです。使っているライブラリ・フォント・アイコンの許諾は [THIRD_PARTY.md](THIRD_PARTY.md) にあり、配布物には許諾の全文を同梱しています。
+[MIT License](LICENSE). Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (Copyright (c) 2026 Yozolab). Licenses for the libraries, fonts, and icons are listed in [THIRD_PARTY.md](THIRD_PARTY.md), and the full texts ship with the distributions.

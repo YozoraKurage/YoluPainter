@@ -211,7 +211,7 @@ python3 tools/third-party.py --target x86_64-unknown-linux-gnu --package pigment
 
 原文取得後は `--offline` でも同じ照合ができる。
 配布物には対象ごとの `THIRD_PARTY.md` を `DEPENDENCIES.md`、全文を `THIRD_PARTY_LICENSES.txt` として同梱する。
-`LICENSE`・この `THIRD_PARTY.md`・`README.md`・`README.en.md` と、使う人向けの `docs/`（日英。開発とリリースの手順は入れない）も同梱する。
+`LICENSE`・この `THIRD_PARTY.md`・`README.md`・`README.ja.md`・`README.zh-TW.md` と、使う人向けの `docs/`（日英。開発とリリースの手順は入れない）も同梱する。
 zip・tar.gz とインストーラーは `xtask` の共通の梱包一覧を使い、NSIS でも同じ文書を入れる。[配布の手順](https://github.com/puetsua/Pigmentra/blob/main/docs/RELEASING.md) と一致する。
 別の対象の一覧を流用しない。結果は `target/third-party/<target>/<クレート>/` に出力する。
 

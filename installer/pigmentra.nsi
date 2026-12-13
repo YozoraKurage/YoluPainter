@@ -2,7 +2,7 @@
 ; ビルドは `cargo xtask installer --target x86_64-pc-windows-msvc`。xtask が -D で次を渡す。
 ;   VERSION          SemVer の文字列（プレリリースの識別子つき。exe のバージョン情報の ProductVersion と同じ値）
 ;   VERSION_NUMERIC  a.b.c.0（バージョン情報の数字の欄）
-;   STAGE            入れるファイル（exe・コマンドラインの exe（pigmentra-cli.exe）・LICENSE・README.md・README.en.md・THIRD_PARTY.md・DEPENDENCIES.md・THIRD_PARTY_LICENSES.txt と、docs\ の文書）を集めたフォルダ
+;   STAGE            入れるファイル（exe・コマンドラインの exe（pigmentra-cli.exe）・LICENSE・README.md・README.ja.md・README.zh-TW.md・THIRD_PARTY.md・DEPENDENCIES.md・THIRD_PARTY_LICENSES.txt と、docs\ の文書）を集めたフォルダ
 ;   OUTFILE          書き出すインストーラー
 ;   ICON             アイコン（crates/pigmentra-app/assets/logo/pigmentra.ico。exe と同じロゴ）
 ;
@@ -279,7 +279,8 @@ Section "$(NAME_CORE)" SecCore
   File "${STAGE}\${CLI_EXE}"
   File "${STAGE}\LICENSE"
   File "${STAGE}\README.md"
-  File "${STAGE}\README.en.md"
+  File "${STAGE}\README.ja.md"
+  File "${STAGE}\README.zh-TW.md"
   File "${STAGE}\THIRD_PARTY.md"
   File "${STAGE}\DEPENDENCIES.md"
   File "${STAGE}\THIRD_PARTY_LICENSES.txt"
@@ -344,7 +345,8 @@ Section "Uninstall"
   Delete "$INSTDIR\${CLI_EXE}"
   Delete "$INSTDIR\LICENSE"
   Delete "$INSTDIR\README.md"
-  Delete "$INSTDIR\README.en.md"
+  Delete "$INSTDIR\README.ja.md"
+  Delete "$INSTDIR\README.zh-TW.md"
   Delete "$INSTDIR\THIRD_PARTY.md"
   Delete "$INSTDIR\DEPENDENCIES.md"
   Delete "$INSTDIR\THIRD_PARTY_LICENSES.txt"
