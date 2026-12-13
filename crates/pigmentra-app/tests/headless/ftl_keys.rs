@@ -265,7 +265,7 @@ fn japanese_and_english_have_the_same_keys_and_arguments() {
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
-/// 繁體中文（台灣）の .ftl（`locales/zh-TW`）は、日本語と同じファイル・同じキー・同じ引数の名前を持ち、どれも読める。
+/// 正體中文の .ftl（`locales/zh-TW`）は、日本語と同じファイル・同じキー・同じ引数の名前を持ち、どれも読める。
 /// 日英の文だけを見るソースの決まりのテスト（`LANGS`）には入れない（日本語の言い回しの決まりは中国語の文に当てはまらない）。
 #[test]
 fn traditional_chinese_has_the_same_files_keys_and_arguments_as_japanese() {

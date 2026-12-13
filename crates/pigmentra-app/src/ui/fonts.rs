@@ -12,7 +12,7 @@
 //! 命令なしで抜き出した小さなフォント（`*-Lines.ttf`。作り方は `tools/make-ui-font-lines.py`）を、普通・太字のそれぞれの先頭に置く。
 //! 抜粋は縦の寸法が原本と同じで、egui が先頭のフォントの寸法で決める行の高さは変わらない。
 //!
-//! 繁體中文（台灣）の字のうち BIZ UDPGothic に無いもの（「值」「內」「說」など。Big5 の常用字と `locales/zh-TW` の字）は、Noto Sans TC から
+//! 正體中文の字のうち BIZ UDPGothic に無いもの（「值」「內」「說」など。Big5 の常用字と `locales/zh-TW` の字）は、Noto Sans TC から
 //! 抜き出した `PigmentraUITC-*.ttf`（作り方は `tools/make-ui-font-tc.py`）で補う。BIZ UDPGothic の後ろに置くので、BIZ UDPGothic が持つ字は
 //! 今までどおりの字形で出る。漢字の字面は BIZ UDPGothic と同じ所に来るよう、縦の寸法をそろえてある。
 

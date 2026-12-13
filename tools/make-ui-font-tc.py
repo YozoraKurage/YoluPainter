@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""画面のフォントの繁體中文（台灣）の補い（`PigmentraUITC-*.ttf`）を、Noto Sans TC から作り直す。
+"""画面のフォントの正體中文の補い（`PigmentraUITC-*.ttf`）を、Noto Sans TC から作り直す。
 
 画面のフォント BIZ UDPGothic（日本語）は、繁體中文の字の一部（「值」「內」「說」「啟」「產」など）を持たない。egui の既定のフォントにも
 漢字は無いので、そのままでは空白になる。そこで、Big5 の常用字（第一字面 A440〜C67E）と `locales/zh-TW/*.ftl` に出てくる字のうち、

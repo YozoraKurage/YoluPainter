@@ -148,7 +148,7 @@ Phosphor はブラシ・グラデーション・長方形選択・楕円選択�
 
 ### 同梱の繁體中文の補いのフォント（Noto Sans TC から抜き出した Pigmentra UI TC）
 
-画面を繁體中文（台灣）にしたとき、BIZ UDPGothic に無い字（「值」「內」「說」など）が空白にならないよう、**Noto Sans TC**（SIL Open Font License 1.1）から
+画面を正體中文にしたとき、BIZ UDPGothic に無い字（「值」「內」「說」など）が空白にならないよう、**Noto Sans TC**（SIL Open Font License 1.1）から
 抜き出した `PigmentraUITC-Regular.ttf` と `PigmentraUITC-Bold.ttf` を BIZ UDPGothic の後ろに置く。原本は [google/fonts](https://github.com/google/fonts) の
 `ofl/notosanstc/NotoSansTC[wght].ttf`（コミット `3be1884c48c3e45b52ecc725676a08f87776373e`、SHA-256 `864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f`）で、
 太さ 400 と 700 の字形にしてから、Big5 の常用字と画面の文の字のうち BIZ UDPGothic に無いものだけを残し、漢字の字面が BIZ UDPGothic と同じ所に来るよう縦の寸法をそろえた

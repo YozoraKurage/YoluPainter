@@ -1,4 +1,4 @@
-English | [繁體中文（台灣）](README.zh-TW.md) | [日本語](README.ja.md)
+English | [正體中文](README.zh-TW.md) | [日本語](README.ja.md)
 
 # Pigmentra
 

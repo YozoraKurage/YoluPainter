@@ -7,17 +7,17 @@
 ### English
 
 - **Merged YoluPainter 0.5.0–0.7.0**: All upstream features and fixes up to YoluPainter 0.7.0 (see the YoluPainter sections below), renamed to Pigmentra's names and formats.
-- **Traditional Chinese (Taiwan)**: The interface is available in 繁體中文（台灣）.
+- **Traditional Chinese (Taiwan)**: The interface is available in 正體中文.
 
-### 繁體中文（台灣）
+### 正體中文
 
 - **合併 YoluPainter 0.5.0–0.7.0**：納入上游到 YoluPainter 0.7.0 為止的所有功能與修正（詳見下方 YoluPainter 各版本），並改用 Pigmentra 的名稱與格式。
-- **台灣正體中文介面**：介面新增「繁體中文（台灣）」。
+- **台灣正體中文介面**：介面新增「正體中文」。
 
 ### 日本語
 
 - **YoluPainter 0.5.0〜0.7.0 を取り込み**：YoluPainter 0.7.0 までの上流の機能と修正をすべて取り込み、Pigmentra の名前と形式にしました（下の YoluPainter の各版を参照）。
-- **繁体字中国語（台湾）**：画面の言語に「繁體中文（台灣）」を追加しました。
+- **繁体字中国語（台湾）**：画面の言語に「正體中文」を追加しました。
 
 ## 0.1.0
 
@@ -29,7 +29,7 @@
 - **Import `.ylp` projects**: Import legacy YoluPainter (`.ylp`) projects (formats 1–8, including layers, masks, selections, saved selections, mesh maps, shelf images, `.ylsmart`, and `.ylbrush`) directly via File → Import → YoluPainter Project (`.ylp`)…, File → Open…, or drag-and-drop without modifying the original `.ylp` file.
 - **Multilingual READMEs**: English default `README.md`, Traditional Chinese (Taiwan) `README.zh-TW.md`, and Japanese `README.ja.md`.
 
-### 繁體中文（台灣）
+### 正體中文
 
 - **Pigmentra 首版釋出**（分支自 YoluPainter v0.4.0，由 Puetsua 維護開發）。
 - **全面更名與獨立格式**：應用程式、執行檔（`pigmentra`、`pigmentra-cli`）、安裝程式、Unity Live Link Bridge（`pigmentra_bridge`）與專案／素材格式（`.pgt`、`.pgsmart`、`.pgbrush` 等）全面改名為 Pigmentra。

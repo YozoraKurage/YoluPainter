@@ -119,7 +119,7 @@ CI の定義は `actionlint .github/workflows/*.yml` で実行せずに検査で
 
 ## 画面の文字と、パネルだけの確かめ
 
-画面の文字は、日本語・英語・繁體中文（台灣）を `crates/pigmentra-app/locales/{ja,en,zh-TW}/<モジュール>.ftl`（Fluent）に置き、コードはキーで引きます（引数の無い文は `Lang::t`、引数のある文は `Lang::f`、core の断りの理由は `Lang::reason`）。文は実行ファイルに埋め込むので、配る物は 1 つのファイルのままです。
+画面の文字は、日本語・英語・正體中文を `crates/pigmentra-app/locales/{ja,en,zh-TW}/<モジュール>.ftl`（Fluent）に置き、コードはキーで引きます（引数の無い文は `Lang::t`、引数のある文は `Lang::f`、core の断りの理由は `Lang::reason`）。文は実行ファイルに埋め込むので、配る物は 1 つのファイルのままです。
 日英でキーの組と引数の名前が同じこと、コードが引くキーが両方にあること、どこからも引かれないキーが無いこと、繁體中文が日本語と同じキーと引数を持つことは `cargo test -p pigmentra-app --test headless ftl_keys::` が見ます。数・配列・定数の選びは、今も `Lang::pick(日, 英)` を使います（繁體中文は英語の方）。繁體中文の字のうち画面のフォント BIZ UDPGothic に無いものは、`tools/make-ui-font-tc.py` で作る `PigmentraUITC-*.ttf` が補います（`.ftl` に新しい字が入ってフォントの試験が落ちたら作り直す）。
 
 画面を作る・直すときの見た目の確かめには、開発用のクレート `pigmentra-mock`（配らない）を使います。本物の部品（`pigmentra_app::ui`）とダミーの値で、パネルや下書きを開く・PNG に撮る入口です。
