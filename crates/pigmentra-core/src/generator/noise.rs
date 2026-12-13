@@ -76,6 +76,7 @@ pub struct Cache {
     cells: [Cell; 4],
 }
 impl Cache {
+    #[allow(clippy::new_without_default)]
     pub const fn new() -> Self {
         Self {
             cells: [Cell::EMPTY; 4],

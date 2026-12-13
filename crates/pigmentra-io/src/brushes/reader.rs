@@ -43,6 +43,7 @@ impl<'a> Reader<'a> {
     pub fn at(data: &'a [u8], pos: usize) -> Reader<'a> {
         Reader { data, pos }
     }
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.data.len()
     }

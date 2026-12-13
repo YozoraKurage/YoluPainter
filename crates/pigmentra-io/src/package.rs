@@ -178,6 +178,7 @@ pub(crate) struct FileRef {
 pub type Keep = Arc<dyn std::any::Any + Send + Sync>;
 /// 作るエントリ（core の文書から正本を作るなど）。長さは作る前に分かり、SHA-256 は 1 度作って数える。
 #[doc(hidden)]
+#[allow(clippy::len_without_is_empty)]
 pub trait Made: Send + Sync {
     fn len(&self) -> u64;
     fn sha256(&self) -> Result<String>;

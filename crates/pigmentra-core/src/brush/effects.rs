@@ -159,6 +159,7 @@ impl EffectFrame {
     /// 枠が持つバイト（予算に数える分は呼び手が C# と同じ式で見積もる）。
     #[cfg(feature = "test-hooks")]
     #[doc(hidden)]
+    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.pixels.len()
     }

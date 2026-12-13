@@ -116,6 +116,7 @@ pub struct Work {
 }
 
 impl Work {
+    #[allow(clippy::new_without_default)]
     pub fn new() -> Work {
         Work::with_limits(MAX_MATERIALIZED, MAX_PIXELS)
     }

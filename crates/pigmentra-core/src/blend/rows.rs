@@ -262,14 +262,17 @@ fn rgba(v: [f32; 4]) -> Rgba8 {
 }
 
 #[inline(always)]
+#[allow(clippy::extra_unused_type_parameters)]
 unsafe fn blend_one<V: Lanes32, const MODE: u8>(d: Rgba8, s: Rgba8, amount: f32) -> Rgba8 {
     blend_block::<Scalar1, MODE>(px(d), px(s), amount).map_or(d, rgba)
 }
 #[inline(always)]
+#[allow(clippy::extra_unused_type_parameters)]
 unsafe fn clip_one<V: Lanes32, const MODE: u8>(d: Rgba8, s: Rgba8, amount: f32) -> Rgba8 {
     clip_block::<Scalar1, MODE>(px(d), px(s), amount).map_or(d, rgba)
 }
 #[inline(always)]
+#[allow(clippy::extra_unused_type_parameters)]
 unsafe fn mix_one<V: Lanes32, const MODE: u8>(d: Rgba8, s: Rgba8, amount: f32) -> Rgba8 {
     mix_block::<Scalar1, MODE>(px(d), px(s), amount).map_or(d, rgba)
 }
