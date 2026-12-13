@@ -304,17 +304,19 @@ def merged_metadata(offline):
 
 
 def markdown(package, records, errors, lock_hash, built_with=None):
-    counts = Counter(' AND '.join(r['selected']) or '未確認' for r in records)
-    lines = [f'## {package} の依存一覧', '', f'対象: `{TARGET}`、通常の機能。Cargo.lock SHA-256: `{lock_hash}`。', '',
-             f'外部クレート {len(records)} 件（同名の別バージョンは別件）。実行時 {sum(r["role"] == "実行時" for r in records)} 件。', '',
-             'ビルド用・手続きマクロ用も取りこぼしを避けて全文束に含める。テスト用の依存は除く。', '',
-             *([f'`{built_with}` と同じ cargo のビルド（`-p {built_with} -p {package}`）で機能が合わさった、`{package}` の部分木。', ''] if built_with else []),
-             '| 選択した許諾（追加条件を含む） | 件数 |', '|---|---:|']
+    # 配布物の DEPENDENCIES.md になるので英語で書く（記録の JSON の用途は日本語のまま）
+    roles = {'実行時': 'runtime', 'ビルド・マクロ用': 'build / macro'}
+    counts = Counter(' AND '.join(r['selected']) or 'unreviewed' for r in records)
+    lines = [f'## Dependencies of {package}', '', f'Target: `{TARGET}`, default features. Cargo.lock SHA-256: `{lock_hash}`.', '',
+             f'{len(records)} external crates (different versions of a name count separately); {sum(r["role"] == "実行時" for r in records)} at runtime.', '',
+             'Build dependencies and procedural macros are included in the full-text bundle as well. Test dependencies are left out.', '',
+             *([f'The subtree of `{package}` in the same cargo build as `{built_with}` (`-p {built_with} -p {package}`), with their features merged.', ''] if built_with else []),
+             '| Selected license | Crates |', '|---|---:|']
     lines += [f'| {license_id} | {count} |' for license_id, count in sorted(counts.items())]
-    lines += ['', '状態: ' + ('要確認。配布用全文束は生成しない。' if errors else 'クレートの許諾照合は成功。'), '',
-              '| クレート | バージョン | 用途 | 宣言された許諾 | 選択・追加条件 | 確認 |', '|---|---|---|---|---|---|']
+    lines += ['', 'Status: ' + ('needs review; no full-text bundle was generated.' if errors else 'all crate licenses verified.'), '',
+              '| Crate | Version | Use | Declared license | Selected | Check |', '|---|---|---|---|---|---|']
     for r in records:
-        lines.append(f'| {r["crate"]} | {r["version"]} | {r["role"]} | {r["declared"]} | {" AND ".join(r["selected"])} | {" / ".join(r["issues"]) or "確認済み"} |')
+        lines.append(f'| {r["crate"]} | {r["version"]} | {roles.get(r["role"], r["role"])} | {r["declared"]} | {" AND ".join(r["selected"])} | {" / ".join(r["issues"]) or "verified"} |')
     return '\n'.join(lines) + '\n'
 
 

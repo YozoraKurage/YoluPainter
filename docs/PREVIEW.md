@@ -243,7 +243,7 @@ Unity ブリッジの 0.5.0 以降には 3D のプレビューが無いので、
 
 テクスチャセットごとに、「マテリアル」のパネルの「見た目」で種類を「標準（PBR）」か「lilToon」にします。lilToon のセットは、3D ビューの
 「マテリアル (PBR)」の表示で lilToon 2.3.4 の式で描きます（中立・チャンネルだけ・メッシュマップだけの表示は種類によらず同じ）。式は lilToon（MIT）の
-シェーダーから WGSL（`crates/pigmentra-app/src/view3d/shaders/liltoon/` の部品）に移したもので、出どころと許諾は [第三者の許諾](../THIRD_PARTY.md#liltoon-の再現式の移植)。
+シェーダーから WGSL（`crates/pigmentra-app/src/view3d/shaders/liltoon/` の部品）に移したもので、出どころと許諾は [第三者の許諾](../THIRD_PARTY.md#icons-brushes-and-ported-code)。
 見た目の設定はセットの .pgt の `look.json` に入ります（形式は [PGT_FORMAT.md](PGT_FORMAT.md) の「look.json」）。
 
 ### 既定の見た目
