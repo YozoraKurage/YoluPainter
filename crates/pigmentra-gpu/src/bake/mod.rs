@@ -28,37 +28,41 @@ use std::{
 };
 use wgpu::util::DeviceExt;
 
-mod auto;
-mod pack;
-mod rayquery;
-#[cfg(test)]
-mod tests;
+#[doc(hidden)]
+pub mod auto;
+#[doc(hidden)]
+pub mod pack;
+#[doc(hidden)]
+pub mod rayquery;
 pub use auto::{bake_mesh_maps, BakeBackend, BakeRun, FallbackKind, GpuBakeSlot};
 
-const COMMON: &str = include_str!("bake.wgsl");
-const TRACE_COMPUTE: &str = include_str!("trace_compute.wgsl");
+pub const COMMON: &str = include_str!("bake.wgsl");
+pub const TRACE_COMPUTE: &str = include_str!("trace_compute.wgsl");
 /// 1 つの dispatch の待ちの上限。これを超えたら GPU を使うのをやめる（デバイスが止まっている）。
 const WAIT: Duration = Duration::from_secs(30);
 /// 1 つのワークグループのスレッド数（`bake.wgsl` の `@workgroup_size`）。
-const GROUP: u32 = 64;
+#[doc(hidden)]
+pub const GROUP: u32 = 64;
 /// 1 回の dispatch のテクセル数の上限の最大値（1 次元のワークグループ数の上限 65535 × `GROUP`）。65535 は WebGPU が保証する
 /// 値で、デバイスの上限がもっと小さければ `dispatch_limit` がそれに合わせる。2 のべきの `1 << 22` は 65536 グループになり超える。
 /// GPU で焼く座標の絶対値の上限。三角形の面積・三重積（座標の 3 乗）が f32 の上限（約 3.4e38）を超えない大きさ（1e9 の 3 乗 = 1e27）。
 /// 実際のモデル（メートルでもミリメートルでも）はこれより遥かに小さい。
 pub const MAX_GPU_COORDINATE: f64 = 1.0e9;
-const MAX_DISPATCH_TEXELS: u32 = 65535 * GROUP;
+#[doc(hidden)]
+pub const MAX_DISPATCH_TEXELS: u32 = 65535 * GROUP;
 /// 1 回の dispatch のレイの数の上限（u32 のカウンターが桁あふれしない大きさ）。
 const MAX_RAYS_PER_DISPATCH: u64 = 1 << 28;
 /// 最初の 1 回の dispatch のレイの数の目安（時間を測る前なので軽く）。
 const FIRST_RAYS: u64 = 1 << 20;
 
 /// このデバイスで 1 回の dispatch に入れてよいテクセル数の上限（1 次元のワークグループ数の上限 × `GROUP`、`MAX_DISPATCH_TEXELS` まで）。
-fn dispatch_limit(max_workgroups_per_dimension: u32) -> u32 {
+#[doc(hidden)]
+pub fn dispatch_limit(max_workgroups_per_dimension: u32) -> u32 {
     (u64::from(max_workgroups_per_dimension) * u64::from(GROUP))
         .clamp(u64::from(GROUP), u64::from(MAX_DISPATCH_TEXELS)) as u32
 }
 /// dispatch の大きさが育つ上限: レイの数（u32 のカウンターが桁あふれしない大きさ）と `dispatch_limit` の小さい方。
-fn max_chunk(rays_per_texel: u64, dispatch_limit: u32) -> u32 {
+pub fn max_chunk(rays_per_texel: u64, dispatch_limit: u32) -> u32 {
     (MAX_RAYS_PER_DISPATCH / rays_per_texel.max(1))
         .clamp(u64::from(GROUP), u64::from(dispatch_limit)) as u32
 }
@@ -120,7 +124,8 @@ pub fn is_off_value(value: &str) -> bool {
     )
 }
 /// 環境変数の値から ray query の既定を決める。未設定・空・知らない値は入、`0`・`false`・`off`・`no` は切。
-fn flag_enabled(value: Option<&str>) -> bool {
+#[doc(hidden)]
+pub fn flag_enabled(value: Option<&str>) -> bool {
     !value.is_some_and(is_off_value)
 }
 /// 環境変数 `PIGMENTRA_BAKE_RAY_QUERY` が ray query を許すか。最初に読んだ値をプロセスの間持つ（毎回読み直さない）。
@@ -141,7 +146,8 @@ impl Default for GpuBakeOptions {
 
 /// ray query を使えない理由の種類と詳しい文（使えるなら None）。`supported`: アダプターが機能を持つ、`device_created`: ray query つきで
 /// デバイスを作れた、`device_error`: 作れなかったときの理由。
-fn ray_query_unavailable(
+#[doc(hidden)]
+pub fn ray_query_unavailable(
     supported: bool,
     device_created: bool,
     device_error: Option<&str>,
@@ -372,7 +378,8 @@ fn stop_check(
 
 /// ray query つきのデバイスの作成・準備（`rq`。None は試さない）が失敗したら、その理由を持って ray query なしの作り方（`plain`）に
 /// 戻る。ray query の失敗で CPU に落とさない。
-async fn with_ray_query_fallback<T, F, G>(
+#[doc(hidden)]
+pub async fn with_ray_query_fallback<T, F, G>(
     rq: Option<F>,
     plain: impl FnOnce(Option<String>) -> G,
 ) -> Result<T, GpuBakeError>

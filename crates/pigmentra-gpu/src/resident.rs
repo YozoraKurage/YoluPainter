@@ -193,25 +193,27 @@ impl Drop for Readback {
 }
 
 /// 常駐の入れ物の大きさ（予算とデバイスの上限から決まる）。`prepare` と [`resident_requirements`] が同じ式を使う。
-struct Layout {
+#[doc(hidden)]
+pub struct Layout {
     /// 1 タイルのバイト数。
     tile: u64,
     /// 1 束に要る入力（面の数 × タイル）。
-    per_batch: u64,
+    pub per_batch: u64,
     /// 命令の並びのバイト数。
     meta: u64,
     /// 調整の表のバイト数。
     tables: u64,
     /// 1 束のタイル数。
-    capacity: usize,
+    pub capacity: usize,
     /// 表示・作業域・1 束ぶんの転送（常駐のタイルを除く固定の量）。
-    fixed: u64,
+    pub fixed: u64,
     /// `fixed` のうち 1 束ぶんの転送。
     batch_transfer: u64,
 }
 
 /// デバイスの上限に収まらなければ Err、予算が表示と 1 束を保持できなければ None。
-fn layout(
+#[doc(hidden)]
+pub fn layout(
     options: &ResidentOptions,
     limits: &wgpu::Limits,
     doc: &Document,
@@ -1159,81 +1161,5 @@ impl ResidentCompositor {
     pub fn poll(&self) -> Result<(), GpuError> {
         self.gpu.device.poll(wgpu::PollType::Poll).map_err(error)?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 予算がどこにあっても、`layout` が返す入れ物は「固定の量＋1 束の全入力の常駐（GPU と CPU のコピー）」を予算の中に収める
-    /// （束の途中で今の束のタイルを追い出さない前提）。面・命令・調整の表・タイルの大きさ・束のタイル数を振って、予算を細かく走査する。
-    #[test]
-    fn layout_always_holds_one_whole_batch_inside_the_budget() {
-        let limits = wgpu::Limits::default();
-        let mut some = 0usize;
-        for ts in [16u32, 32] {
-            let doc = Document::with_tile_size(53, 37, ts).unwrap();
-            for slots in [0usize, 1, 2, 5, 9] {
-                for entries in [0usize, 1, 3, 12, 40] {
-                    for table_words in [0usize, 7, 300] {
-                        for batch_tiles in [1u32, 3, 16] {
-                            for budget in (0u64..60_000).step_by(3) {
-                                let options = ResidentOptions {
-                                    resident_budget_bytes: budget,
-                                    batch_tiles,
-                                    ..Default::default()
-                                };
-                                let Some(l) =
-                                    layout(&options, &limits, &doc, slots, entries, table_words)
-                                        .unwrap()
-                                else {
-                                    continue;
-                                };
-                                some += 1;
-                                assert!(l.capacity >= 1);
-                                assert!(l.capacity <= batch_tiles as usize);
-                                let whole_batch = l.per_batch * l.capacity as u64 * 2;
-                                assert!(
-                                    l.fixed + whole_batch <= budget,
-                                    "ts {ts} 面 {slots} 命令 {entries} 表 {table_words} 束 {batch_tiles} 予算 {budget}: \
-                                     固定 {} + 1 束 {whole_batch} が予算を超える",
-                                    l.fixed
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        assert!(some > 1000, "入れ物が作れる予算を走査できている: {some}");
-    }
-
-    /// 束の入れ物が作れる一番小さい予算の 1 バイト下では作れない（余りを捨てて小さくしすぎない）。
-    #[test]
-    fn layout_is_tight_at_the_smallest_budget() {
-        let limits = wgpu::Limits::default();
-        let doc = Document::with_tile_size(53, 37, 16).unwrap();
-        for (slots, entries) in [(1usize, 1usize), (3, 12), (9, 40)] {
-            let at = |budget: u64| {
-                let options = ResidentOptions {
-                    resident_budget_bytes: budget,
-                    batch_tiles: 1,
-                    ..Default::default()
-                };
-                layout(&options, &limits, &doc, slots, entries, 0).unwrap()
-            };
-            let first = (0u64..200_000)
-                .find(|&b| at(b).is_some())
-                .expect("作れる予算がある");
-            let l = at(first).unwrap();
-            assert_eq!(l.capacity, 1);
-            assert_eq!(
-                l.fixed + l.per_batch * 2,
-                first,
-                "面 {slots} 命令 {entries}: 作れる最小の予算は、固定の量と 1 束の常駐にちょうど一致する"
-            );
-            assert!(at(first - 1).is_none());
-        }
     }
 }

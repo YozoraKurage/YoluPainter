@@ -29,13 +29,15 @@ pub(crate) const NONE: u32 = u32::MAX;
 pub(crate) const STACK_SLOTS: u32 = 64;
 
 /// シェーダーの積みの大きさの段階（0 は積みを持たない）。計画が要る深さ以上の最小の段階でシェーダーを作る。
-const STACK_CLASSES: [u32; 5] = [0, 8, 16, 32, STACK_SLOTS];
+#[doc(hidden)]
+pub const STACK_CLASSES: [u32; 5] = [0, 8, 16, 32, STACK_SLOTS];
 
 /// 計画が要るシェーダーの形。積み（グループ）・調整の式・法線の式は、使わない文書のシェーダーには入れない: 使わない場合も入れると、
 /// 画素ごとの私的な積みと調整の式の分だけループの状態が増え、グループも調整も無い文書の合成が遅くなる（ソフトウェアの GPU の計測で
 /// 3 倍）。要る形のシェーダーは、初めて要るときに作る。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) struct Variant {
+#[doc(hidden)]
+pub struct Variant {
     /// 積みの語数（[`STACK_CLASSES`] の段階。0 は積みを持たない）。
     pub stack: u32,
     /// 調整の式を持つか。
@@ -54,7 +56,8 @@ impl Variant {
 }
 
 /// 命令の種類（シェーダーの `OP_*` と同じ。シェーダーの先頭に [`shader_source`] が値を書き足す）。
-pub(crate) mod op {
+#[doc(hidden)]
+pub mod op {
     pub const LAYER: u32 = 0;
     pub const LOAD: u32 = 1;
     pub const CLIP: u32 = 2;
@@ -90,7 +93,8 @@ const GRADIENT_WORDS: usize = 256;
 
 /// シェーダーの全文（定数を Rust の値から書き足す。命令の番号・調整の種類・積みの大きさは Rust とシェーダーで同じ値を使う）。
 /// `variant` が持たない部分（積み・調整の式）は、シェーダーの `// @begin 名前` から `// @end 名前` までの区間を落とす。
-pub(crate) fn shader_source(variant: Variant) -> String {
+#[doc(hidden)]
+pub fn shader_source(variant: Variant) -> String {
     let constants = [
         ("OP_LAYER", op::LAYER),
         ("OP_LOAD", op::LOAD),
@@ -180,7 +184,8 @@ pub fn supports(doc: &Document, channel: Channel) -> Result<(), Unsupported> {
 
 /// 上げる面の元。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Slot {
+#[doc(hidden)]
+pub struct Slot {
     /// `doc.layers()` の添字。
     pub layer: usize,
     /// true ならマスクの面（アルファが隠す量）、false ならチャンネルの面。
@@ -191,7 +196,8 @@ pub(crate) struct Slot {
 }
 
 /// GPU の合成の計画: 命令の並び（下から上の順）と、上げる面の並び・調整の表。
-pub(crate) struct Plan {
+#[doc(hidden)]
+pub struct Plan {
     pub entries: Vec<LayerData>,
     pub slots: Vec<Slot>,
     /// 調整の表と値（調整の命令が `fill` の語の番号で指す。値は f32 のビットで置く）。表を作らない計画（`build` の `tables` が false）では空。
@@ -203,7 +209,8 @@ pub(crate) struct Plan {
 }
 
 impl Plan {
-    pub(crate) fn metadata(&self) -> Vec<LayerData> {
+    #[doc(hidden)]
+    pub fn metadata(&self) -> Vec<LayerData> {
         self.entries.clone()
     }
 
@@ -213,7 +220,8 @@ impl Plan {
     /// 画素の無いレイヤーは何も変えないので、その命令を落としても結果は同じ: 下地が無ければクリッピングの組ごと、中身に描くレイヤーが 1 つも無い
     /// 独立のグループはグループごと、何も描いていない所への調整は落とす（透明な画素への調整は何も変えない）。通過のグループは、中身が
     /// 何も変えないなら下とフェードしても下のまま。多くのレイヤーが疎に描かれた文書で、タイルごとの命令を描いたレイヤーの数ほどに減らす。
-    pub(crate) fn tile_program(&self, present: &dyn Fn(u32) -> bool, out: &mut Vec<u32>) {
+    #[doc(hidden)]
+    pub fn tile_program(&self, present: &dyn Fn(u32) -> bool, out: &mut Vec<u32>) {
         let mut culler = Culler {
             ops: &self.entries,
             present,
@@ -223,11 +231,8 @@ impl Plan {
     }
 
     /// 計画を作る。`tables` が false なら調整の表を作らない（断る・見積もるだけの軽い確認用。命令の並びと面は同じ）。
-    pub(crate) fn build(
-        doc: &Document,
-        channel: Channel,
-        tables: bool,
-    ) -> Result<Plan, Unsupported> {
+    #[doc(hidden)]
+    pub fn build(doc: &Document, channel: Channel, tables: bool) -> Result<Plan, Unsupported> {
         let kind = doc
             .channel_info(channel)
             .ok_or(Unsupported::UnknownChannel)?
@@ -833,251 +838,5 @@ pub(crate) fn evaluated_tile_bound(doc: &Document, channel: Channel, slot: &Slot
             total.min(source.saturating_mul((2 * m + 1) * (2 * m + 1)))
         }
         None => total,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_core::{AdjustmentSettings, TileCoord};
-
-    /// タイルの命令の番号を、命令の種類の並びにする（読みやすい確かめのため）。
-    fn kinds(plan: &Plan, doc: &Document, coord: TileCoord) -> Vec<u32> {
-        let mut out = Vec::new();
-        plan.tile_program(
-            &|slot| {
-                let s = plan.slots[slot as usize];
-                let layer = &doc.layers()[s.layer];
-                let surface = if s.mask {
-                    layer.mask().map(|m| m.surface())
-                } else {
-                    layer.surface(Channel::Color)
-                };
-                surface.is_some_and(|f| f.has_tile(coord))
-            },
-            &mut out,
-        );
-        out.iter().map(|&k| plan.entries[k as usize].kind).collect()
-    }
-
-    fn paint_tile(d: &mut Document, layer: LayerId, coord: TileCoord) {
-        let ts = d.tile_size();
-        d.set_pixel(
-            layer,
-            coord.x * ts + 1,
-            coord.y * ts + 1,
-            Rgba8::new(9, 8, 7, 255),
-        )
-        .unwrap();
-    }
-
-    fn doc() -> Document {
-        Document::with_tile_size(64, 64, 32).unwrap()
-    }
-
-    /// 積み・調整の式・法線の式の組み合わせのどのシェーダーも、WGSL として読めて検証に通る（GPU の無い環境でも確かめられる）。
-    /// 構造体の並びは Rust の `LayerData` と合う。
-    #[test]
-    fn every_shader_variant_validates_and_matches_the_rust_layout() {
-        for stack in STACK_CLASSES {
-            for adjust in [false, true] {
-                for normal in [false, true] {
-                    let variant = Variant {
-                        stack,
-                        adjust,
-                        normal,
-                    };
-                    let source = shader_source(variant);
-                    let module = naga::front::wgsl::parse_str(&source).unwrap_or_else(|e| {
-                        panic!(
-                            "{variant:?}: WGSL を読めない: {}",
-                            e.emit_to_string(&source)
-                        )
-                    });
-                    naga::valid::Validator::new(
-                        naga::valid::ValidationFlags::all(),
-                        naga::valid::Capabilities::empty(),
-                    )
-                    .validate(&module)
-                    .unwrap_or_else(|e| {
-                        panic!(
-                            "{variant:?}: WGSL の検証に失敗: {}",
-                            e.emit_to_string(&source)
-                        )
-                    });
-                    // 命令の構造体は Rust の LayerData と同じ並び（8 語・32 バイト）
-                    let layer = module
-                        .types
-                        .iter()
-                        .find(|(_, t)| t.name.as_deref() == Some("Layer"))
-                        .map(|(_, t)| t)
-                        .expect("Layer がある");
-                    let naga::TypeInner::Struct { members, span } = &layer.inner else {
-                        panic!("Layer は構造体");
-                    };
-                    assert_eq!(*span as usize, std::mem::size_of::<LayerData>());
-                    let names: Vec<_> =
-                        members.iter().map(|m| m.name.as_deref().unwrap()).collect();
-                    assert_eq!(
-                        names,
-                        [
-                            "kind",
-                            "opacity",
-                            "mode",
-                            "slot",
-                            "mask",
-                            "fill",
-                            "mask_invert",
-                            "mask_density"
-                        ]
-                    );
-                    for (i, m) in members.iter().enumerate() {
-                        assert_eq!(m.offset as usize, i * 4, "{:?}", m.name);
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn layers_without_pixels_in_a_tile_are_left_out_of_its_program() {
-        let mut d = doc();
-        let a = d.add_layer("a").unwrap();
-        let b = d.add_layer("b").unwrap();
-        let c = d.add_layer("c").unwrap();
-        paint_tile(&mut d, a, TileCoord::new(0, 0));
-        paint_tile(&mut d, b, TileCoord::new(1, 0));
-        paint_tile(&mut d, c, TileCoord::new(0, 0));
-        paint_tile(&mut d, c, TileCoord::new(1, 0));
-        let plan = Plan::build(&d, Channel::Color, false).unwrap();
-        assert_eq!(plan.entries.len(), 3);
-        assert_eq!(
-            kinds(&plan, &d, TileCoord::new(0, 0)),
-            [op::LAYER, op::LAYER]
-        );
-        assert_eq!(
-            kinds(&plan, &d, TileCoord::new(1, 0)),
-            [op::LAYER, op::LAYER]
-        );
-        assert_eq!(kinds(&plan, &d, TileCoord::new(1, 1)), Vec::<u32>::new());
-        // 無いタイルのレイヤーだけを落とす: 順序は保つ
-        let mut out = Vec::new();
-        plan.tile_program(&|slot| plan.slots[slot as usize].layer != 1, &mut out);
-        assert_eq!(out, [0, 2]);
-    }
-
-    #[test]
-    fn a_missing_base_drops_the_whole_clipping_group_and_an_empty_isolated_group_is_dropped() {
-        let mut d = doc();
-        let base = d.add_layer("下地").unwrap();
-        let clip = d.add_layer("クリップ").unwrap();
-        d.set_layer_clipping(clip, true).unwrap();
-        paint_tile(&mut d, clip, TileCoord::new(0, 0));
-        paint_tile(&mut d, base, TileCoord::new(1, 0));
-        paint_tile(&mut d, clip, TileCoord::new(1, 0));
-        let inner = d.add_layer("中").unwrap();
-        paint_tile(&mut d, inner, TileCoord::new(1, 0));
-        let group = d.group_layers(&[inner], "組").unwrap();
-        d.set_layer_blend_mode(group, BlendMode::Multiply).unwrap();
-        let plan = Plan::build(&d, Channel::Color, false).unwrap();
-        // (0,0): 下地が無いので組ごと落ち、中身の無い独立のグループも落ちる
-        assert_eq!(kinds(&plan, &d, TileCoord::new(0, 0)), Vec::<u32>::new());
-        // (1,0): 下地とクリッピングのレイヤーの組と、独立のグループ
-        assert_eq!(
-            kinds(&plan, &d, TileCoord::new(1, 0)),
-            [
-                op::LOAD,
-                op::CLIP,
-                op::BLEND,
-                op::PUSH_ISO,
-                op::LAYER,
-                op::POP_BASE,
-                op::BLEND
-            ]
-        );
-    }
-
-    /// 通過のグループにクリッピングされたレイヤーが 1 枚でもあれば、描かれないレイヤー（非表示・不透明度 0・チャンネルを切った）でも
-    /// グループは分離する（`PUSH_ISO`）。クリッピングが無ければ、中身を平らにして下へ重ねる。
-    #[test]
-    fn a_pass_group_with_any_clipped_layer_is_isolated_even_when_that_layer_draws_nothing() {
-        type Hide = fn(&mut Document, LayerId);
-        let hides: [(&str, Option<Hide>); 4] = [
-            ("クリッピング無し", None),
-            (
-                "非表示",
-                Some(|d, c| d.set_layer_visible(c, false).unwrap()),
-            ),
-            (
-                "不透明度 0",
-                Some(|d, c| d.set_layer_opacity(c, 0.0, false).unwrap()),
-            ),
-            (
-                "チャンネルを切った",
-                Some(|d, c| d.set_channel_enabled(c, Channel::Color, false).unwrap()),
-            ),
-        ];
-        for (name, hide) in hides {
-            let mut d = doc();
-            let base = d.add_layer("下地").unwrap();
-            paint_tile(&mut d, base, TileCoord::new(0, 0));
-            let inner = d.add_layer("中").unwrap();
-            paint_tile(&mut d, inner, TileCoord::new(0, 0));
-            let group = d.group_layers(&[inner], "通過").unwrap();
-            d.set_layer_blend_mode(group, BlendMode::PassThrough)
-                .unwrap();
-            if let Some(hide) = hide {
-                let clip = d.add_layer("クリッピング").unwrap();
-                paint_tile(&mut d, clip, TileCoord::new(0, 0));
-                hide(&mut d, clip);
-                d.set_layer_clipping(clip, true).unwrap();
-            }
-            let plan = Plan::build(&d, Channel::Color, false).unwrap();
-            let expected: Vec<u32> = if hide.is_some() {
-                vec![op::LAYER, op::PUSH_ISO, op::LAYER, op::POP_BASE, op::BLEND]
-            } else {
-                vec![op::LAYER, op::LAYER]
-            };
-            assert_eq!(kinds(&plan, &d, TileCoord::new(0, 0)), expected, "{name}");
-        }
-    }
-
-    #[test]
-    fn adjustments_on_nothing_are_dropped_and_pass_groups_follow_their_backdrop() {
-        let mut d = doc();
-        let a = d.add_layer("a").unwrap();
-        paint_tile(&mut d, a, TileCoord::new(0, 0));
-        let adj = d
-            .add_adjustment_layer("反転", AdjustmentSettings::invert(), None, None)
-            .unwrap();
-        let b = d.add_layer("b").unwrap();
-        paint_tile(&mut d, b, TileCoord::new(1, 1));
-        let inner_adj = d
-            .add_adjustment_layer("中の反転", AdjustmentSettings::invert(), None, None)
-            .unwrap();
-        let pass = d.group_layers(&[inner_adj], "通過").unwrap();
-        d.set_layer_blend_mode(pass, BlendMode::PassThrough)
-            .unwrap();
-        d.set_layer_opacity(pass, 0.5, false).unwrap();
-        let _ = adj;
-        let plan = Plan::build(&d, Channel::Color, false).unwrap();
-        // (0,0): a の上の調整と、a を下に持つ通過のグループの中の調整
-        assert_eq!(
-            kinds(&plan, &d, TileCoord::new(0, 0)),
-            [
-                op::LAYER,
-                op::ADJUST,
-                op::PUSH_PASS,
-                op::ADJUST,
-                op::POP_PASS
-            ]
-        );
-        // (1,1): b より下には何も無いので、a の上の調整は落ち、b の上の通過のグループの調整だけが残る
-        assert_eq!(
-            kinds(&plan, &d, TileCoord::new(1, 1)),
-            [op::LAYER, op::PUSH_PASS, op::ADJUST, op::POP_PASS]
-        );
-        // (1,0): 何も描いていないので全部落ちる（透明な画素への調整は何も変えない）
-        assert_eq!(kinds(&plan, &d, TileCoord::new(1, 0)), Vec::<u32>::new());
     }
 }

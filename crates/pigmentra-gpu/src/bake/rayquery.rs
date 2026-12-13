@@ -13,13 +13,15 @@ pub(super) const SHADER: &str = include_str!("trace_rq.wgsl");
 /// `bake.wgsl` の `//@EXTRA_BINDINGS@` に入る、加速構造の束縛。
 pub(super) const BINDINGS: &str = "@group(0) @binding(12) var tlas_low: acceleration_structure;\n@group(0) @binding(13) var tlas_high: acceleration_structure;";
 /// 自己照合のレイの数。
-pub(super) const CHECK_RAYS: u32 = 4096;
+#[doc(hidden)]
+pub const CHECK_RAYS: u32 = 4096;
 /// 自己照合の結果のレイ 1 本ぶんのワード数: [当たったか, t, 三角形, u, v, 0, 0, 0]（`bake.wgsl` の `selfcheck`）。
-pub(super) const CHECK_STRIDE: usize = 8;
+#[doc(hidden)]
+pub const CHECK_STRIDE: usize = 8;
 /// 自己照合の結果の大きさ（バイト）。
-pub(super) const CHECK_BYTES: u64 = CHECK_RAYS as u64 * CHECK_STRIDE as u64 * 4;
+pub const CHECK_BYTES: u64 = CHECK_RAYS as u64 * CHECK_STRIDE as u64 * 4;
 
-pub(super) fn source(common: &str) -> String {
+pub fn source(common: &str) -> String {
     format!(
         "enable wgpu_ray_query;\n{}\n{SHADER}",
         common.replace("//@EXTRA_BINDINGS@", BINDINGS)
@@ -254,7 +256,8 @@ pub(super) enum BuildError {
 
 /// 自己照合の判定。
 #[derive(Debug, PartialEq, Eq)]
-pub(super) enum Verdict {
+#[doc(hidden)]
+pub enum Verdict {
     /// 通った（説明）。
     Pass(String),
     /// 裏面を飛ばさないレイは合うのに、裏面を飛ばすレイだけが合わない。ハードウェアの裏表の規約が compute の道と逆の疑い。
@@ -346,7 +349,8 @@ fn tally(compute: &[u32], rq: &[u32], limit: f32, cull: bool) -> Tally {
 
 /// 自己照合の結果（レイごとに `CHECK_STRIDE` ワード）を比べる。裏面を飛ばすレイは `need_cull`（この焼きが裏面を飛ばす設定）のときだけ
 /// 課す: そうでないとき、ray query の道は裏面の旗を使わないので、その規約の食い違いは結果に影響しない。
-pub(super) fn compare(compute: &[u32], rq: &[u32], limit: f32, need_cull: bool) -> Verdict {
+#[doc(hidden)]
+pub fn compare(compute: &[u32], rq: &[u32], limit: f32, need_cull: bool) -> Verdict {
     let plain = tally(compute, rq, limit, false);
     if !plain.passes() {
         return Verdict::Fail(format!(

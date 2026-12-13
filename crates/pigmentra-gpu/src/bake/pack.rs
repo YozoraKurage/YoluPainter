@@ -28,7 +28,8 @@ pub(crate) const F_RQ_FLIP: u32 = 8192;
 /// `bake.wgsl` の `Params` と同じ並び（先頭の配列は 16 バイト境界）。
 #[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
-pub(crate) struct Params {
+#[doc(hidden)]
+pub struct Params {
     pub map_offsets: [[u32; 4]; 3],
     pub cvf: [[f32; 4]; 4],
     pub cvu: [[u32; 4]; 2],

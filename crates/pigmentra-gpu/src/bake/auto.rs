@@ -51,7 +51,8 @@ impl BakeRun {
     }
 }
 
-enum Slot {
+#[doc(hidden)]
+pub enum Slot {
     Empty,
     Ready(Box<BakeGpu>),
     /// 作れなかった理由。`allow_software` を許していない状態で作れなかったので、許せば作れるかもしれない。
@@ -105,11 +106,12 @@ impl GpuBakeSlot {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-    fn block_ray_query(&self, reason: String) {
+    #[doc(hidden)]
+    pub fn block_ray_query(&self, reason: String) {
         *self.blocked.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
     }
     /// 今、デバイスを ray query つきで作る入切（設定が入で、止めていないとき入）。
-    fn effective_ray_query(&self) -> bool {
+    pub fn effective_ray_query(&self) -> bool {
         self.ray_query() && self.ray_query_block().is_none()
     }
     /// アダプターが使えるか（まだ作っていなければ作る）。`allow_software` は `BakeBackend::Gpu` のとき true。
@@ -134,7 +136,8 @@ impl GpuBakeSlot {
             gpu.fail_midway_for_test(reason, kind);
         }
     }
-    fn ensure<'a>(
+    #[doc(hidden)]
+    pub fn ensure<'a>(
         &self,
         slot: &'a mut Slot,
         allow_software: bool,
@@ -183,7 +186,8 @@ impl GpuBakeSlot {
 
 /// GPU が準備のあとで使えなくなって CPU に戻るときの、CPU に渡す予算。GPU で使った時間（準備を含む）を `max_seconds` から引く
 /// （引き切ったら、CPU が最初の確認で時間切れにするだけの小さい正の値）。0（制限なし）はそのまま。
-fn remaining_budget(budget: &MeshBakeBudget, elapsed: Duration) -> MeshBakeBudget {
+#[doc(hidden)]
+pub fn remaining_budget(budget: &MeshBakeBudget, elapsed: Duration) -> MeshBakeBudget {
     MeshBakeBudget {
         max_seconds: if budget.max_seconds > 0. {
             (budget.max_seconds - elapsed.as_secs_f64()).max(1e-9)
@@ -277,69 +281,4 @@ pub fn bake_mesh_maps(
             fallback_reason: fallback.map(|f| f.1),
         },
     ))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn switching_ray_query_remakes_a_slot_that_could_not_be_made_and_clears_a_block() {
-        let slot = GpuBakeSlot::new(GpuBakeOptions {
-            ray_query: true,
-            ..Default::default()
-        });
-        // ray query つきで作れなかった印の入ったスロット（ray query を切れば作れる GPU がある）
-        let mut state = Slot::Unavailable {
-            allow_software: false,
-            ray_query: true,
-            reason: "前の理由".into(),
-        };
-        let _ = slot.ensure(&mut state, false);
-        assert!(
-            matches!(&state, Slot::Unavailable { reason, .. } if reason == "前の理由"),
-            "入が同じなのに作り直した"
-        );
-        let mut state = Slot::Unavailable {
-            allow_software: false,
-            ray_query: true,
-            reason: "前の理由".into(),
-        };
-        slot.set_ray_query(false);
-        let _ = slot.ensure(&mut state, false);
-        assert!(
-            !matches!(&state, Slot::Unavailable { reason, .. } if reason == "前の理由"),
-            "切に変えたのに作り直さなかった"
-        );
-        // 途中の失敗で止めた ray query は、設定が変わると試し直す（同じ値の設定し直しでは止めたまま）
-        slot.set_ray_query(true);
-        slot.block_ray_query("途中で失敗".into());
-        assert!(slot.ray_query() && !slot.effective_ray_query());
-        slot.set_ray_query(true);
-        assert!(slot.ray_query_block().is_some());
-        slot.set_ray_query(false);
-        slot.set_ray_query(true);
-        assert!(slot.ray_query_block().is_none() && slot.effective_ray_query());
-    }
-
-    #[test]
-    fn the_cpu_gets_what_is_left_of_the_time_limit() {
-        let budget = |max_seconds| MeshBakeBudget {
-            max_seconds,
-            max_bytes: 123,
-            max_degree_of_parallelism: 3,
-        };
-        let secs = Duration::from_secs_f64;
-        // 制限なしはそのまま
-        assert_eq!(remaining_budget(&budget(0.), secs(5.)).max_seconds, 0.);
-        // GPU で使った分を引く（ほかの項目は変えない）
-        let left = remaining_budget(&budget(10.), secs(3.5));
-        assert!((left.max_seconds - 6.5).abs() < 1e-9);
-        assert_eq!((left.max_bytes, left.max_degree_of_parallelism), (123, 3));
-        // 使い切ったら 0（= 制限なし）にならず、CPU が最初の確認で時間切れにする小さい正の値
-        for used in [10., 11., 1e6] {
-            let left = remaining_budget(&budget(10.), secs(used)).max_seconds;
-            assert!(left > 0. && left < 1e-6, "{used}: {left}");
-        }
-    }
 }

@@ -5,9 +5,12 @@ use pigmentra_core::{BrushSettings, Channel, Document, PressureSwitches, Rect, T
 use std::{fmt, sync::mpsc, time::Duration};
 use wgpu::util::DeviceExt;
 
-mod dx12;
-mod plan;
-mod source;
+#[doc(hidden)]
+pub mod dx12;
+#[doc(hidden)]
+pub mod plan;
+#[doc(hidden)]
+pub mod source;
 pub use dx12::{dx12_compiler, instance_descriptor};
 use plan::Plan;
 pub use plan::{supports, Unsupported};
@@ -37,7 +40,8 @@ impl From<pigmentra_core::CoreError> for GpuError {
         Self(e.to_string())
     }
 }
-fn error(e: impl fmt::Display) -> GpuError {
+#[doc(hidden)]
+pub fn error(e: impl fmt::Display) -> GpuError {
     GpuError(e.to_string())
 }
 
@@ -88,9 +92,10 @@ pub struct Dab {
 /// 調整の命令は面も塗りつぶしの色も持たないので、`slot` に調整の式の種類（`plan::adj`）、`fill` に値・表の語の番号を置く。
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
-struct LayerData {
+#[doc(hidden)]
+pub struct LayerData {
     /// 命令の種類（`plan::op`）。
-    kind: u32,
+    pub kind: u32,
     /// そのチャンネルでの不透明度。
     opacity: f32,
     /// 合成モードの番号（`BlendMode as u32`）。
@@ -159,7 +164,8 @@ struct Job<'a> {
 }
 
 /// `run` が予算に数える作業バッファの量（GPU の入力・出力と、転送用の写しで 2 つ分）。出力は読み戻し用にもう 1 つ数える。
-fn work_bytes(
+#[doc(hidden)]
+pub fn work_bytes(
     input: u64,
     layers: u64,
     dabs: u64,
@@ -181,7 +187,8 @@ fn work_bytes(
 
 /// 合成の束（`tiles` タイル）を `run` に渡したときに数える量の上限。`composite_tiles` が予算から束のタイル数を決めるのに使い、`run` と
 /// 同じ式（`work_bytes`）で数える。命令の番号の列は、全部のレイヤーが描かれたタイルの最大（先頭の（始まり, 長さ）と命令の数）で数える。
-fn composite_bytes(plan: &Plan, layer_count: usize, tile_bytes: u64, tiles: u64) -> u64 {
+#[doc(hidden)]
+pub fn composite_bytes(plan: &Plan, layer_count: usize, tile_bytes: u64, tiles: u64) -> u64 {
     let slots = plan.slots.len().max(1) as u64;
     work_bytes(
         tiles.saturating_mul(tile_bytes).saturating_mul(slots),
@@ -196,7 +203,8 @@ fn composite_bytes(plan: &Plan, layer_count: usize, tile_bytes: u64, tiles: u64)
 
 /// 束のタイルごとの命令の番号の列。先頭にタイルごとの（始まり, 長さ）の組、続けて各タイルの命令の番号。`presence` は面ごと・束のタイルごと
 /// の画素の有無（`面の番号 × 束のタイルの数 + 束の中のタイルの番号`）。
-fn tile_programs(plan: &Plan, presence: &[u32], tiles: usize) -> Vec<u32> {
+#[doc(hidden)]
+pub fn tile_programs(plan: &Plan, presence: &[u32], tiles: usize) -> Vec<u32> {
     let mut out = vec![0u32; tiles * 2];
     for j in 0..tiles {
         let start = out.len();
@@ -216,7 +224,7 @@ pub struct GpuPainter {
     composite: std::collections::HashMap<plan::Variant, wgpu::ComputePipeline>,
     brush: wgpu::ComputePipeline,
     info: wgpu::AdapterInfo,
-    options: Options,
+    pub options: Options,
     failed: Option<String>,
 }
 impl GpuPainter {
@@ -715,172 +723,16 @@ impl Compositor {
     }
 }
 
-mod bake;
+#[doc(hidden)]
+pub mod bake;
 pub use bake::{
     bake_mesh_maps, is_off_value, ray_query_env_allows, BakeAdapter, BakeBackend, BakeGpu, BakeRun,
     FallbackKind, GpuBakeError, GpuBakeMethod, GpuBakeOptions, GpuBakeSlot, GpuBakeStats, GpuBaked,
     MidFailure, RayQueryWhy,
 };
-mod resident;
+#[doc(hidden)]
+pub mod resident;
 pub use resident::{
     resident_requirements, Display, Readback, Requirements, ResidentCompositor, ResidentOptions,
     UpdateStats,
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_core::{AdjustmentSettings, BlendMode, Rgba8};
-
-    #[test]
-    fn webgl2_limits_cannot_composite_but_the_default_limits_can() {
-        assert!(device_can_composite(&wgpu::Limits::default()));
-        assert!(!device_can_composite(
-            &wgpu::Limits::downlevel_webgl2_defaults()
-        ));
-    }
-
-    /// 面・命令・調整の表が多い文書（クリッピング・マスク・独立のグループ・表を引く調整）。
-    fn busy_doc() -> Document {
-        let mut d = Document::with_tile_size(37, 21, 16).unwrap();
-        let mut seed = 0x2468_ace1u32;
-        let mut paint = |d: &mut Document, name: &str| {
-            let l = d.add_layer(name).unwrap();
-            for y in 0..d.height() {
-                for x in 0..d.width() {
-                    seed ^= seed << 13;
-                    seed ^= seed >> 17;
-                    seed ^= seed << 5;
-                    let alpha = [255, 170, 60][(x as usize + y as usize) % 3];
-                    d.set_pixel(
-                        l,
-                        x,
-                        y,
-                        Rgba8::new(seed as u8, (seed >> 8) as u8, (seed >> 16) as u8, alpha),
-                    )
-                    .unwrap();
-                }
-            }
-            l
-        };
-        let _base = paint(&mut d, "下地");
-        let a = paint(&mut d, "a");
-        d.add_layer_mask(a).unwrap();
-        for y in 0..d.height() {
-            for x in 0..d.width() {
-                d.set_mask_pixel(a, x, y, (x * 7 + y * 3) as u8).unwrap();
-            }
-        }
-        let adj = d
-            .add_adjustment_layer(
-                "調整",
-                AdjustmentSettings::levels(0.2, 0.8, 1.7, 0.1, 0.9).unwrap(),
-                None,
-                Some(a),
-            )
-            .unwrap();
-        d.set_layer_clipping(adj, true).unwrap();
-        let c = paint(&mut d, "c");
-        d.set_layer_clipping(c, true).unwrap();
-        d.set_layer_blend_mode(c, BlendMode::Multiply).unwrap();
-        let l1 = paint(&mut d, "l1");
-        let inner = d
-            .add_adjustment_layer("中の調整", AdjustmentSettings::invert(), None, Some(l1))
-            .unwrap();
-        let grp = d.group_layers(&[l1, inner], "組").unwrap();
-        d.set_layer_blend_mode(grp, BlendMode::Normal).unwrap();
-        d
-    }
-
-    fn all_coords(d: &Document) -> Vec<TileCoord> {
-        (0..d.height().div_ceil(d.tile_size()))
-            .flat_map(|y| (0..d.width().div_ceil(d.tile_size())).map(move |x| TileCoord::new(x, y)))
-            .collect()
-    }
-
-    /// 束の見積もり（`composite_bytes`）は、実際に `run` へ渡す量（全部のレイヤーが描かれたタイルの束）以上で、予算から束のタイル数を決めても
-    /// `run` の予算の検査に引っかからない。タイルごとの面の数・命令の数・調整の表を含めて数える。
-    #[test]
-    fn composite_batch_estimate_covers_what_run_counts() {
-        let d = busy_doc();
-        let plan = Plan::build(&d, Channel::Color, true).unwrap();
-        assert!(plan.slots.len() > 3 && plan.entries.len() > 6 && !plan.tables.is_empty());
-        let tile_bytes = (d.tile_size() * d.tile_size() * 4) as u64;
-        let metadata = plan.metadata();
-        for tiles in 1..=64usize {
-            let presence = vec![1u32; tiles * plan.slots.len()];
-            let programs = tile_programs(&plan, &presence, tiles);
-            let real = work_bytes(
-                tiles as u64 * tile_bytes * plan.slots.len() as u64,
-                (metadata.len() * std::mem::size_of::<LayerData>()) as u64,
-                32,
-                plan.tables.len() as u64 * 4,
-                presence.len() as u64 * 4,
-                programs.len() as u64 * 4,
-                tiles as u64 * tile_bytes,
-            );
-            let estimate = composite_bytes(&plan, metadata.len(), tile_bytes, tiles as u64);
-            assert!(
-                real <= estimate,
-                "{tiles} タイル: 実際 {real} > 見積もり {estimate}"
-            );
-            // 過大に見積もりすぎない: 命令の番号の列を全命令で数える差（束ごとに 2 つ分）だけ
-            assert!(
-                estimate - real <= (tiles * plan.entries.len() * 8) as u64,
-                "{tiles} タイル: 実際 {real}、見積もり {estimate}"
-            );
-        }
-    }
-
-    /// 予算を 1 バイトずつ動かして、束のタイル数が 1・2 になる境の前後を通る。束のタイル数は予算に収まる最大で、`run` の予算の検査で
-    /// 断られず（断られると表示の合成が以後ずっと CPU になる）、収まらない予算は「1 タイルを処理できない」と言う。
-    #[test]
-    fn composite_tiles_never_fails_the_run_budget_around_batch_boundaries() {
-        let mut painter = match GpuPainter::new(Options::default()) {
-            Ok(p) => p,
-            Err(e) => {
-                assert!(e.to_string().starts_with("GPU 利用不可:"), "{e}");
-                eprintln!("GPU のテストをスキップ: {e}");
-                // CI の画面の試験のジョブは PIGMENTRA_REQUIRE_GPU を付け、アダプターを取れないときに通った扱いにしない
-                assert!(
-                    std::env::var_os("PIGMENTRA_REQUIRE_GPU").is_none(),
-                    "PIGMENTRA_REQUIRE_GPU があるのに GPU を使えない: {e}"
-                );
-                return;
-            }
-        };
-        let d = busy_doc();
-        let plan = Plan::build(&d, Channel::Color, true).unwrap();
-        let tile_bytes = (d.tile_size() * d.tile_size() * 4) as u64;
-        let coords = all_coords(&d);
-        let slack = (8 * (plan.slots.len() + plan.entries.len() + 2) * 2) as u64 + 16;
-        let mut worked = 0;
-        for tiles in [1u64, 2] {
-            let boundary = composite_bytes(&plan, plan.entries.len(), tile_bytes, tiles);
-            for budget in boundary.saturating_sub(slack)..boundary + 8 {
-                painter.options.budget_bytes = budget;
-                match painter.composite_tiles(&d, Channel::Color, &coords[..tiles as usize]) {
-                    Ok(out) => {
-                        assert!(budget >= boundary || tiles > 1, "{budget} < {boundary}");
-                        for t in &out.tiles {
-                            let expected = d.composite(t.rect).unwrap();
-                            let max = expected
-                                .iter()
-                                .zip(&t.pixels)
-                                .map(|(a, b)| a.abs_diff(*b))
-                                .max()
-                                .unwrap();
-                            assert!(max <= 2, "予算 {budget}: 最大差 {max}");
-                        }
-                        worked += 1;
-                    }
-                    Err(e) => assert!(
-                        e.to_string().contains("1 タイルを処理できない"),
-                        "予算 {budget}（束 {tiles} の境 {boundary}）: {e}"
-                    ),
-                }
-            }
-        }
-        assert!(worked > 0, "境を越える予算で動いている");
-    }
-}

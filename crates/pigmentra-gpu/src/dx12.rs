@@ -43,7 +43,8 @@ fn choose() -> wgpu::Dx12Compiler {
     not(all(windows, target_env = "msvc", target_arch = "x86_64")),
     allow(dead_code)
 )]
-fn decide(
+#[doc(hidden)]
+pub fn decide(
     env: Option<wgpu::Dx12Compiler>,
     dx12_excluded: bool,
     probe: impl FnOnce() -> Result<(), String>,
@@ -80,58 +81,5 @@ fn probe_static_dxc() -> Result<(), String> {
         )
     } else {
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::cell::Cell;
-
-    fn probed(result: Result<(), String>) -> (wgpu::Dx12Compiler, bool) {
-        let called = Cell::new(false);
-        let compiler = decide(None, false, || {
-            called.set(true);
-            result
-        });
-        (compiler, called.get())
-    }
-
-    #[test]
-    fn a_passing_probe_selects_the_static_dxc() {
-        let (compiler, called) = probed(Ok(()));
-        assert!(called);
-        assert!(matches!(compiler, wgpu::Dx12Compiler::StaticDxc));
-    }
-
-    #[test]
-    fn a_failing_probe_falls_back_to_fxc() {
-        let (compiler, called) = probed(Err("理由".to_string()));
-        assert!(called);
-        assert!(matches!(compiler, wgpu::Dx12Compiler::Fxc));
-    }
-
-    #[test]
-    fn the_environment_choice_wins_without_probing() {
-        for env in [
-            wgpu::Dx12Compiler::Fxc,
-            wgpu::Dx12Compiler::StaticDxc,
-            wgpu::Dx12Compiler::DynamicDxc {
-                dxc_path: "dxcompiler.dll".to_string(),
-            },
-        ] {
-            let expected = format!("{env:?}");
-            let compiler = decide(Some(env), false, || panic!("環境変数があれば確かめない"));
-            assert_eq!(format!("{compiler:?}"), expected);
-        }
-    }
-
-    #[test]
-    fn excluded_d3d12_keeps_the_default_without_probing() {
-        let compiler = decide(None, true, || panic!("D3D12 が外れていれば確かめない"));
-        assert_eq!(
-            format!("{compiler:?}"),
-            format!("{:?}", wgpu::Dx12Compiler::default())
-        );
     }
 }
