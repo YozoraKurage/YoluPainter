@@ -578,7 +578,7 @@ llvmpipe の「CPU 時間」は、プロセスの CPU 時間（全部のスレ�
 ## テスト
 
 ```sh
-cargo test -p pigmentra-app --lib view3d::                 # 式・環境・接線・矩形の決め方（GPU なし）
+cargo test -p pigmentra-app --test api view3d_             # 式・環境・接線・矩形の決め方（GPU なし）
 cargo test -p pigmentra-app --test gui_view3d view3d_look::  # 見た目・上げ方・表示の切り替え（スナップショットは llvmpipe）
 cargo test -p pigmentra-app --test gui_view3d view3d_padding::  # 表示の写しの塗り広げ（書き出しと同じ式・描いて変わったタイルだけの塗り広げ直し・縮めて持つ絵・ほかのセット・Height から作る Normal）
 cargo test -p pigmentra-app --test gui_view3d view3d_aniso::  # 斜めに見た面の絵がぼやけない（塗った絵のサンプラーの異方性フィルタリング。CPU で描くアダプターでは 1 倍）

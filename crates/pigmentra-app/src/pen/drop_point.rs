@@ -20,7 +20,8 @@ pub fn drop_point(ctx: &egui::Context) -> Option<Pos2> {
 }
 
 /// egui の位置が先。無く、ファイルを落としている間だけ OS の位置を取りに行く。
-fn choose(
+#[doc(hidden)]
+pub fn choose(
     egui_pos: Option<Pos2>,
     dropping: bool,
     os: impl FnOnce() -> Option<Pos2>,
@@ -35,7 +36,12 @@ fn choose(
 /// Windows のカーソル（画面の物理の画素）を、ウィンドウの内側の左上を原点にした egui の点にする。
 /// egui-winit の `inner_rect`（内側の位置の画素 ÷ pixels_per_point）と同じ単位。内側の矩形が分からなければ None。
 #[cfg_attr(not(windows), allow(dead_code))]
-fn windows_point(cursor_px: [i32; 2], pixels_per_point: f32, inner: Option<Rect>) -> Option<Pos2> {
+#[doc(hidden)]
+pub fn windows_point(
+    cursor_px: [i32; 2],
+    pixels_per_point: f32,
+    inner: Option<Rect>,
+) -> Option<Pos2> {
     let inner = inner?;
     if !(pixels_per_point.is_finite() && pixels_per_point > 0.0) {
         return None;
@@ -51,7 +57,8 @@ fn windows_point(cursor_px: [i32; 2], pixels_per_point: f32, inner: Option<Rect>
 /// macOS の contentView の点（原点は反転していなければ左下）を、上が原点の egui の点にする。
 /// egui の点 = ビューの点 ÷ 拡大率（`zoom_factor`）。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn mac_point(view_point: [f64; 2], height: f64, flipped: bool, zoom: f32) -> Option<Pos2> {
+#[doc(hidden)]
+pub fn mac_point(view_point: [f64; 2], height: f64, flipped: bool, zoom: f32) -> Option<Pos2> {
     if !(view_point[0].is_finite() && view_point[1].is_finite() && zoom.is_finite() && zoom > 0.0) {
         return None;
     }
@@ -101,105 +108,4 @@ fn os_point(ctx: &egui::Context) -> Option<Pos2> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn os_point(_ctx: &egui::Context) -> Option<Pos2> {
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{pos2, vec2};
-
-    fn rect(x: f32, y: f32) -> Option<Rect> {
-        Some(Rect::from_min_size(pos2(x, y), vec2(800.0, 600.0)))
-    }
-
-    #[test]
-    fn a_windows_cursor_is_divided_by_the_scale_and_made_relative_to_the_inner_corner() {
-        // 内側の左上が画素 (100, 50) で、拡大率 1.0 なら点も同じ数
-        assert_eq!(
-            windows_point([400, 300], 1.0, rect(100.0, 50.0)),
-            Some(pos2(300.0, 250.0))
-        );
-        // 拡大率 1.5: 画素 (450, 300) は点 (300, 200)。内側の左上は点 (100, 40)（画素 150, 60）
-        assert_eq!(
-            windows_point([450, 300], 1.5, rect(100.0, 40.0)),
-            Some(pos2(200.0, 160.0))
-        );
-    }
-
-    #[test]
-    fn a_windows_cursor_works_when_the_window_is_on_a_monitor_left_of_the_primary() {
-        // ウィンドウの内側の左上が画素 (-1920, 100)・拡大率 1.0（点も -1920, 100）。カーソルは画素 (-1820, 150)
-        assert_eq!(
-            windows_point([-1820, 150], 1.0, rect(-1920.0, 100.0)),
-            Some(pos2(100.0, 50.0))
-        );
-        // 拡大率 1.5 では、内側の左上は点 (-1280, 66.666...)。カーソル画素 (-1820, 250) は点 (-1213.33, 166.66)
-        let p = windows_point([-1820, 250], 1.5, rect(-1280.0, 100.0 / 1.5)).unwrap();
-        assert!((p.x - 66.666_67).abs() < 1e-3 && (p.y - 100.0).abs() < 1e-3);
-    }
-
-    #[test]
-    fn a_windows_cursor_without_the_inner_rect_or_a_usable_scale_is_none() {
-        assert_eq!(windows_point([10, 10], 1.0, None), None);
-        assert_eq!(windows_point([10, 10], 0.0, rect(0.0, 0.0)), None);
-        assert_eq!(windows_point([10, 10], f32::NAN, rect(0.0, 0.0)), None);
-    }
-
-    #[test]
-    fn a_mac_view_point_is_flipped_to_the_top_origin_and_divided_by_the_zoom() {
-        // 反転していないビュー（原点は左下）: 高さ 600 で下から 100 は、上から 500
-        assert_eq!(
-            mac_point([200.0, 100.0], 600.0, false, 1.0),
-            Some(pos2(200.0, 500.0))
-        );
-        // 反転したビュー（原点は左上）: そのまま
-        assert_eq!(
-            mac_point([200.0, 100.0], 600.0, true, 1.0),
-            Some(pos2(200.0, 100.0))
-        );
-        // 拡大率 1.25
-        assert_eq!(
-            mac_point([250.0, 100.0], 600.0, true, 1.25),
-            Some(pos2(200.0, 80.0))
-        );
-        assert_eq!(
-            mac_point([250.0, 100.0], 600.0, false, 1.25),
-            Some(pos2(200.0, 400.0))
-        );
-    }
-
-    #[test]
-    fn a_mac_view_point_that_is_not_a_number_is_none() {
-        assert_eq!(mac_point([f64::NAN, 1.0], 600.0, false, 1.0), None);
-        assert_eq!(mac_point([1.0, 1.0], 600.0, false, 0.0), None);
-    }
-
-    #[test]
-    fn the_egui_position_comes_first_and_the_os_is_asked_only_when_it_is_missing_while_dropping() {
-        let from_egui = Some(pos2(1.0, 2.0));
-        let from_os = Some(pos2(3.0, 4.0));
-        // egui の位置があれば、落としている間でも OS を呼ばない
-        assert_eq!(
-            choose(from_egui, true, || panic!("OS を呼んではいけない")),
-            from_egui
-        );
-        // egui が None で落としている間だけ OS の位置
-        assert_eq!(choose(None, true, || from_os), from_os);
-        assert_eq!(choose(None, true, || None), None);
-        // 落としていなければ、egui が None でも OS を呼ばない
-        assert_eq!(
-            choose(None, false, || panic!("OS を呼んではいけない")),
-            None
-        );
-    }
-
-    #[test]
-    fn without_a_drop_the_point_is_the_egui_pointer_position() {
-        let ctx = egui::Context::default();
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::PointerMoved(pos2(10.0, 20.0)));
-        let mut output = ctx.run_ui(raw, |_| {});
-        output.textures_delta.clear();
-        assert_eq!(drop_point(&ctx), Some(pos2(10.0, 20.0)));
-    }
 }

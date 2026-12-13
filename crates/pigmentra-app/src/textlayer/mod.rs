@@ -99,7 +99,7 @@ pub fn font_label(lang: Lang, font: &TextFont, list: Option<&SystemFonts>) -> St
 pub struct Fonts {
     /// できた一覧（なめ終わるまで None）。試験は決まったフォルダの一覧を置ける。
     pub list: Option<Arc<SystemFonts>>,
-    pub(crate) worker: Option<Worker<Arc<SystemFonts>>>,
+    pub worker: Option<Worker<Arc<SystemFonts>>>,
 }
 
 impl std::fmt::Debug for Fonts {

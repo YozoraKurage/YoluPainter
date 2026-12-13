@@ -12,9 +12,10 @@ use crate::ui::widgets as w;
 pub const BLOCK_WIDTH: f32 = 34.0;
 pub const BLOCK_HEIGHT: f32 = 42.0;
 /// 帯の下の端から組までの余白。
-const BOTTOM_GAP: f32 = 6.0;
+#[doc(hidden)]
+pub const BOTTOM_GAP: f32 = 6.0;
 /// 組の上と最後のツールの間に空ける高さ。
-const TOP_GAP: f32 = 4.0;
+pub const TOP_GAP: f32 = 4.0;
 
 /// 2 枚の組が帯の下の端に付くとき、ツールのボタンの並びから先に取っておく高さ。
 pub fn reserved_height() -> f32 {
@@ -132,37 +133,4 @@ pub fn default_tip(lang: crate::lang::Lang, mode: crate::mode::EditorMode) -> St
         lang.t("panels-default-colors-tip"),
         &[crate::shortcuts::key_in("color.default", mode)],
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_block_sits_at_the_bottom_of_the_strip_and_the_parts_stay_inside_it() {
-        let strip = Rect::from_min_size(
-            pos2(0.0, 60.0),
-            vec2(crate::ui::theme::TOOL_STRIP_WIDTH, 500.0),
-        );
-        let block = area(strip);
-        assert!(strip.contains_rect(block), "{block:?}");
-        assert_eq!(block.bottom(), strip.bottom() - BOTTOM_GAP);
-        assert!(block.width() <= strip.width() - 10.0);
-        let p = parts(block);
-        for part in [p.main, p.sub, p.swap, p.default] {
-            assert!(block.expand(0.01).contains_rect(part), "{part:?} {block:?}");
-        }
-        // 入れ替えと初期設定は、2 枚の色に重ならない（メインとサブだけが重なる）
-        let overlap = |a: Rect, b: Rect| {
-            let i = a.intersect(b);
-            i.width() > 0.0 && i.height() > 0.0
-        };
-        assert!(overlap(p.main, p.sub));
-        for button in [p.swap, p.default] {
-            assert!(!overlap(button, p.main) && !overlap(button, p.sub));
-        }
-        assert!(!overlap(p.swap, p.default));
-        // ツールのボタンの並びから先に取る高さは、組と下の余白と上の間の合計
-        assert_eq!(reserved_height(), BLOCK_HEIGHT + BOTTOM_GAP + TOP_GAP);
-    }
 }

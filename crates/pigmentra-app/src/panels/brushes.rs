@@ -344,7 +344,8 @@ pub(super) fn group_tabs(ui: &mut Ui, r: Rect, app: &mut AppState, slot: SlotId)
 }
 
 /// ドラッグの落とす先（一覧の中の高さから。行の間のいちばん近い所）。
-fn drop_target(list_keys: &[BrushKey], position: f32) -> DropAt {
+#[doc(hidden)]
+pub fn drop_target(list_keys: &[BrushKey], position: f32) -> DropAt {
     let at = (position + 0.5).floor().clamp(0.0, list_keys.len() as f32) as usize;
     match list_keys.get(at) {
         Some(key) => DropAt::Before(*key),
@@ -914,56 +915,5 @@ pub(super) fn sizes_body(ui: &mut Ui, app: &mut AppState, area: Rect) {
             app.brush.radius = (*size / 2.0).max(0.5);
         }
         let _ = response.on_hover_text(label);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_size_nearest_to_the_diameter_is_marked() {
-        assert_eq!(SIZES[nearest_size(15.5)], 15.0);
-        assert_eq!(SIZES[nearest_size(16.0)], 17.0);
-        assert_eq!(SIZES[nearest_size(1.0)], 1.0);
-        assert_eq!(SIZES[nearest_size(250.0)], 250.0);
-        assert_eq!(SIZES[nearest_size(256.0)], 250.0);
-        assert_eq!(SIZES[nearest_size(300.0)], 250.0);
-        assert_eq!(SIZES[nearest_size(0.2)], 1.0);
-        // 比で近いほう（8 と 10 の幾何平均は約 8.94）
-        assert_eq!(SIZES[nearest_size(8.9)], 8.0);
-        assert_eq!(SIZES[nearest_size(9.0)], 10.0);
-        assert_eq!(SIZES[nearest_size(34.0)], 30.0);
-        assert_eq!(SIZES[nearest_size(35.0)], 40.0);
-        assert_eq!(SIZES[nearest_size(1.2)], 1.0);
-        assert_eq!(SIZES[nearest_size(1.3)], 1.5);
-        for (i, s) in SIZES.iter().enumerate() {
-            assert_eq!(nearest_size(*s), i);
-        }
-    }
-
-    #[test]
-    fn the_sizes_rise_inside_the_diameter_limits_and_are_named_by_their_number() {
-        assert_eq!(SIZES.len(), 28);
-        assert!(SIZES.windows(2).all(|w| w[0] < w[1]), "増えていく");
-        // 直径の下限は半径 0.5（直径 1）、上限は `MAX_RADIUS` の直径（256）。下限より小さい 0.7 や上限を超える 300 は入れない
-        assert_eq!(SIZES[0], 1.0);
-        assert!(SIZES[SIZES.len() - 1] <= crate::state::MAX_RADIUS * 2.0);
-        assert!(!SIZES.contains(&0.7) && !SIZES.iter().any(|s| *s >= 300.0));
-        assert_eq!(size_name(1.5), "1.5 px");
-        assert_eq!(size_name(10.0), "10 px");
-        assert_eq!(size_name(250.0), "250 px");
-    }
-
-    #[test]
-    fn drop_targets_are_the_nearest_gap() {
-        let keys = [BrushKey::User(1), BrushKey::User(2), BrushKey::User(3)];
-        assert_eq!(drop_target(&keys, -3.0), DropAt::Before(keys[0]));
-        assert_eq!(drop_target(&keys, 0.4), DropAt::Before(keys[0]));
-        assert_eq!(drop_target(&keys, 0.6), DropAt::Before(keys[1]));
-        assert_eq!(drop_target(&keys, 2.4), DropAt::Before(keys[2]));
-        assert_eq!(drop_target(&keys, 2.6), DropAt::End);
-        assert_eq!(drop_target(&keys, 99.0), DropAt::End);
-        assert_eq!(drop_target(&[], 0.0), DropAt::End);
     }
 }

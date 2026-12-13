@@ -25,7 +25,8 @@ use pigmentra_io::{Project, SaveTarget, SetDocument, WriterInfo};
 
 pub(crate) mod capture;
 pub(crate) mod save;
-mod session;
+#[doc(hidden)]
+pub mod session;
 pub use save::{
     save_for_ops, save_from, SaveHold, SaveOutcome, SaveProgress, SaveState, SavedFacts,
 };
@@ -44,12 +45,12 @@ use crate::state::{starter_document_in, AppState, DEFAULT_DOCUMENT_SIZE};
 /// 開いた・保存した .pgt。
 pub struct ProjectFile {
     /// ファイルの場所。復旧から開いたもの（まだファイルが無い）は空。
-    path: PathBuf,
+    pub path: PathBuf,
     /// 開いた・保存した時の印（保存で、外から書き換えられていないかを見る）。復旧から開いたものは無い。
-    target: Option<SaveTarget>,
+    pub target: Option<SaveTarget>,
     /// 開いた・保存した時の中身（次の保存で、描いていないセット・読むだけのセット・知らないエントリをそのまま残す）。`Arc` なのは、
     /// 復旧の書き置きが主のスレッドで毎回 `Project` を複製せず、共有して別のスレッドへ渡すため。
-    original: std::sync::Arc<Project>,
+    pub original: std::sync::Arc<Project>,
 }
 
 impl std::fmt::Debug for ProjectFile {
@@ -101,11 +102,8 @@ pub fn writer() -> WriterInfo {
 
 /// 正本を core の文書へ。扱えない中身があれば、その理由（多ければ初めの 3 つと数）。`source_budget` は、この文書のレイヤーの画素に
 /// 許すバイト数（超えれば、読むだけのセットにして理由を出す）。
-pub(crate) fn to_core(
-    native: &SetDocument,
-    lang: Lang,
-    source_budget: u64,
-) -> Result<Document, String> {
+#[doc(hidden)]
+pub fn to_core(native: &SetDocument, lang: Lang, source_budget: u64) -> Result<Document, String> {
     let issues = native.core_issues();
     if !issues.is_empty() {
         return Err(lang.unsupported_features(&issues));
@@ -132,7 +130,8 @@ pub(crate) fn to_core_caught(
 }
 
 /// 仕事の途中の panic を、理由の文の失敗にする（受け止めた panic は落ちた記録にしない）。
-pub(crate) fn caught_as_text<T>(
+#[doc(hidden)]
+pub fn caught_as_text<T>(
     lang: Lang,
     work: impl FnOnce() -> Result<T, String> + std::panic::UnwindSafe,
 ) -> Result<T, String> {
@@ -144,7 +143,8 @@ fn reading_stopped(lang: Lang) -> String {
 }
 
 /// 保存した合成の PNG から、見せるだけの文書（1 枚のレイヤー）を作る。大きさが正本と違えば使わない。
-pub(crate) fn preview_document(
+#[doc(hidden)]
+pub fn preview_document(
     png: Option<&[u8]>,
     width: u32,
     height: u32,
@@ -221,7 +221,8 @@ pub fn open_into(state: &mut AppState, path: &Path) {
 }
 
 /// `open_into` の、1 つのテクスチャセットのレイヤーの画素に許すバイト数を指定する形。超えるセットは読むだけにして、理由（予算）を出す。
-pub(crate) fn open_within(state: &mut AppState, path: &Path, budget: u64) {
+#[doc(hidden)]
+pub fn open_within(state: &mut AppState, path: &Path, budget: u64) {
     // YoluPainter の .ylp は取り込みとして開く（元の .ylp には書かない）
     if is_ylp(path) {
         import_ylp_within(state, path, budget);
@@ -713,11 +714,8 @@ pub(crate) fn replaced_sets<'a>(
 
 /// 保存した .pgt が、`limits`（今の「レイヤーのメモリ」の予算から）を超えて開き直せないときの短い知らせ。上限は大きな形（`PGT-4`）だけに
 /// かかる（今の形は今の上限に収まるときだけ書く）。
-pub(crate) fn reopen_note(
-    lang: Lang,
-    project: &Project,
-    limits: &pigmentra_io::Limits,
-) -> Option<String> {
+#[doc(hidden)]
+pub fn reopen_note(lang: Lang, project: &Project, limits: &pigmentra_io::Limits) -> Option<String> {
     let archive = project.original_archive();
     if archive.manifest_version() < 4 {
         return None;
@@ -735,7 +733,8 @@ pub(crate) fn reopen_note(
 
 /// 保存の知らせのうち退避の文。前の版は、退避する設定で上書きしたときだけ残る（退避しない設定・新規の保存では作らない）。
 /// 古い退避の整理で消せなかったものは、保存の成功と別に知らせる（保存は済んでいる）。
-fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -> String {
+#[doc(hidden)]
+pub fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -> String {
     let mut text = String::new();
     if report.backup.is_some() {
         let name = path
@@ -753,330 +752,4 @@ fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -> St
         );
     }
     text
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 保存した大きな形（`PGT-4`）の .pgt を今の予算で開き直せないときは、保存の知らせで言う（一様なタイルのレイヤーは core の画素が小さい
-    /// まま正本だけが大きくなる）。開き直せるもの・今の形のものには何も言わない。
-    #[test]
-    fn a_saved_file_the_budget_cannot_reopen_is_told_when_saving() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/project-reopen-tests")
-            .join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let mut s = AppState::new(128, 128);
-        let ts = s.session.doc.tile_size();
-        let flat = [40u8, 80, 120, 255].repeat((ts * ts) as usize);
-        for i in 0..8 {
-            let id = s.session.doc.add_layer(&format!("平ら {i}")).unwrap();
-            for ty in 0..128 / ts {
-                for tx in 0..128 / ts {
-                    s.session
-                        .doc
-                        .import_tile(id, Channel::Color, TileCoord::new(tx, ty), &flat)
-                        .unwrap();
-                }
-            }
-        }
-        s.session.mark_modified();
-        let small = pigmentra_io::Thresholds {
-            classic_total_bytes: 1 << 10,
-            ..pigmentra_io::Thresholds::REAL
-        };
-        let path = dir.join("平ら.pgt");
-        small.scoped(|| s.apply(crate::state::Action::SaveProjectAs(path.clone())));
-        assert!(s.message.starts_with("保存しました"), "{}", s.message);
-        let saved = s.session.project.as_ref().unwrap().project();
-        assert_eq!(saved.original_archive().manifest_version(), 4);
-        let document: u64 = saved
-            .original_archive()
-            .entries()
-            .iter()
-            .filter(|(n, _)| n.contains("document.utpaint"))
-            .map(|(_, b)| b.len())
-            .sum();
-        assert!(
-            document > 4 * 1000 * s.session.doc.allocated_bytes(),
-            "{document}"
-        );
-        let tight = pigmentra_io::Limits {
-            document_bytes: document - 1,
-            other_bytes: pigmentra_io::Limits::default().other_bytes,
-        };
-        let note = reopen_note(Lang::Ja, saved, &tight).expect("開き直せないと言う");
-        assert!(
-            note.contains("「レイヤーのメモリ」の予算") && !note.contains("MiB"),
-            "{note}"
-        );
-        assert!(reopen_note(Lang::En, saved, &tight)
-            .unwrap()
-            .contains("Layer memory budget"));
-        // 言ったとおり、その上限の読み手は断る
-        assert!(matches!(
-            pigmentra_io::Package::open(&path, &tight),
-            Err(pigmentra_io::Error::Budget(_))
-        ));
-        let enough = pigmentra_io::Limits {
-            document_bytes: document,
-            ..tight
-        };
-        assert_eq!(reopen_note(Lang::Ja, saved, &enough), None);
-        pigmentra_io::Package::open(&path, &enough).unwrap();
-        // 今の形（今の上限に収まる）には上限の予算はかからない
-        let classic = dir.join("今の形.pgt");
-        s.apply(crate::state::Action::SaveProjectAs(classic));
-        let saved = s.session.project.as_ref().unwrap().project();
-        assert!(saved.original_archive().manifest_version() <= 3);
-        assert_eq!(reopen_note(Lang::Ja, saved, &tight), None);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_backup_text_names_the_kept_version_and_the_old_ones_that_could_not_be_deleted() {
-        use pigmentra_io::{FileStamp, PruneFailure, SaveReport};
-        let report = |backup: bool, failures: usize| SaveReport {
-            stamp: FileStamp {
-                sha256: String::new(),
-                length: 0,
-                modified: std::time::UNIX_EPOCH,
-            },
-            project: None,
-            backup: backup.then(|| PathBuf::from("a.pgt-backups~/a-20260101T000000000Z.pgt")),
-            prune_failures: (0..failures)
-                .map(|i| PruneFailure {
-                    path: PathBuf::from(format!("old-{i}.pgt")),
-                    error: std::io::Error::from(std::io::ErrorKind::PermissionDenied),
-                })
-                .collect(),
-        };
-        let path = Path::new("dir/a.pgt");
-        // 退避しない設定・新規の保存は、何も言わない
-        assert_eq!(backup_text(Lang::Ja, path, &report(false, 0)), "");
-        assert_eq!(backup_text(Lang::En, path, &report(false, 0)), "");
-        assert_eq!(
-            backup_text(Lang::Ja, path, &report(true, 0)),
-            " 前のバージョンは a.pgt-backups~ に残しました。"
-        );
-        assert_eq!(
-            backup_text(Lang::En, path, &report(true, 0)),
-            " Previous version: a.pgt-backups~."
-        );
-        // 整理で消せなかったものは件数と理由（OS のエラーの種類）。保存の成功の文は消さない
-        let one = backup_text(Lang::En, path, &report(true, 1));
-        assert_eq!(
-            one,
-            " Previous version: a.pgt-backups~. Could not delete 1 old backup (Access denied)."
-        );
-        let many = backup_text(Lang::En, path, &report(true, 3));
-        assert!(
-            many.ends_with("Could not delete 3 old backups (Access denied)."),
-            "{many}"
-        );
-        let ja = backup_text(Lang::Ja, path, &report(true, 2));
-        assert!(
-            ja.contains("古い退避 2 件を消せませんでした（アクセスが拒否されました）"),
-            "{ja}"
-        );
-        // 退避しない設定のとき整理は走らないが、理由だけがある報告でも文にする
-        assert!(backup_text(Lang::En, path, &report(false, 1))
-            .starts_with(" Could not delete 1 old backup"));
-    }
-
-    #[test]
-    fn a_set_is_read_within_the_given_pixel_budget_and_a_refusal_names_the_budget() {
-        use pigmentra_core::Rgba8;
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/project-budget-tests")
-            .join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("budget.pgt");
-        // 256 × 256 の 4 タイル（128 × 128 × 4 バイト = 64 KiB ずつ）を塗った文書を保存する
-        let mut source = AppState::new(256, 256);
-        let layer = source.session.selected_layer.unwrap();
-        for (x, y) in [(0, 0), (128, 0), (0, 128), (128, 128)] {
-            source
-                .session
-                .doc
-                .set_pixel(layer, x, y, Rgba8::new(1, 2, 3, 255))
-                .unwrap();
-        }
-        let bytes = source.session.doc.allocated_bytes();
-        assert_eq!(bytes, 4 * 65536);
-        source.apply(crate::state::Action::SaveProjectAs(path.clone()));
-        assert!(!source.session.is_modified(), "{}", source.message);
-        // ちょうどの予算なら読める
-        let native = pigmentra_io::NativeDocument::from_core(&source.session.doc).unwrap();
-        assert_eq!(
-            to_core(
-                &pigmentra_io::SetDocument::in_memory(native.clone()),
-                Lang::Ja,
-                bytes
-            )
-            .unwrap()
-            .allocated_bytes(),
-            bytes
-        );
-        // 1 バイト足りなければ、壊れたファイルではなく予算として断る（日英）
-        let ja = to_core(
-            &pigmentra_io::SetDocument::in_memory(native.clone()),
-            Lang::Ja,
-            bytes - 1,
-        )
-        .err()
-        .expect("断る");
-        assert!(ja.contains("予算"), "{ja}");
-        let en = to_core(
-            &pigmentra_io::SetDocument::in_memory(native.clone()),
-            Lang::En,
-            bytes - 1,
-        )
-        .err()
-        .expect("断る");
-        assert_eq!(en, "Size, count or memory limit exceeded");
-        // 開く: 予算に収まれば編集できるセット、収まらなければ読むだけのセット（理由つき）。どちらも元のファイルは変えない
-        let mut opened = AppState::new(64, 64);
-        open_within(&mut opened, &path, bytes);
-        assert!(opened.read_only_reason().is_none(), "{}", opened.message);
-        assert_eq!(opened.session.doc.allocated_bytes(), bytes);
-        let mut refused = AppState::new(64, 64);
-        open_within(&mut refused, &path, bytes - 1);
-        assert!(
-            refused
-                .read_only_reason()
-                .is_some_and(|r| r.contains("予算")),
-            "{:?}",
-            refused.read_only_reason()
-        );
-        assert!(
-            refused.message.contains("読むだけで開いたテクスチャセット"),
-            "{}",
-            refused.message
-        );
-        // 普通の開き方は設定の予算（既定は 256 MiB 以上）で読む
-        let mut normal = AppState::new(64, 64);
-        open_into(&mut normal, &path);
-        assert!(normal.read_only_reason().is_none(), "{}", normal.message);
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn preview_flips_the_png_rows_to_bottom_up() {
-        // 3 × 2: 上の行が赤、下の行が透明（RGB は残す）
-        let mut img = image::RgbaImage::new(3, 2);
-        for x in 0..3 {
-            img.put_pixel(x, 0, image::Rgba([255, 0, 0, 255]));
-            img.put_pixel(x, 1, image::Rgba([10, 20, 30, 0]));
-        }
-        let mut png = Vec::new();
-        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
-            .unwrap();
-        let (doc, note) = preview_document(Some(&png), 3, 2, Lang::Ja);
-        assert!(note.is_none());
-        let px = |x, y| crate::engine::layer_pixel(&doc.layers()[0], x, y);
-        assert_eq!(
-            px(1, 1),
-            [255, 0, 0, 255],
-            "PNG の上の行は文書の上（y = 1）"
-        );
-        assert_eq!(px(1, 0), [10, 20, 30, 0], "透明の画素の RGB も保つ");
-        assert!(!doc.can_undo());
-        let (_, note) = preview_document(Some(&png), 4, 2, Lang::Ja);
-        assert!(note.unwrap().contains("大きさ"));
-        let (doc, note) = preview_document(None, 8, 8, Lang::Ja);
-        assert!(note.is_some());
-        assert_eq!((doc.width(), doc.layers().len()), (8, 1));
-    }
-
-    #[test]
-    fn importing_a_ylp_opens_unsaved_and_saves_as_pgt_without_touching_original() {
-        use pigmentra_core::Rgba8;
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/project-import-ylp-tests")
-            .join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-
-        // Pigmentra で 1 点塗った .pgt を作り、YoluPainter の .ylp の入れ物（mimetype・目録の印・ylp.json）に包み直す
-        let src_pgt = dir.join("source.pgt");
-        let mut author = AppState::new(32, 32);
-        let layer = author.session.selected_layer.unwrap();
-        author
-            .session
-            .doc
-            .set_pixel(layer, 5, 7, Rgba8::new(210, 60, 140, 255))
-            .unwrap();
-        author.apply(crate::state::Action::SaveProjectAs(src_pgt.clone()));
-        assert!(!author.session.is_modified(), "{}", author.message);
-        let pgt_bytes = std::fs::read(&src_pgt).unwrap();
-        let pkg = pigmentra_io::Package::read_bytes(&pgt_bytes, &pigmentra_io::Limits::default())
-            .unwrap();
-        let mut ylp_entries = std::collections::BTreeMap::new();
-        for (name, blob) in pkg.entries() {
-            let name = if name == "pgt.json" {
-                "ylp.json".to_owned()
-            } else {
-                name.clone()
-            };
-            ylp_entries.insert(name, blob.bytes().unwrap().to_vec());
-        }
-        let ylp_bytes = pigmentra_io::Archive::from_entries_profile(
-            ylp_entries,
-            3,
-            "application/x-yolupainter",
-            "YOLUPAINTER-YLP-",
-        )
-        .unwrap()
-        .to_bytes()
-        .unwrap();
-        let ylp_path = dir.join("LegacyAvatar.ylp");
-        std::fs::write(&ylp_path, &ylp_bytes).unwrap();
-        let painted = |app: &AppState| {
-            let id = app.session.selected_layer.unwrap();
-            crate::engine::layer_pixel(app.session.doc.layer(id).unwrap(), 5, 7)
-        };
-
-        // 取り込み: 保存していない文書として開き、元の .ylp を保存先にしない
-        let mut app = AppState::new(64, 64);
-        app.apply(crate::state::Action::ImportYlp(ylp_path.clone()));
-        assert_eq!(app.session.project_name, "LegacyAvatar", "{}", app.message);
-        assert!(app.session.is_modified(), "保存していない文書として開く");
-        assert!(
-            !app.session.project.as_ref().unwrap().is_file(),
-            "元の .ylp を保存先にしない"
-        );
-        assert_eq!(painted(&app), [210, 60, 140, 255]);
-        // 保存の頼みは名前を付けて保存になり、元の .ylp は変わらない
-        app.apply(crate::state::Action::SaveProject);
-        assert_eq!(
-            app.outbox.dialog_request,
-            Some(crate::state::DialogRequest::SaveAs)
-        );
-        assert_eq!(
-            std::fs::read(&ylp_path).unwrap(),
-            ylp_bytes,
-            "元の .ylp は変わらない"
-        );
-
-        // .pgt として保存し、開き直しても画素が残る
-        let out_pgt = dir.join("LegacyAvatar.pgt");
-        app.apply(crate::state::Action::SaveProjectAs(out_pgt.clone()));
-        assert!(!app.session.is_modified(), "{}", app.message);
-        let mut reopened = AppState::new(64, 64);
-        reopened.apply(crate::state::Action::OpenProject(out_pgt));
-        assert_eq!(painted(&reopened), [210, 60, 140, 255]);
-
-        // 「開く」に .ylp を渡しても取り込みになる
-        let mut via_open = AppState::new(64, 64);
-        via_open.apply(crate::state::Action::OpenProject(ylp_path.clone()));
-        assert_eq!(via_open.session.project_name, "LegacyAvatar");
-        assert!(via_open.session.is_modified());
-        assert!(!via_open.session.project.as_ref().unwrap().is_file());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

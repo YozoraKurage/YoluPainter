@@ -20,23 +20,27 @@ pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// 1 枚の大きさの上限（バイト。これを超える絵は覚えない）。
 pub const MAX_ENTRY_BYTES: usize = 256 * 1024;
 /// 説明の長さの上限（バイト）。
-const MAX_INFO: usize = 2048;
+#[doc(hidden)]
+pub const MAX_INFO: usize = 2048;
 /// 絵の 1 辺の上限（画素。サムネイルはこれより小さい）。
-const MAX_SIDE: u32 = 256;
+#[doc(hidden)]
+pub const MAX_SIDE: u32 = 256;
 const MAGIC: &[u8; 4] = b"PGTH";
 const VERSION: u8 = 1;
 const EXTENSION: &str = "thumb";
 /// 使っているのに触った時刻を更新しない間隔（頻繁な書き込みを避ける）。
 const TOUCH_AFTER: Duration = Duration::from_secs(3600);
 /// 一時ファイルが残っていたら消すまでの時間。
-const TEMP_LIFETIME: Duration = Duration::from_secs(3600);
+#[doc(hidden)]
+pub const TEMP_LIFETIME: Duration = Duration::from_secs(3600);
 /// 整理を走らせる書き込みの間隔（最初の書き込みでも走る）。書き込みのたびには走らせない（フォルダを毎回読まない）ので、上限は
 /// 書き込みのあいだ、この回数 − 1 枚ぶんまで超えうる。
-const TRIM_EVERY: usize = 64;
+#[doc(hidden)]
+pub const TRIM_EVERY: usize = 64;
 
 /// 利用者のキャッシュのフォルダ（Windows は `LOCALAPPDATA`、Mac は `~/Library/Caches`、そのほかは `XDG_CACHE_HOME` か `~/.cache`）。
 /// 環境変数が絶対パスでなければ使わない（相対パスのキャッシュを作業フォルダの中に作らない）。
-fn cache_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+pub fn cache_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let absolute = |key| env(key).filter(|p| p.is_absolute());
     match os {
         "windows" => absolute("LOCALAPPDATA"),
@@ -299,266 +303,4 @@ fn decode(bytes: &[u8]) -> Option<Cached> {
         height,
         rgba,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::AtomicU32;
-
-    static NEXT: AtomicU32 = AtomicU32::new(0);
-
-    struct Dir(PathBuf);
-    impl Dir {
-        fn new() -> Dir {
-            let path = std::env::temp_dir().join(format!(
-                "pigmentra-thumbs-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::SeqCst)
-            ));
-            let _ = std::fs::remove_dir_all(&path);
-            Dir(path)
-        }
-    }
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn sample(seed: u8) -> Cached {
-        Cached {
-            info: format!("w=64\nh=2\nseed={seed}\n"),
-            width: 2,
-            height: 2,
-            rgba: (0..16).map(|i| i as u8 ^ seed).collect(),
-        }
-    }
-
-    #[test]
-    fn the_cache_folder_follows_each_os_and_rejects_relative_paths() {
-        let base = std::env::temp_dir();
-        let env = |key: &str| match key {
-            "LOCALAPPDATA" => Some(base.join("local")),
-            "XDG_CACHE_HOME" => Some(PathBuf::from("relative")),
-            "HOME" => Some(base.join("home")),
-            _ => None,
-        };
-        assert_eq!(cache_base("windows", env), Some(base.join("local")));
-        assert_eq!(
-            cache_base("macos", env),
-            Some(base.join("home/Library/Caches"))
-        );
-        // 相対パスの XDG_CACHE_HOME は使わず、ホームの .cache へ
-        assert_eq!(cache_base("linux", env), Some(base.join("home/.cache")));
-        assert_eq!(cache_base("linux", |_| None), None);
-        // 別の場所の設定のファイルは、その隣
-        let other = base.join("somewhere/settings.conf");
-        assert_eq!(dir_for(&other), Some(base.join("somewhere/thumbnails~")));
-    }
-
-    #[test]
-    fn keys_depend_on_kind_and_content_and_are_hex() {
-        let a = Cache::key("image", "abc");
-        assert_eq!(a.len(), 64);
-        assert!(a
-            .bytes()
-            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()));
-        assert_eq!(a, Cache::key("image", "abc"));
-        assert_ne!(a, Cache::key("smart", "abc"));
-        assert_ne!(a, Cache::key("image", "abd"));
-        // 区切りが違えば別の札（「ab」+「c」と「a」+「bc」）
-        assert_ne!(Cache::key("ab", "c"), Cache::key("a", "bc"));
-    }
-
-    #[test]
-    fn a_picture_comes_back_exactly_and_a_missing_one_is_none() {
-        let dir = Dir::new();
-        let cache = Cache::new(dir.0.clone());
-        let key = Cache::key("image", "one");
-        assert_eq!(cache.get(&key), None);
-        cache.put(&key, &sample(1));
-        assert_eq!(cache.get(&key), Some(sample(1)));
-        // 同じ札へ置き直すと置き換わる
-        cache.put(&key, &sample(2));
-        assert_eq!(cache.get(&key), Some(sample(2)));
-        assert_eq!(cache.usage().0, 1);
-        // 札でない名前は読まず・書かず、フォルダの外へ出ない
-        for bad in ["../x", "abc", &"G".repeat(64), &key.to_uppercase()] {
-            assert_eq!(cache.get(bad), None);
-            cache.put(bad, &sample(3));
-        }
-        assert_eq!(cache.usage().0, 1);
-    }
-
-    #[test]
-    fn transparent_pixels_keep_their_rgb() {
-        let dir = Dir::new();
-        let cache = Cache::new(dir.0.clone());
-        let key = Cache::key("image", "alpha");
-        let cached = Cached {
-            info: String::new(),
-            width: 1,
-            height: 2,
-            rgba: vec![10, 20, 30, 0, 200, 100, 50, 255],
-        };
-        cache.put(&key, &cached);
-        assert_eq!(cache.get(&key), Some(cached));
-    }
-
-    #[test]
-    fn a_broken_or_foreign_file_is_dropped_and_read_as_a_miss() {
-        let dir = Dir::new();
-        let cache = Cache::new(dir.0.clone());
-        let key = Cache::key("image", "broken");
-        cache.put(&key, &sample(7));
-        let path = dir.0.join(format!("{key}.thumb"));
-        let good = std::fs::read(&path).unwrap();
-        let cases: Vec<Vec<u8>> = vec![
-            Vec::new(),
-            b"not a thumbnail at all".to_vec(),
-            good[..good.len() - 5].to_vec(),
-            {
-                let mut v = good.clone();
-                v[4] = 99; // 知らない版
-                v
-            },
-            {
-                let mut v = good.clone();
-                let last = v.len() - 1;
-                v[last] ^= 0xff; // PNG の末尾が壊れている
-                v
-            },
-            {
-                let mut v = good.clone();
-                v.push(0); // 長さが合わない
-                v
-            },
-        ];
-        for bytes in cases {
-            std::fs::write(&path, &bytes).unwrap();
-            assert_eq!(cache.get(&key), None);
-            assert!(!path.exists(), "壊れたファイルは消す");
-        }
-    }
-
-    #[test]
-    fn too_big_or_malformed_pictures_are_not_kept() {
-        let dir = Dir::new();
-        let cache = Cache::new(dir.0.clone());
-        let key = Cache::key("image", "big");
-        let big = Cached {
-            info: String::new(),
-            width: MAX_SIDE + 1,
-            height: 1,
-            rgba: vec![0; (MAX_SIDE as usize + 1) * 4],
-        };
-        cache.put(&key, &big);
-        let wrong_length = Cached {
-            info: String::new(),
-            width: 2,
-            height: 2,
-            rgba: vec![0; 3],
-        };
-        cache.put(&key, &wrong_length);
-        let long_info = Cached {
-            info: "x".repeat(MAX_INFO + 1),
-            ..sample(0)
-        };
-        cache.put(&key, &long_info);
-        assert_eq!(cache.usage().0, 0);
-    }
-
-    #[test]
-    fn the_oldest_pictures_go_first_when_the_count_or_size_limit_is_passed() {
-        let dir = Dir::new();
-        let cache = Cache::with_limits(dir.0.clone(), 10, MAX_BYTES);
-        let keys: Vec<String> = (0..14)
-            .map(|i| Cache::key("image", &i.to_string()))
-            .collect();
-        for (i, key) in keys.iter().enumerate() {
-            cache.put(key, &sample(i as u8));
-            // 触った時刻に差をつける（古いものから順に）
-            let path = dir.0.join(format!("{key}.thumb"));
-            let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-            let when = SystemTime::now() - Duration::from_secs(1000 - i as u64 * 10);
-            file.set_modified(when).unwrap();
-        }
-        cache.trim();
-        // 上限 10 の 9 割 = 9 枚まで。新しい 9 枚が残る
-        let (count, _) = cache.usage();
-        assert_eq!(count, 9);
-        for (i, key) in keys.iter().enumerate() {
-            assert_eq!(cache.get(key).is_some(), i >= 5, "{i}");
-        }
-        // 大きさの上限
-        let one = std::fs::metadata(dir.0.join(format!("{}.thumb", keys[13])))
-            .unwrap()
-            .len();
-        let small = Cache::with_limits(dir.0.clone(), 100, one * 4);
-        small.trim();
-        let (count, bytes) = small.usage();
-        assert!(bytes <= one * 4 / 10 * 9 && count <= 3, "{count} {bytes}");
-        // いちばん新しいものが残る
-        assert!(cache.get(&keys[13]).is_some());
-    }
-
-    #[test]
-    fn writes_alone_keep_the_count_within_the_limit_plus_one_trim_interval() {
-        let dir = Dir::new();
-        let limit = 10;
-        let cache = Cache::with_limits(dir.0.clone(), limit, MAX_BYTES);
-        let mut most = 0;
-        for i in 0..400u32 {
-            cache.put(&Cache::key("image", &i.to_string()), &sample(i as u8));
-            most = most.max(cache.usage().0);
-        }
-        // 整理は 64 回の書き込みごと。そのあいだは上限を超えうるが、次の整理までの分（63 枚）を超えない
-        assert!(most > limit, "整理のあいだは上限を超える: {most}");
-        assert!(most < limit + TRIM_EVERY, "{most}");
-        // 整理すれば上限に収まる
-        cache.trim();
-        assert!(cache.usage().0 <= limit, "{}", cache.usage().0);
-    }
-
-    #[test]
-    fn the_first_write_trims_a_folder_that_was_already_over_the_limit() {
-        let dir = Dir::new();
-        let loose = Cache::with_limits(dir.0.clone(), 1000, MAX_BYTES);
-        for i in 0..20 {
-            let key = Cache::key("image", &format!("old{i}"));
-            loose.put(&key, &sample(i as u8));
-            // 更新時刻の粗さで fresh と同じ時刻にならないよう、古い物を明示して古くする
-            let file = std::fs::OpenOptions::new()
-                .write(true)
-                .open(dir.0.join(format!("{key}.thumb")))
-                .unwrap();
-            let when = SystemTime::now() - Duration::from_secs(1000 - i as u64 * 10);
-            file.set_modified(when).unwrap();
-        }
-        let tight = Cache::with_limits(dir.0.clone(), 5, MAX_BYTES);
-        tight.put(&Cache::key("image", "fresh"), &sample(99));
-        assert!(tight.usage().0 <= 5);
-        assert!(tight.get(&Cache::key("image", "fresh")).is_some());
-    }
-
-    #[test]
-    fn a_stale_temporary_file_is_swept_and_a_fresh_one_is_left() {
-        let dir = Dir::new();
-        let cache = Cache::new(dir.0.clone());
-        std::fs::create_dir_all(&dir.0).unwrap();
-        let stale = dir.0.join(".stale.tmp");
-        let fresh = dir.0.join(".fresh.tmp");
-        std::fs::write(&stale, b"x").unwrap();
-        std::fs::write(&fresh, b"x").unwrap();
-        std::fs::OpenOptions::new()
-            .write(true)
-            .open(&stale)
-            .unwrap()
-            .set_modified(SystemTime::now() - TEMP_LIFETIME - Duration::from_secs(60))
-            .unwrap();
-        cache.trim();
-        assert!(!stale.exists());
-        assert!(fresh.exists());
-    }
 }

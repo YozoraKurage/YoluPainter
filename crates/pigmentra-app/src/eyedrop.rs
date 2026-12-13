@@ -333,7 +333,8 @@ pub fn sample_surface(app: &mut AppState, rect: Rect, at: Pos2) -> Option<Color3
 
 /// 面の UV が指すテクセル（幅 `w`・高さ `h` の文書。⌊u·幅⌋・⌊v·高さ⌋で、u = 1・v = 1 は最後の列・行）。UV が 0〜1 の外なら None
 /// （繰り返し・はみ出しの面は読まない）。
-pub(crate) fn texel_of(uv: Vec2, w: u32, h: u32) -> Option<(u32, u32)> {
+#[doc(hidden)]
+pub fn texel_of(uv: Vec2, w: u32, h: u32) -> Option<(u32, u32)> {
     if !(0.0..=1.0).contains(&uv.x) || !(0.0..=1.0).contains(&uv.y) {
         return None;
     }
@@ -351,7 +352,8 @@ pub fn pick_texel(app: &mut AppState, set: usize, x: u32, y: u32) -> bool {
     pick_texel_with(app, set, x, y, &read_pixel)
 }
 
-fn pick_texel_with(app: &mut AppState, set: usize, x: u32, y: u32, reader: Reader<'_>) -> bool {
+#[doc(hidden)]
+pub fn pick_texel_with(app: &mut AppState, set: usize, x: u32, y: u32, reader: Reader<'_>) -> bool {
     pick_texel_from(app, set, x, y, None, reader)
 }
 
@@ -440,7 +442,8 @@ fn pick_texel_from(
 
 /// 1 チャンネルの 1 画素（透明、またはそのチャンネルが無ければ Ok(None)。読めなければ core の理由）。`layer` があればそのレイヤーの画素、
 /// 無ければ合成。
-fn read_pixel(
+#[doc(hidden)]
+pub fn read_pixel(
     doc: &Document,
     layer: Option<LayerId>,
     channel: Channel,
@@ -520,131 +523,3 @@ pub(crate) const FEATURE: Feature = Feature {
     document_replaced: Some(|app| app.eyedrop.sample_cache = None),
     ..Feature::new("eyedrop")
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::lang::Lang;
-    use crate::matpaint::MatAction;
-    use crate::state::Action;
-
-    /// 画素 (3, 3) だけが不透明な、スポイトのツールの状態。
-    fn state() -> AppState {
-        let mut s = AppState::new(32, 32);
-        s.tool = Tool::Eyedropper;
-        let id = s.session.selected_layer.unwrap();
-        for channel in [Channel::Color, Channel::Roughness] {
-            s.session
-                .doc
-                .set_channel_pixel(id, channel, 3, 3, Rgba8::new(90, 80, 70, 255))
-                .unwrap();
-        }
-        s
-    }
-
-    fn refuse(
-        _: &Document,
-        _: Option<LayerId>,
-        _: Channel,
-        _: u32,
-        _: u32,
-    ) -> Result<Option<Rgba8>, CoreError> {
-        Err(CoreError::WorkingBudgetExceeded)
-    }
-
-    #[test]
-    fn a_refused_read_says_why_and_is_not_taken_for_a_transparent_texel() {
-        let mut s = state();
-        s.color.set_main([0.25, 0.5, 0.75, 1.0]);
-        let before = s.color.clone();
-        // 同じ画素でも、透明は「何もありません」、読めないのは理由（作業メモリの予算）
-        assert!(!pick_texel_with(&mut s, 0, 20, 20, &read_pixel));
-        assert_eq!(s.message, "そこには何もありません（透明）。");
-        assert!(!pick_texel_with(&mut s, 0, 3, 3, &refuse));
-        assert_eq!(
-            s.message,
-            Lang::Ja.core_error(&CoreError::WorkingBudgetExceeded)
-        );
-        assert!(!s.message.contains("透明"), "{}", s.message);
-        assert_eq!(s.color, before, "何も変えない");
-        s.lang = Lang::En;
-        assert!(!pick_texel_with(&mut s, 0, 3, 3, &refuse));
-        assert_eq!(s.message, "Working memory budget exceeded");
-        assert_eq!(s.color, before);
-        // 読めれば取る
-        assert!(pick_texel_with(&mut s, 0, 3, 3, &read_pixel));
-        assert_eq!(s.message, "Picked R 90 G 80 B 70");
-    }
-
-    #[test]
-    fn in_material_mode_one_refused_channel_changes_none_of_the_values() {
-        let mut s = state();
-        s.apply(Action::Mat(MatAction::Enabled(true)));
-        let (mat, color) = (s.mat.clone(), s.color.clone());
-        // Roughness だけ断る。先に読めた Color（と、あとに読める分）も反映しない
-        let only_roughness =
-            |doc: &Document, layer: Option<LayerId>, channel: Channel, x: u32, y: u32| {
-                if channel == Channel::Roughness {
-                    Err(CoreError::WorkingBudgetExceeded)
-                } else {
-                    read_pixel(doc, layer, channel, x, y)
-                }
-            };
-        assert!(!pick_texel_with(&mut s, 0, 3, 3, &only_roughness));
-        assert_eq!(
-            s.message,
-            Lang::Ja.core_error(&CoreError::WorkingBudgetExceeded)
-        );
-        assert_eq!((s.mat.clone(), s.color.clone()), (mat, color));
-        // 読めれば、Color と Roughness を取る
-        assert!(pick_texel_with(&mut s, 0, 3, 3, &read_pixel));
-        assert_eq!(s.message, "取得: カラー・ラフネス");
-    }
-
-    #[test]
-    fn the_texel_under_a_uv_follows_the_floor_rule_with_the_last_column_at_one() {
-        let uv = |u: f32, v: f32| Vec2::new(u, v);
-        // ⌊u·幅⌋・⌊v·高さ⌋（幅と高さは別でもよい）
-        assert_eq!(texel_of(uv(0.54, 0.38), 128, 128), Some((69, 48)));
-        assert_eq!(texel_of(uv(0.5, 0.25), 64, 32), Some((32, 8)));
-        // 端: 0 は最初、1 は最後の列・行（幅そのものにはならない）
-        assert_eq!(texel_of(uv(0.0, 0.0), 64, 32), Some((0, 0)));
-        assert_eq!(texel_of(uv(1.0, 1.0), 64, 32), Some((63, 31)));
-        assert_eq!(texel_of(uv(1.0, 0.0), 64, 32), Some((63, 0)));
-        assert_eq!(texel_of(uv(0.0, 1.0), 64, 32), Some((0, 31)));
-        // テクセルの境目: ちょうどはそのテクセル、手前は 1 つ前
-        assert_eq!(texel_of(uv(0.5, 0.5), 64, 64), Some((32, 32)));
-        assert_eq!(texel_of(uv(0.499, 0.499), 64, 64), Some((31, 31)));
-        // 1 テクセルの文書
-        assert_eq!(texel_of(uv(1.0, 1.0), 1, 1), Some((0, 0)));
-        // 0〜1 の外・数でない値は読まない
-        for (u, v) in [
-            (-0.0001, 0.5),
-            (0.5, -1.0),
-            (1.0001, 0.5),
-            (0.5, 2.0),
-            (f32::NAN, 0.5),
-            (0.5, f32::INFINITY),
-        ] {
-            assert_eq!(texel_of(uv(u, v), 64, 64), None, "{u} {v}");
-        }
-    }
-
-    #[test]
-    fn a_missing_channel_is_not_a_refusal() {
-        let s = state();
-        let doc = &s.session.doc;
-        let gone = Channel::from_index(42).unwrap();
-        assert_eq!(read_pixel(doc, None, gone, 3, 3), Ok(None));
-        assert_eq!(
-            read_pixel(doc, None, Channel::Color, 3, 3),
-            Ok(Some(Rgba8::new(90, 80, 70, 255)))
-        );
-        assert_eq!(read_pixel(doc, None, Channel::Color, 4, 4), Ok(None));
-        // 範囲の外は読めない（透明ではない）
-        assert!(matches!(
-            read_pixel(doc, None, Channel::Color, 99, 3),
-            Err(CoreError::InvalidArgument(_))
-        ));
-    }
-}

@@ -223,35 +223,3 @@ pub fn brush_of(app: &AppState, item: CatalogItem) -> Option<crate::engine::Brus
             .map(|e| e.baseline.clone()),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_kind_has_a_name_in_both_languages() {
-        for kind in Kind::ALL {
-            for lang in [Lang::Ja, Lang::En] {
-                assert!(!kind.name(lang).is_empty());
-            }
-            assert!(!kind
-                .name(Lang::En)
-                .chars()
-                .any(|c| ('\u{3000}'..='\u{9fff}').contains(&c)));
-        }
-    }
-
-    #[test]
-    fn selection_toggles_and_forgets_deleted_files() {
-        let mut c = Catalog::default();
-        c.toggle(CatalogItem::User(3));
-        c.toggle(CatalogItem::Builtin("pencil"));
-        assert!(c.is_selected(CatalogItem::User(3)));
-        c.toggle(CatalogItem::Builtin("pencil"));
-        assert_eq!(c.selected, [CatalogItem::User(3)]);
-        c.context = Some(CatalogItem::User(3));
-        c.forget(BrushKey::User(3));
-        assert!(c.selected.is_empty());
-        assert_eq!(c.context, None);
-    }
-}

@@ -9,7 +9,8 @@ use std::sync::Arc;
 
 use pigmentra_io::{LowSpace, SpaceGuard};
 
-const GIB: u64 = 1 << 30;
+#[doc(hidden)]
+pub const GIB: u64 = 1 << 30;
 /// 空けておく量の上限。容量の大きいボリュームで 5% が何十 GiB にもなって、空きに余裕があるのに書かなくなるのを防ぐ。
 const RESERVE_MAX: u64 = 10 * GIB;
 
@@ -34,7 +35,8 @@ pub fn system_probe() -> SpaceProbe {
 }
 
 /// 書く前の守り。新しく書くバイト数を足しても、空きが `reserve` を割らなければ通す。
-pub(crate) fn guard(probe: SpaceProbe, root: std::path::PathBuf) -> SpaceGuard {
+#[doc(hidden)]
+pub fn guard(probe: SpaceProbe, root: std::path::PathBuf) -> SpaceGuard {
     Arc::new(move |needed| {
         let Some(disk) = probe(&root) else {
             return Ok(());
@@ -61,7 +63,8 @@ fn existing_ancestor(path: &Path) -> Option<&Path> {
 // statvfs の欄の型は、64 ビットの Linux では u64、32 ビットでは u32。どちらでも同じ書き方で u64 にする
 #[cfg(target_os = "linux")]
 #[allow(clippy::unnecessary_cast)]
-fn probe_system(path: &Path) -> Option<DiskSpace> {
+#[doc(hidden)]
+pub fn probe_system(path: &Path) -> Option<DiskSpace> {
     use std::os::unix::ffi::OsStrExt;
     let target = std::ffi::CString::new(existing_ancestor(path)?.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
@@ -80,7 +83,8 @@ fn probe_system(path: &Path) -> Option<DiskSpace> {
 }
 
 #[cfg(windows)]
-fn probe_system(path: &Path) -> Option<DiskSpace> {
+#[doc(hidden)]
+pub fn probe_system(path: &Path) -> Option<DiskSpace> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -104,69 +108,8 @@ fn probe_system(path: &Path) -> Option<DiskSpace> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-fn probe_system(path: &Path) -> Option<DiskSpace> {
+#[doc(hidden)]
+pub fn probe_system(path: &Path) -> Option<DiskSpace> {
     let _ = existing_ancestor(path);
     None
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_reserve_is_one_gib_or_five_percent_whichever_is_larger() {
-        assert_eq!(reserve(10 * GIB), GIB);
-        assert_eq!(reserve(20 * GIB), GIB);
-        assert_eq!(reserve(100 * GIB), 5 * GIB);
-        assert_eq!(reserve(0), GIB);
-        assert_eq!(
-            reserve(1000 * GIB),
-            10 * GIB,
-            "容量が大きくても 10 GiB まで"
-        );
-        assert_eq!(reserve(u64::MAX), 10 * GIB);
-    }
-
-    #[test]
-    fn the_guard_refuses_only_when_the_write_would_drop_the_free_space_below_the_reserve() {
-        let at = |available: u64| -> SpaceGuard {
-            guard(
-                Arc::new(move |_| {
-                    Some(DiskSpace {
-                        total: 100 * GIB,
-                        available,
-                    })
-                }),
-                "x".into(),
-            )
-        };
-        // 予約は 5 GiB。ちょうどその空きが残るなら通す
-        assert!(at(5 * GIB + 10)(10).is_ok());
-        let refused = at(5 * GIB + 9)(10).unwrap_err();
-        assert_eq!(
-            refused,
-            LowSpace {
-                available: 5 * GIB + 9,
-                needed: 10,
-                reserve: 5 * GIB
-            }
-        );
-        // 書くものが無くても、すでに予約を割っているあいだは書かない
-        assert!(at(5 * GIB - 1)(0).is_err());
-        // 空きが分からなければ止めない
-        assert!(guard(Arc::new(|_| None), "x".into())(u64::MAX).is_ok());
-    }
-
-    #[test]
-    fn the_system_reports_a_volume_for_an_existing_folder_and_for_one_that_is_not_there_yet() {
-        let here = std::env::temp_dir();
-        let Some(disk) = probe_system(&here) else {
-            // 空きを答えない OS では、何も確かめないだけ
-            return;
-        };
-        assert!(disk.total > 0 && disk.available <= disk.total);
-        let later = probe_system(&here.join("pigmentra-space-not-there").join("deeper"))
-            .expect("遡って同じボリュームを見る");
-        assert_eq!(later.total, disk.total);
-    }
 }

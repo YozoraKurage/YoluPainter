@@ -14,9 +14,10 @@ use crate::userfiles::{self, FileError};
 /// 一覧の最大の件数。
 pub const MAX: usize = 10;
 /// ファイルの見出し（バージョンつき）。
-const HEADER: &str = "pigmentra-recent 1";
+#[doc(hidden)]
+pub const HEADER: &str = "pigmentra-recent 1";
 /// 読む行の数の上限（見出しの次から。書くのは `MAX` 行だけなので、余裕を見て）。
-const MAX_LINES: usize = 100;
+pub const MAX_LINES: usize = 100;
 /// 読むファイルの大きさの上限（10 件 × パス 1 本に十分）。
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
@@ -143,13 +144,15 @@ fn encode(items: &[PathBuf]) -> String {
 
 /// 文を読む。見出しが違えば None（読めないファイル）。読めない行（絶対パスでない）は読み飛ばし、同じファイルは落とす。`MAX` 件がそろったら
 /// 残りの行は読まない（起動を止めないため。同じファイルかを調べるたびにディスクへ尋ねる）。
-fn parse(text: &str) -> Option<Vec<PathBuf>> {
+#[doc(hidden)]
+pub fn parse(text: &str) -> Option<Vec<PathBuf>> {
     parse_with(text, userfiles::same_file)
 }
 
 /// `parse` の本体（同じファイルかの調べ方を受ける）。調べる行は、`MAX` 件がそろうまでと、`MAX_LINES` 行までに限る（このアプリが書くのは
 /// `MAX` 行だけ。同じパスが何千行も続く手編集のファイルでも、調べる数は上限で止まる）。
-fn parse_with(text: &str, mut same: impl FnMut(&Path, &Path) -> bool) -> Option<Vec<PathBuf>> {
+#[doc(hidden)]
+pub fn parse_with(text: &str, mut same: impl FnMut(&Path, &Path) -> bool) -> Option<Vec<PathBuf>> {
     let mut lines = text.lines();
     if lines.next()?.trim_end() != HEADER {
         return None;
@@ -168,63 +171,10 @@ fn parse_with(text: &str, mut same: impl FnMut(&Path, &Path) -> bool) -> Option<
 }
 
 /// 覚えてよいパスか（絶対パスで、1 行の UTF-8 に書ける）。
-fn usable(path: &Path) -> bool {
+#[doc(hidden)]
+pub fn usable(path: &Path) -> bool {
     path.is_absolute()
         && path
             .to_str()
             .is_some_and(|s| !s.is_empty() && !s.contains(['\n', '\r']))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_absolute_one_line_paths_are_remembered() {
-        assert!(usable(Path::new(&std::env::temp_dir().join("a.pgt"))));
-        assert!(!usable(Path::new("a.pgt")));
-        assert!(!usable(&std::env::temp_dir().join("a\nb.pgt")));
-        assert_eq!(parse("まちがい\nx"), None);
-        assert_eq!(parse(&format!("{HEADER}\nrelative.pgt\n")), Some(vec![]));
-    }
-
-    /// 同じファイルかの調べの数を数えながら読む。
-    fn counted(text: &str) -> (Vec<PathBuf>, usize) {
-        let mut calls = 0;
-        let items = parse_with(text, |a, b| {
-            calls += 1;
-            a == b
-        })
-        .unwrap();
-        (items, calls)
-    }
-
-    #[test]
-    fn a_file_with_thousands_of_lines_checks_only_a_bounded_number_of_files() {
-        let dir = std::env::temp_dir();
-        // 違うパスが数千行: 10 件がそろったところで止まる（調べは 0+1+…+9 回）
-        let mut text = format!("{HEADER}\n");
-        for n in 0..5000 {
-            text.push_str(&format!("{}\n", dir.join(format!("p{n}.pgt")).display()));
-        }
-        let (items, calls) = counted(&text);
-        assert_eq!(items.len(), MAX);
-        assert_eq!(items[0], dir.join("p0.pgt"));
-        assert_eq!(items[MAX - 1], dir.join(format!("p{}.pgt", MAX - 1)));
-        assert_eq!(calls, MAX * (MAX - 1) / 2);
-        // 同じパスが数千行: 件数がそろわなくても、読む行の上限で止まる
-        let mut text = format!("{HEADER}\n");
-        for _ in 0..5000 {
-            text.push_str(&format!("{}\n", dir.join("same.pgt").display()));
-        }
-        let (items, calls) = counted(&text);
-        assert_eq!(items, vec![dir.join("same.pgt")]);
-        assert!(calls <= MAX_LINES, "{calls}");
-        // 読めない行が数千行続いても、調べは起きない
-        let mut text = format!("{HEADER}\n");
-        for _ in 0..5000 {
-            text.push_str("relative.pgt\n");
-        }
-        assert_eq!(counted(&text), (vec![], 0));
-    }
 }

@@ -260,8 +260,9 @@ fn summary(lang: Lang, sections: &[(Channel, Vec<ExportNote>)]) -> String {
 }
 
 /// 確認のウィンドウの 1 行目の文（試験用）。
-#[cfg(test)]
-pub(crate) fn summary_for_test(lang: Lang, sections: &[(Channel, Vec<ExportNote>)]) -> String {
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub fn summary_for_test(lang: Lang, sections: &[(Channel, Vec<ExportNote>)]) -> String {
     summary(lang, sections)
 }
 
@@ -602,52 +603,5 @@ pub fn blocker_text(lang: Lang, doc: &Document, channel: Option<Channel>, b: &Bl
     match channel {
         Some(c) => format!("{}: {what}", channel_name(lang, doc, c)),
         None => what,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn expanded(cause: GradientExpansion) -> ExportNote {
-        ExportNote {
-            layer: "マップ".into(),
-            action: NoteAction::ExpandedGradientCurve {
-                cause,
-                colors: 6,
-                opacities: 2,
-                max_diff: 3,
-            },
-        }
-    }
-
-    /// 展開した理由の語は、使っているものだけ（値のカーブだけなら混色の語を出さない。混色だけならカーブの語を出さない）。
-    #[test]
-    fn the_expansion_note_names_only_what_the_gradient_map_used() {
-        let cases = [
-            (
-                GradientExpansion::Curve,
-                "カーブ → 停止点 色 6・不透明度 2",
-                "Curve → stops: 6 color, 2 opacity",
-            ),
-            (
-                GradientExpansion::Mixing,
-                "混色 → 停止点 色 6・不透明度 2",
-                "Mixing → stops: 6 color, 2 opacity",
-            ),
-            (
-                GradientExpansion::CurveAndMixing,
-                "カーブ・混色 → 停止点 色 6・不透明度 2",
-                "Curve/mixing → stops: 6 color, 2 opacity",
-            ),
-        ];
-        for (cause, ja, en) in cases {
-            let (what, how) = note_columns(Lang::Ja, &expanded(cause));
-            assert!(what.ends_with(ja), "{what}");
-            assert_eq!(how, "最大差 3");
-            let (what, how) = note_columns(Lang::En, &expanded(cause));
-            assert!(what.ends_with(en), "{what}");
-            assert_eq!(how, "Max diff 3");
-        }
     }
 }

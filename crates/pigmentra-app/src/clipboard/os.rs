@@ -145,7 +145,8 @@ impl OsClipboard for MemoryClipboard {
 }
 
 /// 読み出しの結果。
-type ReadResult = Result<Option<ClipImage>, OsClipboardError>;
+#[doc(hidden)]
+pub type ReadResult = Result<Option<ClipImage>, OsClipboardError>;
 
 /// 読み出しの答えを待つ長さ（画面を止める長さの上限。arboard の X11 は、持ち主が答えないと 4 秒待つ）。
 const READ_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -157,7 +158,8 @@ pub struct SystemClipboard {
     reads: Reads,
 }
 
-enum Job {
+#[doc(hidden)]
+pub enum Job {
     Write(ClipImage),
     Read(Sender<ReadResult>),
     Quit,
@@ -166,12 +168,13 @@ enum Job {
 /// 作業スレッドへの読み出しの頼みと、その答えの待ち。待つ長さを区切り、時間切れの読み出しがまだ続いているあいだは新しい頼みを
 /// 積まない（答えない持ち主に、貼るたびに読み出しが溜まらない）。
 #[derive(Default)]
-struct Reads {
-    pending: Option<Receiver<ReadResult>>,
+#[doc(hidden)]
+pub struct Reads {
+    pub pending: Option<Receiver<ReadResult>>,
 }
 
 impl Reads {
-    fn ask(&mut self, jobs: &Sender<Job>, timeout: Duration) -> ReadResult {
+    pub fn ask(&mut self, jobs: &Sender<Job>, timeout: Duration) -> ReadResult {
         let answer = match self.pending.take() {
             // 前の読み出しがまだ続いている: 新しく頼まず、その答えをもう一度待つ
             Some(answer) if matches!(answer.try_recv(), Err(TryRecvError::Empty)) => answer,
@@ -314,97 +317,5 @@ fn classify(error: arboard::Error) -> OsClipboardError {
         arboard::Error::ClipboardOccupied => OsClipboardError::Busy,
         arboard::Error::ConversionFailure => OsClipboardError::Unreadable,
         _ => OsClipboardError::Unavailable,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::Instant;
-
-    const SHORT: Duration = Duration::from_millis(30);
-
-    fn read_job(queue: &Receiver<Job>) -> Sender<ReadResult> {
-        match queue.try_recv() {
-            Ok(Job::Read(reply)) => reply,
-            _ => panic!("読み出しの頼みが積まれているはず"),
-        }
-    }
-
-    #[test]
-    fn a_read_that_is_answered_returns_the_answer() {
-        let (jobs, queue) = channel();
-        let image = ClipImage::new(1, 1, vec![1, 2, 3, 4]).unwrap();
-        let sent = image.clone();
-        let owner = std::thread::spawn(move || {
-            if let Ok(Job::Read(reply)) = queue.recv() {
-                let _ = reply.send(Ok(Some(sent)));
-            }
-        });
-        let mut reads = Reads::default();
-        assert_eq!(reads.ask(&jobs, Duration::from_secs(10)), Ok(Some(image)));
-        owner.join().unwrap();
-        assert!(reads.pending.is_none());
-    }
-
-    #[test]
-    fn a_read_nobody_answers_times_out_and_is_not_asked_again_while_it_lasts() {
-        let (jobs, queue) = channel();
-        let mut reads = Reads::default();
-        let started = Instant::now();
-        assert_eq!(
-            reads.ask(&jobs, SHORT),
-            Err(OsClipboardError::NotResponding)
-        );
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "待つ長さは区切られる"
-        );
-        let first = read_job(&queue);
-        // 続いている間に貼り直しても、頼みは積み上がらない
-        assert_eq!(
-            reads.ask(&jobs, SHORT),
-            Err(OsClipboardError::NotResponding)
-        );
-        assert!(queue.try_recv().is_err(), "2 つ目の頼みは積まない");
-        // 続いている頼みに、待っている間に答えが着けば、その答えを受け取る
-        let owner = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(20));
-            first.send(Ok(None)).unwrap();
-        });
-        assert_eq!(reads.ask(&jobs, Duration::from_secs(10)), Ok(None));
-        owner.join().unwrap();
-        assert!(queue.try_recv().is_err(), "新しい頼みは積んでいない");
-        assert!(reads.pending.is_none());
-    }
-
-    #[test]
-    fn an_answer_that_arrived_after_the_timeout_is_old_so_the_next_read_asks_afresh() {
-        let (jobs, queue) = channel();
-        let mut reads = Reads::default();
-        assert_eq!(
-            reads.ask(&jobs, SHORT),
-            Err(OsClipboardError::NotResponding)
-        );
-        let first = read_job(&queue);
-        first
-            .send(Ok(Some(ClipImage::new(1, 1, vec![9, 9, 9, 9]).unwrap())))
-            .unwrap();
-        // 待ち終わったあとに着いた答えは使わず、新しく頼む
-        assert_eq!(
-            reads.ask(&jobs, SHORT),
-            Err(OsClipboardError::NotResponding)
-        );
-        let _second = read_job(&queue);
-    }
-
-    #[test]
-    fn a_read_with_no_worker_left_is_unavailable() {
-        let (jobs, queue) = channel();
-        drop(queue);
-        assert_eq!(
-            Reads::default().ask(&jobs, SHORT),
-            Err(OsClipboardError::Unavailable)
-        );
     }
 }

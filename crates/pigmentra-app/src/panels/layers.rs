@@ -37,14 +37,16 @@ pub const LIST_TOP: f32 = TOP_MARGIN + TOP_HEIGHT + TOP_GAP + TOOLBAR_HEIGHT;
 /// 合成モードと不透明度を 2 行に積んだときの、パネルの上の端から一覧の上の端まで。
 pub const STACKED_LIST_TOP: f32 = LIST_TOP + TOP_HEIGHT + TOP_GAP;
 /// クリッピングしている行の縦の帯の幅（サムネイルの左、選んだ行の囲いから 1 px 離す）。
-const CLIPPING_MARK_WIDTH: f32 = 2.5;
+#[doc(hidden)]
+pub const CLIPPING_MARK_WIDTH: f32 = 2.5;
 /// 1 段の字下げ。
-const INDENT: f32 = 14.0;
+#[doc(hidden)]
+pub const INDENT: f32 = 14.0;
 /// 行の右端の印（描くチャンネルを使っていないレイヤー・パスレイヤー）の幅。
 const MARK_WIDTH: f32 = 20.0;
 
 /// 右から `slot` 番目（0 が右端）の印の左端が、行の右端から内へどれだけか。
-fn mark_inset(slot: usize) -> f32 {
+pub fn mark_inset(slot: usize) -> f32 {
     24.0 + MARK_WIDTH * slot as f32
 }
 
@@ -60,7 +62,8 @@ pub fn mask_effects_tip(lang: crate::lang::Lang, count: usize) -> String {
 
 /// 名前欄の右端が、行の右端から内へどれだけか（印が `marks` 個）。印が無いときと 1 つのときは同じ（1 つぶんの場所を空けておく）で、
 /// 2 つ並ぶときだけ 2 つ目のぶん狭める。
-fn name_right_inset(marks: usize) -> f32 {
+#[doc(hidden)]
+pub fn name_right_inset(marks: usize) -> f32 {
     26.0 + MARK_WIDTH * marks.saturating_sub(1) as f32
 }
 
@@ -76,7 +79,7 @@ pub enum ThumbSource {
 /// レイヤーのサムネイル（文書の版が変わったら作り直す。core はレイヤーごとの版を持たないので文書の版で見る。描いている間は毎フレーム）。
 #[derive(Default)]
 pub struct Thumbnails {
-    map: HashMap<(LayerId, ThumbSource), (u64, TextureHandle)>,
+    pub map: HashMap<(LayerId, ThumbSource), (u64, TextureHandle)>,
     /// 作り直した回数（試験用）。
     pub rebuilt: usize,
 }
@@ -114,7 +117,8 @@ fn thumb_has_pixels(doc: &Document, id: LayerId, source: ThumbSource) -> bool {
 }
 
 impl Thumbnails {
-    fn get(
+    #[doc(hidden)]
+    pub fn get(
         &mut self,
         ctx: &egui::Context,
         doc: &Document,
@@ -177,7 +181,8 @@ impl Thumbnails {
         self.map.get(&key).map(|(_, h)| h)
     }
 
-    fn retain(&mut self, doc: &Document) {
+    #[doc(hidden)]
+    pub fn retain(&mut self, doc: &Document) {
         self.map.retain(|(id, source), _| {
             doc.layer(*id)
                 .is_some_and(|l| *source != ThumbSource::Mask || l.mask().is_some())
@@ -1593,130 +1598,4 @@ fn layer_row(
     response.widget_info(|| {
         WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, &name)
     });
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_name_field_stops_next_to_the_marks_that_are_drawn() {
-        for marks in 1..=2 {
-            // いちばん左の印の左端のすぐ外（2 点の隙間）まで名前を出す。それ以上は空けない
-            let leftmost = mark_inset(marks - 1);
-            assert_eq!(name_right_inset(marks), leftmost + 2.0, "{marks} 個");
-        }
-        // 印が無いときは、1 つぶんの場所のまま（行の右端の余白）
-        assert_eq!(name_right_inset(0), name_right_inset(1));
-    }
-
-    /// 行の欄の並び（`layer_row` と同じ式）: (開閉の欄, サムネイル)。
-    fn columns(row: Rect, depth: usize, group: bool) -> (Rect, Rect) {
-        let x = row.left() + 4.0 + 24.0 + 4.0 + INDENT * depth as f32;
-        let fold = Rect::from_min_size(pos2(x, row.top() + 3.0), vec2(INDENT, row.height() - 6.0));
-        let thumb_x = if group { x + INDENT } else { x };
-        let thumb = Rect::from_min_size(
-            pos2(thumb_x, row.top() + 4.0),
-            vec2(row.height() - 8.0, row.height() - 8.0),
-        );
-        (fold, thumb)
-    }
-
-    #[test]
-    fn the_clipping_mark_sits_left_of_the_thumbnail_and_clear_of_the_selection_outline() {
-        let row = Rect::from_min_size(pos2(0.0, 100.0), vec2(300.0, ROW_HEIGHT));
-        let (fold, thumb) = columns(row, 0, false);
-        let mark = clipping_mark_rect(row, fold);
-        // 選んだ行の囲い（サムネイルを 2 点広げ、内側に 2 点の線）の外から 1 点離れる
-        let outline = thumb.expand(2.0);
-        assert!(mark.right() + 1.0 <= outline.left(), "{mark:?} {outline:?}");
-        assert!(!mark.intersects(outline));
-        assert_eq!(mark.width(), CLIPPING_MARK_WIDTH);
-        assert!(
-            mark.top() >= row.top() && mark.bottom() <= row.bottom(),
-            "{mark:?}"
-        );
-        // 字下げの深さに合わせて動く（サムネイルのすぐ左。同じ距離）
-        let (fold2, _) = columns(row, 1, false);
-        let moved = clipping_mark_rect(row, fold2);
-        assert_eq!(moved.right() - mark.right(), INDENT);
-    }
-
-    #[test]
-    fn the_clipping_mark_of_a_group_row_clears_the_fold_arrow_and_lines_up_with_a_layer_row() {
-        let row = Rect::from_min_size(pos2(0.0, 100.0), vec2(300.0, ROW_HEIGHT));
-        for depth in 0..3 {
-            let (layer_fold, layer_thumb) = columns(row, depth, false);
-            let (group_fold, group_thumb) = columns(row, depth, true);
-            let layer_mark = clipping_mark_rect(row, layer_fold);
-            let group_mark = clipping_mark_rect(row, group_fold);
-            assert_eq!(
-                group_mark, layer_mark,
-                "深さ {depth}: 同じ深さの行と帯が揃う"
-            );
-            assert!(
-                !group_mark.intersects(group_fold),
-                "{group_mark:?} {group_fold:?}"
-            );
-            assert!(
-                group_mark.right() + 1.0 <= group_thumb.expand(2.0).left()
-                    && group_mark.right() + 1.0 <= layer_thumb.expand(2.0).left(),
-                "{group_mark:?}"
-            );
-        }
-    }
-
-    #[test]
-    fn an_adjustment_row_shows_its_kinds_icon_and_falls_back_to_the_adjustment_layer_icon() {
-        assert_eq!(adjustment_icon(None), "texture");
-        for kind in AdjustmentKind::ALL {
-            assert_eq!(adjustment_icon(Some(&kind.settings())), kind.icon());
-        }
-        assert_eq!(m2::layer_kind_icon(LayerKind::Adjustment), "texture");
-    }
-
-    #[test]
-    fn thumbnails_follow_the_channel_and_forget_dead_layers() {
-        let mut app = AppState::new(32, 32);
-        let id = app.session.selected_layer.unwrap();
-        let ctx = egui::Context::default();
-        let mut thumbs = Thumbnails::default();
-        assert!(thumbs
-            .get(
-                &ctx,
-                &app.session.doc,
-                id,
-                16,
-                ThumbSource::Channel(Channel::Color)
-            )
-            .is_some());
-        let built = thumbs.rebuilt;
-        assert!(thumbs
-            .get(
-                &ctx,
-                &app.session.doc,
-                id,
-                16,
-                ThumbSource::Channel(Channel::Color)
-            )
-            .is_some());
-        assert_eq!(thumbs.rebuilt, built, "文書が変わらなければ作り直さない");
-        thumbs
-            .get(
-                &ctx,
-                &app.session.doc,
-                id,
-                16,
-                ThumbSource::Channel(Channel::Roughness),
-            )
-            .unwrap();
-        assert_eq!(thumbs.rebuilt, built + 1, "チャンネルごとに作る");
-        app.apply(Action::M2(Edit::AddMask(id)));
-        thumbs
-            .get(&ctx, &app.session.doc, id, 16, ThumbSource::Mask)
-            .unwrap();
-        app.apply(Action::M2(Edit::RemoveMask(id)));
-        thumbs.retain(&app.session.doc);
-        assert!(thumbs.map.keys().all(|(_, s)| *s != ThumbSource::Mask));
-    }
 }

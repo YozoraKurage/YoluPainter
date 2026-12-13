@@ -1511,7 +1511,8 @@ pub(crate) fn import_dropped(ctx: &egui::Context, state: &mut AppState, grid: Op
 }
 
 /// ファイルの名前に使えない文字を置き換える。
-fn file_stem(name: &str) -> String {
+#[doc(hidden)]
+pub fn file_stem(name: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| {
@@ -1637,38 +1638,5 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
             }
         }
         _ => {}
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::LayerId;
-
-    fn row(id: u128, is_group: bool) -> Row {
-        Row {
-            id: LayerId(id),
-            depth: 0,
-            is_group,
-        }
-    }
-
-    #[test]
-    fn gaps_and_group_frames_follow_the_row_thresholds() {
-        let rows = [row(3, false), row(2, true), row(1, false)];
-        assert_eq!(gap_or_group(&rows, 0.1), DropTarget::Gap(0));
-        assert_eq!(gap_or_group(&rows, 0.6), DropTarget::Gap(1));
-        assert_eq!(gap_or_group(&rows, 1.5), DropTarget::Into(LayerId(2)));
-        assert_eq!(gap_or_group(&rows, 1.9), DropTarget::Gap(2));
-        assert_eq!(gap_or_group(&rows, 2.9), DropTarget::Gap(3));
-        assert_eq!(gap_or_group(&rows, 9.0), DropTarget::Gap(3));
-    }
-
-    #[test]
-    fn file_names_lose_what_a_path_cannot_hold() {
-        assert_eq!(file_stem("a/b:c"), "a_b_c");
-        assert_eq!(file_stem("  "), "smart");
-        assert_eq!(file_stem("..."), "smart");
-        assert_eq!(file_stem("木目"), "木目");
     }
 }

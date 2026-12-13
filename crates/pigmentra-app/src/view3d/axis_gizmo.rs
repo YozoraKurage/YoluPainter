@@ -23,7 +23,8 @@ pub const SIZE: f32 = 84.0;
 /// 隅のアイコンの列との間。
 const GAP: f32 = 4.0;
 /// 中心から丸までの長さ。
-const REACH: f32 = 30.0;
+#[doc(hidden)]
+pub const REACH: f32 = 30.0;
 /// 正の向きの丸・負の向きの丸・真ん中の丸の半径。
 const BALL: f32 = 9.0;
 const NEG_BALL: f32 = 6.5;
@@ -276,74 +277,4 @@ fn paint(
         CENTER,
         Stroke::new(1.5, if hot { Color32::WHITE } else { t::TEXT_DIM }),
     );
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_core::geometry::DEFAULT_YAW;
-
-    fn camera(yaw: f32, pitch: f32) -> OrbitCamera {
-        OrbitCamera {
-            yaw,
-            pitch,
-            ..OrbitCamera::default()
-        }
-    }
-
-    #[test]
-    fn the_balls_follow_the_view_and_the_nearest_is_drawn_last() {
-        let r = Rect::from_min_size(pos2(100.0, 50.0), vec2(SIZE, SIZE));
-        let c = r.center();
-        // 正面から: +Y は上、+Z は真ん中で手前、+X は横（左手系で正面から見ると、モデルの右は画面の左）
-        let (yaw, pitch) = AxisView::Front.orientation();
-        let list = balls(&camera(yaw, pitch), c);
-        let at = |v: AxisView| list.iter().find(|b| b.view == v).unwrap().at;
-        assert!((at(AxisView::Top) - (c + vec2(0.0, -REACH))).length() < 1e-3);
-        assert!((at(AxisView::Bottom) - (c + vec2(0.0, REACH))).length() < 1e-3);
-        assert!((at(AxisView::Front) - c).length() < 1e-3);
-        assert!((at(AxisView::Right).y - c.y).abs() < 1e-3);
-        assert!((at(AxisView::Right).x - (c.x - REACH)).abs() < 1e-3);
-        assert!((at(AxisView::Left).x - (c.x + REACH)).abs() < 1e-3);
-        assert_eq!(list.last().unwrap().view, AxisView::Front, "手前が最後");
-        assert_eq!(list.first().unwrap().view, AxisView::Back, "奥が最初");
-        // 既定の斜めの視点: 全部の丸が、中心から REACH 以内
-        for b in balls(&camera(DEFAULT_YAW, 10.0), c) {
-            assert!(b.at.distance(c) <= REACH + 1e-3);
-        }
-    }
-
-    #[test]
-    fn the_center_wins_over_a_ball_on_it_and_balls_are_hit_front_first() {
-        let r = Rect::from_min_size(pos2(0.0, 0.0), vec2(SIZE, SIZE));
-        let (yaw, pitch) = AxisView::Front.orientation();
-        let cam = camera(yaw, pitch);
-        assert_eq!(hit(&cam, r, r.center()), Some(Part::Center));
-        assert_eq!(
-            hit(&cam, r, r.center() + vec2(0.0, -REACH)),
-            Some(Part::Axis(AxisView::Top))
-        );
-        assert_eq!(hit(&cam, r, r.min), None);
-        // 上から見ると、+Y が真ん中の奥（手前）で、正面（+Z）は画面の下
-        let (yaw, pitch) = AxisView::Top.orientation();
-        let cam = camera(yaw, pitch);
-        let front = balls(&cam, r.center())
-            .into_iter()
-            .find(|b| b.view == AxisView::Front)
-            .unwrap();
-        assert_eq!(hit(&cam, r, front.at), Some(Part::Axis(AxisView::Front)));
-    }
-
-    #[test]
-    fn every_part_has_a_name_in_both_languages() {
-        for lang in [Lang::Ja, Lang::En] {
-            for part in AxisView::ALL
-                .into_iter()
-                .map(Part::Axis)
-                .chain([Part::Center])
-            {
-                assert!(!name(part, lang).is_empty(), "{part:?}");
-            }
-        }
-    }
 }

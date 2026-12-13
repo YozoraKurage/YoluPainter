@@ -465,27 +465,3 @@ pub fn parse_rgb(s: &str) -> Option<u32> {
 pub fn manual_state_line(lang: Lang, count: usize) -> Option<String> {
     (count > 0).then(|| lang.f("region-n-manual-colors", &[("count", &Count(count))]))
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 手動の ID の色は .pgt に保存できる（正本の版 19 の塊）ので、状態の行は個数だけを言う。色が無ければ行も無い。
-    #[test]
-    fn the_manual_color_state_is_the_count_only() {
-        assert_eq!(manual_state_line(Lang::Ja, 0), None);
-        assert_eq!(manual_state_line(Lang::En, 0), None);
-        assert_eq!(
-            manual_state_line(Lang::Ja, 3).as_deref(),
-            Some("手動の色 3 個")
-        );
-        assert_eq!(
-            manual_state_line(Lang::En, 3).as_deref(),
-            Some("3 manual colors")
-        );
-        assert_eq!(
-            manual_state_line(Lang::En, 1).as_deref(),
-            Some("1 manual color")
-        );
-    }
-}

@@ -64,25 +64,3 @@ pub fn path_edit(lang: Lang, refusal: Refusal) -> String {
         Refusal::Invalid(why) => lang.core_error(&CoreError::InvalidArgument(why)),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn refusals_read_in_both_languages() {
-        for lang in Lang::ALL {
-            assert!(!during_stroke(lang).is_empty());
-        }
-        assert_eq!(during_stroke(Lang::Ja), "描いている間はできません。");
-        assert_eq!(during_stroke(Lang::En), "Not while drawing.");
-        assert_eq!(
-            read_only_set(Lang::Ja, "理由"),
-            "このテクスチャセットは読むだけです（理由）。"
-        );
-        assert_eq!(
-            read_only_set(Lang::En, "Waiting for inputs"),
-            "This texture set is read-only (Waiting for inputs)."
-        );
-    }
-}

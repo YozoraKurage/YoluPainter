@@ -212,9 +212,9 @@ jobs:
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-brush-sets -p pigmentra-protocol -p pigmentra-ops -p pigmentra-cli -- --test-threads=1
-      - name: アプリの単体試験（画面なし）
+      - name: アプリの API 試験（画面なし）
         if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --lib --locked -- --test-threads=1
+        run: cargo test -p pigmentra-app --test api --locked -- --test-threads=1
       # 結合試験は束（tests/<束>/main.rs）の中にあり、試験の名前は `<ファイル名>::<試験名>`。画面なしの試験は名前が `headless_` で始まる
       - name: 自動更新の統合試験（画面なし）
         if: ${{ !cancelled() }}
@@ -252,9 +252,9 @@ jobs:
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
         run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-brush-sets -p pigmentra-protocol -p pigmentra-ops -p pigmentra-cli -- --test-threads=1
-      - name: アプリの単体試験（画面なし）
+      - name: アプリの API 試験（画面なし）
         if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --lib --locked -- --test-threads=1
+        run: cargo test -p pigmentra-app --test api --locked -- --test-threads=1
       # Windows のジョブが回す、OS のロックとファイルの置換を使う画面なしの結合試験のうち、2 組（復旧のロックと、Live Link の受け渡しのフォルダ・ファイル）。
       # ほかの組（更新・ブラシの一覧・選択範囲・ポーズの保存）は、このジョブでは回さない（Linux の画面の試験が、同じ試験を Unix で回している）
       - name: 復旧と Live Link のファイルの受け渡しの試験（画面なし）

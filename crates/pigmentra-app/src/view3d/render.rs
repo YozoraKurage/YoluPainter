@@ -881,11 +881,12 @@ fn multisample(count: u32) -> wgpu::MultisampleState {
 
 /// 塗った絵のサンプラーの異方性の上限。斜めに見た面は、画面で縦と横の縮み方が違うので、等方のミップだと強く縮む側に合わせて全体が
 /// ぼやける。異方性フィルタリングは、縮みの小さい側の細かさを残す。wgpu の上限（16）まで。
-const PAINT_ANISOTROPY: u16 = 16;
+#[doc(hidden)]
+pub const PAINT_ANISOTROPY: u16 = 16;
 
 /// GPU が異方性フィルタリングを持つとき `wanted`（1〜16 に収める）、持たないとき 1。
 /// wgpu も持たない GPU では 1 に直すが、使っている値を確かめられるよう、ここで決める。
-fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
+pub fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
     if flags.contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING) {
         wanted.clamp(1, 16)
     } else {
@@ -899,7 +900,8 @@ fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
 ///
 /// 判定は wgpu のアダプターの種類（`device_type == Cpu`。lavapipe・WARP はこれで報告される）。Mesa の d3d12 の OpenGL が WARP の上で動くときのように、
 /// 種類が CPU と報告されないものは見分けられず、16 になりうる。
-fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
+#[doc(hidden)]
+pub fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
     if software {
         1
     } else {
@@ -912,7 +914,8 @@ fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
 ///
 /// 絵を読むサンプラーはこれだけ。環境のキューブ（`env_sampler`）は段を明示して読む（粗さからの `textureSampleLevel`）ので、異方性は効かない。
 /// ブルーム・影のサンプラーは絵ではなく、画面の効果と深さの比較。
-fn paint_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static> {
+#[doc(hidden)]
+pub fn paint_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
         label: Some("pigmentra-3d-paint"),
         address_mode_u: wgpu::AddressMode::Repeat,
@@ -3754,7 +3757,8 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// 世界 → 影のマップの (u, v, 深さ)（光のカメラ: 外接球に合わせた平行投影）。u・v は 0〜1、深さは 0〜1 で 0 が光の側、外接球の直径が 1。
 /// 光の向きに沿う軸が深さで、残る 2 軸は真上・真下からのときだけ基準の上を替える（Unity 版の PreviewShadowMap と同じ）。
-fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
+#[doc(hidden)]
+pub fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
     let forward = -to_light.try_normalize().unwrap_or(Vec3::Y);
     let up_ref = if forward.y.abs() > 0.99 {
         Vec3::Z
@@ -3775,92 +3779,4 @@ fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
             1.0,
         ),
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// ウィンドウの面は、先に溜めるフレームを 1 枚に絞る設定（`LOW_LATENCY` の溜め）で作る。同期は、既定（設定「垂直同期」が切）は待たず、入のときだけ待つ。
-    #[test]
-    fn the_window_surface_is_configured_for_low_latency_and_waits_for_vsync_only_when_asked() {
-        let latency = egui_wgpu::SurfaceConfig::LOW_LATENCY.desired_maximum_frame_latency;
-        assert_eq!(latency, Some(1));
-        for (vsync, mode) in [
-            (false, wgpu::PresentMode::AutoNoVsync),
-            (true, wgpu::PresentMode::AutoVsync),
-        ] {
-            let config = wgpu_configuration(vsync);
-            assert_eq!(config.surface.present_mode, mode, "vsync={vsync}");
-            assert_eq!(config.surface.desired_maximum_frame_latency, latency);
-            assert_eq!(config.surface, surface_config(vsync));
-            assert_ne!(config.surface, egui_wgpu::SurfaceConfig::HIGH_THROUGHPUT);
-        }
-        // 待たないほうが既定の形（設定の既定と同じ向き）
-        let default = surface_config(crate::settings::Settings::default().vsync);
-        assert_eq!(default.present_mode, wgpu::PresentMode::AutoNoVsync);
-    }
-
-    /// 塗った絵のサンプラー: 異方性は 16 まで、GPU が持たなければ 1。異方性を使うときは、wgpu が求める 3 つの補間がすべて Linear。
-    #[test]
-    fn the_paint_sampler_uses_anisotropy_only_when_the_adapter_has_it() {
-        let with = wgpu::DownlevelFlags::ANISOTROPIC_FILTERING;
-        let without = wgpu::DownlevelFlags::empty();
-        assert_eq!(supported_anisotropy(with, PAINT_ANISOTROPY), 16);
-        assert_eq!(supported_anisotropy(without, PAINT_ANISOTROPY), 1);
-        // 既定: 実 GPU は 16、持たない機材と CPU で描くアダプターは 1
-        assert_eq!(default_anisotropy(with, false), 16);
-        assert_eq!(default_anisotropy(without, false), 1);
-        assert_eq!(default_anisotropy(with, true), 1);
-        assert_eq!(default_anisotropy(without, true), 1);
-        // 範囲の外は 1〜16 に収める（0 は wgpu が断る値）
-        assert_eq!(supported_anisotropy(with, 0), 1);
-        assert_eq!(supported_anisotropy(with, 1), 1);
-        assert_eq!(supported_anisotropy(with, 64), 16);
-        for anisotropy in [1u16, 16] {
-            let d = paint_sampler_descriptor(anisotropy);
-            assert_eq!(d.anisotropy_clamp, anisotropy);
-            assert_eq!(d.mag_filter, wgpu::FilterMode::Linear);
-            assert_eq!(d.min_filter, wgpu::FilterMode::Linear);
-            assert_eq!(d.mipmap_filter, wgpu::MipmapFilterMode::Linear);
-            assert_eq!(d.address_mode_u, wgpu::AddressMode::Repeat);
-            assert_eq!(d.address_mode_v, wgpu::AddressMode::Repeat);
-        }
-    }
-
-    #[test]
-    fn the_shadow_matrix_fits_the_bounding_sphere_into_the_unit_cube() {
-        let (center, radius) = (Vec3::new(1.0, -2.0, 0.5), 3.0);
-        for light in [
-            Vec3::new(-0.3, 0.65, -0.7),
-            Vec3::Y,
-            Vec3::NEG_Y,
-            Vec3::new(1.0, 0.0, 0.0),
-        ] {
-            let l = light.normalize();
-            let m = shadow_matrix(center, radius, light);
-            let at = |p: Vec3| m.transform_point3(p);
-            let c = at(center);
-            assert!((c - Vec3::splat(0.5)).length() < 1e-5, "{light:?}: {c:?}");
-            // 光の側の端は深さ 0、反対の端は 1
-            assert!(at(center + l * radius).z.abs() < 1e-5, "{light:?}");
-            assert!((at(center - l * radius).z - 1.0).abs() < 1e-5, "{light:?}");
-            // 球の上のどの点も 0〜1 の箱に入る
-            for i in 0..64 {
-                let a = i as f32 * 0.7;
-                let p = center
-                    + radius
-                        * Vec3::new(a.sin() * (a * 1.9).cos(), (a * 1.3).sin(), a.cos())
-                            .normalize();
-                let q = at(p);
-                assert!(
-                    q.cmpge(Vec3::splat(-1e-5)).all() && q.cmple(Vec3::splat(1.0 + 1e-5)).all(),
-                    "{light:?}: {p:?} → {q:?}"
-                );
-            }
-            // 光に直交する 2 軸は直交で、深さと混ざらない（u・v は光の向きに依らない）
-            let step = at(center + l * 0.5) - c;
-            assert!(step.x.abs() < 1e-5 && step.y.abs() < 1e-5, "{step:?}");
-        }
-    }
 }

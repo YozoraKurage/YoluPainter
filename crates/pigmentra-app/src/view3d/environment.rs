@@ -64,7 +64,8 @@ fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t
 }
 
-fn srgb3(c: [f32; 3]) -> Vec3 {
+#[doc(hidden)]
+pub fn srgb3(c: [f32; 3]) -> Vec3 {
     Vec3::new(
         srgb_to_linear(c[0]),
         srgb_to_linear(c[1]),
@@ -206,14 +207,16 @@ pub struct CubeLevel {
 }
 
 impl CubeLevel {
-    fn new(size: u32) -> CubeLevel {
+    #[doc(hidden)]
+    pub fn new(size: u32) -> CubeLevel {
         CubeLevel {
             size,
             texels: vec![Vec3::ZERO; (6 * size * size) as usize],
         }
     }
 
-    fn index(&self, face: usize, x: u32, y: u32) -> usize {
+    #[doc(hidden)]
+    pub fn index(&self, face: usize, x: u32, y: u32) -> usize {
         (face as u32 * self.size * self.size + y * self.size + x) as usize
     }
 
@@ -265,7 +268,8 @@ pub struct Baked {
     pub sh: [Vec3; 9],
 }
 
-fn radical_inverse(mut bits: u32) -> f32 {
+#[doc(hidden)]
+pub fn radical_inverse(mut bits: u32) -> f32 {
     bits = bits.rotate_left(16);
     bits = ((bits & 0x5555_5555) << 1) | ((bits & 0xAAAA_AAAA) >> 1);
     bits = ((bits & 0x3333_3333) << 2) | ((bits & 0xCCCC_CCCC) >> 2);
@@ -427,7 +431,8 @@ fn basis(i: usize, d: Vec3) -> f32 {
 
 /// キューブの 1 つの mip から、拡散の色（照度 / π）の SH を作る（Unity 版の `Project`: c_i = 帯の畳み込み × ∫ L Y_i dω × 正規化の定数。
 /// 一様な 1 の環境で c0 = 1）。画素の立体角は面の上の位置から正確に出す。
-fn project_sh(level: &CubeLevel) -> [Vec3; 9] {
+#[doc(hidden)]
+pub fn project_sh(level: &CubeLevel) -> [Vec3; 9] {
     let n = level.size as usize;
     let mut sums = [[0.0f64; 3]; 9];
     for face in 0..6 {
@@ -482,163 +487,5 @@ impl Baked {
         } else {
             lerp3(lo, self.mips[b].sample(d), mip - mip.floor())
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::view3d::brdf::evaluate_sh;
-
-    fn close3(a: Vec3, b: Vec3, tol: f32) -> bool {
-        (a - b).abs().max_element() <= tol
-    }
-
-    #[test]
-    fn face_table_round_trips_through_every_texel_of_every_face() {
-        for face in 0..6 {
-            for &(s, t) in &[
-                (-0.9, -0.9),
-                (0.3, -0.6),
-                (0.0, 0.0),
-                (0.8, 0.7),
-                (-0.4, 0.95),
-            ] {
-                let d = face_direction(face, s, t);
-                let (f, u, v) = direction_to_face(d);
-                assert_eq!(f, face, "{d:?}");
-                assert!((u - 0.5 * (s + 1.0)).abs() < 1e-5, "{face}: u {u} vs {s}");
-                assert!((v - 0.5 * (t + 1.0)).abs() < 1e-5, "{face}: v {v} vs {t}");
-            }
-        }
-        // 軸の向き: +Y は面 2 の真ん中、−Z は面 5
-        assert_eq!(direction_to_face(Vec3::Y).0, 2);
-        assert_eq!(direction_to_face(Vec3::NEG_Z).0, 5);
-    }
-
-    #[test]
-    fn uniform_environment_has_unit_sh_and_flat_mips() {
-        let level = {
-            let mut l = CubeLevel::new(8);
-            l.texels.fill(Vec3::ONE);
-            l
-        };
-        // 8² の面では画素の立体角を中心の値で代表させる誤差が 0.4%（焼きで使う 32² では 0.03%）
-        let sh = project_sh(&level);
-        assert!((sh[0].x - 1.0).abs() < 8e-3, "c0 = {:?}", sh[0]);
-        for (i, c) in sh.iter().enumerate().skip(1) {
-            assert!(c.abs().max_element() < 4e-3, "c{i} = {c:?}");
-        }
-        // どの向きでも拡散は 1
-        for d in [Vec3::X, Vec3::NEG_Y, Vec3::new(1.0, 1.0, 1.0).normalize()] {
-            assert!(close3(evaluate_sh(&sh, d), Vec3::ONE, 1e-2));
-        }
-    }
-
-    #[test]
-    fn sky_bakes_to_the_zenith_horizon_and_ground_colors() {
-        let colors = SkyColors::default();
-        let baked = bake(&Source::Sky(colors));
-        assert_eq!(baked.mips.len(), MIP_COUNT as usize);
-        assert_eq!(baked.mips[0].size, FACE_SIZE);
-        assert_eq!(baked.mips[6].size, FACE_SIZE >> 6);
-        let up = baked.sample(Vec3::Y, 0.0);
-        let zenith = srgb3(colors.zenith);
-        assert!(close3(up, zenith, 0.03), "天頂 {up:?} vs {zenith:?}");
-        let down = baked.sample(Vec3::NEG_Y, 0.0);
-        assert!(close3(down, srgb3(colors.ground), 0.02), "地面 {down:?}");
-        // 地平線の真上は sqrt の勾配が立つので、行の境目の向きは上下の平均（地平線の色の少し下）になる
-        let horizon = baked.sample(Vec3::Z, 0.0);
-        assert!(
-            close3(horizon, srgb3(colors.horizon), 0.08),
-            "地平線 {horizon:?}"
-        );
-        // 拡散の環境光: 上を向く面は空の色（青い）、下を向く面は暗い
-        let top = evaluate_sh(&baked.sh, Vec3::Y);
-        let bottom = evaluate_sh(&baked.sh, Vec3::NEG_Y);
-        assert!(top.z > top.x && top.x > bottom.x, "{top:?} {bottom:?}");
-        assert!(top.max_element() < 1.0 && bottom.min_element() >= 0.0);
-        // 粗い mip でも天頂は空の色に寄ったまま（面積の広い空）
-        let rough = baked.sample(Vec3::Y, 6.0);
-        assert!(rough.z > rough.x, "{rough:?}");
-    }
-
-    #[test]
-    fn convolution_blurs_a_bright_light_and_keeps_its_energy() {
-        let baked = bake(&Source::Studio);
-        // 正面右上の面光源（方位 150°・高さ 40°）の真ん中
-        let (az, el) = (150f32.to_radians(), 40f32.to_radians());
-        let d = Vec3::new(az.sin() * el.cos(), el.sin(), az.cos() * el.cos());
-        let sharp = baked.sample(d, 0.0);
-        assert!(sharp.x > 5.0, "面光源の真ん中は明るい: {sharp:?}");
-        // 粗くするほど面光源の真ん中は暗く、まわりは明るくなる
-        let mut last = sharp.x;
-        for mip in 1..=6 {
-            let v = baked.sample(d, mip as f32).x;
-            assert!(v <= last * 1.02, "mip {mip}: {v} > {last}");
-            last = v;
-        }
-        // エネルギー: 粗さ最大の mip の全体の平均は、元の全体の平均とほぼ同じ（立体角で重みを付ける）
-        let mean = |level: &CubeLevel| -> f32 {
-            let n = level.size as usize;
-            let (mut sum, mut total) = (0.0, 0.0);
-            for face in 0..6 {
-                for y in 0..n {
-                    for x in 0..n {
-                        let s = 2.0 * (x as f32 + 0.5) / n as f32 - 1.0;
-                        let t = 2.0 * (y as f32 + 0.5) / n as f32 - 1.0;
-                        let w = 1.0 / (1.0 + s * s + t * t).powf(1.5);
-                        sum += level.texels[level.index(face, x as u32, y as u32)].y * w;
-                        total += w;
-                    }
-                }
-            }
-            sum / total
-        };
-        let (m0, m6) = (mean(&baked.mips[0]), mean(&baked.mips[6]));
-        assert!(
-            (m6 / m0 - 1.0).abs() < 0.2,
-            "元の平均 {m0}、最も粗い段の平均 {m6}"
-        );
-        // SH の拡散: 光源の側へ向く面のほうが、反対を向く面より明るい
-        let toward = evaluate_sh(&baked.sh, d);
-        let away = evaluate_sh(&baked.sh, -d);
-        assert!(toward.x > away.x * 1.5, "{toward:?} {away:?}");
-    }
-
-    #[test]
-    fn mip_bytes_are_half_floats_in_upload_order() {
-        let baked = bake(&Source::Sky(SkyColors::default()));
-        for mip in [0usize, 3, 6] {
-            let bytes = baked.mip_bytes(mip);
-            assert_eq!(bytes.len(), baked.mips[mip].texels.len() * 8);
-        }
-        let bytes = baked.mip_bytes(0);
-        let first = f16::from_le_bytes([bytes[0], bytes[1]]).to_f32();
-        assert!((first - baked.mips[0].texels[0].x).abs() < 1e-3);
-        assert_eq!(
-            f16::from_le_bytes([bytes[6], bytes[7]]).to_f32(),
-            1.0,
-            "A は 1"
-        );
-    }
-
-    #[test]
-    fn radical_inverse_is_the_van_der_corput_sequence() {
-        assert_eq!(radical_inverse(0), 0.0);
-        assert_eq!(radical_inverse(1), 0.5);
-        assert_eq!(radical_inverse(2), 0.25);
-        assert_eq!(radical_inverse(3), 0.75);
-    }
-
-    #[test]
-    #[ignore = "計測（cargo test -p pigmentra-app --lib environment -- --ignored --nocapture）"]
-    fn measure_bake() {
-        let started = std::time::Instant::now();
-        let _ = bake(&Source::Studio);
-        println!(
-            "環境の焼き: {:.0} ms",
-            started.elapsed().as_secs_f64() * 1000.0
-        );
     }
 }

@@ -19,7 +19,8 @@ pub fn staging_dir() -> Option<PathBuf> {
     })
 }
 
-fn staging_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+#[doc(hidden)]
+pub fn staging_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let absolute = |key: &str| env(key).filter(|p| p.is_absolute());
     let base = match os {
         "windows" => absolute("LOCALAPPDATA")?,
@@ -47,7 +48,8 @@ pub fn another_instance_running() -> bool {
 }
 
 /// `processes`（番号と実行ファイルのパス。パスが分からない物は None）に、自分（`own`）以外で `exe` を動かしている物があるか。
-fn runs_elsewhere(
+#[doc(hidden)]
+pub fn runs_elsewhere(
     exe: &Path,
     own: u32,
     processes: impl IntoIterator<Item = (u32, Option<PathBuf>)>,
@@ -59,7 +61,8 @@ fn runs_elsewhere(
 
 /// 同じファイルを指すパスか。名前が違えばファイルを見ずに断り、同じ名前なら実体のパス（シンボリックリンク・8.3 名などをたどった形）で
 /// 比べる。実体が取れないときは、見かけのパスを（Windows は大小を区別せず `\\?\` と `/` を揃えて）比べる。
-fn same_file(a: &Path, b: &Path) -> bool {
+#[doc(hidden)]
+pub fn same_file(a: &Path, b: &Path) -> bool {
     if a.file_name().map(file_key) != b.file_name().map(file_key) {
         return false;
     }
@@ -90,7 +93,8 @@ fn path_key(path: &Path) -> String {
 
 /// 動いているプロセスの番号と、実行ファイルの完全なパス（取れない物は None）。
 #[cfg(windows)]
-fn running_processes() -> Vec<(u32, Option<PathBuf>)> {
+#[doc(hidden)]
+pub fn running_processes() -> Vec<(u32, Option<PathBuf>)> {
     use windows::Win32::System::ProcessStatus::EnumProcesses;
     let mut ids = vec![0u32; 1024];
     loop {
@@ -166,7 +170,8 @@ fn running_processes() -> Vec<(u32, Option<PathBuf>)> {
 }
 
 /// 開く URL は https の、見える ASCII だけ（OS の「開く」へ渡すので、変な文字を通さない）。
-fn checked_url(url: &str) -> io::Result<&str> {
+#[doc(hidden)]
+pub fn checked_url(url: &str) -> io::Result<&str> {
     if url.starts_with("https://") && url.bytes().all(|b| b.is_ascii_graphic()) {
         Ok(url)
     } else {
@@ -250,193 +255,4 @@ pub fn open_page(url: &str) -> io::Result<()> {
         let _ = child.wait();
     });
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_https_urls_are_opened() {
-        assert!(checked_url("https://github.com/o/r/releases/tag/v1.0.0").is_ok());
-        for bad in [
-            "http://github.com",
-            "file:///etc/passwd",
-            "calc.exe",
-            "https://a b",
-            "https://日本",
-            "",
-        ] {
-            assert!(checked_url(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn an_installed_copy_is_the_one_with_an_uninstaller_beside_it() {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/update-launch-tests")
-            .join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("pigmentra.exe");
-        std::fs::write(&exe, b"exe").unwrap();
-        assert!(!is_installed_copy(&exe));
-        std::fs::write(dir.join("uninstall.exe"), b"u").unwrap();
-        assert!(is_installed_copy(&exe));
-        assert!(!is_installed_copy(Path::new("pigmentra.exe")));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    fn temp_dir(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/update-launch-tests")
-            .join(format!("{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn another_instance_is_a_process_other_than_this_one_running_the_same_exe() {
-        let dir = temp_dir("peers");
-        let exe = dir.join("pigmentra.exe");
-        let copy = dir.join("portable").join("pigmentra.exe");
-        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
-        std::fs::write(&exe, b"exe").unwrap();
-        std::fs::write(&copy, b"exe").unwrap();
-        let elsewhere = dir.join("other.exe");
-        std::fs::write(&elsewhere, b"other").unwrap();
-        let own = 100;
-        let run = |list: Vec<(u32, Option<PathBuf>)>| runs_elsewhere(&exe, own, list);
-        // 自分だけ・一覧が空・パスが取れない・別の exe・別の場所の同じ名前（ポータブル版）は、別の起動に数えない
-        assert!(!run(vec![]));
-        assert!(!run(vec![(own, Some(exe.clone()))]));
-        assert!(!run(vec![(7, None)]));
-        assert!(!run(vec![(7, Some(elsewhere.clone()))]));
-        assert!(!run(vec![(7, Some(copy.clone()))]));
-        // 自分のほかに、同じ exe を動かしている物が 1 つでもあれば、別の起動がある
-        assert!(run(vec![(own, Some(exe.clone())), (7, Some(exe.clone()))]));
-        assert!(run(vec![
-            (7, None),
-            (8, Some(elsewhere)),
-            (9, Some(exe.clone()))
-        ]));
-        // 同じファイルを指す別の書き方（. や .. を通る）も同じ exe
-        let roundabout = dir.join("portable").join("..").join("pigmentra.exe");
-        assert!(run(vec![(7, Some(roundabout))]));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn windows_paths_are_compared_without_case_and_separator_differences() {
-        // 実体の無いパスでも、見かけの違い（大小・区切り・\\?\）だけなら同じとみなす
-        let a = Path::new(r"C:\Users\me\AppData\Local\Programs\Pigmentra\pigmentra.exe");
-        assert!(same_file(
-            a,
-            Path::new(r"c:/users/ME/appdata/local/programs/pigmentra/PIGMENTRA.EXE")
-        ));
-        assert!(same_file(
-            a,
-            Path::new(r"\\?\C:\Users\me\AppData\Local\Programs\Pigmentra\pigmentra.exe")
-        ));
-        assert!(!same_file(
-            a,
-            Path::new(r"C:\Users\me\Desktop\pigmentra.exe")
-        ));
-    }
-
-    /// 本物の別プロセスを立てて、プロセスの一覧から見つかり、終われば見つからなくなることを確かめる（Linux は /proc、Windows は
-    /// EnumProcesses・QueryFullProcessImageNameW。それ以外の OS は一覧を取らないので確かめない）。
-    #[cfg(any(windows, target_os = "linux"))]
-    #[test]
-    fn a_real_second_process_of_the_same_exe_is_found_until_it_ends() {
-        let dir = temp_dir("real");
-        let exe = dir.join(if cfg!(windows) {
-            "sleeper.exe"
-        } else {
-            "sleeper"
-        });
-        // 試験の実行ファイル自身を別の名前の別のパスに置いて動かす（同じ場所に置けなければ写す）。
-        let this = std::env::current_exe().unwrap();
-        if std::fs::hard_link(&this, &exe).is_err() {
-            std::fs::copy(&this, &exe).unwrap();
-        }
-        let mut child = std::process::Command::new(&exe)
-            .args([
-                "--exact",
-                "update::launch::tests::sleeper_for_the_real_process_test",
-                "--nocapture",
-            ])
-            .env("PIGMENTRA_SLEEPER", "1")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .unwrap();
-        let own = std::process::id();
-        // 起動してパスが取れるようになるまで少し待つ
-        let found = (0..100).any(|_| {
-            if runs_elsewhere(&exe, own, running_processes()) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            false
-        });
-        child.kill().unwrap();
-        child.wait().unwrap();
-        let gone = (0..100).any(|_| {
-            if !runs_elsewhere(&exe, own, running_processes()) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-            false
-        });
-        std::fs::remove_dir_all(&dir).unwrap();
-        assert!(found, "動いている別のプロセスが見つからない");
-        assert!(gone, "終わったプロセスが見つかり続ける");
-    }
-
-    /// 上の試験が別プロセスとして立てる側。環境変数が無いときは何もせず終わる（通常の試験の一覧では何も起こさない）。
-    #[cfg(any(windows, target_os = "linux"))]
-    #[test]
-    fn sleeper_for_the_real_process_test() {
-        if std::env::var_os("PIGMENTRA_SLEEPER").is_some() {
-            std::thread::sleep(std::time::Duration::from_secs(60));
-        }
-    }
-
-    #[test]
-    fn the_staging_folder_is_per_user_and_named_for_the_uninstaller() {
-        if let Some(dir) = staging_dir() {
-            assert!(dir.ends_with("Pigmentra/updates") || dir.ends_with(r"Pigmentra\updates"));
-            assert!(dir.is_absolute());
-        }
-    }
-
-    #[test]
-    fn macos_keeps_no_staging_folder_because_it_downloads_nothing() {
-        // Windows ではドライブが無い道は絶対の道にならないので、`C:` を付けて絶対の道にする
-        let abs = |path: &str| {
-            PathBuf::from(if cfg!(windows) {
-                format!("C:{path}")
-            } else {
-                path.to_owned()
-            })
-        };
-        let home = |key: &str| (key == "HOME").then(|| abs("/Users/u"));
-        assert_eq!(staging_for("macos", home), None);
-        // ほかの OS は今までどおり（Linux は XDG か ~/.cache）
-        assert_eq!(
-            staging_for("linux", home),
-            Some(abs("/Users/u/.cache/Pigmentra/updates"))
-        );
-        let xdg = |key: &str| (key == "XDG_CACHE_HOME").then(|| abs("/var/cache/u"));
-        assert_eq!(
-            staging_for("linux", xdg),
-            Some(abs("/var/cache/u/Pigmentra/updates"))
-        );
-        // 相対の環境変数は使わない
-        let relative = |key: &str| (key == "XDG_CACHE_HOME").then(|| PathBuf::from("cache"));
-        assert_eq!(staging_for("linux", relative), None);
-    }
 }

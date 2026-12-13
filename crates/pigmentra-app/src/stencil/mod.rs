@@ -12,8 +12,9 @@
 //! 段にはならない（塗ったストロークは 1 回の Undo）。
 
 use pigmentra_core::Reason;
-mod frame;
-mod input;
+#[doc(hidden)]
+pub mod frame;
+pub mod input;
 mod overlay;
 
 use std::path::{Path, PathBuf};

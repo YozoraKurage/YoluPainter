@@ -17,11 +17,12 @@
 //! テストでは `AppState::recovery_enable` に一時フォルダを渡して使う（何もしなければ復旧は動かず、ディスクに触れない）。
 
 mod capture;
-mod pool;
-mod quota;
-mod settings;
-mod space;
-mod text;
+#[doc(hidden)]
+pub mod pool;
+pub mod quota;
+pub mod settings;
+pub mod space;
+pub mod text;
 pub mod window;
 mod writer;
 

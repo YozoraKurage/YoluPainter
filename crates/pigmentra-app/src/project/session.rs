@@ -47,7 +47,7 @@ pub struct Session {
 
 impl Session {
     /// 文書 `doc`（選んだレイヤーは `selected_layer`）とテクスチャセット `sets` の、まだファイルの無いプロジェクト `project_name`。
-    pub(crate) fn new(
+    pub fn new(
         mut doc: Document,
         selected_layer: Option<LayerId>,
         sets: TextureSets,
@@ -92,7 +92,8 @@ impl Session {
 
     /// 今の文書を `doc` に替えて、文書の世代を進める。返すのは前の文書。画面の途中の状態を新しい文書に合わせるのは
     /// `AppState::install_document`。
-    pub(crate) fn install(&mut self, mut doc: Document) -> Document {
+    #[doc(hidden)]
+    pub fn install(&mut self, mut doc: Document) -> Document {
         // 入れる文書の今の中身を保存した所とする（読み込んだ直後の整え・しまっていた文書。保存していない変更は、外れるときに文書の外の印へ
         // 移してある）
         doc.mark_saved();
@@ -108,8 +109,9 @@ impl Session {
 
     /// 文書の世代だけを進める（テストが、同じ `Document` のまま中身を替えたことにして、キャンバスの表示に前の合成を捨てさせる）。
     /// アプリの中で世代を進めるのは [`Session::install`] だけ。
-    #[cfg(test)]
-    pub(crate) fn advance_doc_epoch(&mut self) {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn advance_doc_epoch(&mut self) {
         self.doc_epoch = self.doc_epoch.wrapping_add(1);
     }
 
@@ -152,78 +154,11 @@ impl Session {
     }
 
     /// プロジェクトの名乗りを初期化する（ファイルとの結び付きを空に、名前を `name` に、保存先のフォルダーを無しに、変更の印を下ろす）。
-    pub(crate) fn reset_identity(&mut self, name: String) {
+    #[doc(hidden)]
+    pub fn reset_identity(&mut self, name: String) {
         self.project = None;
         self.project_name = name;
         self.save_folder = None;
         self.clear_modified();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn session() -> Session {
-        let (doc, first) = crate::state::blank_document(64, 64);
-        let sets = TextureSets::first_in(&doc, crate::lang::Lang::Ja);
-        Session::new(doc, first, sets, "名称未設定".into())
-    }
-
-    #[test]
-    fn install_advances_doc_epoch_and_returns_previous_document() {
-        let mut s = session();
-        let before = s.doc_epoch();
-        let old_id = s.doc.id();
-        let (doc, _) = crate::state::blank_document(32, 32);
-        let new_id = doc.id();
-        let previous = s.install(doc);
-        assert_eq!(previous.id(), old_id);
-        assert_eq!(s.doc.id(), new_id);
-        assert_eq!(s.doc_epoch(), before + 1);
-    }
-
-    #[test]
-    fn mark_modified_if_changed_leaves_mark_when_revision_is_same() {
-        let mut s = session();
-        let before = s.doc.revision();
-        s.mark_modified_if_changed(before);
-        assert!(!s.is_modified());
-        s.doc.add_layer("追加").unwrap();
-        s.mark_modified_if_changed(before);
-        assert!(s.is_modified());
-        s.clear_modified();
-        assert!(!s.is_modified());
-    }
-
-    #[test]
-    fn reset_identity_clears_name_folder_file_and_mark() {
-        let mut s = session();
-        s.project_name = "作品".into();
-        s.save_folder = Some(std::path::PathBuf::from("/tmp/x"));
-        let sample = include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../pigmentra-io/tests/fixtures/format1.pgt"
-        ));
-        s.project = Some(ProjectFile {
-            path: std::path::PathBuf::from("/tmp/x/作品.pgt"),
-            target: None,
-            original: std::sync::Arc::new(pigmentra_io::Project::read(sample).unwrap()),
-        });
-        s.mark_modified();
-        s.reset_identity("新しい".into());
-        assert!(s.project.is_none());
-        assert_eq!(s.project_name, "新しい");
-        assert!(s.save_folder.is_none());
-        assert!(!s.is_modified());
-    }
-
-    #[test]
-    fn bump_project_epoch_advances_by_one() {
-        let mut s = session();
-        assert_eq!(s.project_epoch(), 0);
-        s.bump_project_epoch();
-        s.bump_project_epoch();
-        assert_eq!(s.project_epoch(), 2);
     }
 }

@@ -14,17 +14,3 @@ pub struct Outbox {
     /// 小さな知らせの出し方の状態（どの文をいつから出したか・消したか）。描くのは `toast::show`。
     pub toast: crate::toast::Toast,
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 3 欄の初期値が、`AppState::new` が入れていた値（頼み無し・戻さない・知らせの既定）と同じ。
-    #[test]
-    fn the_initial_values_match_what_app_state_new_used_to_set() {
-        let o = Outbox::default();
-        assert!(o.dialog_request.is_none());
-        assert!(!o.reset_layout);
-        assert_eq!(o.toast, crate::toast::Toast::default());
-    }
-}

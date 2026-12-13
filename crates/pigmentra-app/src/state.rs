@@ -22,12 +22,13 @@ use crate::view3d::View3dState;
 
 pub mod canvas_bar;
 pub mod key;
-mod outbox;
-mod services;
+#[doc(hidden)]
+pub mod outbox;
+pub mod services;
 mod ui_slot;
 mod ui_state;
 pub mod ui_store;
-mod waker;
+pub mod waker;
 pub use outbox::Outbox;
 pub use services::Services;
 pub use ui_slot::UiSlot;
@@ -1925,119 +1926,5 @@ pub fn blend_name(mode: BlendMode) -> &'static str {
         BlendMode::DarkerColor => "カラー比較（暗）",
         BlendMode::LighterColor => "カラー比較（明）",
         BlendMode::PassThrough => "通過",
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_shift_hold_stays_on_the_pressed_point_then_locks_the_first_direction_to_45_degrees() {
-        let mut hold = ShiftHold {
-            origin: (100.0, 100.0),
-            locks: true,
-            direction: None,
-        };
-        // 押した点のぶれ（画面の点で数画素まで）は、向きも点も動かさない
-        assert_eq!(hold.constrain((103.0, 101.0), true), Some((100.0, 100.0)));
-        assert_eq!(hold.direction, None);
-        // 超えて動いた最初の向きを 45° 刻みに丸めて固定し、その線の上へ落とす
-        let (x, y) = hold.constrain((140.0, 112.0), false).unwrap();
-        assert!(
-            (x - 140.0).abs() < 1e-9 && y.abs() > 0.0 && (y - 100.0).abs() < 1e-9,
-            "{x} {y}"
-        );
-        let direction = hold.direction.expect("向きを決めた");
-        assert!((direction.0 - 1.0).abs() < 1e-9 && direction.1.abs() < 1e-9);
-        // 向きを決めたあとは、近くへ戻っても向きを変えない
-        let (x, y) = hold.constrain((130.0, 150.0), true).unwrap();
-        assert!(
-            (x - 130.0).abs() < 1e-9 && (y - 100.0).abs() < 1e-9,
-            "{x} {y}"
-        );
-        // 斜めは 45°
-        let mut diagonal = ShiftHold {
-            origin: (0.0, 0.0),
-            locks: true,
-            direction: None,
-        };
-        let (x, y) = diagonal.constrain((50.0, 40.0), false).unwrap();
-        assert!(
-            (x - 45.0).abs() < 1e-9 && (y - 45.0).abs() < 1e-9,
-            "{x} {y}"
-        );
-    }
-
-    #[test]
-    fn a_shift_hold_from_a_previous_end_lets_go_when_it_moves_past_the_jitter() {
-        let mut hold = ShiftHold {
-            origin: (100.0, 100.0),
-            locks: false,
-            direction: None,
-        };
-        assert_eq!(hold.constrain((102.0, 100.0), true), Some((100.0, 100.0)));
-        // 前の終点からの線は押した点で終わっている: 超えて動いたら、続きは普通に描く
-        assert_eq!(hold.constrain((140.0, 112.0), false), None);
-    }
-
-    #[test]
-    fn hsv_round_trip_and_hex() {
-        for c in [
-            [1.0, 0.0, 0.0],
-            [0.2, 0.6, 0.4],
-            [0.5, 0.5, 0.5],
-            [0.0, 0.0, 1.0],
-        ] {
-            let (h, s, v) = rgb_to_hsv(c[0], c[1], c[2]);
-            let (r, g, b) = hsv_to_rgb(h, s, v);
-            assert!((r - c[0]).abs() < 1e-5 && (g - c[1]).abs() < 1e-5 && (b - c[2]).abs() < 1e-5);
-        }
-        assert_eq!(to_hex([1.0, 0.5, 0.0, 1.0]), "FF8000");
-        assert_eq!(parse_hex("#f80"), Some([1.0, 136.0 / 255.0, 0.0]));
-        assert_eq!(parse_hex("00FF00cc"), Some([0.0, 1.0, 0.0]));
-        assert_eq!(parse_hex("#12345"), None);
-    }
-
-    #[test]
-    fn hue_survives_grey_and_black() {
-        let mut c = ColorState::default();
-        c.set_hue(0.3);
-        c.pick_sv(1.0, 1.0);
-        c.pick_sv(0.0, 0.0); // 黒にしても
-        assert!((c.hue - 0.3).abs() < 1e-6); // 色相は残る
-        c.pick_sv(1.0, 1.0);
-        let (h, _, _) = rgb_to_hsv(c.main[0], c.main[1], c.main[2]);
-        assert!((h - 0.3).abs() < 1e-4);
-    }
-
-    #[test]
-    fn layer_actions() {
-        let mut s = AppState::new(64, 64);
-        let first = s.session.selected_layer.unwrap();
-        s.apply(Action::NewLayer);
-        let second = s.session.selected_layer.unwrap();
-        assert_ne!(first, second);
-        assert_eq!(s.session.doc.layers().len(), 2);
-        s.apply(Action::LayerDown);
-        assert_eq!(s.session.doc.layers()[0].id(), second);
-        s.apply(Action::DeleteLayer);
-        assert_eq!(s.session.doc.layers().len(), 1);
-        assert_eq!(s.session.selected_layer, Some(first));
-        s.apply(Action::DeleteLayer);
-        assert_eq!(s.session.doc.layers().len(), 1, "最後のレイヤーは消さない");
-        s.apply(Action::Undo);
-        assert_eq!(s.session.doc.layers().len(), 2);
-    }
-
-    #[test]
-    fn recent_colors_move_to_front() {
-        let mut c = ColorState::default();
-        for v in [0.1, 0.2, 0.1] {
-            c.set_main([v, 0.0, 0.0, 1.0]);
-            c.remember();
-        }
-        assert_eq!(c.recent.len(), 2);
-        assert_eq!(c.recent[0][0], 0.1);
     }
 }

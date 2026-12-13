@@ -636,7 +636,7 @@ pub struct PigmentraApp {
     frame_probe: Option<Box<dyn FnMut(FramePoint)>>,
     /// 最後のフレームのドックのタブのボタンの矩形（試験用。ドックのタブは読み上げの名前を持たない）。
     pub tab_rects: HashMap<Tab, Rect>,
-    link: LiveLink,
+    pub link: LiveLink,
     /// 外からの操作（MCP のクライアント・コマンドライン）を受ける（設定「外からの操作を受ける」が入っている間だけ 127.0.0.1 で待つ）。
     ops: McpServer,
     /// ファイルのウィンドウ・確認のウィンドウを開くか（eframe のウィンドウだけ。テストでは開かず、頼みを `state.outbox.dialog_request` に残す）。
@@ -696,7 +696,8 @@ pub struct PigmentraApp {
 }
 
 mod detached;
-mod gpu_lost;
+#[doc(hidden)]
+pub mod gpu_lost;
 #[doc(hidden)]
 pub use gpu_lost::FramePoint;
 /// GPU でエラーが起きて終わるときのプロセスの終了コード（`gpu_lost`）。
@@ -2930,7 +2931,10 @@ fn canvas_backend(setting: crate::settings::Compositing) -> crate::canvas::gpu::
 
 /// 起動の引数（実行ファイルの名前のあと）が .pgt ならそのパス。関連付けとエクスプローラーの「プログラムから開く」が渡す形。
 /// 無い・開けないファイルでも渡す（黙って空の画面を出さず、開く処理が理由を知らせる）。.pgt 以外は開かない。
-fn startup_project(args: impl Iterator<Item = std::ffi::OsString>) -> Option<std::path::PathBuf> {
+#[doc(hidden)]
+pub fn startup_project(
+    args: impl Iterator<Item = std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(args.skip(1).find(|arg| arg != "--livelink")?);
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pgt") || e.eq_ignore_ascii_case("ylp"))
@@ -2938,7 +2942,8 @@ fn startup_project(args: impl Iterator<Item = std::ffi::OsString>) -> Option<std
 }
 
 /// 起動時の状態の帯の知らせ（既定へ戻した設定の理由。あれば全部）。ペンを受けていることは知らせない（状態の文を帯に出さない）。
-fn startup_message(lang: crate::lang::Lang, problems: &[Problem]) -> Option<String> {
+#[doc(hidden)]
+pub fn startup_message(lang: crate::lang::Lang, problems: &[Problem]) -> Option<String> {
     let parts: Vec<String> = problems.iter().map(|p| p.text(lang)).collect();
     (!parts.is_empty()).then(|| parts.join(" "))
 }
@@ -3078,204 +3083,5 @@ impl eframe::App for PigmentraApp {
 
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
         egui::Rgba::from(t::WINDOW_BG).to_array()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::lang::Lang;
-
-    fn exchange_folder(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("yl-start-{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir.join("LiveLink")
-    }
-
-    #[test]
-    fn live_link_startup_obeys_settings_and_explicit_launch_flag() {
-        let ctx = egui::Context::default();
-        for (i, (enabled, flag, expected)) in [
-            (true, false, true),
-            (false, false, false),
-            (false, true, true),
-            (true, true, true),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let mut app = PigmentraApp::with_state(AppState::new(64, 64), PenInput::detached());
-            let root = exchange_folder(&i.to_string());
-            app.link.set_folder(root.clone()).unwrap();
-            app.state.prefs.settings.livelink_on_startup = enabled;
-            app.state.message = "起動時の知らせ".into();
-            let mut args = vec![std::ffi::OsString::from("pigmentra")];
-            if flag {
-                args.push("--livelink".into());
-            }
-            app.start_live_link(&ctx, args.into_iter());
-            assert_eq!(app.state.services.link.is_on(), expected);
-            assert_eq!(app.state.message, "起動時の知らせ");
-            assert_eq!(
-                root.join("presence.json").is_file(),
-                expected,
-                "起きている印"
-            );
-            drop(app);
-            assert!(!root.join("presence.json").exists(), "終わると印を消す");
-            let _ = std::fs::remove_dir_all(root.parent().unwrap());
-        }
-    }
-
-    #[test]
-    fn live_link_startup_with_an_unusable_folder_shows_failure() {
-        let ctx = egui::Context::default();
-        let root = exchange_folder("file");
-        std::fs::create_dir_all(root.parent().unwrap()).unwrap();
-        std::fs::write(&root, b"not a folder").unwrap();
-        let mut app = PigmentraApp::with_state(AppState::new(64, 64), PenInput::detached());
-        app.link.set_folder(root.clone()).unwrap();
-        app.start_live_link(&ctx, ["pigmentra"].into_iter().map(Into::into));
-        assert!(matches!(
-            app.state.services.link.status,
-            crate::livelink::LinkStatus::Failed(_)
-        ));
-        assert!(app.state.services.link.tooltip(Lang::Ja).lines().count() >= 2);
-        let _ = std::fs::remove_dir_all(root.parent().unwrap());
-    }
-
-    #[test]
-    fn live_link_flag_preserves_project_arguments_in_either_order() {
-        for args in [
-            vec!["pigmentra", "--livelink", "sample.pgt"],
-            vec!["pigmentra", "sample.pgt", "--livelink"],
-        ] {
-            assert_eq!(
-                startup_project(args.into_iter().map(Into::into)),
-                Some("sample.pgt".into())
-            );
-        }
-        assert_eq!(
-            startup_project(["pigmentra", "--livelink"].into_iter().map(Into::into)),
-            None
-        );
-    }
-
-    #[test]
-    fn only_an_existing_pgt_argument_opens_at_startup() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/startup-arg-tests")
-            .join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let project = dir.join("A.PGT");
-        let other = dir.join("a.png");
-        std::fs::write(&project, b"x").unwrap();
-        std::fs::write(&other, b"x").unwrap();
-        let args = |list: &[&std::path::Path]| {
-            std::iter::once(std::ffi::OsString::from("pigmentra"))
-                .chain(list.iter().map(|p| p.as_os_str().to_owned()))
-                .collect::<Vec<_>>()
-                .into_iter()
-        };
-        assert_eq!(startup_project(args(&[&project])), Some(project.clone()));
-        assert_eq!(startup_project(args(&[])), None);
-        assert_eq!(startup_project(args(&[&other])), None);
-        // 無い .pgt も渡す（開く処理が「開けません」を知らせる）
-        let missing = dir.join("missing.pgt");
-        assert_eq!(startup_project(args(&[&missing])), Some(missing));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    fn startup_app(args: &[&std::path::Path]) -> PigmentraApp {
-        let mut app =
-            PigmentraApp::with_state(crate::state::AppState::new(64, 64), PenInput::detached());
-        app.open_startup_project(
-            std::iter::once(std::ffi::OsString::from("pigmentra"))
-                .chain(args.iter().map(|p| p.as_os_str().to_owned())),
-        );
-        app
-    }
-
-    #[test]
-    fn a_pgt_argument_opens_through_the_app_and_a_bad_one_says_why() {
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/startup-open-tests")
-            .join(std::process::id().to_string());
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        // 保存した .pgt を、引数で開く
-        let project = dir.join("Opened.pgt");
-        let mut source = crate::state::AppState::new(64, 64);
-        source.apply(Action::SaveProjectAs(project.clone()));
-        assert!(!source.session.is_modified(), "{}", source.message);
-        let app = startup_app(&[&project]);
-        assert_eq!(
-            app.state
-                .session
-                .project
-                .as_ref()
-                .map(|p| p.path().to_path_buf()),
-            Some(project.clone())
-        );
-        assert!(
-            !app.state.message.contains("開けません"),
-            "{}",
-            app.state.message
-        );
-        // 壊れた .pgt・無い .pgt は、開かずに理由を知らせる（元の文書はそのまま）
-        let broken = dir.join("Broken.pgt");
-        std::fs::write(&broken, b"not a project").unwrap();
-        for bad in [broken, dir.join("missing.pgt")] {
-            let app = startup_app(&[&bad]);
-            assert!(app.state.session.project.is_none(), "{}", bad.display());
-            assert!(
-                app.state.message.contains("を開けません（"),
-                "{}: {}",
-                bad.display(),
-                app.state.message
-            );
-        }
-        // .pgt ではない引数・引数なしは、何も開かず、知らせもない
-        let other = dir.join("a.png");
-        std::fs::write(&other, b"x").unwrap();
-        for args in [vec![other.as_path()], Vec::new()] {
-            let app = startup_app(&args);
-            assert!(app.state.session.project.is_none() && app.state.message.is_empty());
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn startup_message_keeps_all_notices() {
-        assert_eq!(startup_message(Lang::Ja, &[]), None);
-        assert_eq!(
-            startup_message(Lang::En, &[Problem::Unreadable]).as_deref(),
-            Some("Cannot read the settings.")
-        );
-        assert_eq!(
-            startup_message(Lang::En, &[Problem::Language("x".into())]).as_deref(),
-            Some("Cannot read the language setting.")
-        );
-        // 読めなかった設定の理由が 2 つ以上なら全部
-        let both = startup_message(
-            Lang::Ja,
-            &[
-                Problem::Language("x".into()),
-                Problem::Invalid {
-                    key: "cpu_threads",
-                    value: "0".into(),
-                },
-                Problem::Backups("-2".into()),
-            ],
-        )
-        .unwrap();
-        assert!(
-            both.contains("言語の設定を読めません")
-                && both.contains("CPU のスレッド")
-                && both.contains("退避を残す数")
-                && !both.contains("Windows Ink"),
-            "{both}"
-        );
     }
 }

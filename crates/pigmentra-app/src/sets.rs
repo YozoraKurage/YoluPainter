@@ -744,8 +744,9 @@ impl AppState {
     /// 今の文書を別のものに替えた（`doc` に別の `Document` を入れた）ことを知らせる。同じ文書 ID の別の中身（保存した ID が戻る
     /// .pgt や PSD の読み直し）でも、キャンバスの表示は前の文書の合成をここで捨てる。アプリの中の入れ替えは `install_document`
     /// （`Session::install` が世代を進める）を通るので、これを呼ぶのはテストだけ。
-    #[cfg(test)]
-    pub(crate) fn document_replaced(&mut self) {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn document_replaced(&mut self) {
         self.session.advance_doc_epoch();
         crate::features::document_replaced(self);
     }
@@ -753,7 +754,8 @@ impl AppState {
     /// 何も触っていないセット（`index`）の文書を、同じセット（uid・名前・鍵はそのまま）のまま別の文書に替える。履歴は持ち越さない。
     /// 表示（拡大・位置）と選んでいるレイヤーは、新しい文書の大きさに合わせて既定に戻す。Live Link が、何も触っていない最初のセットを元の絵の
     /// 大きさで作り直すときに使う（触っていないことは呼ぶ側が確かめる）。
-    pub(crate) fn swap_untouched_set_document(&mut self, index: usize, doc: Document) {
+    #[doc(hidden)]
+    pub fn swap_untouched_set_document(&mut self, index: usize, doc: Document) {
         self.eyedrop.sample_cache = None;
         if let Some(set) = self.session.sets.get_mut(index) {
             // 新しく作るセットと同じく、セットの ID は文書の ID と同じ値
@@ -1410,12 +1412,13 @@ impl AppState {
 }
 
 /// 試験の支え: 今の文書を替える口の試験（`install_document`）が、前の文書を指す画面の途中の状態を立てて、戻ったことを確かめる。
-#[cfg(test)]
-pub(crate) mod install_testing {
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub mod install_testing {
     use crate::state::{AppState, OpenPopup, PopupKind};
 
     /// 名前の変更・レイヤーのドラッグ・ポップアップ・効果の選びを、今の文書のレイヤーに向けて立て、レイヤーの欄をずらす。
-    pub(crate) fn stir(app: &mut AppState) {
+    pub fn stir(app: &mut AppState) {
         let layer = app
             .session
             .selected_layer
@@ -1437,7 +1440,8 @@ pub(crate) mod install_testing {
     }
 
     /// 前の文書を指す途中の状態が戻った。
-    pub(crate) fn assert_settled(app: &AppState, what: &str) {
+    #[doc(hidden)]
+    pub fn assert_settled(app: &AppState, what: &str) {
         assert!(app.ui.renaming.is_none(), "{what}: 名前の変更");
         assert!(app.ui.layer_drag.is_none(), "{what}: レイヤーのドラッグ");
         assert!(app.ui.popup.is_none(), "{what}: ポップアップ");
@@ -1445,444 +1449,9 @@ pub(crate) mod install_testing {
     }
 
     /// 表示を既定から動かす。
-    pub(crate) fn zoom(app: &mut AppState) -> crate::canvas::view::ViewState {
+    #[doc(hidden)]
+    pub fn zoom(app: &mut AppState) -> crate::canvas::view::ViewState {
         app.view.zoom = 3.0;
         app.view
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::model::SceneModel;
-    use pigmentra_protocol::{ChannelRoute, MeshData, Model, Submesh, TextureProperty};
-
-    fn asset(name: &str, guid: char, file_id: i64) -> LinkKey {
-        LinkKey::Material {
-            name: name.into(),
-            asset: Some((std::iter::repeat_n(guid, 32).collect(), file_id)),
-        }
-    }
-    fn named(name: &str) -> LinkKey {
-        LinkKey::Material {
-            name: name.into(),
-            asset: None,
-        }
-    }
-
-    #[test]
-    fn matching_follows_the_unity_order() {
-        let a = material_from_link(&asset("Skin", 'a', 2100000));
-        let renamed = material_from_link(&asset("OldName", 'b', 7));
-        let unassigned = MaterialRef::Unassigned;
-        let hair = MaterialRef::Material {
-            name: "hair".into(),
-            asset: None,
-        };
-        let slot = MaterialRef::PendingSlot(1);
-        let orphan = MaterialRef::Material {
-            name: "Gone".into(),
-            asset: None,
-        };
-        let sets = [&orphan, &slot, &hair, &unassigned, &renamed, &a].map(std::slice::from_ref);
-        let materials = [
-            asset("Skin", 'a', 2100000), // 識別子で a
-            asset("NewName", 'b', 7),    // 名前が変わっても識別子で renamed
-            LinkKey::Unassigned,         // unassigned
-            named("Hair"),               // 大文字小文字を区別せずに hair
-            named("Eye"),                // スロット 1 のマテリアル → slot
-            named("Extra"),              // どれにも合わない → 新しいセット
-        ];
-        let slots = [0, 4, 5];
-        let got = match_materials(&sets, &materials, &slots);
-        assert_eq!(
-            got,
-            [
-                Some((5, 0)),
-                Some((4, 0)),
-                Some((3, 0)),
-                Some((2, 0)),
-                Some((1, 0)),
-                None
-            ]
-        );
-    }
-
-    #[test]
-    fn one_material_gets_one_set_and_exact_names_win() {
-        let upper = MaterialRef::Material {
-            name: "Skin".into(),
-            asset: None,
-        };
-        let lower = MaterialRef::Material {
-            name: "skin".into(),
-            asset: None,
-        };
-        // 小文字のセットが先にあっても、同じ名前のセットが先に取る
-        let got = match_materials(
-            &[&lower, &upper].map(std::slice::from_ref),
-            &[named("Skin"), named("SKIN")],
-            &[],
-        );
-        assert_eq!(got, [Some((1, 0)), Some((0, 0))]);
-        // 2 つのセットが同じスロットを指しても、1 つだけが付く
-        let s0 = MaterialRef::PendingSlot(0);
-        let s0b = MaterialRef::PendingSlot(0);
-        let got = match_materials(
-            &[&s0, &s0b].map(std::slice::from_ref),
-            &[named("Body")],
-            &[0],
-        );
-        assert_eq!(got, [Some((0, 0))]);
-        // 識別子の違うアセットは名前で付く（アセットを複製して GUID が変わった など）
-        let old = material_from_link(&asset("Body", 'c', 1));
-        let got = match_materials(&[std::slice::from_ref(&old)], &[asset("Body", 'd', 1)], &[]);
-        assert_eq!(got, [Some((0, 0))]);
-    }
-
-    fn info(key: LinkKey, size: u32) -> MaterialInfo {
-        MaterialInfo {
-            key,
-            shader: "Standard".into(),
-            textures: vec![TextureProperty {
-                name: "_MainTex".into(),
-                width: size,
-                height: size / 2,
-            }],
-            routes: vec![ChannelRoute {
-                channel: channel::COLOR,
-                property: "_MainTex".into(),
-            }],
-        }
-    }
-
-    fn scene(materials: Vec<MaterialInfo>) -> SceneModel {
-        let n = materials.len() as u32;
-        SceneModel::from_link(&Model {
-            generation: 1,
-            name: "試し".into(),
-            materials,
-            meshes: vec![MeshData {
-                key: "0".into(),
-                name: "Body".into(),
-                skinned: false,
-                positions: vec![[0.0; 3]; 3],
-                normals: vec![],
-                uv0: vec![],
-                submeshes: (0..n)
-                    .map(|m| Submesh {
-                        material: m,
-                        indices: vec![0, 1, 2],
-                    })
-                    .collect(),
-            }],
-        })
-    }
-
-    #[test]
-    fn sizes_follow_the_color_texture() {
-        assert_eq!(size_for(&info(named("a"), 1000)), 1024);
-        assert_eq!(size_for(&info(named("a"), 100)), 256);
-        assert_eq!(size_for(&info(named("a"), 9000)), 4096);
-        assert_eq!(size_for(&info(named("a"), 0)), DEFAULT_DOCUMENT_SIZE);
-        let mut no_route = info(named("a"), 512);
-        no_route.routes.clear();
-        assert_eq!(size_for(&no_route), DEFAULT_DOCUMENT_SIZE);
-    }
-
-    #[test]
-    fn set_ids_are_the_document_ids_as_written_by_pigmentra_io() {
-        let (doc, _) = crate::state::blank_document(32, 32);
-        let native = pigmentra_io::NativeDocument::from_core(&doc).unwrap();
-        assert_eq!(guid_string(doc.id()), native.id());
-        assert_eq!(guid_string(1), "00000000-0000-0000-0000-000000000001");
-    }
-
-    #[test]
-    fn names_do_not_collide_ignoring_case() {
-        let taken = ["Skin", "skin 2", "Hair"];
-        assert_eq!(unique_name("SKIN", taken.iter().copied()), "SKIN 3");
-        assert_eq!(unique_name("Eye", taken.iter().copied()), "Eye");
-        let mut s = AppState::new(64, 64);
-        s.session.model = Some(scene(vec![
-            info(named("Skin"), 256),
-            info(named("skin"), 256),
-        ]));
-        s.bind_model();
-        let names: Vec<&str> = s.session.sets.iter().map(|x| x.name.as_str()).collect();
-        assert_eq!(names, ["Skin", "skin 2"], "同じ名前の別のマテリアル");
-        let uid = s.session.sets.get(1).unwrap().uid;
-        assert!(s.rename_set(uid, "SKIN").is_err());
-        assert!(s.rename_set(uid, "Skin2").is_ok());
-    }
-
-    #[test]
-    fn the_first_set_takes_slot_zero_and_keeps_what_was_painted() {
-        let mut s = AppState::new(64, 64);
-        let painted = s.session.doc.id();
-        s.session.model = Some(scene(vec![
-            info(asset("Skin", 'a', 5), 512),
-            info(LinkKey::Unassigned, 0),
-        ]));
-        let report = s.bind_model();
-        assert_eq!(report.matched, 1);
-        assert_eq!(report.created, ["Unassigned"]);
-        assert!(report.unmatched.is_empty());
-        assert_eq!(s.session.sets.len(), 2);
-        let first = s.session.sets.get(0).unwrap();
-        assert_eq!(first.name, "Skin", "自動の名前はマテリアルの名前に付け直す");
-        assert_eq!(
-            first.materials[0],
-            material_from_link(&asset("Skin", 'a', 5))
-        );
-        assert_eq!(first.bound, [0]);
-        assert_eq!(
-            s.session.doc.id(),
-            painted,
-            "最初のセットの文書（描いたもの）はそのまま"
-        );
-        assert_eq!(s.session.doc.width(), 64, "大きさも変えない");
-        let second = s.session.sets.get(1).unwrap();
-        assert_eq!(second.bound, [1]);
-        assert_eq!(s.set_doc(1).width(), DEFAULT_DOCUMENT_SIZE);
-        assert_eq!(s.set_for_material(1), Some(1));
-    }
-
-    #[test]
-    fn a_set_keeps_the_keys_of_its_materials_and_binds_only_those_the_model_has() {
-        let mut s = AppState::new(64, 64);
-        s.session.model = Some(scene(vec![
-            info(named("Face"), 256),
-            info(named("Ear"), 256),
-            info(named("Body"), 256),
-        ]));
-        s.bind_model();
-        assert_eq!(s.session.sets.len(), 3);
-        // Ear を Face のセットへ移し、Ear のセットを外す
-        let ear = s.session.sets.get(1).unwrap().materials[0].clone();
-        s.session.sets.get_mut(0).unwrap().materials.push(ear);
-        let uid = s.session.sets.get(1).unwrap().uid;
-        s.remove_sets(&[uid]).unwrap();
-        s.bind_model_only();
-        assert_eq!(s.session.sets.get(0).unwrap().bound, [0, 1]);
-        assert_eq!(s.session.sets.current().bound_set().as_slice(), [0, 1]);
-        assert_eq!(s.set_for_material(1), Some(0), "Ear の面はこのセット");
-        assert_eq!(s.bound_material_names(0), ["Face", "Ear"]);
-        // Ear の無いモデルに替える: 組から Ear だけが外れ、鍵は残る（Ear のあるモデルに戻せば付く）
-        s.session.model = Some(scene(vec![
-            info(named("Body"), 256),
-            info(named("Face"), 256),
-        ]));
-        let report = s.bind_model_only();
-        assert!(report.unmatched.is_empty());
-        let face = s.session.sets.get(0).unwrap();
-        assert_eq!(face.bound, [1]);
-        assert_eq!(face.materials.len(), 2, "見つからない鍵も残す");
-        assert_eq!(s.session.sets.get(1).unwrap().bound, [0]);
-        // どれも無いモデル: 全部外れてマテリアルなしの行（描いた物は消さない）
-        s.session.model = Some(scene(vec![info(named("Tail"), 256)]));
-        let report = s.bind_model_only();
-        assert_eq!(report.unmatched, ["Face", "Body"]);
-        assert!(s.session.sets.get(0).unwrap().bound.is_empty());
-        assert_eq!(s.session.sets.len(), 2);
-        // 戻すと、両方にまた付く
-        s.session.model = Some(scene(vec![
-            info(named("Face"), 256),
-            info(named("Ear"), 256),
-            info(named("Body"), 256),
-        ]));
-        s.bind_model_only();
-        assert_eq!(s.session.sets.get(0).unwrap().bound, [0, 1]);
-    }
-
-    #[test]
-    fn the_closed_form_lists_up_to_three_names_and_shortens_the_rest() {
-        let fits = |_: &str| true;
-        assert_eq!(
-            materials_label(crate::lang::Lang::Ja, &["Face"], fits),
-            "Face"
-        );
-        assert_eq!(
-            materials_label(crate::lang::Lang::Ja, &["Face", "Ear"], fits),
-            "Face, Ear"
-        );
-        assert_eq!(
-            materials_label(
-                crate::lang::Lang::Ja,
-                &["Body", "Cloth", "Hair", "Tongue"],
-                fits
-            ),
-            "Body ほか 3"
-        );
-        assert_eq!(
-            materials_label(
-                crate::lang::Lang::En,
-                &["Body", "Cloth", "Hair", "Tongue"],
-                fits
-            ),
-            "Body +3"
-        );
-        // 入りきらなければ、3 つまででも短く
-        assert_eq!(
-            materials_label(crate::lang::Lang::En, &["Face", "Ear"], |_| false),
-            "Face +1"
-        );
-    }
-
-    #[test]
-    fn switching_swaps_the_document_and_remembers_the_view() {
-        let mut s = AppState::new(64, 64);
-        s.session.model = Some(scene(vec![info(named("A"), 256), info(named("B"), 512)]));
-        s.bind_model();
-        let a = s.session.doc.id();
-        s.view.zoom = 3.0;
-        s.apply(crate::state::Action::NewLayer);
-        let a_layer = s.session.selected_layer;
-        assert_eq!(s.switch_set(1), Ok(()));
-        assert_eq!(s.session.sets.current_index(), 1);
-        assert_eq!(s.session.doc.width(), 512);
-        assert_ne!(s.session.doc.id(), a);
-        assert_eq!(s.view.zoom, 1.0, "新しいセットは画面に合わせた表示");
-        assert!(
-            crate::state::is_starter_shape(&s.session.doc),
-            "モデルのマテリアルから作るセットは初めの形"
-        );
-        assert_eq!(
-            s.session.selected_layer,
-            s.session.doc.layers().last().map(|l| l.id()),
-            "選ぶのは空のレイヤー"
-        );
-        assert_eq!(s.set_doc(0).id(), a);
-        s.switch_set(0).unwrap();
-        assert_eq!(s.session.doc.id(), a);
-        assert_eq!(s.view.zoom, 3.0);
-        assert_eq!(s.session.selected_layer, a_layer);
-        assert!(s.switch_set(5).is_err());
-    }
-
-    #[test]
-    fn switching_is_refused_while_stroking() {
-        let mut s = AppState::new(64, 64);
-        s.session.model = Some(scene(vec![info(named("A"), 256), info(named("B"), 256)]));
-        s.bind_model();
-        let layer = s.session.selected_layer.unwrap();
-        let brush = s.stroke_settings(false);
-        s.session.stroke = Some(s.session.doc.begin_stroke(layer, &brush).unwrap());
-        assert!(s.switch_set(1).is_err());
-        assert_eq!(s.session.sets.current_index(), 0);
-        let stroke = s.session.stroke.take().unwrap();
-        s.session.doc.cancel_stroke(stroke);
-        assert!(s.switch_set(1).is_ok());
-    }
-
-    #[test]
-    fn unmatched_sets_stay_with_their_keys() {
-        let mut s = AppState::new(64, 64);
-        s.session.model = Some(scene(vec![info(named("A"), 256)]));
-        s.bind_model();
-        s.session.model = Some(scene(vec![info(named("B"), 256)]));
-        let report = s.bind_model();
-        assert_eq!(report.created, ["B"]);
-        assert_eq!(report.unmatched, ["A"]);
-        let a = s.session.sets.get(0).unwrap();
-        assert_eq!(a.bound, Vec::<u32>::new());
-        assert_eq!(
-            a.materials[0],
-            MaterialRef::Material {
-                name: "A".into(),
-                asset: None
-            },
-            "合わないセットの鍵は変えない"
-        );
-        // モデルを戻せばまた付く（新しいセットは作らない）
-        s.session.model = Some(scene(vec![info(named("A"), 256)]));
-        let report = s.bind_model();
-        assert_eq!((report.matched, report.created.len()), (1, 0));
-        assert_eq!(s.session.sets.get(0).unwrap().bound, [0]);
-    }
-
-    #[test]
-    fn renaming_stops_the_automatic_name() {
-        let mut s = AppState::new(64, 64);
-        let uid = s.session.sets.current().uid;
-        assert!(s.rename_set(uid, "  ").is_err());
-        s.rename_set(uid, "顔").unwrap();
-        s.session.model = Some(scene(vec![info(named("Skin"), 256)]));
-        s.bind_model();
-        assert_eq!(
-            s.session.sets.current().name,
-            "顔",
-            "利用者の付けた名前は残す"
-        );
-        assert_eq!(s.session.sets.current().bound, [0]);
-    }
-
-    // ───────── 今の文書を替える口 ─────────
-
-    use super::install_testing::{assert_settled, stir, zoom};
-
-    /// 64 × 64 の 2 つ目のセットを足した状態。
-    fn with_second_set() -> AppState {
-        let mut s = AppState::new(32, 32);
-        let (doc, _) = crate::state::blank_document(64, 64);
-        s.session.sets.push(
-            guid_string(doc.id()),
-            "B".into(),
-            false,
-            vec![MaterialRef::Unassigned],
-            None,
-            doc,
-        );
-        s
-    }
-
-    #[test]
-    fn switching_sets_settles_the_ui_and_keeps_each_sets_view_and_scroll() {
-        let mut s = with_second_set();
-        let first_view = zoom(&mut s);
-        stir(&mut s);
-        s.switch_set(1).unwrap();
-        assert_settled(&s, "switch_set");
-        assert_eq!(
-            s.view,
-            crate::canvas::view::ViewState::default(),
-            "入れ替え先の表示"
-        );
-        assert_eq!(s.ui.layer_scroll, 0.0, "入れ替え先のスクロール");
-        assert!(s.session.selected_layer.is_some(), "選び直す");
-        stir(&mut s);
-        s.switch_set(0).unwrap();
-        assert_settled(&s, "switch_set（戻す）");
-        assert_eq!(s.view, first_view, "しまっていた表示");
-        assert_eq!(s.ui.layer_scroll, 37.0, "しまっていたスクロール");
-    }
-
-    #[test]
-    fn swapping_an_untouched_document_settles_the_ui_and_resets_the_view() {
-        let mut s = AppState::new(32, 32);
-        zoom(&mut s);
-        stir(&mut s);
-        let (doc, _) = crate::state::blank_document(64, 64);
-        s.swap_untouched_set_document(s.session.sets.current_index(), doc);
-        assert_settled(&s, "swap_untouched_set_document");
-        assert_eq!(s.view, crate::canvas::view::ViewState::default());
-        assert_eq!(s.ui.layer_scroll, 0.0);
-        assert_eq!(s.session.doc.width(), 64);
-    }
-
-    #[test]
-    fn replacing_the_sets_settles_the_ui_and_resets_the_view() {
-        let mut s = AppState::new(32, 32);
-        zoom(&mut s);
-        stir(&mut s);
-        s.ui.renaming_set = Some(s.session.sets.current().uid);
-        let (doc, _) = crate::state::blank_document(64, 64);
-        let sets = TextureSets::first(&doc);
-        s.replace_sets_with(sets, doc, true);
-        assert_settled(&s, "replace_sets_with");
-        assert!(s.ui.renaming_set.is_none(), "セットの名前の変更");
-        assert_eq!(s.view, crate::canvas::view::ViewState::default());
-        assert_eq!(s.ui.layer_scroll, 0.0);
-        assert!(s.session.selected_layer.is_some());
     }
 }

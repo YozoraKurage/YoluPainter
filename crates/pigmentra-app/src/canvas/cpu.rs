@@ -82,13 +82,14 @@ pub struct Report {
     pub coarse: usize,
 }
 
-struct Page {
-    x: u32,
-    y: u32,
-    width: u32,
-    height: u32,
+#[doc(hidden)]
+pub struct Page {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
     /// 初めてタイルを上げるときに作る（見えない頁の透明のテクスチャを、最初に作って上げない）。
-    texture: Option<TextureHandle>,
+    pub texture: Option<TextureHandle>,
 }
 
 /// 粗い絵のテクスチャ（文書全体の 1/歩幅。画素 (i, j) は文書の (i·歩幅, j·歩幅)）。
@@ -109,7 +110,8 @@ const STRIDE_MAX: u32 = 16;
 /// 粗い絵のテクスチャの一辺の上限（表示のテクスチャの上限に収める）。
 const COARSE_SIDE_MAX: u32 = 4096;
 
-pub(super) struct CpuCanvas {
+#[doc(hidden)]
+pub struct CpuCanvas {
     doc_id: u128,
     channel: Option<Channel>,
     /// 見せるレイヤーセット（None は最終の結果）。替わると頁を作り直す。
@@ -119,11 +121,11 @@ pub(super) struct CpuCanvas {
     serial: u64,
     size: (u32, u32),
     tile_size: u32,
-    cols: u32,
-    rows: u32,
+    pub cols: u32,
+    pub rows: u32,
     nearest: bool,
-    pages: Vec<Page>,
-    state: Vec<TileState>,
+    pub pages: Vec<Page>,
+    pub state: Vec<TileState>,
     coarse: Option<Coarse>,
     /// 1 タイルを合成して上げるのにかかる秒（移動平均。時間の枠に入るタイルの数の見積り）。正確な絵と粗い絵で別々に。
     per_tile: f64,
@@ -154,7 +156,8 @@ fn coarse_options() -> TextureOptions {
 }
 
 /// straight RGBA8 の矩形を、乗算済みの egui の画像へ。
-pub(super) fn to_image(width: u32, height: u32, straight: &[u8]) -> ColorImage {
+#[doc(hidden)]
+pub fn to_image(width: u32, height: u32, straight: &[u8]) -> ColorImage {
     let pixels = straight
         .as_chunks::<4>()
         .0
@@ -244,7 +247,8 @@ impl CpuCanvas {
     }
 
     /// 頁の数。
-    pub(super) fn page_count(&self) -> usize {
+    #[doc(hidden)]
+    pub fn page_count(&self) -> usize {
         self.pages.len()
     }
 
@@ -256,15 +260,17 @@ impl CpuCanvas {
     }
 
     /// 頁のテクスチャの番号（描くとき・試験用）。
-    pub(super) fn page_texture(&self, index: usize) -> Option<egui::TextureId> {
+    #[doc(hidden)]
+    pub fn page_texture(&self, index: usize) -> Option<egui::TextureId> {
         self.pages
             .get(index)
             .and_then(|p| p.texture.as_ref().map(|t| t.id()))
     }
 
     /// 粗い絵のテクスチャの番号と歩幅（試験用）。
-    #[cfg(test)]
-    pub(super) fn coarse_texture(&self) -> Option<(egui::TextureId, u32)> {
+    #[cfg(feature = "test-hooks")]
+    #[doc(hidden)]
+    pub fn coarse_texture(&self) -> Option<(egui::TextureId, u32)> {
         self.coarse.as_ref().map(|c| (c.texture.id(), c.stride))
     }
 
@@ -274,7 +280,8 @@ impl CpuCanvas {
     }
 
     /// まだ正確でないタイルの数。
-    pub(super) fn pending(&self) -> usize {
+    #[doc(hidden)]
+    pub fn pending(&self) -> usize {
         self.state
             .iter()
             .filter(|s| **s != TileState::Fresh)
@@ -310,7 +317,8 @@ impl CpuCanvas {
     }
 
     /// タイルの状態（試験用）。
-    pub(super) fn tile_state(&self, coord: TileCoord) -> Option<TileState> {
+    #[doc(hidden)]
+    pub fn tile_state(&self, coord: TileCoord) -> Option<TileState> {
         (coord.x < self.cols && coord.y < self.rows)
             .then(|| self.state[(coord.y * self.cols + coord.x) as usize])
     }
@@ -379,7 +387,8 @@ impl CpuCanvas {
     }
 
     /// 文書の変わった所を頁へ上げる。`schedule` があれば見えている所から時間の枠の中で、無ければ全部を上げてから返る。
-    pub(super) fn sync(
+    #[doc(hidden)]
+    pub fn sync(
         &mut self,
         ctx: &egui::Context,
         doc: &Document,
@@ -866,497 +875,4 @@ pub(super) fn quad(
     }
     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
     painter.add(Shape::mesh(mesh));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::{BlendMode, Document, LayerId, Rgba8, RowOrder};
-    use egui::TextureId;
-    use std::collections::HashMap;
-
-    /// egui へ上げた頁の内容を、差分（`TexturesDelta`）から組み立てて持つ（描画器の代わり）。
-    #[derive(Default)]
-    struct Mirror {
-        images: HashMap<TextureId, ColorImage>,
-    }
-
-    impl Mirror {
-        fn apply(&mut self, ctx: &egui::Context) {
-            let mut delta = ctx.tex_manager().write().take_delta();
-            for (id, deltas) in delta.set.iter() {
-                for d in deltas {
-                    let egui::ImageData::Color(patch) = &d.image;
-                    match d.pos {
-                        None => {
-                            self.images.insert(*id, (**patch).clone());
-                        }
-                        Some([x, y]) => {
-                            let target = self.images.get_mut(id).expect("先に全体を置く");
-                            for row in 0..patch.size[1] {
-                                let to = (y + row) * target.size[0] + x;
-                                let from = row * patch.size[0];
-                                target.pixels[to..to + patch.size[0]]
-                                    .copy_from_slice(&patch.pixels[from..from + patch.size[0]]);
-                            }
-                        }
-                    }
-                }
-            }
-            delta.clear(); // 描画器に渡した（落とすとき、渡していない差分があると panic する）
-        }
-    }
-
-    fn painted(w: u32, h: u32, tile: u32) -> (Document, LayerId) {
-        let mut doc = Document::with_tile_size(w, h, tile).unwrap();
-        let a = doc.add_layer("a").unwrap();
-        let b = doc.add_layer("b").unwrap();
-        doc.set_layer_blend_mode(b, BlendMode::Multiply).unwrap();
-        doc.set_layer_opacity(b, 0.6, false).unwrap();
-        for y in (0..h).step_by(3) {
-            for x in (0..w).step_by(2) {
-                let v = (x * 7 + y * 13) as u8;
-                doc.set_pixel(a, x, y, Rgba8::new(v, 255 - v, v / 2, 200))
-                    .unwrap();
-                doc.set_pixel(b, x, y, Rgba8::new(255 - v, v, 90, (y % 255) as u8))
-                    .unwrap();
-            }
-        }
-        doc.clear_history().unwrap();
-        (doc, a)
-    }
-
-    /// 頁ごとに、いまの文書の合成（乗算済みへ変換したもの）と上げた内容が同じか。
-    fn assert_shows_the_document(canvas: &CpuCanvas, mirror: &Mirror, doc: &Document) {
-        for (i, page) in canvas.pages.iter().enumerate() {
-            let rect = DocRect::new(page.x, page.y, page.width, page.height);
-            let mut straight = vec![0u8; (rect.width * rect.height * 4) as usize];
-            doc.composite_into(Channel::Color, rect, &mut straight, RowOrder::BottomUp)
-                .unwrap();
-            let want = to_image(rect.width, rect.height, &straight);
-            let id = page.texture.as_ref().map(|t| t.id());
-            let Some(got) = id.and_then(|id| mirror.images.get(&id)) else {
-                // 上げたタイルが無い頁は、テクスチャが無い。文書の合成も全部透明のはず
-                assert!(straight.iter().all(|b| *b == 0), "頁 {i} が上がっていない");
-                continue;
-            };
-            assert_eq!(got.size, want.size, "頁 {i}");
-            assert!(got.pixels == want.pixels, "頁 {i} の絵が合成と違う");
-        }
-    }
-
-    fn viewport(x: u32, y: u32, w: u32, h: u32) -> Viewport {
-        Viewport {
-            visible: DocRect::new(x, y, w, h),
-            pixel_size: 1.0,
-        }
-    }
-
-    const ZERO: FrameBudget = FrameBudget {
-        visible: Duration::ZERO,
-        background: Duration::ZERO,
-    };
-
-    #[test]
-    fn visible_tiles_come_first_and_everything_ends_exact() {
-        let ctx = egui::Context::default();
-        let (doc, _) = painted(256, 192, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        // 見えるのは中ほどの 2 × 1 タイル（x 64..192、y 64..128）。枠は 0 なので、1 フレームに 1 タイルずつ進む
-        let vp = viewport(64, 64, 128, 64);
-        let inside = |c: &TileCoord| (1..3).contains(&c.x) && c.y == 1;
-        let mut frames = 0;
-        let mut first_visible_done = None;
-        for frame in 0..40 {
-            let report = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &ZERO)));
-            mirror.apply(&ctx);
-            if report.tiles == 0 && report.pending == 0 {
-                break;
-            }
-            // 枠が 0 でも 1 枚は必ず進む。見えているタイルが済んだフレームだけは、見えていない所へも 1 枚進む
-            assert!((1..=2).contains(&report.tiles), "{}", report.tiles);
-            frames += 1;
-            let fresh: Vec<TileCoord> = (0..3)
-                .flat_map(|y| (0..4).map(move |x| TileCoord::new(x, y)))
-                .filter(|c| canvas.tile_state(*c) == Some(TileState::Fresh))
-                .collect();
-            let visible_done = fresh.iter().filter(|c| inside(c)).count() == 2;
-            if visible_done && first_visible_done.is_none() {
-                first_visible_done = Some(frame);
-            }
-            // 見えていないタイルが上がっているのは、見えているタイルが全部上がってから
-            if fresh.iter().any(|c| !inside(c)) {
-                assert!(visible_done, "frame {frame}: {fresh:?}");
-            }
-        }
-        assert_eq!(
-            first_visible_done,
-            Some(1),
-            "見えている 2 枚は 2 フレームで済む"
-        );
-        assert_eq!(
-            frames, 11,
-            "11 フレーム（見えている所が済んだフレームは 2 枚）"
-        );
-        assert_eq!(canvas.pending(), 0);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn a_changed_tile_is_redone_before_a_tile_that_was_never_shown() {
-        let ctx = egui::Context::default();
-        let (mut doc, a) = painted(256, 192, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        let vp = viewport(0, 0, 256, 192); // 全部が見えている
-                                           // 全部を上げる
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, false, Some((&vp, &ZERO)))
-            .pending
-            > 0
-        {}
-        mirror.apply(&ctx);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-        // 作り直しで全部が上げ直しになる（補間を替える）。枠が 0 なので 1 枚だけ正確に上がり、残りは粗い絵で見える
-        let r = canvas.sync(&ctx, &doc, Channel::Color, true, Some((&vp, &ZERO)));
-        assert!(r.rebuilt && r.pending == 11);
-        let edited = TileCoord::new(3, 2); // 表示域の中心から一番遠い隅
-        assert_eq!(canvas.tile_state(edited), Some(TileState::CoarseCurrent));
-        // 遠いタイルを描く: 粗い絵も古くなる。次のフレームは、まだ見せていない近いタイルより先に、これを直す
-        doc.set_pixel(a, 250, 180, Rgba8::new(1, 2, 3, 255))
-            .unwrap();
-        let r = canvas.sync(&ctx, &doc, Channel::Color, true, Some((&vp, &ZERO)));
-        assert_eq!(r.tiles, 1);
-        assert_eq!(canvas.tile_state(edited), Some(TileState::Fresh));
-        mirror.apply(&ctx);
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, true, Some((&vp, &ZERO)))
-            .pending
-            > 0
-        {}
-        mirror.apply(&ctx);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn stale_tiles_keep_their_old_picture_until_they_are_redone() {
-        let ctx = egui::Context::default();
-        let (mut doc, a) = painted(128, 128, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        let vp = viewport(0, 0, 128, 128);
-        canvas.sync(&ctx, &doc, Channel::Color, false, None);
-        mirror.apply(&ctx);
-        doc.set_pixel(a, 5, 5, Rgba8::new(9, 9, 9, 255)).unwrap();
-        doc.set_pixel(a, 100, 100, Rgba8::new(9, 9, 9, 255))
-            .unwrap();
-        // 枠が 0: 1 枚ずつ。まだ直していないタイルは Stale のまま、前の絵が残る
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &ZERO)));
-        assert_eq!((r.tiles, r.pending), (1, 1));
-        let stale: Vec<_> = (0..2)
-            .flat_map(|y| (0..2).map(move |x| TileCoord::new(x, y)))
-            .filter(|c| canvas.tile_state(*c) == Some(TileState::Stale))
-            .collect();
-        assert_eq!(stale.len(), 1);
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &ZERO)));
-        assert_eq!((r.tiles, r.pending), (1, 0));
-        mirror.apply(&ctx);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn without_a_viewport_everything_is_uploaded_before_returning() {
-        let ctx = egui::Context::default();
-        let (doc, _) = painted(300, 200, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, None);
-        mirror.apply(&ctx);
-        assert_eq!((r.tiles, r.pending, r.rebuilt), (5 * 4, 0, true));
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn tiles_that_straddle_pages_are_cut_per_page() {
-        // タイルが頁の大きさの約数でない（頁は 2048 画素）: 2048 の手前のタイルが 2 つの頁にまたがる
-        let ctx = egui::Context::default();
-        let (doc, _) = painted(2100, 40, 100);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        canvas.sync(&ctx, &doc, Channel::Color, false, None);
-        mirror.apply(&ctx);
-        assert_eq!(canvas.page_count(), 2);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    // ───────── 粗い絵 ─────────
-
-    fn coarse_expected(
-        doc: &Document,
-        size: (u32, u32),
-        stride: u32,
-        coords: &[TileCoord],
-    ) -> ColorImage {
-        let (w, h) = (
-            size.0.div_ceil(stride) as usize,
-            size.1.div_ceil(stride) as usize,
-        );
-        let mut image = ColorImage::filled([w, h], Color32::TRANSPARENT);
-        for t in doc
-            .composite_coarse_tiles(Channel::Color, coords, stride)
-            .unwrap()
-        {
-            let (tw, th) = t.size();
-            let small = to_image(tw, th, &t.pixels);
-            let (x0, y0) = ((t.rect.x / stride) as usize, (t.rect.y / stride) as usize);
-            for r in 0..th as usize {
-                for c in 0..tw as usize {
-                    image.pixels[(y0 + r) * w + x0 + c] = small.pixels[r * tw as usize + c];
-                }
-            }
-        }
-        image
-    }
-
-    fn every_tile(canvas: &CpuCanvas) -> Vec<TileCoord> {
-        (0..canvas.rows)
-            .flat_map(|y| (0..canvas.cols).map(move |x| TileCoord::new(x, y)))
-            .collect()
-    }
-
-    #[test]
-    fn an_unfinished_open_shows_a_coarse_picture_and_ends_exact_and_without_it() {
-        let ctx = egui::Context::default();
-        let (doc, _) = painted(512, 512, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        let vp = viewport(0, 0, 512, 512);
-        // 枠が 0: 見えているタイルを正確に直しきれないので、先に粗い絵を敷く
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &ZERO)));
-        mirror.apply(&ctx);
-        assert_eq!(r.coarse, 64, "全部のタイルに粗い絵");
-        let (id, stride) = canvas.coarse_texture().expect("粗い絵のテクスチャ");
-        assert_eq!(stride, 4);
-        let coords = every_tile(&canvas);
-        let fresh: Vec<_> = coords
-            .iter()
-            .filter(|c| canvas.tile_state(**c) == Some(TileState::Fresh))
-            .collect();
-        assert_eq!(fresh.len(), 1, "正確なのは 1 枚だけ");
-        let want = coarse_expected(&doc, (512, 512), 4, &coords);
-        assert!(
-            mirror.images[&id].pixels == want.pixels,
-            "粗い絵が粗い合成と同じ"
-        );
-        // 粗い絵のタイルは、頁の所が透明
-        let page = &mirror.images[&canvas.page_texture(0).unwrap()];
-        let coarse_tile = coords
-            .iter()
-            .find(|c| canvas.tile_state(**c) == Some(TileState::CoarseCurrent))
-            .unwrap();
-        let at = (coarse_tile.y * 64 * 512 + coarse_tile.x * 64) as usize;
-        assert_eq!(page.pixels[at], Color32::TRANSPARENT);
-        // 落ち着くと、全部が正確で、粗い絵は手放す
-        while canvas
-            .sync(
-                &ctx,
-                &doc,
-                Channel::Color,
-                false,
-                Some((&vp, &FrameBudget::default())),
-            )
-            .pending
-            > 0
-        {}
-        mirror.apply(&ctx);
-        assert!(canvas.coarse_texture().is_none());
-        assert_eq!(canvas.pending(), 0);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn a_small_document_that_fits_the_frame_never_needs_the_coarse_picture() {
-        let ctx = egui::Context::default();
-        let (doc, _) = painted(128, 128, 64);
-        let mut canvas = CpuCanvas::default();
-        let vp = viewport(0, 0, 128, 128);
-        let big = FrameBudget {
-            visible: Duration::from_secs(5),
-            background: Duration::from_secs(5),
-        };
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &big)));
-        assert_eq!((r.coarse, r.pending), (0, 0));
-        assert!(canvas.coarse_texture().is_none());
-    }
-
-    fn with_blur(
-        w: u32,
-        h: u32,
-        tile: u32,
-    ) -> (Document, LayerId, pigmentra_core::FilterId, LayerId) {
-        let (mut doc, a) = painted(w, h, tile);
-        let other = doc.add_layer("other").unwrap();
-        for y in (0..h).step_by(5) {
-            for x in (0..w).step_by(4) {
-                doc.set_pixel(other, x, y, Rgba8::new(200, 30, 60, 180))
-                    .unwrap();
-            }
-        }
-        let fx = doc
-            .add_filter(
-                a,
-                pigmentra_core::FilterTarget::Content,
-                pigmentra_core::effects::FilterSpec::new(
-                    pigmentra_core::effects::EffectSettings::blur(6),
-                ),
-            )
-            .unwrap();
-        doc.clear_history().unwrap();
-        (doc, a, fx, other)
-    }
-
-    const PLENTY: FrameBudget = FrameBudget {
-        visible: Duration::from_secs(30),
-        background: Duration::from_secs(30),
-    };
-
-    #[test]
-    fn dragging_an_effect_shows_coarse_tiles_without_evaluating_it_and_releasing_makes_them_exact()
-    {
-        let ctx = egui::Context::default();
-        let (mut doc, a, fx, _) = with_blur(256, 192, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        let vp = viewport(0, 0, 256, 192);
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)))
-            .pending
-            > 0
-        {}
-        mirror.apply(&ctx);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-        let evaluated = doc.effect_counters().blocks_evaluated;
-        // 半径をドラッグで変える
-        for radius in [9u32, 12, 15] {
-            doc.set_filter_settings(
-                a,
-                fx,
-                pigmentra_core::effects::EffectSettings::blur(radius),
-                true,
-            )
-            .unwrap();
-            let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)));
-            mirror.apply(&ctx);
-            assert!(
-                r.coarse > 0 && r.tiles == 0,
-                "ドラッグの間は粗い絵だけ: {r:?}"
-            );
-            let coords = every_tile(&canvas);
-            let coarse: Vec<TileCoord> = coords
-                .iter()
-                .copied()
-                .filter(|c| canvas.tile_state(*c) == Some(TileState::CoarseCurrent))
-                .collect();
-            assert_eq!(coarse.len(), r.coarse);
-            assert_eq!(
-                doc.effect_counters().blocks_evaluated,
-                evaluated,
-                "ドラッグの間は効果を正確に評価しない（キャッシュにも入れない）"
-            );
-            // 粗い絵のテクスチャの内容と、頁の透明
-            let (id, stride) = canvas.coarse_texture().unwrap();
-            let want = coarse_expected(&doc, (256, 192), stride, &coarse);
-            let got = &mirror.images[&id];
-            for t in &coarse {
-                for dy in 0..(64 / stride) as usize {
-                    for dx in 0..(64 / stride) as usize {
-                        let (x, y) = (
-                            t.x as usize * 64 / stride as usize + dx,
-                            t.y as usize * 64 / stride as usize + dy,
-                        );
-                        let i = y * got.size[0] + x;
-                        assert!(got.pixels[i] == want.pixels[i], "粗い絵 {t:?} ({dx},{dy})");
-                    }
-                }
-                let page = &mirror.images[&canvas.page_texture(0).unwrap()];
-                assert_eq!(
-                    page.pixels[(t.y * 64 * 256 + t.x * 64) as usize],
-                    Color32::TRANSPARENT
-                );
-            }
-            // 離すまで、同じ粗い絵に何もしない（再描画を回し続けない）
-            assert!(canvas
-                .state
-                .iter()
-                .all(|s| *s == TileState::CoarseCurrent || *s == TileState::Fresh));
-        }
-        // 離す
-        doc.end_coalescing();
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)))
-            .pending
-            > 0
-        {}
-        mirror.apply(&ctx);
-        assert!(canvas.coarse_texture().is_none());
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn a_drag_that_needs_no_new_effect_output_stays_exact() {
-        let ctx = egui::Context::default();
-        let (mut doc, _, _, other) = with_blur(256, 192, 64);
-        let mut canvas = CpuCanvas::default();
-        let mut mirror = Mirror::default();
-        let vp = viewport(0, 0, 256, 192);
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)))
-            .pending
-            > 0
-        {}
-        // 効果の無いレイヤーの不透明度のドラッグ: 効果の出力は評価済みなので、粗くせず正確に
-        doc.set_layer_opacity(other, 0.3, true).unwrap();
-        assert!(doc.is_coalescing());
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)));
-        mirror.apply(&ctx);
-        assert_eq!((r.coarse, r.pending), (0, 0));
-        assert!(r.tiles > 0);
-        assert_shows_the_document(&canvas, &mirror, &doc);
-    }
-
-    #[test]
-    fn tiles_outside_the_view_wait_until_the_drag_is_released() {
-        let ctx = egui::Context::default();
-        let (mut doc, a, fx, _) = with_blur(256, 192, 64);
-        let mut canvas = CpuCanvas::default();
-        let all = viewport(0, 0, 256, 192);
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, false, Some((&all, &PLENTY)))
-            .pending
-            > 0
-        {}
-        // 見えるのは左上の 1 タイルだけ
-        let vp = viewport(0, 0, 64, 64);
-        doc.set_filter_settings(
-            a,
-            fx,
-            pigmentra_core::effects::EffectSettings::blur(11),
-            true,
-        )
-        .unwrap();
-        let r = canvas.sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)));
-        assert_eq!(r.coarse, 1, "見えているタイルだけ粗く");
-        assert_eq!(
-            canvas.tile_state(TileCoord::new(3, 2)),
-            Some(TileState::Stale)
-        );
-        doc.end_coalescing();
-        while canvas
-            .sync(&ctx, &doc, Channel::Color, false, Some((&vp, &PLENTY)))
-            .pending
-            > 0
-        {}
-        assert_eq!(canvas.pending(), 0);
-    }
 }

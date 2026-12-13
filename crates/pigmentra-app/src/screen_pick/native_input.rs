@@ -1,12 +1,13 @@
 //! Win32 のメッセージからスポイト入力への変換。OS 呼び出しだけを差し替える。
 use super::PickInput;
 
-pub(super) trait Pointer {
+#[doc(hidden)]
+pub trait Pointer {
     fn cursor_position(&self) -> Option<[i32; 2]>;
     fn client_to_screen(&self, point: [i32; 2]) -> Option<[i32; 2]>;
 }
 
-pub(super) fn decode(
+pub fn decode(
     message: u32,
     key: usize,
     position: isize,

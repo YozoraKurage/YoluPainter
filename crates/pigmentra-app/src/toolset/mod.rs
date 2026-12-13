@@ -282,7 +282,7 @@ pub enum Refusal {
 /// ツールの並びの全体。
 #[derive(Clone, Debug)]
 pub struct ToolSet {
-    slots: Vec<ToolSlot>,
+    pub slots: Vec<ToolSlot>,
     next: u32,
     /// 今のツールの列の 1 つ（列から外したツールをキーで使っている間は None）。
     active: Option<SlotId>,
@@ -326,7 +326,8 @@ impl Default for ToolSet {
 }
 
 /// 初めの並びで、ブラシのツールが持つ組み込みのグループ（取り込みは、取り込んだブラシがあるときだけ最後に）。
-const BRUSH_GROUPS: [Group; 5] = [
+#[doc(hidden)]
+pub const BRUSH_GROUPS: [Group; 5] = [
     Group::Pen,
     Group::Brush,
     Group::Airbrush,
@@ -363,7 +364,8 @@ impl ToolSet {
         }
     }
 
-    pub(crate) fn new_group(
+    #[doc(hidden)]
+    pub fn new_group(
         &mut self,
         builtin: Option<Group>,
         name: Option<String>,
@@ -452,7 +454,8 @@ impl ToolSet {
     /// 最後のグループの次に、同じ組み込みのグループを作る。同じ組み込みのグループが無いときは `builtin_group_or_first` と同じ代わりの
     /// ツール（取り込みは最後に作る）で、そこがいっぱいなら空きのあるグループ、無ければ最後に作る。ツールのグループが上限なら None
     /// （呼ぶ側は並びに置かず、ファイルだけ残す）。
-    pub(crate) fn builtin_group_with_room(&mut self, group: Group) -> Option<GroupId> {
+    #[doc(hidden)]
+    pub fn builtin_group_with_room(&mut self, group: Group) -> Option<GroupId> {
         if let Some(found) = self
             .slots
             .iter()
@@ -524,7 +527,8 @@ impl ToolSet {
         self.slots.iter().find_map(|s| s.group(id).map(|g| (s, g)))
     }
 
-    pub(crate) fn group_mut(&mut self, id: GroupId) -> Option<&mut BrushGroup> {
+    #[doc(hidden)]
+    pub fn group_mut(&mut self, id: GroupId) -> Option<&mut BrushGroup> {
         self.slots
             .iter_mut()
             .flat_map(|s| s.groups.iter_mut())
@@ -595,7 +599,8 @@ impl ToolSet {
         self.active.and_then(|id| self.slot(id))
     }
 
-    pub(crate) fn set_active(&mut self, slot: Option<SlotId>) {
+    #[doc(hidden)]
+    pub fn set_active(&mut self, slot: Option<SlotId>) {
         self.active = slot.filter(|id| self.slot(*id).is_some());
     }
 
@@ -609,7 +614,8 @@ impl ToolSet {
             .or_else(|| slot.groups.first().map(|g| g.id))
     }
 
-    pub(crate) fn show_group(&mut self, group: GroupId) {
+    #[doc(hidden)]
+    pub fn show_group(&mut self, group: GroupId) {
         if let Some(slot) = self.slot_of_group(group) {
             self.shown.insert(slot, group);
         }
@@ -624,7 +630,8 @@ impl ToolSet {
     }
 
     /// `key` を、そのツールの最後のブラシ・出すグループにする。
-    pub(crate) fn note_used(&mut self, key: BrushKey) {
+    #[doc(hidden)]
+    pub fn note_used(&mut self, key: BrushKey) {
         if let Some(p) = self.find(key) {
             let slot = self.slots[p.slot].id;
             let group = self.slots[p.slot].groups[p.group].id;
@@ -669,7 +676,8 @@ impl ToolSet {
     }
 
     /// ツールを `before` の前（None なら最後）に足す。ブラシ・消しゴムのツールは名前 `name` と空のグループ `group_name` を 1 つ持って始まる。
-    pub(crate) fn add_slot(
+    #[doc(hidden)]
+    pub fn add_slot(
         &mut self,
         tool: Tool,
         before: Option<SlotId>,
@@ -698,7 +706,8 @@ impl ToolSet {
     }
 
     /// ツールを列から外す（中のブラシは並びから外れるだけ。返すのは外れたブラシ）。
-    pub(crate) fn remove_slot(&mut self, id: SlotId) -> Result<Vec<BrushKey>, Refusal> {
+    #[doc(hidden)]
+    pub fn remove_slot(&mut self, id: SlotId) -> Result<Vec<BrushKey>, Refusal> {
         self.check_unlocked()?;
         let at = self.slot_index(id).ok_or(Refusal::Missing)?;
         let tool = self.slots[at].tool;
@@ -721,11 +730,8 @@ impl ToolSet {
     }
 
     /// ツールを `before` の前（None なら最後）へ動かす。動いたら true。
-    pub(crate) fn move_slot(
-        &mut self,
-        id: SlotId,
-        before: Option<SlotId>,
-    ) -> Result<bool, Refusal> {
+    #[doc(hidden)]
+    pub fn move_slot(&mut self, id: SlotId, before: Option<SlotId>) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         if before == Some(id) {
             return Ok(false);
@@ -741,7 +747,8 @@ impl ToolSet {
     }
 
     /// ツールの名前（None・空ならツールの表の名前へ戻す）。変わったら true。
-    pub(crate) fn rename_slot(&mut self, id: SlotId, name: Option<&str>) -> Result<bool, Refusal> {
+    #[doc(hidden)]
+    pub fn rename_slot(&mut self, id: SlotId, name: Option<&str>) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_mut(id).ok_or(Refusal::Missing)?;
         let builtin = slot.tool.name_in(Lang::Ja);
@@ -758,7 +765,8 @@ impl ToolSet {
     }
 
     /// ツールのアイコン（None ならツールのアイコン）。変わったら true。
-    pub(crate) fn set_icon(&mut self, id: SlotId, key: Option<&str>) -> Result<bool, Refusal> {
+    #[doc(hidden)]
+    pub fn set_icon(&mut self, id: SlotId, key: Option<&str>) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_mut(id).ok_or(Refusal::Missing)?;
         let choice = key.and_then(icon).map(|i| i.key);
@@ -772,7 +780,8 @@ impl ToolSet {
     }
 
     /// ツールの前の区切りを入れる・外す。
-    pub(crate) fn toggle_gap(&mut self, id: SlotId) -> Result<(), Refusal> {
+    #[doc(hidden)]
+    pub fn toggle_gap(&mut self, id: SlotId) -> Result<(), Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_mut(id).ok_or(Refusal::Missing)?;
         slot.gap = !slot.gap;
@@ -780,7 +789,8 @@ impl ToolSet {
     }
 
     /// グループをツールの `before` の前（None なら最後）に足す。
-    pub(crate) fn add_group(
+    #[doc(hidden)]
+    pub fn add_group(
         &mut self,
         slot: SlotId,
         before: Option<GroupId>,
@@ -809,7 +819,8 @@ impl ToolSet {
     }
 
     /// グループを外す（中のブラシは並びから外れるだけ。返すのは外れたブラシ）。
-    pub(crate) fn remove_group(&mut self, id: GroupId) -> Result<Vec<BrushKey>, Refusal> {
+    #[doc(hidden)]
+    pub fn remove_group(&mut self, id: GroupId) -> Result<Vec<BrushKey>, Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_of_group(id).ok_or(Refusal::Missing)?;
         let s = self.slot_mut(slot).expect("グループを持つツール");
@@ -834,7 +845,8 @@ impl ToolSet {
     }
 
     /// グループの名前（空なら変えない）。変わったら true。
-    pub(crate) fn rename_group(&mut self, id: GroupId, name: &str) -> Result<bool, Refusal> {
+    #[doc(hidden)]
+    pub fn rename_group(&mut self, id: GroupId, name: &str) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let group = self.group_mut(id).ok_or(Refusal::Missing)?;
         let Some(name) = clean_name(name) else {
@@ -853,7 +865,8 @@ impl ToolSet {
     }
 
     /// グループをツール `to` の `before` の前（None なら最後）へ動かす（別のツールへも）。動いたら true。
-    pub(crate) fn move_group(
+    #[doc(hidden)]
+    pub fn move_group(
         &mut self,
         id: GroupId,
         to: SlotId,
@@ -894,7 +907,8 @@ impl ToolSet {
     }
 
     /// ブラシを並びから外す（外したら true）。
-    pub(crate) fn remove_brush(&mut self, key: BrushKey) -> Result<bool, Refusal> {
+    #[doc(hidden)]
+    pub fn remove_brush(&mut self, key: BrushKey) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let Some(p) = self.find(key) else {
             return Ok(false);
@@ -904,7 +918,8 @@ impl ToolSet {
     }
 
     /// ブラシ `key`（並びに無い物）をグループ `group` の `before` の前（None なら最後）に置く。
-    pub(crate) fn insert_brush(
+    #[doc(hidden)]
+    pub fn insert_brush(
         &mut self,
         key: BrushKey,
         group: GroupId,
@@ -926,7 +941,8 @@ impl ToolSet {
     }
 
     /// ブラシ `key` を、グループ `group` の `before` の前（None なら最後）へ動かす（別のグループ・別のツールへも）。動いたら true。
-    pub(crate) fn move_brush(
+    #[doc(hidden)]
+    pub fn move_brush(
         &mut self,
         key: BrushKey,
         group: GroupId,
@@ -955,7 +971,8 @@ impl ToolSet {
     }
 
     /// 並びの中の `old` を同じ場所で `new` に替える（組み込みの参照を、ファイルの写しに替えるとき）。
-    pub(crate) fn replace_brush(&mut self, old: BrushKey, new: BrushKey) -> bool {
+    #[doc(hidden)]
+    pub fn replace_brush(&mut self, old: BrushKey, new: BrushKey) -> bool {
         let Some(p) = self.find(old) else {
             return false;
         };
@@ -1000,408 +1017,5 @@ impl ToolSet {
     /// 今のツールを、ブラシのツールの最初の 1 つにする（読み込みのあと）。
     pub(crate) fn activate_first(&mut self, tool: Tool) {
         self.active = self.first_of(tool);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::brushes::builtin;
-
-    fn initial() -> ToolSet {
-        ToolSet::initial(
-            builtin::all()
-                .iter()
-                .map(|b| (BrushKey::Builtin(b.id), b.group)),
-        )
-    }
-
-    /// どのツールにも、選べるアイコンの一覧に自分の id のアイコンがある（無いと、ツールの列に代わりのブラシのアイコンが出る）。
-    #[test]
-    fn every_tool_has_its_own_icon_in_the_choices() {
-        for tool in Tool::ALL {
-            let choice =
-                icon(tool.id()).unwrap_or_else(|| panic!("{tool:?}: 選べるアイコンに無い"));
-            assert_eq!(tool_default_icon(tool), *choice, "{tool:?}");
-        }
-    }
-
-    #[test]
-    fn the_initial_layout_follows_the_tool_table_and_the_built_in_groups() {
-        let set = initial();
-        let tools: Vec<Tool> = set.slots().iter().map(|s| s.tool).collect();
-        assert_eq!(tools, Tool::ALL);
-        for slot in set.slots() {
-            assert_eq!(slot.gap, slot.tool.def().starts_group, "{:?}", slot.tool);
-            assert_eq!(slot.groups.is_empty(), !slot.holds_brushes());
-        }
-        let brush = &set.slots()[0];
-        let names: Vec<Option<Group>> = brush.groups.iter().map(|g| g.builtin).collect();
-        assert_eq!(
-            names,
-            BRUSH_GROUPS.iter().copied().map(Some).collect::<Vec<_>>(),
-            "取り込みのグループは、取り込んだブラシが無ければ作らない"
-        );
-        let eraser = &set.slots()[1];
-        assert_eq!(eraser.groups.len(), 1);
-        assert_eq!(
-            eraser.groups[0].brushes[0],
-            BrushKey::Builtin(builtin::STANDARD_ERASER)
-        );
-        // 組み込みは全部、そのグループに 1 つずつ
-        for b in builtin::all() {
-            let p = set.find(BrushKey::Builtin(b.id)).expect(b.id);
-            assert_eq!(set.slots()[p.slot].groups[p.group].builtin, Some(b.group));
-        }
-        assert_eq!(set.brushes().len(), builtin::all().len());
-        assert_eq!(set.active(), set.first_of(Tool::Brush));
-    }
-
-    #[test]
-    fn imported_brushes_get_their_group_at_the_end_of_the_brush_tool() {
-        let set = ToolSet::initial([
-            (BrushKey::User(3), Group::Imported),
-            (BrushKey::User(1), Group::Pen),
-            (BrushKey::User(2), Group::Eraser),
-        ]);
-        let brush = &set.slots()[0];
-        let last = brush.groups.last().unwrap();
-        assert_eq!(last.builtin, Some(Group::Imported));
-        assert_eq!(last.brushes, [BrushKey::User(3)]);
-        assert_eq!(brush.groups[0].brushes, [BrushKey::User(1)]);
-        assert_eq!(set.slots()[1].groups[0].brushes, [BrushKey::User(2)]);
-    }
-
-    #[test]
-    fn a_full_group_continues_in_a_new_group_of_the_same_built_in_kind() {
-        let count = MAX_GROUP_BRUSHES * 2 + 3;
-        let users = (1..=count as u32).map(|n| {
-            let group = if n % 2 == 0 {
-                Group::Pen
-            } else {
-                Group::Imported
-            };
-            (BrushKey::User(n), group)
-        });
-        let built_in = builtin::all()
-            .iter()
-            .map(|b| (BrushKey::Builtin(b.id), b.group));
-        let set = ToolSet::initial(built_in.chain(users));
-        let brush = &set.slots()[0];
-        let sizes = |kind: Group| -> Vec<usize> {
-            brush
-                .groups
-                .iter()
-                .filter(|g| g.builtin == Some(kind))
-                .map(|g| g.file_len())
-                .collect()
-        };
-        let pens = builtin::all()
-            .iter()
-            .filter(|b| b.group == Group::Pen)
-            .count();
-        assert_eq!(
-            sizes(Group::Pen),
-            [MAX_GROUP_BRUSHES, pens + count / 2 - MAX_GROUP_BRUSHES],
-            "組み込みのブラシのあとに利用者のブラシが続き、いっぱいになったら次のグループ"
-        );
-        assert_eq!(
-            sizes(Group::Imported),
-            [MAX_GROUP_BRUSHES, count / 2 + 1 - MAX_GROUP_BRUSHES]
-        );
-        let order: Vec<Option<Group>> = brush.groups.iter().map(|g| g.builtin).collect();
-        assert_eq!(
-            &order[..2],
-            [Some(Group::Pen), Some(Group::Pen)],
-            "続きは同じ組み込みのグループの次"
-        );
-        assert_eq!(set.brushes().len(), builtin::all().len() + count);
-    }
-
-    #[test]
-    fn brushes_that_find_no_room_in_the_groups_are_left_out_of_the_layout() {
-        let mut set = initial();
-        let brush = set.first_of(Tool::Brush).unwrap();
-        let si = set.slot_index(brush).unwrap();
-        let mut n = 0u32;
-        while set.slots()[si].groups.len() < MAX_GROUPS {
-            let mut group = set.new_group(Some(Group::Imported), None, Vec::new());
-            group.brushes = (0..MAX_GROUP_BRUSHES)
-                .map(|_| {
-                    n += 1;
-                    BrushKey::User(n)
-                })
-                .collect();
-            set.slots[si].groups.push(group);
-        }
-        let before = set.clone();
-        assert_eq!(
-            set.builtin_group_with_room(Group::Imported),
-            None,
-            "グループが上限なら並びに置かない（ファイルだけ残る）"
-        );
-        assert_eq!(set, before, "上限のときはグループを足さない");
-        // ブラシのツールがいっぱいでも、消しゴムのツールのグループは別
-        assert!(set.builtin_group_with_room(Group::Eraser).is_some());
-    }
-
-    #[test]
-    fn the_target_group_falls_back_to_the_first_group_with_room_when_the_built_in_group_is_gone() {
-        let mut set = initial();
-        let brush = set.first_of(Tool::Brush).unwrap();
-        let airbrush = set
-            .slot(brush)
-            .unwrap()
-            .groups
-            .iter()
-            .find(|g| g.builtin == Some(Group::Airbrush))
-            .unwrap()
-            .id;
-        set.remove_group(airbrush).unwrap();
-        let first = set.slot(brush).unwrap().groups[0].id;
-        assert_eq!(set.builtin_group_with_room(Group::Airbrush), Some(first));
-        set.group_mut(first).unwrap().brushes =
-            (1..=MAX_GROUP_BRUSHES as u32).map(BrushKey::User).collect();
-        let second = set.slot(brush).unwrap().groups[1].id;
-        assert_eq!(
-            set.builtin_group_with_room(Group::Airbrush),
-            Some(second),
-            "最初のグループがいっぱいなら、空きのある次のグループ"
-        );
-    }
-
-    #[test]
-    fn tools_are_added_moved_renamed_and_removed_but_the_last_brush_tool_stays() {
-        let mut set = initial();
-        let brush = set.first_of(Tool::Brush).unwrap();
-        let fill = set.first_of(Tool::Fill).unwrap();
-        // 組み込みのツールは列に 1 つまで
-        assert_eq!(
-            set.add_slot(Tool::Fill, None, None, None),
-            Err(Refusal::AlreadyPlaced(Tool::Fill))
-        );
-        let ink = set
-            .add_slot(
-                Tool::Brush,
-                Some(fill),
-                Some("インク".into()),
-                Some("グループ".into()),
-            )
-            .unwrap();
-        assert_eq!(set.slot_index(ink), Some(2));
-        let s = set.slot(ink).unwrap();
-        assert_eq!(s.groups.len(), 1);
-        assert!(s.groups[0].brushes.is_empty());
-        assert_eq!(s.name_in(Lang::En), "インク");
-        // 並べ替え
-        assert!(set.move_slot(ink, Some(brush)).unwrap());
-        assert_eq!(set.slot_index(ink), Some(0));
-        assert!(!set.move_slot(ink, Some(brush)).unwrap(), "同じ場所");
-        // 名前: ツールの表の名前と同じなら名前を持たない
-        assert!(set.rename_slot(brush, Some("  線画  ")).unwrap());
-        assert_eq!(set.slot(brush).unwrap().name.as_deref(), Some("線画"));
-        assert!(set.rename_slot(brush, Some("Brush")).unwrap());
-        assert_eq!(set.slot(brush).unwrap().name, None);
-        assert_eq!(set.slot(brush).unwrap().name_in(Lang::Ja), "ブラシ");
-        // アイコン
-        assert!(set.set_icon(ink, Some("stylus")).unwrap());
-        assert_eq!(set.slot(ink).unwrap().icon().normal, "stylus");
-        assert!(
-            set.set_icon(ink, Some("brush")).unwrap(),
-            "ツールのアイコンに戻す"
-        );
-        assert_eq!(set.slot(ink).unwrap().icon, None);
-        assert!(!set.set_icon(ink, Some("no-such-icon")).unwrap());
-        // 外す。ブラシのツールの最後の 1 つは外せない
-        let moved = set.remove_slot(brush).unwrap();
-        assert_eq!(
-            moved.len(),
-            builtin::all().len() - 3,
-            "消しゴムの 3 つは残る"
-        );
-        assert_eq!(set.remove_slot(ink), Err(Refusal::LastOfKind(Tool::Brush)));
-        let eraser = set.first_of(Tool::Eraser).unwrap();
-        assert_eq!(
-            set.remove_slot(eraser),
-            Err(Refusal::LastOfKind(Tool::Eraser))
-        );
-        // 外した組み込みのツールは、足し直せる
-        set.remove_slot(fill).unwrap();
-        assert_eq!(set.removed_tools(), [Tool::Fill]);
-        set.add_slot(Tool::Fill, None, None, None).unwrap();
-        assert!(set.removed_tools().is_empty());
-    }
-
-    #[test]
-    fn removing_a_tool_keeps_its_separator_on_the_next_tool() {
-        let mut set = initial();
-        let rect = set.first_of(Tool::SelectRect).unwrap();
-        assert!(set.slot(rect).unwrap().gap);
-        let at = set.slot_index(rect).unwrap();
-        set.remove_slot(rect).unwrap();
-        assert!(set.slots()[at].gap);
-        set.toggle_gap(set.slots()[at].id).unwrap();
-        assert!(!set.slots()[at].gap);
-    }
-
-    #[test]
-    fn groups_are_added_renamed_moved_between_tools_and_removed() {
-        let mut set = initial();
-        let brush = set.first_of(Tool::Brush).unwrap();
-        let eraser = set.first_of(Tool::Eraser).unwrap();
-        let pen = set.slot(brush).unwrap().groups[0].id;
-        let ink = set
-            .add_group(brush, Some(pen), "インク".into(), Vec::new())
-            .unwrap();
-        assert_eq!(set.slot(brush).unwrap().groups[0].id, ink);
-        // 名前: 組み込みの名前と同じなら名前を持たない
-        assert!(set.rename_group(pen, "Pen").is_ok_and(|c| !c));
-        assert!(set.rename_group(pen, "線画").unwrap());
-        assert_eq!(set.group(pen).unwrap().1.name_in(Lang::En), "線画");
-        assert!(set.rename_group(pen, "ペン").unwrap());
-        assert_eq!(set.group(pen).unwrap().1.name_in(Lang::En), "Pen");
-        assert!(!set.rename_group(pen, "  ").unwrap(), "空の名前は変えない");
-        // 別のツールへ動かす（中のブラシも一緒に。消すかどうかはツールが決める）
-        let first_pen = set.group(pen).unwrap().1.brushes[0];
-        assert!(set.move_group(pen, eraser, None).unwrap());
-        assert_eq!(set.slot_of_group(pen), Some(eraser));
-        assert_eq!(set.slot_of(first_pen), Some(eraser));
-        // グループを持てないツールへは動かせない
-        let fill = set.first_of(Tool::Fill).unwrap();
-        assert_eq!(set.move_group(pen, fill, None), Err(Refusal::NoGroups));
-        assert_eq!(
-            set.add_group(fill, None, "x".into(), Vec::new()),
-            Err(Refusal::NoGroups)
-        );
-        // 外すと、中のブラシは並びから外れる
-        set.show_group(pen);
-        let out = set.remove_group(pen).unwrap();
-        assert!(out.contains(&first_pen));
-        assert!(!set.contains(first_pen));
-        assert_ne!(set.shown_group(eraser), Some(pen));
-    }
-
-    #[test]
-    fn brushes_move_within_and_between_groups_and_stay_unique() {
-        let mut set = initial();
-        let brush = set.first_of(Tool::Brush).unwrap();
-        let groups: Vec<GroupId> = set
-            .slot(brush)
-            .unwrap()
-            .groups
-            .iter()
-            .map(|g| g.id)
-            .collect();
-        let pencil = BrushKey::Builtin("pencil");
-        let standard = BrushKey::Builtin(builtin::STANDARD);
-        assert!(set.move_brush(pencil, groups[0], Some(standard)).unwrap());
-        assert_eq!(set.group(groups[0]).unwrap().1.brushes[0], pencil);
-        assert!(set.move_brush(pencil, groups[1], None).unwrap());
-        assert_eq!(set.group_of(pencil), Some(groups[1]));
-        assert_eq!(
-            set.group(groups[1]).unwrap().1.brushes.last(),
-            Some(&pencil)
-        );
-        assert!(!set.move_brush(pencil, groups[1], Some(pencil)).unwrap());
-        // 並びにある物は 2 つ目を置けない（写しは `brushes` がファイルで作る）
-        assert!(set.insert_brush(pencil, groups[0], None).is_err());
-        assert!(set.remove_brush(pencil).unwrap());
-        assert!(!set.remove_brush(pencil).unwrap());
-        set.insert_brush(pencil, groups[0], Some(standard)).unwrap();
-        assert_eq!(set.group(groups[0]).unwrap().1.brushes[0], pencil);
-        // 参照を写しに替える（同じ場所）
-        set.note_used(pencil);
-        assert!(set.replace_brush(pencil, BrushKey::User(9)));
-        assert_eq!(
-            set.group(groups[0]).unwrap().1.brushes[0],
-            BrushKey::User(9)
-        );
-        assert_eq!(set.last(brush), Some(BrushKey::User(9)));
-    }
-
-    #[test]
-    fn limits_are_kept() {
-        let mut set = initial();
-        while set.slots().len() < MAX_TOOLS {
-            set.add_slot(Tool::Brush, None, None, None).unwrap();
-        }
-        assert_eq!(
-            set.add_slot(Tool::Eraser, None, None, None),
-            Err(Refusal::TooManyTools)
-        );
-        let brush = set.first_of(Tool::Brush).unwrap();
-        while set.slot(brush).unwrap().groups.len() < MAX_GROUPS {
-            set.add_group(brush, None, "g".into(), Vec::new()).unwrap();
-        }
-        assert_eq!(
-            set.add_group(brush, None, "g".into(), Vec::new()),
-            Err(Refusal::TooManyGroups)
-        );
-        let eraser = set.first_of(Tool::Eraser).unwrap();
-        let eraser_group = set.slot(eraser).unwrap().groups[0].id;
-        assert_eq!(
-            set.move_group(eraser_group, brush, None),
-            Err(Refusal::TooManyGroups)
-        );
-        let full: Vec<BrushKey> = (1..=MAX_GROUP_BRUSHES as u32).map(BrushKey::User).collect();
-        let g = set.add_group(eraser, None, "full".into(), full).unwrap();
-        assert_eq!(
-            set.insert_brush(BrushKey::User(9999), g, None),
-            Err(Refusal::TooManyBrushes)
-        );
-        assert_eq!(
-            set.move_brush(BrushKey::Builtin(builtin::STANDARD_ERASER), g, None),
-            Err(Refusal::TooManyBrushes)
-        );
-    }
-
-    #[test]
-    fn a_locked_layout_refuses_every_change() {
-        let mut set = initial();
-        set.locked = Some(Lock::Newer(2));
-        let brush = set.first_of(Tool::Brush).unwrap();
-        let group = set.slot(brush).unwrap().groups[0].id;
-        assert_eq!(
-            set.add_slot(Tool::Brush, None, None, None),
-            Err(Refusal::Newer(2))
-        );
-        assert_eq!(set.rename_slot(brush, Some("x")), Err(Refusal::Newer(2)));
-        assert_eq!(set.toggle_gap(brush), Err(Refusal::Newer(2)));
-        assert_eq!(set.rename_group(group, "x"), Err(Refusal::Newer(2)));
-        assert_eq!(
-            set.remove_brush(BrushKey::Builtin("pencil")),
-            Err(Refusal::Newer(2))
-        );
-        assert_eq!(initial(), set, "何も変わらない");
-    }
-
-    #[test]
-    fn switching_to_a_tool_keeps_the_current_one_of_the_same_kind() {
-        let mut set = initial();
-        let first = set.first_of(Tool::Brush).unwrap();
-        let second = set.add_slot(Tool::Brush, None, None, None).unwrap();
-        assert_eq!(set.slot_for_tool(Tool::Brush), Some(first));
-        set.set_active(Some(second));
-        assert_eq!(set.slot_for_tool(Tool::Brush), Some(second));
-        assert_eq!(set.slot_for_tool(Tool::Fill), set.first_of(Tool::Fill));
-        // ツールに替えたときのブラシ: 最後のブラシ、なければ出しているグループの先頭
-        assert_eq!(
-            set.pick_for(first),
-            Some(BrushKey::Builtin(builtin::STANDARD))
-        );
-        assert_eq!(set.pick_for(second), None, "空のツール");
-        let pencil = BrushKey::Builtin("pencil");
-        set.note_used(pencil);
-        assert_eq!(set.pick_for(first), Some(pencil));
-        let group = set.group_of(pencil).unwrap();
-        assert_eq!(set.shown_group(first), Some(group));
-        let target = set.slot(second).unwrap().groups[0].id;
-        set.move_brush(pencil, target, None).unwrap();
-        assert_eq!(set.pick_for(second), Some(pencil));
-        assert_ne!(
-            set.pick_for(first),
-            Some(pencil),
-            "動いたブラシは前のツールの最後ではない"
-        );
     }
 }

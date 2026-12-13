@@ -721,31 +721,3 @@ pub fn show_replace(ctx: &egui::Context, app: &mut AppState) {
         None => {}
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// ツールチップは、読み手を実際にある版（0.3.x のスタンドアロン版・0.4.x までの Unity 版）で言い、どの種類にも日英がある。
-    /// 「覚えた選択範囲」は形式 7 に戻ること、「モデルの参照」は Live Link で開いたモデルの記録も除くことを言う。
-    #[test]
-    fn the_tooltips_name_the_readers_and_what_each_kind_takes_out() {
-        for lang in [Lang::Ja, Lang::En] {
-            for removal in Removal::ALL {
-                assert!(!tooltip(lang, removal).is_empty(), "{removal:?}");
-                assert!(!label(lang, removal).is_empty(), "{removal:?}");
-            }
-        }
-        let saved = tooltip(Lang::Ja, Removal::SavedSelections);
-        assert!(saved.contains("0.4.x") && saved.contains(" 7 "), "{saved}");
-        let saved = tooltip(Lang::En, Removal::SavedSelections);
-        assert!(
-            saved.contains("0.4.x") && saved.contains("format 7"),
-            "{saved}"
-        );
-        assert!(tooltip(Lang::Ja, Removal::SourcePaths).contains("フォント"));
-        assert!(tooltip(Lang::En, Removal::SourcePaths).contains("font"));
-        assert!(tooltip(Lang::Ja, Removal::ModelReference).contains("Live Link"));
-        assert!(tooltip(Lang::En, Removal::ModelReference).contains("Live Link"));
-    }
-}

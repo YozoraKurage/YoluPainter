@@ -45,12 +45,13 @@ pub fn check(cancel: &AtomicBool) -> Result<(), CoreError> {
     }
 }
 
-#[cfg(test)]
-thread_local! { static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
+#[cfg(feature = "test-hooks")]
+thread_local! { #[doc(hidden)] pub static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 /// 近い色か（式は core の [`pigmentra_core::near_color::similar`]。赤の平均に応じて重みを変える整数の知覚近似、アルファ差は独立した上限）。
-fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: Distance) -> bool {
-    #[cfg(test)]
+#[doc(hidden)]
+pub fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: Distance) -> bool {
+    #[cfg(feature = "test-hooks")]
     COMPARISONS.with(|n| n.set(n.get() + 1));
     pigmentra_core::near_color::similar(a, b, tolerance, distance)
 }
@@ -128,7 +129,8 @@ fn read(doc: &Document, r: &Request, cancel: &AtomicBool) -> Result<Vec<Rgba8>, 
 }
 
 /// 線の間にある幅 gap 以下の水平・垂直の切れ目を仮の壁にする。元画素は変更しない。
-fn close_gaps(
+#[doc(hidden)]
+pub fn close_gaps(
     open: &mut [u8],
     w: usize,
     h: usize,
@@ -165,14 +167,15 @@ fn close_gaps(
 
 /// 色の判定と隙間閉じを探索した画素の近傍だけで行う。
 /// 閉じる切れ目は `close_gaps` と同じ、両端に壁がある水平・垂直の連。
-struct RegionPixels<'a> {
-    pixels: &'a [Rgba8],
-    width: usize,
-    height: usize,
-    seed: Rgba8,
-    tolerance: u8,
-    distance: Distance,
-    gap: usize,
+#[doc(hidden)]
+pub struct RegionPixels<'a> {
+    pub pixels: &'a [Rgba8],
+    pub width: usize,
+    pub height: usize,
+    pub seed: Rgba8,
+    pub tolerance: u8,
+    pub distance: Distance,
+    pub gap: usize,
 }
 impl RegionPixels<'_> {
     fn matches(&self, i: usize) -> bool {
@@ -193,7 +196,8 @@ impl RegionPixels<'_> {
         None
     }
 
-    fn open(&self, i: usize) -> bool {
+    #[doc(hidden)]
+    pub fn open(&self, i: usize) -> bool {
         if !self.matches(i) {
             return false;
         }
@@ -437,99 +441,4 @@ pub fn compute(
     }
     check(cancel)?;
     Ok(result)
-}
-
-#[cfg(test)]
-mod review_tests {
-    use super::*;
-    #[test]
-    fn many_enclosures_do_not_repeat_full_canvas_color_classification() {
-        let mut doc = Document::new(97, 97).unwrap();
-        let layer = doc.add_layer("囲み").unwrap();
-        for y in 0..97 {
-            for x in 0..97 {
-                let c = if x % 4 == 0 || y % 4 == 0 {
-                    Rgba8::new(0, 0, 0, 255)
-                } else {
-                    Rgba8::new(255, 255, 255, 255)
-                };
-                doc.set_pixel(layer, x, y, c).unwrap();
-            }
-        }
-        let r = Request {
-            layer,
-            channel: Channel::Color,
-            tolerance: 0,
-            contiguous: true,
-            options: Options {
-                leftovers: true,
-                gap: 1,
-                ..Default::default()
-            },
-            marked: HashSet::new(),
-            points: vec![(48.5, 48.5)],
-            radius: 100.0,
-            budget: 1 << 30,
-            edit_mask: false,
-            set: None,
-        };
-        COMPARISONS.with(|n| n.set(0));
-        let result = compute(&doc, &r, &AtomicBool::new(false)).unwrap();
-        let comparisons = COMPARISONS.with(|n| n.get());
-        eprintln!("97×97、576 領域、隙間幅 1: 色比較 {comparisons} 回");
-        assert_eq!(
-            result.to_canvas_bytes().iter().filter(|&&a| a > 0).count(),
-            24 * 24 * 9
-        );
-        assert!(
-            comparisons <= 64 * 97 * 97,
-            "576 個の囲みで色比較 {comparisons} 回: 全キャンバスの反復をしない"
-        );
-    }
-    #[test]
-    fn local_gap_classification_matches_dense_color_and_alpha_boundaries() {
-        let mut random = 17u32;
-        let palette = [
-            Rgba8::TRANSPARENT,
-            Rgba8::new(0, 0, 0, 255),
-            Rgba8::new(255, 255, 255, 255),
-            Rgba8::new(245, 235, 225, 255),
-            Rgba8::new(0, 0, 0, 32),
-        ];
-        for _ in 0..16 {
-            let pixels: Vec<_> = (0..56)
-                .map(|_| {
-                    random = random.wrapping_mul(1664525).wrapping_add(1013904223);
-                    palette[random as usize % palette.len()]
-                })
-                .collect();
-            for seed in palette {
-                for distance in [Distance::Rgb, Distance::Perceptual] {
-                    for tolerance in [0, 32] {
-                        for gap in 0..=4 {
-                            let lookup = RegionPixels {
-                                pixels: &pixels,
-                                width: 8,
-                                height: 7,
-                                seed,
-                                tolerance,
-                                distance,
-                                gap,
-                            };
-                            let mut dense: Vec<_> = pixels
-                                .iter()
-                                .map(|&p| u8::from(similar(p, seed, tolerance, distance)))
-                                .collect();
-                            close_gaps(&mut dense, 8, 7, gap, &AtomicBool::new(false)).unwrap();
-                            let local: Vec<_> = (0..56).map(|i| u8::from(lookup.open(i))).collect();
-                            assert_eq!(
-                                local, dense,
-                                "種 {seed:?}、色差 {distance:?}、許容 {tolerance}、幅 {gap}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-    }
 }

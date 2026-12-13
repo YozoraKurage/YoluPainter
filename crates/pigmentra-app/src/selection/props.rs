@@ -71,7 +71,8 @@ fn pen_name(l: Lang, erase: bool) -> &'static str {
 }
 
 /// 選択ペン・選択消しのツールチップ（名前と、割り当ての表の修飾。修飾を読む `pen::erases` と同じ行）。
-fn pen_tooltip(l: Lang, erase: bool) -> String {
+#[doc(hidden)]
+pub fn pen_tooltip(l: Lang, erase: bool) -> String {
     use crate::keymap::Operation;
     if erase {
         super::name_with_modifier(
@@ -220,12 +221,13 @@ struct MoreButton<'a> {
 const MORE_WIDTH: f32 = 28.0;
 
 /// 帯のボタン 1 つの幅: 行の幅から「⋯」の分（`reserved`）とボタンの間（`gap`）を引いて等分する（狭くても負にしない）。
-fn segment_width(row_width: f32, reserved: f32, gap: f32, count: usize) -> f32 {
+#[doc(hidden)]
+pub fn segment_width(row_width: f32, reserved: f32, gap: f32, count: usize) -> f32 {
     ((row_width - reserved - gap * count.saturating_sub(1) as f32) / count.max(1) as f32).max(0.0)
 }
 
 /// 全部のボタンで「アイコン＋名前」が入るか（名前の幅 + アイコンと間の 22）。1 つでも入らなければ、全部アイコンだけにする。
-fn names_fit(label_widths: &[f32], each: f32) -> bool {
+pub fn names_fit(label_widths: &[f32], each: f32) -> bool {
     label_widths.iter().all(|width| width + 22.0 <= each)
 }
 
@@ -544,136 +546,5 @@ fn tool_settings(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         ) {
             app.sel.corner_radius = v.round().clamp(0.0, 512.0) as u32;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::keyconfig::Combo;
-    use crate::keymap::{Operation, GESTURES};
-    use crate::selection::pen::erases;
-    use crate::state::key::{Modifiers, PointerButton};
-
-    #[test]
-    fn segment_width_splits_the_row_evenly_and_never_goes_negative() {
-        // 3 つ + 「⋯」（28 + 4）: (252 - 32 - 8) / 3
-        assert!((segment_width(252.0, 32.0, 4.0, 3) - 212.0 / 3.0).abs() < 1e-4);
-        // 2 つで「⋯」なし
-        assert_eq!(segment_width(100.0, 0.0, 4.0, 2), 48.0);
-        // 幅が足りなくても負にしない
-        assert_eq!(segment_width(20.0, 32.0, 4.0, 4), 0.0);
-        assert_eq!(segment_width(0.0, 0.0, 4.0, 3), 0.0);
-        // ボタンが 0 個でも壊れない
-        assert_eq!(segment_width(100.0, 0.0, 4.0, 0), 100.0);
-    }
-
-    #[test]
-    fn names_fit_only_when_every_name_and_the_icon_fit_in_the_button() {
-        // 名前の幅 + 22（アイコンと間）が、ボタンの幅に入るときだけ
-        assert!(names_fit(&[26.0, 26.0, 26.0], 70.0));
-        assert!(names_fit(&[48.0], 70.0), "ちょうど入る");
-        assert!(
-            !names_fit(&[26.0, 49.0], 70.0),
-            "1 つでも入らなければ全部外す"
-        );
-        // 狭い・幅が 0
-        assert!(!names_fit(&[26.0], 40.0));
-        assert!(!names_fit(&[1.0], 0.0));
-        // 名前が無ければ（空の並び）出す
-        assert!(names_fit(&[], 0.0));
-    }
-
-    fn index_of(op: Operation) -> u8 {
-        GESTURES
-            .iter()
-            .find(|g| g.scope == "selection" && g.operation == op && g.starts)
-            .unwrap()
-            .index
-    }
-
-    #[test]
-    fn the_creation_and_pen_tooltips_follow_the_selection_modifier_assignments() {
-        let mut app = AppState::new(8, 8);
-        let add = index_of(Operation::SelectionAdd);
-        let subtract = index_of(Operation::SelectionSubtract);
-        // 既定（Mac は Ctrl の代わりに Cmd と書く）
-        let ctrl = if cfg!(target_os = "macos") {
-            "Cmd"
-        } else {
-            "Ctrl"
-        };
-        for (lang, new, add_tip, sub_tip, isect_tip, pen, eraser) in [
-            (
-                Lang::Ja,
-                "新規".to_string(),
-                "追加（Shift）".to_string(),
-                format!("削除（{ctrl}）"),
-                format!("共通（Shift+{ctrl}）"),
-                "選択ペン（Shift）".to_string(),
-                format!("選択消し（{ctrl}）"),
-            ),
-            (
-                Lang::En,
-                "New".to_string(),
-                "Add (Shift)".to_string(),
-                format!("Subtract ({ctrl})"),
-                format!("Intersect (Shift+{ctrl})"),
-                "Selection Pen (Shift)".to_string(),
-                format!("Selection Eraser ({ctrl})"),
-            ),
-        ] {
-            assert_eq!(combine_tooltip(lang, SelectionCombine::Replace), new);
-            assert_eq!(combine_tooltip(lang, SelectionCombine::Add), add_tip);
-            assert_eq!(combine_tooltip(lang, SelectionCombine::Subtract), sub_tip);
-            assert_eq!(
-                combine_tooltip(lang, SelectionCombine::Intersect),
-                isect_tip
-            );
-            assert_eq!(pen_tooltip(lang, false), pen);
-            assert_eq!(pen_tooltip(lang, true), eraser);
-        }
-        // 「追加」を Alt + 左に替えると、追加・選択ペンのツールチップと、選択ペンに替える修飾が替わる
-        let alt_left = Combo {
-            button: PointerButton::Primary,
-            alt: true,
-            shift: false,
-            ctrl: false,
-        };
-        app.keys.set_combo(add, Some(alt_left));
-        assert_eq!(
-            combine_tooltip(Lang::En, SelectionCombine::Add),
-            "Add (Alt)"
-        );
-        assert_eq!(
-            combine_tooltip(Lang::Ja, SelectionCombine::Add),
-            "追加（Alt）"
-        );
-        assert_eq!(pen_tooltip(Lang::En, false), "Selection Pen (Alt)");
-        let alt = Modifiers {
-            alt: true,
-            ..Modifiers::NONE
-        };
-        assert!(!erases(true, alt), "Alt で選択ペンに替わる");
-        assert!(erases(true, Modifiers::NONE) && !erases(false, Modifiers::SHIFT));
-        // 「引く」の行を外すと、修飾は無くなり、ツールチップは名前だけ
-        app.keys.set_combo(subtract, None);
-        assert_eq!(
-            combine_tooltip(Lang::En, SelectionCombine::Subtract),
-            "Subtract"
-        );
-        assert_eq!(pen_tooltip(Lang::Ja, true), "選択消し");
-        assert!(
-            !erases(false, Modifiers::COMMAND),
-            "外した修飾では替わらない"
-        );
-        // 戻せば既定
-        app.keys.reset_combo(add);
-        app.keys.reset_combo(subtract);
-        assert_eq!(
-            combine_tooltip(Lang::En, SelectionCombine::Add),
-            "Add (Shift)"
-        );
-        assert!(erases(false, Modifiers::COMMAND));
     }
 }

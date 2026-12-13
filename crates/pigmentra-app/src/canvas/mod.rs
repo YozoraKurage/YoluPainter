@@ -176,7 +176,8 @@ pub fn show(ui: &mut Ui, app: &mut AppState, display: &mut CanvasDisplay, pen: &
 }
 
 /// ブラシの円の半径（画面の点）。画面上のサイズで指定のブラシは、設定の大きさが画面の点なので、表示倍率に依らない。
-fn screen_brush_radius(app: &AppState, pixel_size: f32) -> f32 {
+#[doc(hidden)]
+pub fn screen_brush_radius(app: &AppState, pixel_size: f32) -> f32 {
     if app.m2.brush.controls.size_by_screen {
         app.brush.radius
     } else {
@@ -367,7 +368,8 @@ fn stroke_start(app: &AppState, view: &CanvasView, p: Pos2, shift: bool) -> (f64
 }
 
 /// 2D のストロークを始める。`first` は、ストロークの最初の点（文書の座標。クローンの元から offset を決めるのに使う）。
-fn begin_stroke(
+#[doc(hidden)]
+pub fn begin_stroke(
     app: &mut AppState,
     source: StrokeSource,
     eraser: bool,
@@ -476,7 +478,8 @@ fn begin_stroke(
 
 /// ペン・マウスの 1 点（時刻は秒。速さの制御に使う。戻さない）。傾きとペンの回転は表示の回転・反転を直してキャンバスの向きで渡す。
 /// 回転の情報が無い入力（マウス・タッチ・回転を送れないペン）は None で、core にも回転を渡さない（表示の向きで 0 でなくならない）。
-fn add_point(
+#[doc(hidden)]
+pub fn add_point(
     app: &mut AppState,
     view: &CanvasView,
     p: Pos2,
@@ -642,7 +645,8 @@ fn finish_stroke_with(app: &mut AppState, cancel: bool, release: Option<&egui::C
 
 /// 最初の点と、Shift のクリックから前の終点をつなぐ線。同じ筆圧で既存ストロークへ渡す。
 #[allow(clippy::too_many_arguments)]
-fn first_point(
+#[doc(hidden)]
+pub fn first_point(
     app: &mut AppState,
     view: &CanvasView,
     p: Pos2,
@@ -1544,236 +1548,3 @@ pub(crate) const FEATURE: Feature = Feature {
     }),
     ..Feature::new("canvas")
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shift_line_is_one_undo_and_remembers_document_coordinates() {
-        let mut app = AppState::new(64, 64);
-        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(256.0, 256.0));
-        app.view.angle = 35.0;
-        app.view.flip = true;
-        let view = app.view.view(rect, 64, 64);
-        app.brush.radius = 2.0;
-        let a = view.to_screen(10.0, 10.0);
-        let b = view.to_screen(40.0, 40.0);
-        assert!(begin_stroke(
-            &mut app,
-            StrokeSource::Mouse,
-            false,
-            rect,
-            true,
-            (0.0, 0.0)
-        ));
-        first_point(&mut app, &view, a, 0.7, Tilt::default(), None, 1.0, false);
-        finish_stroke(&mut app, false);
-        let before = app.session.doc.revision();
-        assert!(begin_stroke(
-            &mut app,
-            StrokeSource::Mouse,
-            false,
-            rect,
-            true,
-            (0.0, 0.0)
-        ));
-        first_point(&mut app, &view, b, 0.7, Tilt::default(), None, 2.0, true);
-        assert_eq!(app.canvas.stroke_points, 2);
-        finish_stroke(&mut app, false);
-        let end = app.canvas.previous_end.unwrap();
-        assert!((end.0 - 40.0).abs() < 1e-4 && (end.1 - 40.0).abs() < 1e-4);
-        assert_ne!(before, app.session.doc.revision());
-        app.session.doc.undo().unwrap();
-        app.session.doc.undo().unwrap();
-        assert!(!app.session.doc.can_undo());
-        app.document_replaced();
-        assert_eq!(app.canvas.previous_end, None);
-    }
-
-    /// 縮小して見ている（画面の 1 点が文書の 2 画素）文書と枠。
-    fn zoomed_out() -> (AppState, Rect) {
-        let app = AppState::new(512, 512);
-        let rect = Rect::from_min_size(Pos2::ZERO, egui::vec2(256.0, 256.0));
-        (app, rect)
-    }
-
-    #[test]
-    fn shift_drag_locks_direction_after_the_hold() {
-        let (mut app, rect) = zoomed_out();
-        let view = app.view.view(rect, 512, 512);
-        assert!(begin_stroke(
-            &mut app,
-            StrokeSource::Mouse,
-            false,
-            rect,
-            true,
-            (0.0, 0.0)
-        ));
-        first_point(
-            &mut app,
-            &view,
-            view.to_screen(100.0, 100.0),
-            1.0,
-            Tilt::default(),
-            None,
-            1.0,
-            true,
-        );
-        // 画面の 1 点（文書の 2 画素）のぶれでは、向きも点も動かない
-        add_point(
-            &mut app,
-            &view,
-            view.to_screen(102.0, 101.0),
-            1.0,
-            Tilt::default(),
-            None,
-            1.1,
-        );
-        assert_eq!(app.canvas.current_end, Some((100.0, 100.0)));
-        assert_eq!(app.canvas.shift_hold.unwrap().direction, None);
-        // 保持を超えた最初の動きが 45 度刻みの向きを決める（ほぼ水平なので水平）
-        add_point(
-            &mut app,
-            &view,
-            view.to_screen(200.0, 120.0),
-            1.0,
-            Tilt::default(),
-            None,
-            1.2,
-        );
-        let end = app.canvas.current_end.unwrap();
-        assert!(
-            (end.0 - 200.0).abs() < 1e-3 && (end.1 - 100.0).abs() < 1e-3,
-            "{end:?}"
-        );
-        add_point(
-            &mut app,
-            &view,
-            view.to_screen(210.0, 300.0),
-            1.0,
-            Tilt::default(),
-            None,
-            1.3,
-        );
-        let end = app.canvas.current_end.unwrap();
-        assert!((end.1 - 100.0).abs() < 1e-3, "{end:?}");
-        finish_stroke(&mut app, true);
-        assert_eq!(app.canvas.previous_end, None);
-        assert!(!app.session.doc.can_undo());
-    }
-
-    #[test]
-    fn shift_click_from_previous_end_stays_at_the_click_despite_jitter_in_a_zoomed_out_view() {
-        let (mut app, rect) = zoomed_out();
-        let view = app.view.view(rect, 512, 512);
-        app.canvas.previous_end = Some((20.0, 20.0));
-        assert!(begin_stroke(
-            &mut app,
-            StrokeSource::Mouse,
-            false,
-            rect,
-            true,
-            (0.0, 0.0)
-        ));
-        first_point(
-            &mut app,
-            &view,
-            view.to_screen(100.0, 60.0),
-            1.0,
-            Tilt::default(),
-            None,
-            1.0,
-            true,
-        );
-        assert_eq!(app.canvas.stroke_points, 2);
-        assert!(!app.canvas.shift_hold.unwrap().locks);
-        // 画面の数点以内のぶれ（文書では十数画素）。終点も向きも動かない
-        for (i, (x, y)) in [(103.0, 62.0), (96.0, 57.0), (108.0, 66.0), (92.0, 54.0)]
-            .into_iter()
-            .enumerate()
-        {
-            add_point(
-                &mut app,
-                &view,
-                view.to_screen(x, y),
-                1.0,
-                Tilt::default(),
-                None,
-                1.1 + i as f64 * 0.1,
-            );
-            assert_eq!(app.canvas.current_end, Some((100.0, 60.0)), "{x},{y}");
-        }
-        finish_stroke(&mut app, false);
-        let end = app.canvas.previous_end.unwrap();
-        assert!(
-            (end.0 - 100.0).abs() < 1e-3 && (end.1 - 60.0).abs() < 1e-3,
-            "{end:?}"
-        );
-        assert_eq!(app.session.doc.undo_count(), 1);
-        // 保持を超えて動かしたら、続きは向きを固定せずに普通に描く
-        assert!(begin_stroke(
-            &mut app,
-            StrokeSource::Mouse,
-            false,
-            rect,
-            true,
-            (0.0, 0.0)
-        ));
-        first_point(
-            &mut app,
-            &view,
-            view.to_screen(200.0, 200.0),
-            1.0,
-            Tilt::default(),
-            None,
-            2.0,
-            true,
-        );
-        add_point(
-            &mut app,
-            &view,
-            view.to_screen(300.0, 260.0),
-            1.0,
-            Tilt::default(),
-            None,
-            2.1,
-        );
-        add_point(
-            &mut app,
-            &view,
-            view.to_screen(330.0, 400.0),
-            1.0,
-            Tilt::default(),
-            None,
-            2.2,
-        );
-        let end = app.canvas.current_end.unwrap();
-        assert!(
-            (end.0 - 330.0).abs() < 1e-3 && (end.1 - 400.0).abs() < 1e-3,
-            "{end:?}"
-        );
-        // 取り消したストロークの終点は覚えない（前の終点のまま）
-        finish_stroke(&mut app, true);
-        let kept = app.canvas.previous_end.unwrap();
-        assert!(
-            (kept.0 - 100.0).abs() < 1e-3 && (kept.1 - 60.0).abs() < 1e-3,
-            "{kept:?}"
-        );
-        assert_eq!(app.session.doc.undo_count(), 1);
-    }
-
-    /// ブラシのカーソルの円の半径: 通常は半径 × 画素の画面の大きさ、画面上のサイズで指定のブラシは、表示倍率に依らず設定の大きさ（画面の点）。
-    #[test]
-    fn the_cursor_circle_follows_the_screen_size_brush_at_every_zoom() {
-        let mut app = AppState::new(64, 64);
-        app.brush.radius = 12.0;
-        for pixel_size in [0.5f32, 1.0, 4.0] {
-            assert_eq!(screen_brush_radius(&app, pixel_size), 12.0 * pixel_size);
-        }
-        app.m2.brush.controls.size_by_screen = true;
-        for pixel_size in [0.5f32, 1.0, 4.0] {
-            assert_eq!(screen_brush_radius(&app, pixel_size), 12.0);
-        }
-    }
-}

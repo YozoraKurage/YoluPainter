@@ -332,12 +332,14 @@ pub(super) fn begin_mip_pass<'a>(
 
 /// 段 `n`（辺の長さ）の画素 `y` が入る、1 つ下の段（`m`）の箱の番号。箱の真ん中を、上の段の座標へ比例して写した位置に置く（シェーダーの `first_of` と
 /// 同じ写し）。
-pub(in crate::view3d) fn box_of(y: u32, n: u32, m: u32) -> u32 {
+#[doc(hidden)]
+pub fn box_of(y: u32, n: u32, m: u32) -> u32 {
     ((2 * y as u64 + 1) * m as u64 / (2 * n as u64)) as u32
 }
 
 /// 段 `m`（辺の長さ）の箱 `o` が受け持つ、1 つ上の段（`n`）の画素の始まり（終わりは `o + 1` の始まり）。
-pub(in crate::view3d) fn box_start(o: u32, n: u32, m: u32) -> u32 {
+#[doc(hidden)]
+pub fn box_start(o: u32, n: u32, m: u32) -> u32 {
     ((2 * o as u64 * n as u64 + m as u64 - 1) / (2 * m as u64)) as u32
 }
 
@@ -345,7 +347,8 @@ pub(in crate::view3d) fn box_start(o: u32, n: u32, m: u32) -> u32 {
 /// 1 つでも外なら 0。縮めて持つ絵の色は箱の全部の画素の平均なので、箱の一部だけが中のテクセル（塗り広げの幅の外の縁）の色には、外の画素の
 /// 色（塗りつぶしの色など）が混ざっている。そのテクセルの重みを 0 にして、押しに使わない。アイランドの縁の箱は、塗り広げが箱より外まで届くので
 /// 全部が中になる。縮めないなら中のテクセルが 255、外が 0。行は下から（文書の y）。
-pub(in crate::view3d) fn coverage_weights(rings: &Rings, shift: u32, size: [u32; 2]) -> Vec<u8> {
+#[doc(hidden)]
+pub fn coverage_weights(rings: &Rings, shift: u32, size: [u32; 2]) -> Vec<u8> {
     let (dw, dh) = (rings.width(), rings.height());
     let block = 1u32 << shift;
     let mut out = vec![0u8; size[0] as usize * size[1] as usize];
@@ -365,11 +368,8 @@ pub(in crate::view3d) fn coverage_weights(rings: &Rings, shift: u32, size: [u32;
 }
 
 /// 段 0 の重みから、全部の段の重み（段 1 以降は 1 つ上の段の箱の平均の切り上げ。含めば最低 1、全部 255 なら 255）。
-pub(in crate::view3d) fn weight_pyramid(
-    level0: Vec<u8>,
-    size: [u32; 2],
-    levels: u32,
-) -> Vec<Vec<u8>> {
+#[doc(hidden)]
+pub fn weight_pyramid(level0: Vec<u8>, size: [u32; 2], levels: u32) -> Vec<Vec<u8>> {
     let mut out = vec![level0];
     for level in 1..levels as usize {
         let (n, m) = (
@@ -404,7 +404,8 @@ pub(in crate::view3d) fn weight_pyramid(
 }
 
 /// 段ごとの範囲を合わせる（`into` の長さを足りるだけ伸ばして、段ごとに範囲の和を取る）。
-pub(super) fn merge_levels(into: &mut Vec<Option<[u32; 4]>>, other: &[Option<[u32; 4]>]) {
+#[doc(hidden)]
+pub fn merge_levels(into: &mut Vec<Option<[u32; 4]>>, other: &[Option<[u32; 4]>]) {
     if into.len() < other.len() {
         into.resize(other.len(), None);
     }
@@ -427,7 +428,8 @@ pub(super) fn clip_rect(r: [u32; 4], dim: (u32, u32)) -> Option<[u32; 4]> {
 }
 
 /// 範囲（段 `n` の画素）を入れる、1 つ下の段（`m`）の箱の範囲（押しで書き換わる範囲）。
-pub(super) fn parent_rect(r: [u32; 4], n: (u32, u32), m: (u32, u32)) -> [u32; 4] {
+#[doc(hidden)]
+pub fn parent_rect(r: [u32; 4], n: (u32, u32), m: (u32, u32)) -> [u32; 4] {
     [
         box_of(r[0], n.0, m.0),
         box_of(r[1], n.1, m.1),
@@ -437,7 +439,8 @@ pub(super) fn parent_rect(r: [u32; 4], n: (u32, u32), m: (u32, u32)) -> [u32; 4]
 }
 
 /// 1 つ粗い段（`m`）の範囲を、双線形で読む段 `n` のテクセルの範囲（読む 4 つのどれかが範囲に入りうるテクセル。余裕を持って広げる）。
-pub(super) fn children_rect(r: [u32; 4], n: (u32, u32), m: (u32, u32)) -> [u32; 4] {
+#[doc(hidden)]
+pub fn children_rect(r: [u32; 4], n: (u32, u32), m: (u32, u32)) -> [u32; 4] {
     let lo = |v: u32, n: u32, m: u32| ((v as u64 * n as u64 / m as u64) as u32).saturating_sub(2);
     let hi = |v: u32, n: u32, m: u32| ((v as u64 * n as u64).div_ceil(m as u64) as u32 + 2).min(n);
     [

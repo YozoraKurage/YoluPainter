@@ -276,7 +276,8 @@ fn delete_tip(lang: Lang) -> String {
 }
 
 /// 3D のパスの「描き直す」: 描くのは休みの形（`path_surface_ctx` の `render`）で、今のポーズは使わない。
-fn redraw_tip(lang: Lang) -> &'static str {
+#[doc(hidden)]
+pub fn redraw_tip(lang: Lang) -> &'static str {
     lang.t("panels-redraw-on-the-model-s-tip")
 }
 
@@ -1556,24 +1557,4 @@ pub fn new_path_tip(lang: Lang) -> String {
             crate::mode::EditorMode::Paint,
         )],
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 3D のパスは休みの形で描くので、「描き直す」のツールチップは今のポーズに描くとは言わない。
-    #[test]
-    fn the_redraw_tip_says_the_pose_is_not_used() {
-        let ja = redraw_tip(Lang::Ja);
-        assert!(
-            ja.contains("休みの形") && !ja.contains("今のポーズ"),
-            "{ja}"
-        );
-        let en = redraw_tip(Lang::En);
-        assert!(
-            en.contains("rest shape") && !en.contains("current pose"),
-            "{en}"
-        );
-    }
 }

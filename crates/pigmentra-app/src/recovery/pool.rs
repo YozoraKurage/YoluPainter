@@ -24,8 +24,10 @@ use pigmentra_io::{
 use super::quota::{self, Limits};
 use super::RecoveryError;
 
-pub(crate) const LOCK: &str = "session.lock";
-pub(crate) const CRASHED: &str = "crashed";
+#[doc(hidden)]
+pub const LOCK: &str = "session.lock";
+#[doc(hidden)]
+pub const CRASHED: &str = "crashed";
 
 /// プールの状態。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -83,7 +85,8 @@ pub struct Started {
     pub skipped: Option<io::Error>,
 }
 
-pub(crate) fn now_ms() -> u64 {
+#[doc(hidden)]
+pub fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -91,7 +94,8 @@ pub(crate) fn now_ms() -> u64 {
 }
 
 /// 乱数 64 bit の 16 進 16 桁（プールの名前の後ろ）。
-fn unique() -> String {
+#[doc(hidden)]
+pub fn unique() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -203,7 +207,8 @@ fn resolve_crashed(pool: &Path) -> io::Result<bool> {
 
 /// 残っている印の後片付けの結果。
 #[derive(Debug)]
-enum Settled {
+#[doc(hidden)]
+pub enum Settled {
     /// 同時に始めた別の起動が先に片付けた（印か置き場が、読む前に消えた）。何もしない。
     Raced,
     /// 片付けた。保存していない作業の世代があったか。
@@ -212,7 +217,8 @@ enum Settled {
     Failed(io::Error),
 }
 
-fn settle(pool: &Path) -> Settled {
+#[doc(hidden)]
+pub fn settle(pool: &Path) -> Settled {
     match resolve_crashed(pool) {
         Ok(dirty) => Settled::Done(dirty),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Settled::Raced,
@@ -519,45 +525,4 @@ pub fn discard(
         let _ = fs::remove_dir_all(pool);
     }
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn temp(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "pigmentra-pool-{tag}-{}-{}",
-            std::process::id(),
-            unique()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn a_marker_that_vanished_is_a_race_and_one_that_cannot_be_settled_is_a_failure() {
-        let dir = temp("settle");
-        // 読む前に消えた（同時に始めた別の起動が片付けた）: 競り
-        assert!(matches!(settle(&dir), Settled::Raced));
-        assert!(matches!(settle(&dir.join("missing")), Settled::Raced));
-        // 片付けられる
-        fs::write(dir.join(LOCK), "state=clean\n").unwrap();
-        assert!(matches!(settle(&dir), Settled::Done(false)));
-        assert!(dir.join(CRASHED).is_file() && !dir.join(LOCK).exists());
-        // `crashed` を書けない（同じ名前のフォルダがある）: 競りではなく失敗
-        let blocked = temp("settle-blocked");
-        fs::write(blocked.join(LOCK), "state=dirty\n").unwrap();
-        fs::create_dir(blocked.join(CRASHED)).unwrap();
-        match settle(&blocked) {
-            Settled::Failed(e) => assert_ne!(e.kind(), io::ErrorKind::NotFound),
-            other => panic!("失敗のはず: {other:?}"),
-        }
-        assert!(
-            blocked.join(LOCK).exists(),
-            "片付けられなかった印は残る（次の起動がやり直す）"
-        );
-        let _ = fs::remove_dir_all(dir);
-        let _ = fs::remove_dir_all(blocked);
-    }
 }

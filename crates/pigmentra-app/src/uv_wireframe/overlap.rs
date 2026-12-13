@@ -460,7 +460,8 @@ fn texture(ctx: &egui::Context, map: &UvOverlap, color: [u8; 4], nearest: bool) 
 }
 
 /// 重なったテクセルの印を `limit` × `limit` に収まるようにまとめた面（幅・高さ・まとめた辺 k・印。左下原点の行を下から）。
-fn mask(map: &UvOverlap, limit: u32) -> (u32, u32, u32, Vec<bool>) {
+#[doc(hidden)]
+pub fn mask(map: &UvOverlap, limit: u32) -> (u32, u32, u32, Vec<bool>) {
     let (width, height) = (map.width(), map.height());
     let step = width.max(height).div_ceil(limit.max(1)).max(1);
     let (w, h) = (width.div_ceil(step), height.div_ceil(step));
@@ -480,35 +481,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::AfterRecovery, AppState::poll_uv_overlap)),
     ..Feature::new("uv.overlap")
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_large_map_is_shown_on_one_texture_keeping_every_overlapped_texel() {
-        // 2 つの三角形が UV の (0.25〜0.75) で重なる 16 × 16 の図を、4 × 4 に収める
-        let uv = [0.25f32, 0.25, 0.75, 0.25, 0.25, 0.75];
-        let uvs = [uv, uv].concat();
-        let map = uv_overlap(&uvs, &[0, 1], 16, 16, None).unwrap().unwrap();
-        assert!(map.texel_count() > 0);
-        let (w, h, step, marks) = mask(&map, 4);
-        assert_eq!((w, h, step), (4, 4, 4));
-        for y in 0..16 {
-            for x in 0..16 {
-                if map.contains(x, y) {
-                    assert!(marks[((y / 4) * 4 + x / 4) as usize], "({x}, {y})");
-                }
-            }
-        }
-        // 重なりの無いまとまりは印を付けない（左下の角）
-        assert!(!marks[0]);
-        // 収まる大きさならまとめない
-        let (w, h, step, marks) = mask(&map, 16);
-        assert_eq!((w, h, step), (16, 16, 1));
-        assert_eq!(
-            marks.iter().filter(|m| **m).count() as u64,
-            map.texel_count()
-        );
-    }
-}

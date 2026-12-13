@@ -22,7 +22,8 @@ pub const VIEW_RING_RADIUS: f32 = 80.0;
 /// 輪を掴める距離（点）。
 pub const PICK_DISTANCE: f32 = 7.0;
 const SEGMENTS: usize = 64;
-const SNAP_DEGREES: f32 = 5.0;
+#[doc(hidden)]
+pub const SNAP_DEGREES: f32 = 5.0;
 
 /// 輪の色（X・Y・Z・画面）。
 pub const AXIS_COLORS: [Color32; 4] = [
@@ -42,7 +43,7 @@ pub struct GizmoDrag {
     axis_world: Vec3,
     /// 掴んだ点での回転の向き（画面の単位の向き）と、1 ラジアンあたりの画素。
     tangent: Vec2,
-    pixels_per_radian: f32,
+    pub pixels_per_radian: f32,
     start_pointer: Vec2,
     start: Pose,
     world: Vec<Mat4>,
@@ -136,7 +137,8 @@ fn local(rect: Rect, p: Pos2) -> Vec2 {
     Vec2::new(p.x - rect.left(), p.y - rect.top())
 }
 
-fn camera_view(app: &AppState, rect: Rect) -> CameraView {
+#[doc(hidden)]
+pub fn camera_view(app: &AppState, rect: Rect) -> CameraView {
     app.view3d.view.camera.view(rect.width(), rect.height())
 }
 
@@ -155,7 +157,8 @@ pub fn current_rings(app: &AppState, rect: Rect) -> Option<Rings> {
 /// 軸 × 中心からの向き（長さは半径なので、ε 進むと ε ラジアン）。それを画面へ写す。輪が真横を向いていて、掴んだ点が奥行きの
 /// 向きへ動く（画面ではほとんど動かない）ときは、中心を囲む向き（中心からポインタへの向きに直交する向き）と、中心からポインタ
 /// までの画素で代える。
-fn grab_motion(
+#[doc(hidden)]
+pub fn grab_motion(
     view: &CameraView,
     axis: Vec3,
     center: Vec3,
@@ -364,200 +367,4 @@ pub fn draw(ui: &Ui, app: &mut AppState, rect: Rect, hover: Option<Pos2>) {
         }
     }
     painter.circle_filled(to(r.center_screen), 3.5, ACTIVE);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::Action;
-    use crate::view3d::pose::PoseAction;
-    use pigmentra_core::geometry::OrbitCamera;
-    use pigmentra_core::glam::Quat;
-
-    fn rect() -> Rect {
-        Rect::from_min_size(Pos2::ZERO, egui::vec2(800.0, 600.0))
-    }
-
-    /// 試しの人形を読んで、右上腕を選んだ状態。
-    fn selected() -> (AppState, usize) {
-        let mut app = AppState::new(64, 64);
-        app.apply(Action::Pose(PoseAction::LoadFigure));
-        let s = app.view3d.pose.session.as_mut().expect("読めた");
-        let bone = s
-            .rig
-            .bones()
-            .iter()
-            .position(|b| b.name == "右上腕")
-            .unwrap();
-        s.selected = Some(bone);
-        (app, bone)
-    }
-
-    /// 輪 axis の、カメラ側で、ほかの輪から最も離れた区間の、真ん中の画面の点（掴む位置）と、その区間の始まりの世界の点（掴まれる
-    /// 点）の画面の点と、輪の画面の向き（単位）。
-    fn grab_at(r: &Rings, axis: usize) -> (Vec2, Vec2, Vec2) {
-        let others: Vec<Vec2> = r
-            .points
-            .iter()
-            .enumerate()
-            .filter(|(a, _)| *a != axis)
-            .flat_map(|(_, p)| p.iter().map(|x| x.1))
-            .collect();
-        let pts = &r.points[axis];
-        let apart = |s: Vec2| {
-            others
-                .iter()
-                .map(|o| (*o - s).length())
-                .fold(f32::MAX, f32::min)
-        };
-        let k = (0..pts.len() - 1)
-            .filter(|&k| pts[k].2 && pts[k + 1].2)
-            .max_by(|&a, &b| apart(pts[a].1).total_cmp(&apart(pts[b].1)))
-            .expect("輪の前の点");
-        (
-            (pts[k].1 + pts[k + 1].1) * 0.5,
-            pts[k].1,
-            (pts[k + 1].1 - pts[k].1).normalize(),
-        )
-    }
-
-    fn at(p: Vec2) -> Pos2 {
-        Pos2::new(p.x, p.y)
-    }
-
-    /// 骨のワールドの回転の、始まりからの変化。
-    fn turned(app: &AppState, bone: usize, start: &Pose) -> Quat {
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        let before = s.rig.world_matrices(start).unwrap();
-        let after = s.rig.world_matrices(s.pose()).unwrap();
-        Rig::world_rotation(&after, bone) * Rig::world_rotation(&before, bone).inverse()
-    }
-
-    #[test]
-    fn the_grabbed_point_follows_the_pointer_in_both_directions() {
-        let mut tested = 0;
-        for axis in 0..4 {
-            let (mut app, bone) = selected();
-            let rect = rect();
-            let r = current_rings(&app, rect).expect("輪");
-            let (grab, point, dir) = grab_at(&r, axis);
-            press(&mut app, rect, at(grab));
-            let d = app.view3d.pose.drag.as_ref().expect("輪を掴んだ");
-            assert_eq!(d.axis, axis);
-            let ppr = d.pixels_per_radian;
-            if ppr < 12.0 {
-                continue; // 真横に近い輪は画素あたりの角度が大きく、小さな動きの近似が合わない（別の試験で見る）
-            }
-            tested += 1;
-            let (_, grabbed) = pick_ring(&r, grab).unwrap();
-            let view = camera_view(&app, rect);
-            assert!(
-                (view.to_screen(grabbed).unwrap() - point).length() < 1e-3,
-                "掴まれたのは掴んだ区間の始まりの点"
-            );
-            let start = app.view3d.pose.session.as_ref().unwrap().pose().clone();
-            // 輪に沿って +・−・もう一度 + へ（始まりからの動きなので、足し算で溜まらない）
-            for sign in [1.0f32, -1.0, 1.0] {
-                let delta = 0.08 * ppr * sign; // 約 0.08 ラジアン
-                drag_to(&mut app, rect, at(grab + dir * delta), false);
-                let q = turned(&app, bone, &start);
-                // 掴んだ点が、骨の回転と一緒に動いたとして、画面のどこへ行くか（ポインタと同じだけ動くはず）
-                let moved = r.center + q * (grabbed - r.center);
-                let got = view.to_screen(moved).unwrap() - point;
-                let want = dir * delta;
-                assert!(
-                    (got - want).length() < 0.15 * delta.abs() + 0.3,
-                    "輪 {axis}: 掴んだ点は {got} だけ動いた（ポインタは {want}。ppr {ppr}）"
-                );
-                let angle = app.view3d.pose.drag.as_ref().unwrap().angle;
-                assert!(
-                    (q.angle_between(Quat::IDENTITY) - angle.abs()).abs() < 1e-4,
-                    "輪 {axis}: ドラッグの角度 {angle} と回った角度が合う"
-                );
-            }
-            release(&mut app, true);
-        }
-        assert!(tested >= 2, "{tested} 本の輪で確かめた");
-    }
-
-    #[test]
-    fn ctrl_snaps_the_angle_to_five_degree_steps() {
-        let (mut app, bone) = selected();
-        let rect = rect();
-        let r = current_rings(&app, rect).unwrap();
-        let (grab, _, dir) = grab_at(&r, 2);
-        press(&mut app, rect, at(grab));
-        let start = app.view3d.pose.session.as_ref().unwrap().pose().clone();
-        let step = SNAP_DEGREES.to_radians();
-        let mut off_grid = 0;
-        for px in [1.0f32, 4.0, 9.0, 13.0, 27.0, -5.0, -31.0] {
-            drag_to(&mut app, rect, at(grab + dir * px), true);
-            let angle = app.view3d.pose.drag.as_ref().unwrap().angle;
-            let steps = angle / step;
-            assert!(
-                (steps - steps.round()).abs() < 1e-4,
-                "{px} 画素: {angle} ラジアンは 5° の倍数"
-            );
-            let q = turned(&app, bone, &start);
-            assert!((q.angle_between(Quat::IDENTITY) - angle.abs()).abs() < 1e-4);
-            // 同じ位置を刻まずに当てると、5° の倍数にはならない
-            drag_to(&mut app, rect, at(grab + dir * px), false);
-            let free = app.view3d.pose.drag.as_ref().unwrap().angle / step;
-            if (free - free.round()).abs() > 0.01 {
-                off_grid += 1;
-            }
-        }
-        assert!(off_grid >= 4, "刻みが効いている（{off_grid}）");
-        release(&mut app, true);
-    }
-
-    /// 真横を向いた輪（掴んだ点が奥行きへ動く）では、中心を囲む向きと中心からの画素で代える。それ以外は輪の接線を画面へ写す。
-    #[test]
-    fn grab_motion_falls_back_when_the_ring_is_edge_on() {
-        let camera = OrbitCamera {
-            yaw: 0.0,
-            pitch: 0.0,
-            ..OrbitCamera::default()
-        };
-        let view = camera.view(800.0, 600.0);
-        let forward = view.forward;
-        let right = forward.cross(Vec3::Y).normalize();
-        let radius = 64.0 / view.world_radius_to_screen(camera.target, 1.0);
-        // 軸は上。掴んだ点は画面の中心（光軸の上）で、中心はその左: 回転の向き（軸 × 中心からの向き）は奥行きと同じ向き
-        let grabbed = camera.target;
-        let center = grabbed - right * radius;
-        let center_screen = view.to_screen(center).unwrap();
-        for pointer in [Vec2::new(0.0, 50.0), Vec2::new(30.0, 40.0)] {
-            let (tangent, ppr) = grab_motion(
-                &view,
-                Vec3::Y,
-                center,
-                center_screen,
-                grabbed,
-                center_screen + pointer,
-            );
-            assert!((ppr - pointer.length()).abs() < 1e-3, "{ppr}");
-            let want = Vec2::new(-pointer.y, pointer.x).normalize();
-            assert!((tangent - want).length() < 1e-4, "{tangent}");
-        }
-        // 中心に重なるポインタでも壊れない（向きは 0、画素は 1 以上）
-        let (tangent, ppr) = grab_motion(
-            &view,
-            Vec3::Y,
-            center,
-            center_screen,
-            grabbed,
-            center_screen,
-        );
-        assert_eq!((tangent, ppr), (Vec2::ZERO, 1.0));
-        // 掴んだ点が手前（奥行きの向き）にある輪は、普通に画面へ写る: 向きは単位で、画素あたりの角度は輪の画面の半径
-        let center = camera.target;
-        let center_screen = view.to_screen(center).unwrap();
-        let grabbed = center - forward * radius;
-        let (tangent, ppr) =
-            grab_motion(&view, Vec3::Y, center, center_screen, grabbed, Vec2::ZERO);
-        assert!((tangent.length() - 1.0).abs() < 1e-4);
-        assert!(tangent.x.abs() > 0.999, "横へ動く: {tangent}");
-        assert!((ppr - 64.0).abs() < 6.0, "{ppr}");
-    }
 }

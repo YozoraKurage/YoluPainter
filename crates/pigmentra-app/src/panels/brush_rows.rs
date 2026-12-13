@@ -2842,23 +2842,3 @@ pub fn dynamics_curve_frame(body: Rect, n: usize) -> Rect {
         vec2(column, h),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// 全部の行が、区分の関数のどれかに描く手を持つ（足し忘れは、描く関数の `debug_assert!` が落とす）。
-    #[test]
-    fn every_row_has_a_drawing_arm_in_its_category_function() {
-        let ctx = egui::Context::default();
-        let mut app = AppState::new_in(64, 64, Lang::Ja);
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let ctx = ui.ctx().clone();
-            for row in Row::ALL {
-                let body = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, ROW));
-                show(ui, &mut app, &ctx, row, &mut At::Detail(body));
-            }
-        });
-        output.drop_without_applying_deltas();
-    }
-}

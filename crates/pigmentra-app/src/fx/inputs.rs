@@ -364,7 +364,8 @@ impl AppState {
 
     /// 文書の画像として渡すもの（文書が指している棚の画像と、頼まれた画像、入力待ちのセットが指していた画像）を復号する
     /// （済んでいて中身が同じなら何もしない）。持っている画素の合計が上限を超える画像は、理由つきで断る。
-    fn refresh_effect_images(&mut self) {
+    #[doc(hidden)]
+    pub fn refresh_effect_images(&mut self) {
         let mut pointed: HashSet<ImageId> = HashSet::new();
         for i in 0..self.session.sets.len() {
             if self
@@ -713,7 +714,8 @@ impl AppState {
     /// 読むだけにしていたセットの正本を core の文書にして、入力をそろえてみる。そろえば文書を入れ替えて編集できるようにする。
     /// 正本は開くときと同じ予算（`budget`: レイヤーの画素に許すバイト数）で変換する。変換できなければ（予算を超えるなど）、理由を
     /// 読むだけの理由と状態の帯へ出して false（同じ予算のうちは試し直さない）。
-    fn unlock_set(
+    #[doc(hidden)]
+    pub fn unlock_set(
         &mut self,
         index: usize,
         input: Option<&MeshBakeInput>,
@@ -791,7 +793,8 @@ impl AppState {
     }
 
     /// セットの文書を入れ替える（今のセットなら画面の文書。選んでいるレイヤー・選択の状態は新しい文書に合わせる）。
-    fn put_set_doc(&mut self, index: usize, doc: Document) {
+    #[doc(hidden)]
+    pub fn put_set_doc(&mut self, index: usize, doc: Document) {
         self.eyedrop.sample_cache = None;
         if index == self.session.sets.current_index() {
             // 同じ文書を編集できるようにするだけで大きさは変わらないので、表示は今のまま
@@ -891,201 +894,4 @@ impl AppState {
 
 fn image_key(resource: &pigmentra_io::Resource) -> String {
     format!("{}:{}", resource.content, space_of(resource).0)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::m2::Edit;
-    use crate::project::open_within;
-    use crate::state::Action;
-    use pigmentra_core::{Channel, Rgba8};
-
-    #[test]
-    fn resource_ids_round_trip() {
-        let id = ImageId(0x0123_4567_89ab_cdef_0011_2233_4455_6677);
-        let text = resource_id(id);
-        assert_eq!(text, "01234567-89ab-cdef-0011-223344556677");
-        assert_eq!(image_id(&text), Some(id));
-        assert_eq!(image_id(&text.replace('-', "")), Some(id));
-        assert_eq!(image_id("00000000-0000-0000-0000-000000000000"), None);
-        assert_eq!(image_id("not-a-guid"), None);
-        assert_eq!(image_id("1234"), None);
-    }
-
-    const IMAGE: &str = "00000000-0000-4000-8000-000000000001";
-
-    /// 入力待ちの読むだけのセットを編集できるようにするときのレイヤーの画素の予算は、開くときと同じ（設定の予算。`load_source_bytes`）。
-    /// 変換できなければ、黙って戻らず、読むだけの理由と状態の帯に予算のことを出す。
-    #[test]
-    fn a_waiting_set_is_converted_within_the_same_pixel_budget_as_opening_and_says_why_when_over() {
-        let dir = std::env::temp_dir().join(format!("pigmentra-fx-unlock-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("waiting.pgt");
-        // 256 × 256 の 4 タイルに画素のあるレイヤーと、プロジェクトにまだ無い画像を指す塗りつぶしレイヤー
-        let mut source = AppState::new(256, 256);
-        let base = source.session.selected_layer.unwrap();
-        for (x, y) in [(0, 0), (128, 0), (0, 128), (128, 128)] {
-            source
-                .session
-                .doc
-                .set_pixel(base, x, y, Rgba8::new(1, 2, 3, 255))
-                .unwrap();
-        }
-        source.apply(Action::M2(Edit::NewFill));
-        let fill = source.session.selected_layer.unwrap();
-        source
-            .session
-            .doc
-            .set_fill_images_for_load(
-                fill,
-                &[(Channel::Color, image_id(IMAGE).unwrap())],
-                Default::default(),
-            )
-            .unwrap();
-        source.apply(Action::SaveProjectAs(path.clone()));
-        assert!(!source.session.is_modified(), "{}", source.message);
-        let native = pigmentra_io::NativeDocument::from_core(&source.session.doc).unwrap();
-        let bytes = crate::project::to_core(
-            &pigmentra_io::SetDocument::in_memory(native.clone()),
-            Lang::Ja,
-            u64::MAX,
-        )
-        .unwrap()
-        .allocated_bytes();
-        assert!(bytes >= 4 * 65536);
-
-        // 開く（予算にちょうど収まる）: 画像が無いので、入力待ちの読むだけ
-        let mut a = AppState::new(64, 64);
-        open_within(&mut a, &path, bytes);
-        assert!(a.session.sets.current().waiting_inputs, "{}", a.message);
-        assert!(a
-            .read_only_reason()
-            .is_some_and(|r| r.contains("効果の入力がそろっていない")));
-        // 画像が棚に入り、復号できた（入力はそろった）
-        let mut shelf = pigmentra_io::shelf::Shelf::new(crate::shelf::SHELF_BUDGET);
-        shelf
-            .add_image(
-                IMAGE,
-                "image",
-                &[9, 8, 7, 255],
-                1,
-                1,
-                "srgb",
-                Default::default(),
-            )
-            .unwrap();
-        a.shelf = crate::shelf::ShelfState::with_shelf(shelf);
-        a.refresh_effect_images();
-        assert_eq!(a.fx.inputs.decoded_image_count(), 1);
-
-        // 1 バイト足りない予算: 開く経路と同じく予算として断り、理由を読むだけの理由と状態の帯へ出す（黙って戻らない）
-        let mut refused = AppState::new(64, 64);
-        open_within(&mut refused, &path, bytes - 1);
-        let open_reason = refused
-            .read_only_reason()
-            .expect("開くときも断る")
-            .to_owned();
-        assert!(!a.unlock_set(0, None, false, bytes - 1));
-        let reason = a.read_only_reason().expect("読むだけのまま").to_owned();
-        assert!(reason.contains("予算"), "{reason}");
-        assert!(
-            open_reason.starts_with(&reason),
-            "開くときと同じ断りの文: {open_reason}"
-        );
-        assert!(
-            a.message.contains("編集できません") && a.message.contains("予算"),
-            "{}",
-            a.message
-        );
-        assert!(
-            a.session.sets.current().waiting_inputs,
-            "予算を上げれば試せる"
-        );
-
-        // ちょうどの予算なら、開く経路と同じく変換できて、入力もそろっているので編集できる
-        assert!(a.unlock_set(0, None, false, bytes), "{}", a.message);
-        assert!(a.read_only_reason().is_none());
-        assert!(!a.session.sets.current().waiting_inputs);
-        assert!(
-            a.session.doc.inactive_effect_list().is_empty(),
-            "{:?}",
-            a.session.doc.inactive_effect_list()
-        );
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// 入力の不足に数えるもの: モデルが無いこと（アイランドの図を渡せない）はモデルのルートが無いことと同じ。アイランドの図を予算で断ったことは
-    /// 文書の設定の側なので数えない。
-    #[test]
-    fn a_missing_model_is_an_input_problem_but_a_refused_island_map_is_not() {
-        let effect = |why: generator::Inactive| InactiveEffect {
-            layer: pigmentra_core::LayerId(1),
-            layer_name: "Base".into(),
-            target: InactiveTarget::Generator {
-                mask: false,
-                kind: generator::Kind::UvIslandVariation,
-            },
-            reason: InactiveReason::Generator(why),
-        };
-        assert!(is_input_problem(&effect(generator::Inactive::NoModel)));
-        assert!(is_input_problem(&effect(generator::Inactive::MissingFrame)));
-        assert!(!is_input_problem(&effect(generator::Inactive::IslandMap)));
-    }
-
-    /// 読むだけにする理由の文: 復号できなかった画像は、その理由を言う（棚に無いときだけ「プロジェクトに画像が無い」）。
-    #[test]
-    fn the_read_only_reason_names_why_an_image_could_not_be_read() {
-        let effect = |why: &str| InactiveEffect {
-            layer: pigmentra_core::LayerId(1),
-            layer_name: "Fill".into(),
-            target: InactiveTarget::FillImage(Channel::Color),
-            reason: InactiveReason::Rejected(why.into()),
-        };
-        let names = |_: Channel| "Color".to_owned();
-        let missing = [effect("プロジェクトにその画像が無い")];
-        let none = |_: &InactiveEffect| None;
-        let ja = missing_text(Lang::Ja, &missing, &names, &none);
-        assert!(
-            ja.contains("プロジェクトに画像が無い") && !ja.contains("読めません"),
-            "{ja}"
-        );
-        let en = missing_text(Lang::En, &missing, &names, &none);
-        assert!(en.contains("The image is not in the project"), "{en}");
-        // 壊れた PNG・予算超過などで復号できなかったときは、その理由
-        let broken = |_: &InactiveEffect| Some("PNGが不正です".to_owned());
-        let ja = missing_text(Lang::Ja, &missing, &names, &broken);
-        assert!(
-            ja.contains("画像を読めません（PNGが不正です）") && !ja.contains("画像が無い"),
-            "{ja}"
-        );
-        let broken = |_: &InactiveEffect| Some("Invalid PNG".to_owned());
-        let en = missing_text(Lang::En, &missing, &names, &broken);
-        assert!(en.contains("Cannot read the image (Invalid PNG)"), "{en}");
-        // 画像以外の効果には使わない
-        let other = [InactiveEffect {
-            target: InactiveTarget::Decal,
-            reason: InactiveReason::Generator(generator::Inactive::MissingFrame),
-            ..effect("")
-        }];
-        let ja = missing_text(Lang::Ja, &other, &names, &broken);
-        assert!(!ja.contains("画像を読めません"), "{ja}");
-    }
-
-    /// 入力がそろったセットの文書を今のセットへ入れると、前の文書を指す画面の途中の状態とレイヤーの欄のスクロールを戻し、表示は今のまま
-    /// （同じ文書を編集できるようにするだけで、大きさは変わらない）。
-    #[test]
-    fn putting_the_current_sets_document_settles_the_ui_and_keeps_the_view() {
-        use crate::sets::install_testing::{assert_settled, stir, zoom};
-        let mut s = AppState::new(32, 32);
-        let view = zoom(&mut s);
-        stir(&mut s);
-        let (doc, _) = crate::state::blank_document(32, 32);
-        s.put_set_doc(s.session.sets.current_index(), doc);
-        assert_settled(&s, "put_set_doc");
-        assert_eq!(s.view, view, "表示は今のまま");
-        assert_eq!(s.ui.layer_scroll, 0.0);
-        assert!(s.session.selected_layer.is_some());
-    }
 }

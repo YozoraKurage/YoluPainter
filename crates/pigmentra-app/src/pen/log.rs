@@ -44,14 +44,16 @@ fn tick() -> u32 {
 }
 
 /// 記録に 1 行（先頭は時刻のミリ秒）。書き出しは `flush` まで溜めてよい。
-pub(super) fn line(text: &str) {
+#[doc(hidden)]
+pub fn line(text: &str) {
     if let Some(file) = file() {
         let mut w = file.lock().unwrap_or_else(|e| e.into_inner());
         let _ = writeln!(w, "{} {text}", tick());
     }
 }
 
-pub(super) fn flush() {
+#[doc(hidden)]
+pub fn flush() {
     if let Some(file) = file() {
         let _ = file.lock().unwrap_or_else(|e| e.into_inner()).flush();
     }
@@ -208,124 +210,4 @@ pub fn move_line(site: Site, pos: Pos2, previous: Pos2, nav: &str, applied: bool
         pos.y - previous.y,
         site.pen_frame
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{PointerButton, TouchDeviceId, TouchId, TouchPhase};
-
-    fn pos(x: f32, y: f32) -> Pos2 {
-        Pos2::new(x, y)
-    }
-
-    #[test]
-    fn pointer_events_become_one_line_each() {
-        let moved = egui_event_line(7, true, &Event::PointerMoved(pos(10.0, 20.5)));
-        assert_eq!(
-            moved.as_deref(),
-            Some("egui frame=7 vp=root PointerMoved pos=(10.00,20.50)")
-        );
-        let button = egui_event_line(
-            7,
-            false,
-            &Event::PointerButton {
-                pos: pos(1.0, 2.0),
-                button: PointerButton::Secondary,
-                pressed: true,
-                modifiers: Modifiers {
-                    shift: true,
-                    ctrl: true,
-                    ..Modifiers::NONE
-                },
-            },
-        );
-        assert_eq!(
-            button.as_deref(),
-            Some("egui frame=7 vp=other PointerButton button=Secondary pressed=true pos=(1.00,2.00) mods=ctrl+shift")
-        );
-        let touch = egui_event_line(
-            8,
-            true,
-            &Event::Touch {
-                device_id: TouchDeviceId(3),
-                id: TouchId(4),
-                phase: TouchPhase::Move,
-                pos: pos(5.0, 6.0),
-                force: Some(0.25),
-            },
-        );
-        assert_eq!(
-            touch.as_deref(),
-            Some(
-                "egui frame=8 vp=root Touch device=3 id=4 phase=Move pos=(5.00,6.00) force=0.2500"
-            )
-        );
-        let no_force = egui_event_line(
-            8,
-            true,
-            &Event::Touch {
-                device_id: TouchDeviceId(3),
-                id: TouchId(4),
-                phase: TouchPhase::End,
-                pos: pos(5.0, 6.0),
-                force: None,
-            },
-        );
-        assert!(no_force
-            .unwrap()
-            .ends_with("phase=End pos=(5.00,6.00) force=none"));
-        assert_eq!(
-            egui_event_line(9, true, &Event::PointerGone).as_deref(),
-            Some("egui frame=9 vp=root PointerGone")
-        );
-        let wheel = egui_event_line(
-            9,
-            true,
-            &Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Line,
-                delta: egui::vec2(0.0, -1.0),
-                phase: TouchPhase::Move,
-                modifiers: Modifiers::NONE,
-            },
-        );
-        assert_eq!(
-            wheel.as_deref(),
-            Some("egui frame=9 vp=root MouseWheel unit=Line delta=(0.00,-1.00) mods=none")
-        );
-    }
-
-    #[test]
-    fn other_events_are_not_logged() {
-        assert!(egui_event_line(1, true, &Event::WindowFocused(true)).is_none());
-        assert!(egui_event_line(1, true, &Event::Copy).is_none());
-    }
-
-    #[test]
-    fn view_lines_carry_the_decision_and_the_delta() {
-        assert_eq!(
-            frame_line("view3d", 5, true, false, 2, "Orbit"),
-            "view3d frame=5 pen_frame=true pen_press=false pen_points=2 nav=Orbit"
-        );
-        assert_eq!(
-            press_line(
-                Site { view: "canvas", src: "mouse", frame: 5, pen_frame: true },
-                "Pan",
-                pos(1.5, 2.0),
-                "Middle",
-                true
-            ),
-            "canvas press src=mouse frame=5 kind=Pan pen_frame=true button=Middle pos=(1.50,2.00) skipped=true"
-        );
-        assert_eq!(
-            move_line(
-                Site { view: "view3d", src: "pen", frame: 6, pen_frame: true },
-                pos(110.0, 50.0),
-                pos(100.0, 60.0),
-                "Orbit",
-                true
-            ),
-            "view3d nav_move src=pen frame=6 pos=(110.00,50.00) prev=(100.00,60.00) delta=(10.00,-10.00) pen_frame=true nav=Orbit applied=true"
-        );
-    }
 }

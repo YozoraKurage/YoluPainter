@@ -124,7 +124,7 @@ pub struct WindowState {
     sets_scroll: f32,
     files_scroll: f32,
     /// 書くファイルがもうあるかの調べ（`list`）。
-    pub(super) exists: super::list::ExistsCache,
+    pub exists: super::list::ExistsCache,
     /// 選んだ先とチェックがどのプロジェクトのものか（`Session::project_epoch`）。替わったら忘れる。
     epoch: u64,
     /// このプロジェクトで最後に「書き出す」を押したときの設定（「前と同じ設定で書き出す」が使う。プロジェクトの間だけ覚える）。
@@ -146,7 +146,8 @@ impl AppState {
     }
 
     /// 書き出すセットが 1 つも無いときの理由: 今のチャンネルの 1 枚で今のセットが読むだけなら、その理由、そうでなければ書くセットが無い断り。
-    pub(super) fn export_no_set_reason(&self) -> String {
+    #[doc(hidden)]
+    pub fn export_no_set_reason(&self) -> String {
         let lang = self.lang;
         if self.export_form().writes_file() {
             if let Some(reason) = self.session.sets.current().read_only.as_deref() {
@@ -439,7 +440,8 @@ pub fn run_dialog(state: &mut AppState) {
 }
 
 /// 選ぶウィンドウが返した先を、次に開くときの始まりの場所に覚えてから（PNG のファイルはその置き場、ほかはフォルダ）、`Destination` で渡す。
-pub(super) fn dialog_returned(state: &mut AppState, chosen: PathBuf) {
+#[doc(hidden)]
+pub fn dialog_returned(state: &mut AppState, chosen: PathBuf) {
     if state.export_form().writes_file() {
         state.note_file_chosen(Place::ImageExport, &chosen);
     } else {

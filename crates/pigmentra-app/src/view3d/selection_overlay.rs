@@ -86,7 +86,8 @@ impl OverlayInput {
 }
 
 /// ミップの段の数（辺が 1 になるまで）。
-fn level_count(size: [u32; 2]) -> u32 {
+#[doc(hidden)]
+pub fn level_count(size: [u32; 2]) -> u32 {
     32 - size[0].max(size[1]).max(1).leading_zeros()
 }
 
@@ -886,52 +887,4 @@ pub fn edge_white(display: &super::display::Display) -> f32 {
         }
     }
     hi
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::view3d::brdf::Curve;
-    use crate::view3d::display::Display;
-
-    #[test]
-    fn the_bytes_count_every_mip_level_down_to_one_texel() {
-        assert_eq!(level_count([1, 1]), 1);
-        assert_eq!(level_count([4, 4]), 3);
-        assert_eq!(level_count([8, 2]), 4);
-        assert_eq!(texture_bytes([1, 1]), 1);
-        assert_eq!(texture_bytes([4, 4]), 16 + 4 + 1);
-        assert_eq!(texture_bytes([8, 2]), 16 + 4 + 2 + 1);
-        // 2048²: 約 4/3 倍
-        let n = texture_bytes([2048, 2048]);
-        assert!(n > 2048 * 2048 * 4 / 3 - 4 && n < 2048 * 2048 * 4 / 3 + 4096);
-    }
-
-    #[test]
-    fn the_edge_white_is_one_without_the_finish_and_brighter_through_a_curve_so_it_looks_white() {
-        let mut display = Display {
-            tone_map: Curve::None,
-            exposure: 0.0,
-            ..Display::default()
-        };
-        if !display.uses_hdr_path() {
-            assert_eq!(edge_white(&display), 1.0);
-        }
-        for (curve, ev) in [
-            (Curve::Aces, 0.0),
-            (Curve::Neutral, 0.0),
-            (Curve::Aces, 1.0),
-            (Curve::Aces, -2.0),
-        ] {
-            display.tone_map = curve;
-            display.exposure = ev;
-            assert!(display.uses_hdr_path());
-            let white = edge_white(&display);
-            let after = crate::view3d::brdf::tone_map(Vec3::splat(white), curve, ev).x;
-            assert!(
-                (after - 0.95).abs() < 0.01,
-                "{curve:?} {ev}: {white} → {after}"
-            );
-        }
-    }
 }

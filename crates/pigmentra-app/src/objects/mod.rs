@@ -677,6 +677,3 @@ pub(crate) const FEATURE: Feature = Feature {
     }),
     ..Feature::new("objects")
 };
-
-#[cfg(test)]
-mod tests;

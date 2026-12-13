@@ -422,7 +422,8 @@ pub struct IdSource(Arc<AtomicU64>);
 const IDS_EXHAUSTED: u64 = u32::MAX as u64 + 1;
 
 impl IdSource {
-    fn new() -> IdSource {
+    #[doc(hidden)]
+    pub fn new() -> IdSource {
         IdSource(Arc::new(AtomicU64::new(1)))
     }
 
@@ -441,7 +442,8 @@ impl IdSource {
     }
 
     /// `id` までの番号は取らない。
-    fn reserve_through(&self, id: u32) {
+    #[doc(hidden)]
+    pub fn reserve_through(&self, id: u32) {
         self.0.fetch_max(id as u64 + 1, Ordering::Relaxed);
     }
 }
@@ -1802,107 +1804,5 @@ impl AppState {
                 }
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tokens_round_trip_and_unknown_builtins_are_dropped() {
-        for key in [
-            BrushKey::Builtin("pencil"),
-            BrushKey::Builtin(builtin::STANDARD),
-            BrushKey::User(7),
-        ] {
-            assert_eq!(BrushKey::parse_token(&key.token()), Some(key));
-        }
-        assert_eq!(BrushKey::parse_token("b:no-such-brush"), None);
-        assert_eq!(BrushKey::parse_token("u:x"), None);
-        assert_eq!(BrushKey::parse_token("pencil"), None);
-    }
-
-    #[test]
-    fn every_group_has_a_builtin_and_every_core_preset_is_placed_once() {
-        let all = builtin::all();
-        for group in Group::ALL {
-            assert!(all.iter().any(|b| b.group == group), "{group:?}");
-        }
-        for p in m2::presets() {
-            assert_eq!(all.iter().filter(|b| b.id == p.id).count(), 1, "{}", p.id);
-        }
-        let mut ids: Vec<&str> = all.iter().map(|b| b.id).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), all.len(), "id は重ならない");
-        // 消しゴムのグループだけが消しゴム
-        for b in all {
-            let preset = m2::presets().iter().find(|p| p.id == b.id);
-            if let Some(p) = preset {
-                assert_eq!(p.brush.base.erase, b.group.is_eraser(), "{}", b.id);
-            }
-        }
-    }
-
-    #[test]
-    fn brush_numbers_never_repeat_across_threads_and_run_out_cleanly() {
-        let ids = IdSource::new();
-        let taken: Vec<u32> = std::thread::scope(|scope| {
-            let workers: Vec<_> = (0..4)
-                .map(|_| {
-                    let ids = ids.clone();
-                    scope.spawn(move || {
-                        (0..250)
-                            .map(|_| ids.take(|id| id % 7 == 0).unwrap())
-                            .collect::<Vec<u32>>()
-                    })
-                })
-                .collect();
-            workers
-                .into_iter()
-                .flat_map(|w| w.join().unwrap())
-                .collect()
-        });
-        let mut sorted = taken.clone();
-        sorted.sort();
-        sorted.dedup();
-        assert_eq!(sorted.len(), 1000, "どのスレッドの番号も重ならない");
-        assert!(
-            taken.iter().all(|id| id % 7 != 0),
-            "使われている番号は飛ばす"
-        );
-        // 番号を読んだファイルの続きから取り、使い切ったら None のまま
-        ids.reserve_through(u32::MAX - 1);
-        assert_eq!(ids.take(|_| false), Some(u32::MAX));
-        assert_eq!(ids.take(|_| false), None);
-        assert_eq!(ids.take(|_| false), None);
-    }
-
-    #[test]
-    fn names_are_cleaned_and_bounded() {
-        assert_eq!(clean_name("  ab\ncd\t"), Some("ab cd".into()));
-        assert_eq!(clean_name(" \n "), None);
-        let long: String = "あ".repeat(100);
-        assert_eq!(clean_name(&long).unwrap().chars().count(), MAX_NAME_CHARS);
-    }
-
-    #[test]
-    fn canonical_ignores_what_the_screen_does_not_keep() {
-        let mut a = Brush::default();
-        let mut b = Brush::default();
-        a.seed = 5;
-        a.base.color = crate::engine::Rgba8::new(1, 2, 3, 4);
-        a.base.erase = true;
-        a.assist.stabilizer = 30.0;
-        a.color.secondary = crate::engine::Rgba8::new(9, 9, 9, 255);
-        b.base.hardness = 0.1;
-        assert_eq!(canonical(&a), canonical(&Brush::default()));
-        assert_ne!(canonical(&b), canonical(&Brush::default()));
-        // f32 の精度に丸める（画面の設定を通しても同じ）
-        let mut c = Brush::default();
-        c.base.spacing = 0.1;
-        assert_eq!(canonical(&c).base.spacing, 0.1f32 as f64);
-        assert_eq!(canonical(&canonical(&c)), canonical(&c));
     }
 }

@@ -332,7 +332,8 @@ struct ChannelNames {
 }
 
 /// 書き出すテクスチャセットが 1 つも無い（ウィンドウのチェックが全部外れている・直接の操作の選びが空か、無い uid だけ・全部読むだけ）ときの断り。
-pub(crate) fn no_sets_message(lang: crate::lang::Lang) -> &'static str {
+#[doc(hidden)]
+pub fn no_sets_message(lang: crate::lang::Lang) -> &'static str {
     lang.t("export-there-is-no-texture-set")
 }
 
@@ -349,7 +350,8 @@ pub fn stem(state: &AppState) -> String {
 }
 
 /// セットのマテリアルの組の UV の三角形（画素の座標。文書の大きさをかける。組のマテリアルの三角形の和）。
-fn uv_triangles(
+#[doc(hidden)]
+pub fn uv_triangles(
     model: &crate::view3d::model::ViewModel,
     material: &pigmentra_core::geometry::MaterialSet,
     width: u32,
@@ -1214,6 +1216,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeDroppedPsds, AppState::poll_export)),
     ..Feature::new("export")
 };
-
-#[cfg(test)]
-mod tests;

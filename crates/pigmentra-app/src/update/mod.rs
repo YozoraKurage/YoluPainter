@@ -94,8 +94,8 @@ pub struct Offer {
 #[derive(Clone, Debug)]
 pub struct Ready {
     pub version: Version,
-    path: PathBuf,
-    asset: Asset,
+    pub path: PathBuf,
+    pub asset: Asset,
 }
 
 /// 失敗の種類（画面の文言を言語ごとに作る）。
@@ -218,7 +218,8 @@ pub struct UpdateState {
 }
 
 /// この OS・この入れ方の更新の対象（更新情報の鍵）と入れ方。
-fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
+#[doc(hidden)]
+pub fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
     target_for(std::env::consts::OS, std::env::consts::ARCH, installed_copy)
 }
 
@@ -228,7 +229,8 @@ fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
 ///
 /// macOS は、Intel でも Apple Silicon でも同じ universal の配布物（試作の zip）の鍵を使い、入れ方は `Page` だけ。アプリは落として入れ替えず、
 /// 新しい版を知らせて、その版のリリースのページを開く（署名は ad-hoc だけで、アプリが自分を入れ替えるのは安全でないため）。
-fn target_for(os: &str, arch: &str, installed_copy: bool) -> (Option<&'static str>, Mode) {
+#[doc(hidden)]
+pub fn target_for(os: &str, arch: &str, installed_copy: bool) -> (Option<&'static str>, Mode) {
     match (os, arch) {
         ("windows", "x86_64") => {
             if installed_copy {
@@ -485,7 +487,8 @@ impl Worker {
 
 /// 検証済みの中身を置き場へ書く。前の版のインストーラーと書きかけは先に消し、一時ファイルに書いて最後に 1 回の rename で置く
 /// （書きかけのファイルを、走らせられるインストーラーとして見せない）。
-fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+#[doc(hidden)]
+pub fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     use std::io::Write;
     // 名前は pigmentra-update が検証した配布物名だが、置く場所の外へ出ないことをここでも守る。
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
@@ -512,7 +515,8 @@ fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
 
 /// 置き場のファイル名（`pigmentra-<版>-<対象の鍵>.exe`、書きかけは一時ファイル `.{名前}.{pid}-{番号}.pending~` か、前の版の
 /// 末尾の `.part`）から版を取る。
-fn staged_version(file: &str) -> Option<Version> {
+#[doc(hidden)]
+pub fn staged_version(file: &str) -> Option<Version> {
     let file = pigmentra_io::atomic::leftover_target(file).unwrap_or(file);
     let rest = file.strip_prefix("pigmentra-")?;
     let rest = rest.strip_suffix(".part").unwrap_or(rest);
@@ -524,7 +528,8 @@ fn staged_version(file: &str) -> Option<Version> {
 /// 起動時の片付け: 走らせ終えた（または使われなかった）インストーラーと書きかけのうち、今の版以下のものを消す。
 /// 新しい版のものは、並行して動いている別のアプリが落としている最中かもしれないので触らない（次のダウンロードが置き換える）。
 /// 走っている最中のインストーラーは消せない（Windows）。そのときは残し、次の起動で消す。失敗は無視する。
-fn clear_staged(dir: &Path, current: &Version) {
+#[doc(hidden)]
+pub fn clear_staged(dir: &Path, current: &Version) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -537,7 +542,8 @@ fn clear_staged(dir: &Path, current: &Version) {
 }
 
 /// 置いたファイルが、署名つきの更新情報の大きさ・SHA-256 のままか（走らせる直前に確かめる）。
-fn staged_file_is_intact(ready: &Ready) -> bool {
+#[doc(hidden)]
+pub fn staged_file_is_intact(ready: &Ready) -> bool {
     use std::io::Read;
     let Ok(file) = std::fs::File::open(&ready.path) else {
         return false;
@@ -990,258 +996,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_update)),
     ..Feature::new("update")
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn scratch(tag: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/update-tests")
-            .join(format!("{tag}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        dir
-    }
-
-    #[test]
-    fn staging_replaces_old_installers_and_never_leaves_a_partial_file() {
-        let dir = scratch("stage");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(
-            dir.join("pigmentra-0.1.0-x86_64-pc-windows-msvc-setup.exe"),
-            b"old",
-        )
-        .unwrap();
-        std::fs::write(
-            dir.join("pigmentra-0.1.0-x86_64-pc-windows-msvc-setup.exe.part"),
-            b"half",
-        )
-        .unwrap();
-        std::fs::write(dir.join("keep.txt"), b"mine").unwrap();
-        let name = "pigmentra-0.2.0-x86_64-pc-windows-msvc-setup.exe";
-        let path = stage(&dir, name, b"new").unwrap();
-        assert_eq!(std::fs::read(&path).unwrap(), b"new");
-        let mut names: Vec<_> = std::fs::read_dir(&dir)
-            .unwrap()
-            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        names.sort();
-        assert_eq!(names, ["keep.txt", name]);
-        // 同じ名前でも置き換えられる。置き場の外へ出る名前は断る。
-        assert_eq!(
-            std::fs::read(stage(&dir, name, b"newer").unwrap()).unwrap(),
-            b"newer"
-        );
-        for bad in ["", "../x.exe", "a/b.exe", r"a\b.exe", ".hidden"] {
-            assert!(stage(&dir, bad, b"x").is_err(), "{bad:?}");
-        }
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn startup_clears_installers_that_are_not_newer_than_this_version() {
-        let dir = scratch("clear");
-        std::fs::create_dir_all(&dir).unwrap();
-        let setup = |version: &str| format!("pigmentra-{version}-{WINDOWS_INSTALLER}.exe");
-        let present = |names: &[&str]| {
-            for name in names {
-                std::fs::write(dir.join(name), b"x").unwrap();
-            }
-        };
-        let left = || {
-            let mut names: Vec<_> = std::fs::read_dir(&dir)
-                .unwrap()
-                .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
-                .collect();
-            names.sort();
-            names
-        };
-        let (older, same, part, newer, pre) = (
-            setup("0.1.0"),
-            setup("0.2.0"),
-            format!("{}.part", setup("0.2.0")),
-            setup("0.3.0"),
-            setup("0.2.1-rc.1"),
-        );
-        // 利用者のファイル・版の読めない名前・別の種類（zip）は、今の版以下の名前に見えても触らない
-        let others = [
-            "keep.txt",
-            "pigmentra-notes.exe",
-            "pigmentra-0.1.0-x86_64-pc-windows-msvc.zip",
-            "pigmentra-0.1.0-x86_64-unknown-linux-gnu.exe",
-        ];
-        present(&[&older, &same, &part, &newer, &pre]);
-        present(&others);
-        clear_staged(&dir, &Version::new(0, 2, 0));
-        let mut expect: Vec<String> = [&newer, &pre].iter().map(|s| s.to_string()).collect();
-        expect.extend(others.iter().map(|s| s.to_string()));
-        expect.sort();
-        assert_eq!(left(), expect);
-        // プレリリースの今の版: 同じ版・それより前だけ消える（正式版の 0.2.1 は新しい）
-        clear_staged(&dir, &Version::parse("0.2.1-rc.1").unwrap());
-        assert!(!dir.join(&pre).exists() && dir.join(&newer).exists());
-        // 置き場が無くても何も起きない
-        clear_staged(&dir.join("missing"), &Version::new(9, 0, 0));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn staged_names_give_their_version() {
-        let name = |v: &str| format!("pigmentra-{v}-{WINDOWS_INSTALLER}.exe");
-        assert_eq!(staged_version(&name("1.2.3")), Some(Version::new(1, 2, 3)));
-        assert_eq!(
-            staged_version(&format!("{}.part", name("1.2.3-rc.1"))),
-            Some(Version::parse("1.2.3-rc.1").unwrap())
-        );
-        for bad in [
-            "",
-            "setup.exe",
-            "pigmentra-1.2.3.exe",
-            "pigmentra-x-x86_64-pc-windows-msvc-setup.exe",
-            "pigmentra-1.2.3-x86_64-pc-windows-msvc-setup.zip",
-            "pigmentra-1.2.3-x86_64-pc-windows-msvc.zip",
-        ] {
-            assert_eq!(staged_version(bad), None, "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn a_changed_staged_file_is_not_intact() {
-        let dir = scratch("intact");
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("setup.exe");
-        std::fs::write(&path, b"installer").unwrap();
-        let ready = |bytes: &[u8]| Ready {
-            version: Version::new(1, 0, 0),
-            path: path.clone(),
-            asset: Asset {
-                target: WINDOWS_INSTALLER.into(),
-                name: "setup.exe".into(),
-                url: String::new(),
-                sha256: sha256(bytes),
-                size: bytes.len() as u64,
-            },
-        };
-        assert!(staged_file_is_intact(&ready(b"installer")));
-        // 同じ長さで中身だけ違う・長さが違う・消えた
-        assert!(!staged_file_is_intact(&ready(b"INSTALLER")));
-        assert!(!staged_file_is_intact(&ready(b"installers")));
-        std::fs::write(&path, b"installer+more").unwrap();
-        assert!(!staged_file_is_intact(&ready(b"installer")));
-        std::fs::remove_file(&path).unwrap();
-        assert!(!staged_file_is_intact(&ready(b"installer")));
-        std::fs::remove_dir_all(dir).unwrap();
-    }
-
-    #[test]
-    fn update_targets_follow_the_os_and_how_it_was_installed() {
-        let (zip, mode) = platform_target(false);
-        let (setup, setup_mode) = platform_target(true);
-        if cfg!(all(windows, target_arch = "x86_64")) {
-            assert_eq!((zip, mode), (Some(WINDOWS_ARCHIVE), Mode::Page));
-            assert_eq!(
-                (setup, setup_mode),
-                (Some(WINDOWS_INSTALLER), Mode::Installer)
-            );
-        } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
-            // Linux は、インストールの有無にかかわらず、ページを開くだけ。
-            assert_eq!((zip, mode), (Some(LINUX_ARCHIVE), Mode::Page));
-            assert_eq!((setup, setup_mode), (Some(LINUX_ARCHIVE), Mode::Page));
-        } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
-            assert_eq!((zip, mode), (Some(LINUX_ARM_ARCHIVE), Mode::Page));
-            assert_eq!((setup, setup_mode), (Some(LINUX_ARM_ARCHIVE), Mode::Page));
-        } else if cfg!(target_os = "macos") {
-            assert_eq!((zip, mode), (Some(MACOS_ARCHIVE), Mode::Page));
-            assert_eq!((setup, setup_mode), (Some(MACOS_ARCHIVE), Mode::Page));
-        }
-    }
-
-    #[test]
-    fn macos_only_announces_the_new_version_and_never_installs_itself() {
-        // Intel でも Apple Silicon でも、入れ方にかかわらず、同じ universal の配布物の鍵でページを開くだけ。
-        for arch in ["aarch64", "x86_64"] {
-            for installed in [false, true] {
-                assert_eq!(
-                    target_for("macos", arch, installed),
-                    (Some(MACOS_ARCHIVE), Mode::Page),
-                    "{arch} {installed}"
-                );
-            }
-        }
-        // 入れ替える（インストーラーを走らせる）のは、インストーラーで入れた Windows だけ。
-        for os in ["windows", "linux", "macos", "freebsd"] {
-            for arch in ["x86_64", "aarch64", "x86"] {
-                for installed in [false, true] {
-                    let (_, mode) = target_for(os, arch, installed);
-                    assert_eq!(
-                        mode == Mode::Installer,
-                        (os, arch, installed) == ("windows", "x86_64", true),
-                        "{os} {arch} {installed}"
-                    );
-                }
-            }
-        }
-        // 対象の配布物を持たない OS・CPU は、更新の項目を出さない（今までどおり）。
-        assert_eq!(target_for("macos", "powerpc", false).0, None);
-        assert_eq!(target_for("windows", "aarch64", false).0, None);
-        assert_eq!(target_for("linux", "x86", false).0, None);
-    }
-
-    #[test]
-    fn linux_has_a_key_per_cpu_and_only_opens_the_page() {
-        // 動かしていない CPU の答えも確かめる。ARM は試作の配布物の鍵（x86_64 の鍵で代用しない）
-        for installed in [false, true] {
-            assert_eq!(
-                target_for("linux", "x86_64", installed),
-                (Some(LINUX_ARCHIVE), Mode::Page)
-            );
-            assert_eq!(
-                target_for("linux", "aarch64", installed),
-                (Some(LINUX_ARM_ARCHIVE), Mode::Page)
-            );
-        }
-    }
-
-    #[test]
-    fn failure_texts_name_what_failed_in_both_languages() {
-        for lang in [Lang::Ja, Lang::En] {
-            for failure in [
-                Failure::Network,
-                Failure::Verify,
-                Failure::NoAsset,
-                Failure::Disk,
-                Failure::Stopped,
-            ] {
-                for what in ["check", "download"] {
-                    let text = crate::lang::update_failure(lang, what, failure);
-                    // 何が（なぜ）の 1 つの文（コロンでつながない）
-                    assert!(
-                        !text.contains(": ") && text.ends_with(lang.pick("）。", ").")),
-                        "{text}"
-                    );
-                }
-            }
-        }
-        assert!(
-            crate::lang::update_failure(Lang::En, "check", Failure::Network)
-                .starts_with("Cannot check for updates")
-        );
-        assert!(
-            crate::lang::update_failure(Lang::Ja, "download", Failure::Verify)
-                .starts_with("更新をダウンロードできません")
-        );
-        // 更新情報に対象の配布物が無いのは、検証の失敗とは別の理由で言う
-        assert_eq!(
-            crate::lang::update_failure(Lang::Ja, "check", Failure::NoAsset),
-            "更新を確かめられません（この環境向けの配布物がありません）。"
-        );
-        assert_eq!(
-            crate::lang::update_failure(Lang::En, "check", Failure::NoAsset),
-            "Cannot check for updates (no download for this system)."
-        );
-        assert_eq!(
-            crate::lang::update_failure(Lang::En, "download", Failure::Canceled),
-            "Download canceled."
-        );
-    }
-}

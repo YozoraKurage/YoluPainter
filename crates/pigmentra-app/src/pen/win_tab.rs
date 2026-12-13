@@ -58,7 +58,8 @@ type Flag = unsafe extern "system" fn(isize, i32) -> i32;
 type QueueGet = unsafe extern "system" fn(isize) -> i32;
 type QueueSet = unsafe extern "system" fn(isize, i32) -> i32;
 
-struct Api {
+#[doc(hidden)]
+pub struct Api {
     info: Info,
     open: Open,
     get: Get,
@@ -71,7 +72,8 @@ struct Api {
 }
 
 /// `Wintab32.dll` の関数を読む（プロセスで 1 度。失敗も覚える）。
-fn api() -> Result<&'static Api, Unavailable> {
+#[doc(hidden)]
+pub fn api() -> Result<&'static Api, Unavailable> {
     static API: OnceLock<Result<Api, Unavailable>> = OnceLock::new();
     API.get_or_init(load_api).as_ref().map_err(|e| *e)
 }
@@ -980,24 +982,5 @@ impl Tab {
         log_flush();
         self.push(out);
         info
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `Wintab32.dll` の読み込みは、ドライバーの有無にかかわらず落ちずに、どれかの結果を返し、結果は変わらない（無い機械では NoLibrary か NoDriver）。
-    #[test]
-    fn loading_the_driver_library_never_panics_and_gives_the_same_answer_every_time() {
-        let first = api().map(|a| a as *const Api);
-        let second = api().map(|a| a as *const Api);
-        assert_eq!(first, second);
-        if let Err(why) = first {
-            assert!(matches!(
-                why,
-                Unavailable::NoLibrary | Unavailable::NoDriver
-            ));
-        }
     }
 }

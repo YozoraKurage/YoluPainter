@@ -35,15 +35,18 @@ use crate::ui::window::HEADER_HEIGHT;
 
 /// ウィンドウの幅。
 pub const WIDTH: f32 = 204.0;
-const PAD: f32 = 8.0;
-const WHEEL: f32 = WIDTH - 2.0 * PAD;
+#[doc(hidden)]
+pub const PAD: f32 = 8.0;
+#[doc(hidden)]
+pub const WHEEL: f32 = WIDTH - 2.0 * PAD;
 const ROW: f32 = 22.0;
 const GAP: f32 = 6.0;
 /// カラーセットの色の 1 マスと間。
 const CELL: f32 = 16.0;
 const CELL_GAP: f32 = 2.0;
 /// カラーセットの色を見せる行の上限（多ければホイールで送る）。
-const MAX_SET_ROWS: usize = 4;
+#[doc(hidden)]
+pub const MAX_SET_ROWS: usize = 4;
 /// カラーセットの名前の行の高さ。
 const SET_NAME: f32 = 16.0;
 /// 16 進とアルファを 1 行に並べるときの 16 進の幅の割合（カラーのパネルと同じ）。
@@ -382,7 +385,8 @@ pub fn hex_of(window: Rect, alpha: bool) -> Rect {
 }
 
 /// アルファのスライダーの場所。
-fn alpha_of(window: Rect) -> Rect {
+#[doc(hidden)]
+pub fn alpha_of(window: Rect) -> Rect {
     let row = value_row(window);
     let hex = hex_of(window, true);
     Rect::from_min_max(pos2(hex.right() + GAP, row.top()), row.max)
@@ -397,13 +401,15 @@ pub fn paint_of(window: Rect) -> Rect {
 }
 
 /// カラーセットの色の列の行数（見せる行の上限まで）と、全部の行数。
-fn set_rows(count: usize) -> (usize, usize) {
+#[doc(hidden)]
+pub fn set_rows(count: usize) -> (usize, usize) {
     let columns = columns(WHEEL);
     let rows = count.div_ceil(columns);
     (rows.min(MAX_SET_ROWS), rows)
 }
 
-fn columns(width: f32) -> usize {
+#[doc(hidden)]
+pub fn columns(width: f32) -> usize {
     (((width + CELL_GAP) / (CELL + CELL_GAP)).floor() as usize).max(1)
 }
 
@@ -416,7 +422,8 @@ fn grid_height(rows: usize) -> f32 {
 }
 
 /// ウィンドウの大きさ（カラーセットの色の数で高さが変わる）。
-fn size_for(colors: usize) -> Vec2 {
+#[doc(hidden)]
+pub fn size_for(colors: usize) -> Vec2 {
     let (shown, _) = set_rows(colors);
     let set = if shown == 0 {
         0.0
@@ -1012,106 +1019,4 @@ fn set_grid(ui: &mut Ui, view: Rect, set: &Palette) -> Option<[u8; 3]> {
     scroll.end(ui, offset_id.with("bar"), &mut offset);
     ui.data_mut(|d| d.insert_temp(offset_id, offset));
     chosen
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_window_goes_beside_the_column_when_it_fits_and_off_the_field_when_it_does_not() {
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 1000.0));
-        let size = size_for(0);
-        let anchor = Rect::from_center_size(pos2(1160.0, 860.0), vec2(10.0, 10.0));
-        let column = Rect::from_min_size(pos2(1070.0, 800.0), vec2(200.0, 0.0));
-        let w = place(anchor, column, size, screen);
-        assert!(w.right() <= column.left(), "欄の左: {w:?}");
-        assert!(screen.contains_rect(w));
-        // 画面の上下の端では、収まるように寄せる
-        let high = Rect::from_center_size(pos2(1160.0, 20.0), vec2(10.0, 10.0));
-        assert!(place(high, column, size, screen).top() >= 0.0);
-        let low = Rect::from_center_size(pos2(1160.0, 990.0), vec2(10.0, 10.0));
-        assert!(place(low, column, size, screen).bottom() <= 1000.0);
-        // 欄の列が画面の左に寄っていて、左に入らないときは、列の右
-        let left_column = Rect::from_min_size(pos2(8.0, 100.0), vec2(280.0, 0.0));
-        let near = Rect::from_center_size(pos2(100.0, 200.0), vec2(10.0, 10.0));
-        let w = place(near, left_column, size, screen);
-        assert!(
-            w.left() >= left_column.right() && screen.contains_rect(w),
-            "{w:?}"
-        );
-        // 列が画面の幅いっぱいなら、欄の下。下に入らなければ上。どちらも欄に重ねない
-        let wide = Rect::from_min_size(pos2(0.0, 0.0), vec2(1280.0, 0.0));
-        let w = place(near, wide, size, screen);
-        assert!(w.top() >= near.bottom() && screen.contains_rect(w), "{w:?}");
-        let low = Rect::from_center_size(pos2(100.0, 900.0), vec2(10.0, 10.0));
-        let w = place(low, wide, size, screen);
-        assert!(w.bottom() <= low.top() && screen.contains_rect(w), "{w:?}");
-    }
-
-    #[test]
-    fn a_remembered_place_outside_the_screen_comes_back_inside() {
-        let screen = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0));
-        let size = size_for(30);
-        for at in [
-            pos2(-500.0, -300.0),
-            pos2(2000.0, 1500.0),
-            pos2(700.0, 10.0),
-        ] {
-            let min = clamp_into(at, size, screen);
-            assert!(
-                screen.contains_rect(Rect::from_min_size(min, size)),
-                "{at:?} → {min:?}"
-            );
-        }
-        // 中にあれば動かさない
-        assert_eq!(
-            clamp_into(pos2(100.0, 50.0), size, screen),
-            pos2(100.0, 50.0)
-        );
-    }
-
-    #[test]
-    fn the_set_rows_are_capped_and_the_window_grows_with_them() {
-        assert_eq!(set_rows(0), (0, 0));
-        let columns = columns(WHEEL);
-        assert_eq!(set_rows(1), (1, 1));
-        assert_eq!(set_rows(columns), (1, 1));
-        assert_eq!(set_rows(columns + 1), (2, 2));
-        assert_eq!(set_rows(columns * 9), (MAX_SET_ROWS, 9));
-        assert!(size_for(0).y < size_for(1).y);
-        assert_eq!(size_for(columns * 4), size_for(columns * 20));
-        // 中の部品はウィンドウの中に収まる
-        let window = Rect::from_min_size(pos2(0.0, 0.0), size_for(columns * 20));
-        for part in [
-            wheel_of(window),
-            hex_of(window, true),
-            alpha_of(window),
-            paint_of(window),
-        ] {
-            assert!(window.contains_rect(part), "{part:?}");
-        }
-    }
-
-    #[test]
-    fn a_pick_round_trips_through_floats() {
-        let p = Pick {
-            rgb: [10, 200, 255],
-            alpha: Some(128),
-        };
-        assert_eq!(Pick::from_floats(p.floats(), true), p);
-        assert_eq!(Pick::from_floats(p.floats(), false).alpha, None);
-        assert_eq!(Pick::rgb([1, 2, 3]).floats()[3], 1.0);
-    }
-}
-
-#[cfg(test)]
-mod marker_room_tests {
-    use super::*;
-
-    /// 色相の選ぶ印の輪が円の外へはみ出す量は、円の置き場の余白（PAD）に収まる（ウィンドウの縁・見出しへ出ない）。
-    #[test]
-    fn the_marker_ring_stays_within_the_padding_around_the_wheel() {
-        assert!(PAD >= super::super::color::marker_overhang(WHEEL));
-    }
 }

@@ -10,10 +10,9 @@ use crate::{
 };
 use egui::{pos2, vec2, Rect, Ui};
 
-#[cfg(any(windows, test))]
-mod native_input;
-#[cfg(test)]
-mod tests;
+#[cfg(any(windows, feature = "test-hooks"))]
+#[doc(hidden)]
+pub mod native_input;
 #[cfg(windows)]
 mod windows;
 
@@ -42,16 +41,18 @@ impl Mode {
     }
 }
 
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[cfg_attr(not(any(windows, feature = "test-hooks")), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Failure {
+#[doc(hidden)]
+pub enum Failure {
     Unsupported,
     Capture,
     Overlay,
     Budget,
 }
 impl Failure {
-    fn text(self, lang: Lang) -> &'static str {
+    #[doc(hidden)]
+    pub fn text(self, lang: Lang) -> &'static str {
         match self {
             Self::Unsupported => lang.t("screen_pick-screen-color-picking-is-available"),
             Self::Capture => lang.t("screen_pick-screen-capture-unavailable"),
@@ -165,7 +166,8 @@ pub fn deliver(app: &mut AppState, rgb: [u8; 3]) {
     }
 }
 
-fn apply_color(app: &mut AppState, rgb: [u8; 3]) {
+#[doc(hidden)]
+pub fn apply_color(app: &mut AppState, rgb: [u8; 3]) {
     let scalar = app.m2.edit_mask
         || app
             .session
@@ -188,16 +190,18 @@ fn apply_color(app: &mut AppState, rgb: [u8; 3]) {
     }
 }
 
-#[cfg(any(windows, test))]
+#[cfg(any(windows, feature = "test-hooks"))]
 #[derive(Debug)]
-struct Snapshot {
-    origin: [i32; 2],
-    size: [i32; 2],
-    bgra: Vec<u8>,
+#[doc(hidden)]
+pub struct Snapshot {
+    pub origin: [i32; 2],
+    pub size: [i32; 2],
+    pub bgra: Vec<u8>,
 }
-#[cfg(any(windows, test))]
+#[cfg(any(windows, feature = "test-hooks"))]
 impl Snapshot {
-    fn byte_len(size: [i32; 2]) -> Result<usize, Failure> {
+    #[doc(hidden)]
+    pub fn byte_len(size: [i32; 2]) -> Result<usize, Failure> {
         if size[0] <= 0 || size[1] <= 0 {
             return Err(Failure::Capture);
         }
@@ -211,7 +215,8 @@ impl Snapshot {
         }
         Ok(len)
     }
-    fn sample(&self, point: [i32; 2]) -> Option<[u8; 3]> {
+    #[doc(hidden)]
+    pub fn sample(&self, point: [i32; 2]) -> Option<[u8; 3]> {
         let x = i64::from(point[0]) - i64::from(self.origin[0]);
         let y = i64::from(point[1]) - i64::from(self.origin[1]);
         if x < 0 || y < 0 || x >= i64::from(self.size[0]) || y >= i64::from(self.size[1]) {
@@ -224,8 +229,9 @@ impl Snapshot {
 }
 
 /// ルーペは今いるモニターの内側に収める（負座標の画面と端でも同じ）。
-#[cfg(any(windows, test))]
-fn loupe_origin(point: [i32; 2], bounds: [i32; 4], size: [i32; 2]) -> [i32; 2] {
+#[cfg(any(windows, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn loupe_origin(point: [i32; 2], bounds: [i32; 4], size: [i32; 2]) -> [i32; 2] {
     std::array::from_fn(|axis| {
         let low = bounds[axis];
         let high = (bounds[axis + 2] - size[axis]).max(low);
@@ -238,16 +244,18 @@ fn loupe_origin(point: [i32; 2], bounds: [i32; 4], size: [i32; 2]) -> [i32; 2] {
     })
 }
 
-#[cfg(any(windows, test))]
-trait Desktop {
+#[cfg(any(windows, feature = "test-hooks"))]
+#[doc(hidden)]
+pub trait Desktop {
     fn hide(&mut self);
     fn settle(&mut self) -> Result<(), Failure>;
     fn capture(&mut self) -> Result<Snapshot, Failure>;
     fn select(&mut self, image: &Snapshot) -> Result<Option<[i32; 2]>, Failure>;
     fn restore(&mut self);
 }
-#[cfg(any(windows, test))]
-fn session(desktop: &mut impl Desktop, mode: Mode) -> Result<Option<[u8; 3]>, Failure> {
+#[cfg(any(windows, feature = "test-hooks"))]
+#[doc(hidden)]
+pub fn session(desktop: &mut impl Desktop, mode: Mode) -> Result<Option<[u8; 3]>, Failure> {
     struct Restore<'a, D: Desktop>(&'a mut D);
     impl<D: Desktop> Drop for Restore<'_, D> {
         fn drop(&mut self) {
@@ -264,20 +272,23 @@ fn session(desktop: &mut impl Desktop, mode: Mode) -> Result<Option<[u8; 3]>, Fa
     Ok(selected.and_then(|point| image.sample(point)))
 }
 
-#[cfg(any(windows, test))]
-enum PickInput {
+#[cfg(any(windows, feature = "test-hooks"))]
+#[doc(hidden)]
+pub enum PickInput {
     Click([i32; 2]),
     Cancel,
 }
-#[cfg(any(windows, test))]
+#[cfg(any(windows, feature = "test-hooks"))]
 #[derive(Clone, Copy, Default)]
-struct Selection {
-    done: bool,
-    point: Option<[i32; 2]>,
+#[doc(hidden)]
+pub struct Selection {
+    pub done: bool,
+    pub point: Option<[i32; 2]>,
 }
-#[cfg(any(windows, test))]
+#[cfg(any(windows, feature = "test-hooks"))]
 impl Selection {
-    fn input(&mut self, event: PickInput) {
+    #[doc(hidden)]
+    pub fn input(&mut self, event: PickInput) {
         if self.done {
             return;
         }

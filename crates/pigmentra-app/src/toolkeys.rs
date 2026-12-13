@@ -375,6 +375,3 @@ fn restore(app: &mut AppState, back: ToolPoint) {
         None => app.apply(Action::SelectTool(back.tool)),
     }
 }
-
-#[cfg(test)]
-mod tests;

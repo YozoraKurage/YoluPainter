@@ -110,7 +110,8 @@ pub struct Failure {
 }
 
 impl Failure {
-    fn new(kind: FailureKind, detail: impl Into<String>) -> Failure {
+    #[doc(hidden)]
+    pub fn new(kind: FailureKind, detail: impl Into<String>) -> Failure {
         Failure {
             kind,
             detail: detail.into(),
@@ -336,7 +337,8 @@ impl GpuCanvas {
         None
     }
 
-    fn options(budget: u64) -> ResidentOptions {
+    #[doc(hidden)]
+    pub fn options(budget: u64) -> ResidentOptions {
         ResidentOptions {
             resident_budget_bytes: budget,
             // 表示を読み戻さない（読み戻しの予算は使わない）
@@ -441,7 +443,8 @@ impl GpuCanvas {
     }
 
     /// 合成の失敗の種類（表示のテクスチャの上限を超える文書か、それ以外の実行の失敗か）。
-    fn failure_kind(doc: &Document, max_texture_dimension: u32) -> FailureKind {
+    #[doc(hidden)]
+    pub fn failure_kind(doc: &Document, max_texture_dimension: u32) -> FailureKind {
         if doc.width() > max_texture_dimension || doc.height() > max_texture_dimension {
             FailureKind::TextureLimit
         } else {
@@ -530,85 +533,5 @@ impl GpuCanvas {
 impl Drop for GpuCanvas {
     fn drop(&mut self) {
         self.release();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn backend_setting_is_parsed_leniently() {
-        assert_eq!(CanvasBackend::parse(None), CanvasBackend::Auto);
-        assert_eq!(CanvasBackend::parse(Some("GPU")), CanvasBackend::Gpu);
-        assert_eq!(CanvasBackend::parse(Some(" cpu ")), CanvasBackend::Cpu);
-        assert_eq!(CanvasBackend::parse(Some("auto")), CanvasBackend::Auto);
-        assert_eq!(CanvasBackend::parse(Some("vulkan")), CanvasBackend::Auto);
-    }
-
-    fn has_japanese(text: &str) -> bool {
-        text.chars()
-            .any(|c| matches!(c, '\u{3000}'..='\u{30ff}' | '\u{4e00}'..='\u{9fff}' | '\u{ff00}'..='\u{ffef}'))
-    }
-
-    #[test]
-    fn every_reason_reads_in_both_languages() {
-        let reasons = [
-            Fallback::Policy,
-            Fallback::NoDevice,
-            Fallback::SoftwareAdapter,
-            Fallback::DeviceLimits,
-            Fallback::Unsupported(Unsupported::UnknownChannel),
-            Fallback::Unsupported(Unsupported::GroupDepth),
-            Fallback::OverBudget,
-        ];
-        // 失敗は種類ごとに、pigmentra-gpu の日本語の文を持っていても、画面の言語の文だけを出す
-        let failures = [
-            FailureKind::TextureLimit,
-            FailureKind::Init,
-            FailureKind::Run,
-        ]
-        .map(|kind| Fallback::Failed(Failure::new(kind, "表示テクスチャがデバイス上限を超える")));
-        for reason in reasons.iter().chain(&failures) {
-            let ja = reason.describe(Lang::Ja);
-            let en = reason.describe(Lang::En);
-            assert!(!ja.is_empty() && !en.is_empty());
-            assert!(has_japanese(&ja), "{ja}");
-            assert!(!has_japanese(&en), "{en}");
-            assert_ne!(ja, en);
-        }
-        let texts: std::collections::HashSet<String> =
-            failures.iter().map(|f| f.describe(Lang::En)).collect();
-        assert_eq!(texts.len(), 3, "種類ごとに違う文");
-    }
-
-    /// 実際の pigmentra-gpu のエラー文（日本語）で: 英語の画面には日本語が混ざらず、上限の失敗は上限の文になる。
-    #[test]
-    fn real_pigmentra_gpu_errors_never_leak_into_the_english_reason() {
-        let wide = Document::with_tile_size(20_000, 16, 16).unwrap();
-        let limits = wgpu::Limits::default();
-        let e = resident_requirements(
-            &wide,
-            Channel::Color,
-            &GpuCanvas::options(RESIDENT_BUDGET),
-            &limits,
-        )
-        .unwrap_err();
-        assert!(
-            has_japanese(&e.to_string()),
-            "pigmentra-gpu の文は日本語: {e}"
-        );
-        let kind = GpuCanvas::failure_kind(&wide, limits.max_texture_dimension_2d);
-        assert_eq!(kind, FailureKind::TextureLimit);
-        let failure = Failure::new(kind, e.to_string());
-        assert!(!has_japanese(&failure.describe(Lang::En)));
-        assert!(has_japanese(&failure.describe(Lang::Ja)));
-        assert!(!failure.describe(Lang::Ja).contains(&e.to_string()));
-        // 上限に収まる文書の失敗は実行の失敗
-        let small = Document::with_tile_size(64, 64, 16).unwrap();
-        assert_eq!(
-            GpuCanvas::failure_kind(&small, limits.max_texture_dimension_2d),
-            FailureKind::Run
-        );
     }
 }

@@ -125,7 +125,8 @@ impl ColorTextures {
 /// 右上の切り替えのボタンの大きさ。
 const TOGGLE: f32 = 22.0;
 /// 小さな円で、ボタンを円の外側の角に置けないときに、円の脇（右か上）へ空ける分。
-const TOGGLE_LANE: f32 = 26.0;
+#[doc(hidden)]
+pub const TOGGLE_LANE: f32 = 26.0;
 
 /// 欄の右上の角の切り替えのボタン。
 pub fn toggle_rect(area: Rect) -> Rect {
@@ -136,9 +137,10 @@ pub fn toggle_rect(area: Rect) -> Rect {
 }
 
 /// 色相の選ぶ印（輪の上の白い円）の半径の、輪の太さに対する割合。
-pub(crate) const MARKER_SCALE: f32 = 0.42;
+#[doc(hidden)]
+pub const MARKER_SCALE: f32 = 0.42;
 /// 選ぶ印の縁の線の太さの半分。
-const MARKER_HALF_STROKE: f32 = 1.0;
+pub const MARKER_HALF_STROKE: f32 = 1.0;
 
 /// 直径 `wheel_width` の円の外へ、選ぶ印の輪がはみ出す量（印が輪の真上・真下・真左・真右にあるとき）。印の中心は輪の太さの真ん中（半径 w/2·(1−T/2)）、
 /// 半径は w·T·`MARKER_SCALE`、縁の線の外側は半分だけ外へ出る。
@@ -147,7 +149,8 @@ pub fn marker_overhang(wheel_width: f32) -> f32 {
 }
 
 /// 一辺 `side` の正方形に、円と、はみ出す選ぶ印の輪が収まる円の直径。
-fn wheel_diameter(side: f32) -> f32 {
+#[doc(hidden)]
+pub fn wheel_diameter(side: f32) -> f32 {
     ((side - 2.0 * MARKER_HALF_STROKE) / (1.0 + 2.0 * RING_THICKNESS * (MARKER_SCALE - 0.25)))
         .max(0.0)
 }
@@ -165,7 +168,8 @@ fn corner_toggle_clear(area: Rect, wheel: Rect) -> bool {
 
 /// 円の外接の正方形の一辺の上限（点）: 中身の幅 `width` まで。幅が狭く、正方形の欄の右上の角のボタンが円に掛かるときは、ボタンを円の脇へ空ける分
 /// （`TOGGLE_LANE`）も高さに足す（円が幅いっぱいを保てるように）。
-fn wheel_most(width: f32) -> f32 {
+#[doc(hidden)]
+pub fn wheel_most(width: f32) -> f32 {
     let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, width));
     let d = wheel_diameter(width);
     let full = Rect::from_center_size(area.center(), vec2(d, d));
@@ -555,100 +559,5 @@ pub fn show(ui: &mut Ui, app: &mut AppState, tex: &mut ColorTextures) {
             app.color.set_main(*c);
         }
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
-    }
-}
-
-#[cfg(test)]
-mod wheel_layout_tests {
-    use super::*;
-
-    /// 切り替えのボタンが、円と選ぶ印の輪に掛からない（ボタンの矩形の、円の中心に最も近い点が、円と印の外）。
-    fn toggle_clear_of(area: Rect, wheel: Rect) -> bool {
-        let toggle = toggle_rect(area);
-        let c = wheel.center();
-        let nearest = pos2(
-            c.x.clamp(toggle.left(), toggle.right()),
-            c.y.clamp(toggle.top(), toggle.bottom()),
-        );
-        nearest.distance(c) >= wheel.width() * 0.5 + marker_overhang(wheel.width())
-    }
-
-    /// 選ぶ印の輪（円の真上・真下・真左・真右の、輪の太さの真ん中にあるとき）が収まる矩形。
-    fn marker_extent(wheel: Rect) -> Rect {
-        let w = wheel.width();
-        let center_radius = w * 0.5 * (1.0 - RING_THICKNESS * 0.5);
-        let reach = center_radius + w * RING_THICKNESS * MARKER_SCALE + MARKER_HALF_STROKE;
-        Rect::from_center_size(wheel.center(), vec2(2.0 * reach, 2.0 * reach))
-    }
-
-    /// 細い欄でも、円は切り替えのボタンを脇へ空けて幅いっぱいを保つ（高さにその分を足す）。既定の並びの幅では足さない。
-    #[test]
-    fn a_narrow_column_keeps_the_wheel_at_the_full_width_by_adding_the_toggle_lane() {
-        let inner = 140.0;
-        let most = wheel_most(inner);
-        assert_eq!(most, inner + TOGGLE_LANE);
-        let tall = wheel_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(inner, most)));
-        let square = wheel_rect(Rect::from_min_size(pos2(0.0, 0.0), vec2(inner, inner)));
-        // 前（高さにボタンの分を足していた）の円: 幅いっぱいの正方形に収まる直径
-        assert!(
-            (tall.width() - wheel_diameter(inner)).abs() < 0.01,
-            "{tall:?}"
-        );
-        assert!(tall.width() > square.width() + 20.0, "{tall:?} {square:?}");
-        // 既定の 3 つの大きさ（960×640・1280×800・1600×900）の中身の幅は、足さない
-        for inner in [176.0, 190.0, 205.0, 240.0, 346.0] {
-            assert_eq!(wheel_most(inner), inner.clamp(72.0, 346.0), "{inner}");
-        }
-    }
-
-    #[test]
-    fn the_wheel_uses_the_smaller_of_the_width_and_height_with_room_for_the_marker_and_the_toggle_outside(
-    ) {
-        // 横長の欄（幅 300・高さ 160）: 高さいっぱい（選ぶ印の輪が収まる分を除く）
-        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 160.0));
-        let wheel = wheel_rect(area);
-        assert!(
-            (marker_extent(wheel).height() - 160.0).abs() < 0.6,
-            "{wheel:?}"
-        );
-        assert!(toggle_clear_of(area, wheel));
-        // 縦長の細い欄（幅 110・高さ 300）: 幅いっぱい（ボタンの分を空けない）
-        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(110.0, 300.0));
-        let wheel = wheel_rect(area);
-        assert!(
-            (marker_extent(wheel).width() - 110.0).abs() < 0.6,
-            "{wheel:?}"
-        );
-        assert!(toggle_clear_of(area, wheel));
-        // 正方形に近い欄（200×200）: 全部使い、ボタンは円の外の角
-        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(200.0, 200.0));
-        let wheel = wheel_rect(area);
-        assert!(
-            (marker_extent(wheel).width() - 200.0).abs() < 0.6,
-            "{wheel:?}"
-        );
-        assert!(toggle_clear_of(area, wheel));
-        // 小さな正方形（140×140）は、角が円に掛かるので、そのときだけボタンの分を空ける
-        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(140.0, 140.0));
-        let wheel = wheel_rect(area);
-        assert!(marker_extent(wheel).width() < 140.0 - 1.0);
-        assert!(toggle_clear_of(area, wheel));
-        // どの大きさでも、円と選ぶ印の輪は欄の中（上下左右とも）で、ボタンに掛からない
-        for w in (72..400).step_by(7) {
-            for h in (72..400).step_by(11) {
-                let area = Rect::from_min_size(pos2(5.0, 9.0), vec2(w as f32, h as f32));
-                let wheel = wheel_rect(area);
-                assert!(
-                    area.expand(0.01).contains_rect(marker_extent(wheel)),
-                    "{area:?} {wheel:?}"
-                );
-                assert!(toggle_clear_of(area, wheel), "{area:?} {wheel:?}");
-                assert!(
-                    wheel.width()
-                        >= wheel_diameter((w.min(h) as f32 - TOGGLE_LANE).max(0.0)) - 0.01,
-                    "{area:?} {wheel:?}"
-                );
-            }
-        }
     }
 }

@@ -222,7 +222,8 @@ impl ReceivedLayers {
 }
 
 /// ミップ込みの 1 レイヤーのバイト数。
-fn mip_bytes(size: [u32; 2]) -> u64 {
+#[doc(hidden)]
+pub fn mip_bytes(size: [u32; 2]) -> u64 {
     let (mut w, mut h, mut total) = (size[0] as u64, size[1] as u64, 0u64);
     loop {
         total += w * h * 4;
@@ -328,7 +329,8 @@ pub fn resample(image: &ReceivedImage, size: [u32; 2]) -> Vec<u8> {
 }
 
 /// 1 段小さいミップ（2 × 2 の成分ごとの平均。straight のまま）。
-fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
+#[doc(hidden)]
+pub fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
     let (w, h) = (size[0] as usize, size[1] as usize);
     let (dw, dh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = vec![0u8; dw * dh * 4];
@@ -352,108 +354,4 @@ fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
         }
     }
     (out, [dw as u32, dh as u32])
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn image(w: u32, h: u32, f: impl Fn(u32, u32) -> [u8; 4]) -> Arc<ReceivedImage> {
-        let mut pixels = Vec::with_capacity((w * h * 4) as usize);
-        for y in 0..h {
-            for x in 0..w {
-                pixels.extend_from_slice(&f(x, y));
-            }
-        }
-        Arc::new(ReceivedImage {
-            width: w,
-            height: h,
-            srgb: true,
-            pixels: pixels.into(),
-        })
-    }
-
-    #[test]
-    fn the_layer_size_is_the_largest_image_within_the_limits_and_the_budget() {
-        let small = ("a".to_owned(), image(256, 128, |_, _| [0; 4]));
-        let big = ("b".to_owned(), image(2048, 2048, |_, _| [0; 4]));
-        let full = BUDGET_BYTES;
-        assert_eq!(
-            plan(&[], MAX_LAYER_SIZE, full),
-            ([0, 0], 0),
-            "絵が無ければ持たない"
-        );
-        // 1 枚でも 2 レイヤー（GL）で数える
-        assert_eq!(
-            plan(std::slice::from_ref(&small), MAX_LAYER_SIZE, full),
-            ([256, 128], mip_bytes([256, 128]) * 2)
-        );
-        assert_eq!(
-            plan(&[small.clone(), big.clone()], MAX_LAYER_SIZE, full).0,
-            [1024, 1024]
-        );
-        // 16 レイヤーの 1024² はミップ込みで約 85 MiB（1 つのセットの上限の中）
-        let many: Vec<_> = (0..MAX_RECEIVED_LAYERS)
-            .map(|i| (format!("s{i}"), big.1.clone()))
-            .collect();
-        let (s, bytes) = plan(&many, MAX_LAYER_SIZE, full);
-        assert_eq!(s, [1024, 1024]);
-        assert_eq!(bytes, mip_bytes(s) * MAX_RECEIVED_LAYERS as u64);
-        assert!(bytes <= BUDGET_BYTES);
-        // 辺の上限（ほかのセットの上限）と、全体の予算の残りで縮める
-        assert_eq!(plan(&many, 256, full).0, [256, 256]);
-        let (s, bytes) = plan(&many, MAX_LAYER_SIZE, mip_bytes([512, 512]) * 16 - 1);
-        assert_eq!(s, [256, 256]);
-        assert!(bytes < mip_bytes([512, 512]) * 16);
-        // 1 × 1 まで縮めても収まらなければ 1 × 1（ユーザーチャンネルの配列と同じ決まり）
-        assert_eq!(plan(&many, MAX_LAYER_SIZE, 0), ([1, 1], 4 * 16));
-    }
-
-    #[test]
-    fn resampling_keeps_straight_values_averages_down_and_keeps_the_same_size() {
-        // 同じ大きさ: そのまま（A が 0 の所の RGB も落とさない。DXT5nm のノーマルマップは A に X を持つ）
-        let half = image(2, 1, |x, _| {
-            if x == 0 {
-                [200, 100, 50, 255]
-            } else {
-                [255, 100, 50, 0]
-            }
-        });
-        assert_eq!(
-            resample(&half, [2, 1]),
-            vec![200, 100, 50, 255, 255, 100, 50, 0]
-        );
-        // 縮め: 成分ごとの箱の平均（A の小さい画素の RGB も同じ重み）
-        let checker = image(4, 4, |x, y| {
-            if (x + y) % 2 == 0 {
-                [255, 255, 255, 255]
-            } else {
-                [0, 0, 0, 0]
-            }
-        });
-        let down = resample(&checker, [2, 2]);
-        assert!(down
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|p| p[0].abs_diff(128) <= 1 && p[3].abs_diff(128) <= 1));
-        let nm = image(2, 2, |_, _| [255, 140, 0, 3]);
-        assert_eq!(resample(&nm, [1, 1]), vec![255, 140, 0, 3]);
-        // 広げ: 端の値を保つ（1 × 1 は全部同じ色）
-        let one = image(1, 1, |_, _| [10, 20, 30, 0]);
-        assert!(resample(&one, [4, 4])
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|p| *p == [10, 20, 30, 0]));
-        // ミップも straight のまま成分ごと
-        let (m, s) = halve(
-            &[
-                255, 140, 0, 0, 255, 140, 0, 10, 255, 140, 0, 0, 255, 140, 0, 10,
-            ],
-            [2, 2],
-        );
-        assert_eq!(s, [1, 1]);
-        assert_eq!(m, vec![255, 140, 0, 5]);
-    }
 }

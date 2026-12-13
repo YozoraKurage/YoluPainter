@@ -30,9 +30,10 @@ pub(crate) const CLOSE_RADIUS: f32 = 9.0;
 /// 多角形をダブルクリックで閉じる間隔（秒）。
 pub(crate) const DOUBLE_CLICK: f64 = 0.4;
 /// 点線で流す縁の線分の上限（画面に見える数。これより多いときは点線にせず、動かさない実線で描く）。
-const MAX_DASHED_RUNS: usize = 6_000;
+#[doc(hidden)]
+pub const MAX_DASHED_RUNS: usize = 6_000;
 /// 1 画面で描く縁の線分の上限（それより多いときは先頭から描く）。
-const MAX_DRAWN_RUNS: usize = 40_000;
+pub const MAX_DRAWN_RUNS: usize = 40_000;
 /// 点線を流す間は、この間隔で描き直す。
 const ANTS_FRAME: Duration = Duration::from_millis(60);
 /// 選択ペンのストロークの被覆の色（足す: 青、消す: 橙）と濃さ。
@@ -45,8 +46,9 @@ const PEN_ERASE_TINT: Tint = Tint {
     alpha: 0.45,
 };
 /// 点線の黒の長さと 1 周期（画面の点）。
-const DASH_LENGTH: f32 = 4.0;
-const DASH_PERIOD: f32 = 8.0;
+#[doc(hidden)]
+pub const DASH_LENGTH: f32 = 4.0;
+pub const DASH_PERIOD: f32 = 8.0;
 /// 線分を切る矩形を、画面の矩形より広げる余白（線の太さや点線の切れ目が画面にかからないように）。
 const CLIP_MARGIN: f32 = 8.0;
 
@@ -378,7 +380,8 @@ struct ScreenRun {
 }
 
 /// 線分 a→b を矩形で切って、残る区間の媒介変数 (t0, t1)（0 が a、1 が b）を返す（交わらなければ None）。
-fn clip_segment(a: Pos2, b: Pos2, rect: Rect) -> Option<(f32, f32)> {
+#[doc(hidden)]
+pub fn clip_segment(a: Pos2, b: Pos2, rect: Rect) -> Option<(f32, f32)> {
     let d = b - a;
     let (mut t0, mut t1) = (0.0f32, 1.0f32);
     for (p, q) in [
@@ -434,12 +437,13 @@ fn screen_runs(view: &CanvasView, clip: Rect, runs: &[Run], limit: usize) -> Vec
 }
 
 /// 縁を描く図形（白の線の上に黒の点線）と、どう描いたか。
-struct Ants {
-    shapes: Vec<Shape>,
+#[doc(hidden)]
+pub struct Ants {
+    pub shapes: Vec<Shape>,
     /// 点線にしたか（多いときは動かさない実線）。
-    dashed: bool,
+    pub dashed: bool,
     /// 1 画面の上限で、見える線分の一部を描かなかったか。
-    cut: bool,
+    pub cut: bool,
 }
 
 /// 切った線分の点線の始まりの位置（egui は「始点から `offset` 先で最初の黒が始まる」）。切り落とした分だけ進んだ位相にする。
@@ -457,7 +461,8 @@ fn dash_offset(phase: f32, skipped: f32) -> f32 {
 }
 
 /// 縁の線分から、画面に描く図形を作る。見える線分が `MAX_DASHED_RUNS` を超えたら実線、`MAX_DRAWN_RUNS` を超えたら先頭から描く。
-fn ants_shapes(view: &CanvasView, clip: Rect, runs: &[Run], phase: f32) -> Ants {
+#[doc(hidden)]
+pub fn ants_shapes(view: &CanvasView, clip: Rect, runs: &[Run], phase: f32) -> Ants {
     let mut visible = screen_runs(view, clip, runs, MAX_DRAWN_RUNS);
     let cut = visible.len() > MAX_DRAWN_RUNS;
     visible.truncate(MAX_DRAWN_RUNS);
@@ -494,7 +499,8 @@ fn ants_shapes(view: &CanvasView, clip: Rect, runs: &[Run], phase: f32) -> Ants 
 }
 
 /// 縁を一部しか描いていない理由（キャンバスの隅に出す短い状態。使い方の説明ではない）。
-fn partial_edge_note(lang: Lang) -> &'static str {
+#[doc(hidden)]
+pub fn partial_edge_note(lang: Lang) -> &'static str {
     lang.t("selection-edge-partly-shown-too-many")
 }
 
@@ -785,183 +791,5 @@ pub fn paint_mirrored_cursors(
         let p = view.to_screen(mx, my);
         painter.circle_stroke(p, r, Stroke::new(3.0, Color32::from_black_alpha(100)));
         painter.circle_stroke(p, r, Stroke::new(1.2, axis_color()));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{pos2, vec2, Vec2};
-
-    fn view_for(canvas: u32, viewport: Rect, zoom: f32, angle: f32) -> CanvasView {
-        CanvasView::new(viewport, canvas, canvas, zoom, Vec2::ZERO, angle, false)
-    }
-
-    fn hrun(fixed: u32, from: u32, to: u32) -> Run {
-        Run {
-            horizontal: true,
-            fixed,
-            from,
-            to,
-        }
-    }
-
-    fn is_black_dash(stroke: &Stroke) -> bool {
-        stroke.width == 1.5 && stroke.color == Color32::from_black_alpha(235)
-    }
-
-    fn black_dashes(shapes: &[Shape]) -> usize {
-        shapes
-            .iter()
-            .filter(|s| matches!(s, Shape::LineSegment { stroke, .. } if is_black_dash(stroke)))
-            .count()
-    }
-
-    /// 黒の点線の区間（a から dir の向きの距離。lo..hi に切る）。
-    fn dash_spans(shapes: &[Shape], a: Pos2, dir: Vec2, lo: f32, hi: f32) -> Vec<(f32, f32)> {
-        let mut spans: Vec<(f32, f32)> = shapes
-            .iter()
-            .filter_map(|s| match s {
-                Shape::LineSegment { points, stroke } if is_black_dash(stroke) => {
-                    let (s0, s1) = ((points[0] - a).dot(dir), (points[1] - a).dot(dir));
-                    let (s0, s1) = (s0.min(s1).max(lo), s0.max(s1).min(hi));
-                    (s1 - s0 > 1e-3).then_some((s0, s1))
-                }
-                _ => None,
-            })
-            .collect();
-        spans.sort_by(|x, y| x.0.total_cmp(&y.0));
-        spans
-    }
-
-    #[test]
-    fn a_segment_is_clipped_to_the_screen_and_keeps_how_much_was_cut_off() {
-        let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 100.0));
-        // 横切る線: 両端が外
-        let (t0, t1) = clip_segment(pos2(-100.0, 50.0), pos2(300.0, 50.0), rect).unwrap();
-        assert!(
-            (t0 - 0.25).abs() < 1e-6 && (t1 - 0.5).abs() < 1e-6,
-            "{t0} {t1}"
-        );
-        // 全部中・全部外・矩形に触れるだけ・斜め
-        assert_eq!(
-            clip_segment(pos2(10.0, 10.0), pos2(90.0, 90.0), rect),
-            Some((0.0, 1.0))
-        );
-        assert!(clip_segment(pos2(-10.0, 10.0), pos2(-10.0, 90.0), rect).is_none());
-        assert!(clip_segment(pos2(100.0, -50.0), pos2(100.0, -10.0), rect).is_none());
-        assert!(clip_segment(pos2(150.0, 0.0), pos2(250.0, 100.0), rect).is_none());
-        let (t0, t1) = clip_segment(pos2(-50.0, -50.0), pos2(150.0, 150.0), rect).unwrap();
-        assert!((t0 - 0.25).abs() < 1e-6 && (t1 - 0.75).abs() < 1e-6);
-    }
-
-    #[test]
-    fn at_the_maximum_zoom_on_a_large_canvas_the_dash_count_follows_the_screen_not_the_edge_length()
-    {
-        // 8192 × 8192 を最大に拡大（1 画素 16 点）: 辺 1 本は 131072 点。切らなければ 1 本が約 16000 個の点線になる
-        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(8192.0, 8192.0));
-        let view = view_for(8192, viewport, 16.0, 0.0);
-        let screen = Rect::from_center_size(viewport.center(), vec2(1200.0, 800.0));
-        let runs = [
-            hrun(4096, 0, 8192),
-            Run {
-                horizontal: false,
-                fixed: 4096,
-                from: 0,
-                to: 8192,
-            },
-            hrun(0, 0, 8192),
-            hrun(8192, 0, 8192),
-        ];
-        let ants = ants_shapes(&view, screen, &runs, 3.0);
-        assert!(ants.dashed && !ants.cut);
-        // 横 1216 + 縦 816 点（余白つき）を 8 点ごと。画面に交わらない辺は作らない
-        let dashes = black_dashes(&ants.shapes);
-        assert!((240..=270).contains(&dashes), "{dashes}");
-        assert_eq!(ants.shapes.len(), 2 + dashes, "白の線 2 本 + 黒の点線");
-    }
-
-    #[test]
-    fn clipped_dashes_keep_the_phase_measured_from_the_original_start() {
-        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(512.0, 512.0));
-        for angle in [0.0, 30.0, -75.0] {
-            let view = view_for(512, viewport, 1.0, angle);
-            let run = hrun(256, 0, 512);
-            let (x0, y0, x1, y1) = run.ends();
-            let (a, b) = (view.to_screen(x0, y0), view.to_screen(x1, y1));
-            let dir = (b - a).normalized();
-            // 回しても中心を通る線なので、中心のまわりの小さな矩形で両端を切る
-            let screen = Rect::from_center_size(viewport.center(), vec2(160.0, 160.0));
-            let (t0, t1) = clip_segment(a, b, screen).unwrap();
-            let (lo, hi) = ((b - a).length() * t0, (b - a).length() * t1);
-            assert!(lo > 100.0, "両端が切れていること: {lo}");
-            for phase in [0.0f32, 1.5, 3.9, 4.0, 6.5, 7.9] {
-                let ants = ants_shapes(&view, screen, &[run], phase);
-                let mut whole = Vec::new();
-                Shape::dashed_line_many_with_offset(
-                    &[a, b],
-                    Stroke::new(1.5, Color32::from_black_alpha(235)),
-                    &[DASH_LENGTH],
-                    &[DASH_PERIOD - DASH_LENGTH],
-                    phase,
-                    &mut whole,
-                );
-                let want = dash_spans(&whole, a, dir, lo, hi);
-                let got = dash_spans(&ants.shapes, a, dir, lo, hi);
-                assert_eq!(want.len(), got.len(), "angle {angle} phase {phase}");
-                for (w, g) in want.iter().zip(&got) {
-                    assert!(
-                        (w.0 - g.0).abs() < 0.05 && (w.1 - g.1).abs() < 0.05,
-                        "angle {angle} phase {phase}: {w:?} {g:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn many_visible_runs_switch_to_solid_and_past_the_drawn_limit_only_the_first_are_drawn() {
-        let viewport = Rect::from_min_size(Pos2::ZERO, vec2(512.0, 512.0));
-        let view = view_for(512, viewport, 1.0, 0.0);
-        let runs = |n: usize| -> Vec<Run> {
-            (0..n)
-                .map(|i| {
-                    hrun(
-                        (i / 256) as u32,
-                        (i % 256) as u32 * 2,
-                        (i % 256) as u32 * 2 + 1,
-                    )
-                })
-                .collect()
-        };
-        // 点線の上限ちょうど: 点線
-        let ants = ants_shapes(&view, viewport, &runs(MAX_DASHED_RUNS), 0.0);
-        assert!(ants.dashed && !ants.cut);
-        assert!(black_dashes(&ants.shapes) >= MAX_DASHED_RUNS / 2);
-        // 1 本超えたら実線（白と細い黒の 2 本ずつ。流さない）
-        let ants = ants_shapes(&view, viewport, &runs(MAX_DASHED_RUNS + 1), 0.0);
-        assert!(!ants.dashed && !ants.cut);
-        assert_eq!(ants.shapes.len(), 2 * (MAX_DASHED_RUNS + 1));
-        // 描く上限ちょうどは全部、1 本超えたら先頭から上限まで
-        let ants = ants_shapes(&view, viewport, &runs(MAX_DRAWN_RUNS), 0.0);
-        assert!(!ants.dashed && !ants.cut);
-        assert_eq!(ants.shapes.len(), 2 * MAX_DRAWN_RUNS);
-        let ants = ants_shapes(&view, viewport, &runs(MAX_DRAWN_RUNS + 5000), 0.0);
-        assert!(!ants.dashed && ants.cut);
-        assert_eq!(ants.shapes.len(), 2 * MAX_DRAWN_RUNS);
-        // 先頭の線分が残る（先頭から描く）
-        let Shape::LineSegment { points, .. } = &ants.shapes[0] else {
-            panic!("線分のはず");
-        };
-        let (x0, y0, _, _) = runs(1)[0].ends();
-        assert_eq!(points[0], view.to_screen(x0, y0));
-    }
-
-    #[test]
-    fn the_partial_edge_note_has_both_languages_and_says_only_the_reason() {
-        let (ja, en) = (partial_edge_note(Lang::Ja), partial_edge_note(Lang::En));
-        assert_ne!(ja, en);
-        assert!(en.is_ascii(), "{en}");
-        assert!(!ja.contains('。') && !en.ends_with('.'), "状態の短い文");
     }
 }

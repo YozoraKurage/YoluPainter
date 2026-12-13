@@ -270,21 +270,3 @@ pub fn props(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, _ctx: &egui::Cont
         }
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_slider_value_becomes_a_line_count_that_suits_the_symmetry() {
-        // 線対称は偶数だけ
-        assert_eq!(fit_count(2.0, true), 2);
-        assert_eq!(fit_count(2.9, true), 2);
-        assert_eq!(fit_count(3.1, true), 4);
-        assert_eq!(fit_count(15.9, true), 16);
-        // 回転対称は 2〜16 の全部
-        assert_eq!(fit_count(3.0, false), 3);
-        assert_eq!(fit_count(16.4, false), 16);
-        assert_eq!(fit_count(0.0, false), 2);
-    }
-}

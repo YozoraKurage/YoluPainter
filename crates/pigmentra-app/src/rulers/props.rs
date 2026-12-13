@@ -363,12 +363,13 @@ fn scope_buttons(
 }
 
 /// X・Y の欄の範囲 `((x の最小, 最大), (y の最小, 最大))`。普通の点はキャンバスの中。
-fn canvas_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
+#[doc(hidden)]
+pub fn canvas_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
     ((0.0, size.0 as f32), (0.0, size.1 as f32))
 }
 
 /// パースの消失点は、キャンバスの外に置くことが多いので、キャンバスの大きさだけ外まで（−大きさ〜2×大きさ）。
-fn vanishing_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
+pub fn vanishing_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
     let (w, h) = (size.0 as f32, size.1 as f32);
     ((-w, 2.0 * w), (-h, 2.0 * h))
 }
@@ -779,48 +780,5 @@ fn center_buttons(
         if let Some(to) = to {
             commit(app, owner, with_model(r, to, b + (to - a), up), false);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_core::RulerId;
-
-    #[test]
-    fn titles_name_the_kind_and_the_main_value() {
-        let mut r = Ruler::canvas(RulerId(1), RulerKind::Symmetry, DVec2::ZERO, DVec2::X);
-        r.lines = 6;
-        assert_eq!(title(Lang::Ja, &r), "対称 6");
-        assert_eq!(title(Lang::En, &r), "Symmetry 6");
-        let mut p = Ruler::canvas(RulerId(2), RulerKind::Perspective, DVec2::ZERO, DVec2::X);
-        assert_eq!(title(Lang::Ja, &p), "パース 1 点");
-        p.two_points = true;
-        assert_eq!(title(Lang::En, &p), "Perspective 2 Points");
-        let l = Ruler::canvas(RulerId(3), RulerKind::Line, DVec2::ZERO, DVec2::X);
-        assert_eq!(title(Lang::Ja, &l), "直線定規");
-    }
-
-    #[test]
-    fn only_vanishing_points_may_sit_outside_the_canvas() {
-        assert_eq!(canvas_ranges((100, 50)), ((0.0, 100.0), (0.0, 50.0)));
-        assert_eq!(
-            vanishing_ranges((100, 50)),
-            ((-100.0, 200.0), (-50.0, 100.0)),
-            "−大きさ〜2×大きさ"
-        );
-    }
-
-    #[test]
-    fn setting_the_angle_keeps_the_distance() {
-        let a = DVec2::new(10.0, 10.0);
-        let b = DVec2::new(10.0, 14.0);
-        let turned = with_angle(a, b, 0.0);
-        assert!((turned - DVec2::new(14.0, 10.0)).length() < 1e-12);
-        assert!((angle_of(a, turned)).abs() < 1e-12);
-        let again = with_angle(a, b, angle_of(a, b));
-        assert!((again - b).length() < 1e-9);
-        // 2 点が同じ所でも、向きを決められる
-        assert!((with_angle(a, a, 90.0) - DVec2::new(10.0, 11.0)).length() < 1e-9);
     }
 }

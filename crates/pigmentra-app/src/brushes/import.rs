@@ -121,7 +121,8 @@ fn file_name(path: &Path) -> String {
 }
 
 /// 重ならない名前（上限の文字数に収める）。
-fn unique_name(base: &str, taken: &mut HashSet<String>) -> String {
+#[doc(hidden)]
+pub fn unique_name(base: &str, taken: &mut HashSet<String>) -> String {
     let base = clean_name(base).unwrap_or_else(|| "Imported".into());
     let mut name = base.clone();
     let mut n = 1;
@@ -633,46 +634,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_brush_import)),
     ..Feature::new("brushes.import")
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn names_that_collide_get_a_number_and_stay_within_the_length_limit() {
-        let mut taken: HashSet<String> = HashSet::new();
-        assert_eq!(unique_name("Chalk", &mut taken), "Chalk");
-        assert_eq!(unique_name("Chalk", &mut taken), "Chalk 2");
-        assert_eq!(unique_name("Chalk", &mut taken), "Chalk 3");
-        // 制御文字は空白になり、空の名前は仮の名前になる
-        assert_eq!(unique_name("a\nb", &mut taken), "a b");
-        assert_eq!(unique_name(" \n ", &mut taken), "Imported");
-        // 上限いっぱいの名前に番号を付けても上限を超えない（切った名前が衝突しても番号で分かれる）
-        let long = "あ".repeat(super::super::MAX_NAME_CHARS);
-        let first = unique_name(&long, &mut taken);
-        let second = unique_name(&long, &mut taken);
-        let third = unique_name(&long, &mut taken);
-        assert_eq!(first, long);
-        assert!(second.ends_with(" 2") && third.ends_with(" 3"));
-        for name in [&first, &second, &third] {
-            assert!(
-                name.chars().count() <= super::super::MAX_NAME_CHARS,
-                "{name}"
-            );
-        }
-        assert_eq!(taken.len(), 8);
-    }
-
-    #[test]
-    fn only_brush_files_and_the_refused_kind_are_taken_from_a_drop() {
-        for ok in [
-            "a.abr", "a.GBR", "a.gih", "a.vbr", "a.pat", "a.png", "a.PNG", "a.kpp", "a.sut",
-        ] {
-            assert!(is_brush_file(Path::new(ok)), "{ok}");
-        }
-        for no in ["a.pgt", "a.psd", "a", "abr", "a.txt"] {
-            assert!(!is_brush_file(Path::new(no)), "{no}");
-        }
-        assert!(is_png(Path::new("x.PnG")) && !is_png(Path::new("x.abr")));
-    }
-}

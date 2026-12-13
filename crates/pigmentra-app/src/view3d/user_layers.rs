@@ -574,35 +574,3 @@ fn rects(doc: &Document, coords: &[TileCoord], shift: u32) -> Vec<(DocRect, usiz
     out.dedup_by(|a, b| a.0 == b.0);
     out
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_plan_shrinks_to_the_budget_and_caps_the_layers() {
-        // 1024² の 16 レイヤー（ミップ込み約 85 MiB）はセットごとの上限に収まる
-        let (shift, bytes) = plan([1024, 1024], 16, 0, 8192, u64::MAX);
-        assert_eq!(shift, 0);
-        assert_eq!(bytes, mip_bytes([1024, 1024], 64));
-        // 17 個目からは持たない（16 レイヤーと同じ）
-        assert_eq!(plan([1024, 1024], 17, 0, 8192, u64::MAX), (shift, bytes));
-        // 予算が少なければ 2 の累乗で縮める。標準のチャンネルの縮めより細かくはしない
-        let (shift, bytes) = plan([1024, 1024], 2, 0, 8192, 1 << 20);
-        assert_eq!(shift, 2, "256² × 2 レイヤー × 4 B ≈ 0.67 MiB");
-        assert!(bytes <= 1 << 20);
-        assert_eq!(plan([1024, 1024], 2, 3, 8192, u64::MAX).0, 3);
-        // 1 つでも 2 レイヤーで作る（GL）。0 個は持たない
-        assert_eq!(
-            plan([64, 64], 1, 0, 8192, u64::MAX).1,
-            mip_bytes([64, 64], 8)
-        );
-        assert_eq!(plan([64, 64], 0, 0, 8192, u64::MAX), (0, 0));
-        // 全体の残りが 0 でも、縮めの下限（1 × 1）で止まる（標準のチャンネルの絵と同じ決まり）
-        assert_eq!(plan([1024, 1024], 2, 0, 8192, 0), (10, 8));
-        // 8192² の 16 レイヤーはセットごとの上限（256 MiB）に収まる 1024² まで縮める（2048² は約 341 MiB）
-        let (shift, bytes) = plan([8192, 8192], 16, 0, 8192, u64::MAX);
-        assert_eq!(shift, 3);
-        assert!(bytes <= USER_BUDGET_BYTES);
-    }
-}

@@ -68,7 +68,8 @@ impl StencilDrag {
 
 impl super::StencilState {
     /// ドラッグを始める（押した点・表示域）。始められなければ false。
-    fn begin_drag(&mut self, kind: DragKind, button: PointerButton, view: Rect, at: Pos2) {
+    #[doc(hidden)]
+    pub fn begin_drag(&mut self, kind: DragKind, button: PointerButton, view: Rect, at: Pos2) {
         let mut drag = StencilDrag {
             kind,
             button,
@@ -254,102 +255,5 @@ pub fn handle_event(
 pub fn settle(app: &mut AppState, any_button_down: bool) {
     if app.stencil.drag.is_some() && !any_button_down {
         app.stencil.end_drag(false);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::stencil::StencilState;
-    use egui::{pos2, vec2};
-
-    fn state_with_image() -> StencilState {
-        let mut s = StencilState::default();
-        s.set_image_rgba("a", 2, 2, &[255; 16]).unwrap();
-        s
-    }
-
-    fn view() -> Rect {
-        Rect::from_min_size(pos2(100.0, 50.0), vec2(400.0, 300.0))
-    }
-
-    #[test]
-    fn move_follows_the_pointer_in_view_fractions_and_escape_reverts() {
-        let mut s = state_with_image();
-        s.begin_drag(
-            DragKind::Move,
-            PointerButton::Middle,
-            view(),
-            pos2(300.0, 200.0),
-        );
-        s.update_drag(pos2(340.0, 170.0), false);
-        assert!((s.center[0] - 0.6).abs() < 1e-6 && (s.center[1] - 0.4).abs() < 1e-6);
-        s.end_drag(true);
-        assert_eq!(s.center, [0.5, 0.5]);
-        assert!(s.drag.is_none());
-    }
-
-    #[test]
-    fn scale_grows_up_and_right_and_is_clamped() {
-        let mut s = state_with_image();
-        s.begin_drag(
-            DragKind::Scale,
-            PointerButton::Secondary,
-            view(),
-            pos2(300.0, 200.0),
-        );
-        s.update_drag(pos2(400.0, 200.0), false); // 100 点右へ
-        assert!((s.size - 0.6 * (0.5f32).exp()).abs() < 1e-5);
-        s.update_drag(pos2(300.0 - 100_000.0, 200.0), false);
-        assert_eq!(s.size, MIN_SIZE);
-        s.update_drag(pos2(300.0 + 100_000.0, 200.0), false);
-        assert_eq!(s.size, MAX_SIZE);
-        s.end_drag(false);
-        assert_eq!(s.size, MAX_SIZE, "離したら今の置き場のまま");
-    }
-
-    #[test]
-    fn rotate_sweeps_clockwise_ignores_the_dead_zone_and_snaps_with_shift() {
-        let mut s = state_with_image();
-        let c = pos2(300.0, 200.0); // 表示域の中心 = ステンシルの中心
-        s.begin_drag(
-            DragKind::Rotate,
-            PointerButton::Primary,
-            view(),
-            pos2(400.0, 200.0),
-        );
-        s.update_drag(pos2(c.x + 1.0, c.y + 1.0), false); // 中心の近く: 測らない
-        assert_eq!(s.angle, 0.0);
-        // 右 → 真下: 時計回りに 90°
-        s.update_drag(pos2(400.0, 200.0), false);
-        s.update_drag(pos2(370.7, 270.7), false);
-        s.update_drag(pos2(300.0, 300.0), false);
-        assert!((s.angle - 90.0).abs() < 0.5, "{}", s.angle);
-        // さらに回しても連続する（-180 で折り返さない: 180 を越えたら (-180, 180] に収める）
-        s.update_drag(pos2(229.3, 270.7), false);
-        s.update_drag(pos2(200.0, 200.0), false);
-        assert!((s.angle - 180.0).abs() < 0.5, "{}", s.angle);
-        // Shift: 15° 刻み
-        s.update_drag(pos2(229.3, 129.3), true);
-        assert_eq!(s.angle, -135.0, "{}", s.angle);
-        s.end_drag(true);
-        assert_eq!(s.angle, 0.0);
-    }
-
-    #[test]
-    fn losing_focus_drops_the_keys_and_keeps_the_placement() {
-        let mut s = state_with_image();
-        s.key_held = true;
-        s.ignore_held = true;
-        s.begin_drag(
-            DragKind::Move,
-            PointerButton::Middle,
-            view(),
-            pos2(300.0, 200.0),
-        );
-        s.update_drag(pos2(310.0, 200.0), false);
-        s.release_input();
-        assert!(!s.key_held && !s.ignore_held && s.drag.is_none());
-        assert!(s.center[0] > 0.5);
     }
 }

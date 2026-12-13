@@ -25,7 +25,7 @@ CARGO_TARGET_DIR=target-arm CARGO_INCREMENTAL=0 \
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
 CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
-cargo test -p pigmentra-core --lib --target aarch64-unknown-linux-gnu --locked
+cargo test -p pigmentra-core --test api --target aarch64-unknown-linux-gnu --locked
 ```
 
 QEMU は浮動小数点の演算を IEEE どおりに再現するので、NEON の結果のバイトがスカラーと一致するかを確かめられます（`PIGMENTRA_SIMD=scalar`・`PIGMENTRA_SIMD=neon` を付けて道を固定しても回せます）。速さは QEMU では測れないので、Mac の実機で測ります（下の「画素の計算の SIMD」）。型だけを見るなら、`cargo clippy -p pigmentra-core --all-targets --target aarch64-unknown-linux-gnu -- -D warnings` が QEMU なしで通ります。
@@ -109,8 +109,8 @@ cargo test -p pigmentra-io --test pgt format_doc::            # 以前の `--tes
 - cargo-deny（`ubuntu-24.04`。`.github/workflows/cargo-deny.yml`）: 週 1 回（月曜 03:23 UTC）と手動だけで、毎回の CI には入れません。`deny.toml` の決まりで advisories（既知の脆弱性・取り下げられたバージョン）・bans・licenses・sources を確かめます
   （手元では `cargo deny --locked check advisories bans licenses sources`）。cargo-deny はバージョンを固定して `cargo install` します（`deny.toml` の書式はバージョンに結びつくので、上げるときは一緒に確かめます）。
   `paste`（RUSTSEC-2024-0436、保守の終わり）は egui_dock がビルドの時だけ使うマクロで、脆弱性ではないので理由つきで無視しています。`pigmentra-mock` は配らないクレートなので、`deny.toml` の `exclude` で依存ごと調べません（配る物は `cargo xtask preflight` が見ます）。見つけた脆弱性は、更新で直せるか、使われ方に当たらないかを確かめ、後者だけを理由つきで `ignore` に足します。
-- Windows（`windows-latest`、MSVC）: `cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・brush-sets・protocol・ops・cli のテスト、app の `--lib` と、束の中の `headless_` のテスト（`--test gui_shell -- update::headless_`・`--test headless -- brush_list::headless_ recovery::headless_ livelink_files::headless_ saved_selections::headless_ pose_saved::headless_`。復旧の OS のロックと置換、Live Link の受け渡しのフォルダとファイルの置換、.pgt の置換を含む）。GPU・画面の統合テストは対象外です。
-- macOS（`macos-14`、Apple Silicon）: Windows のジョブの前半と同じ手順で、`cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・brush-sets・protocol・ops・cli のテスト、app の `--lib`。続けて、束の中の `headless_` のテストのうち `--test headless -- recovery::headless_ livelink_files::headless_`（復旧のロックと、Live Link の受け渡しのフォルダとファイルの置換）だけを回します（更新・ブラシの一覧・選択範囲・ポーズの保存の `headless_` は、このジョブでは回しません。Linux の画面のテストが Unix で回しています）。macOS のタブレットの入力（`pen::mac_tablet`）がビルドできることと、値の直し（`pen::tablet`。OS に依らないので Linux でも回る）に加えて NSEvent の定数との一致のテストが通ることを見ます。GPU・画面の統合テストは対象外です。配る物（.app と ad-hoc の署名）はこのジョブでは作らず、`dist` のジョブ（`dist-build.yml`）が macOS の runner で作ります（[配布の手順](RELEASING.md#macos-の試作)）。
+- Windows（`windows-latest`、MSVC）: `cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・brush-sets・protocol・ops・cli のテスト、app の `--test api` と、束の中の `headless_` のテスト（`--test gui_shell -- update::headless_`・`--test headless -- brush_list::headless_ recovery::headless_ livelink_files::headless_ saved_selections::headless_ pose_saved::headless_`。復旧の OS のロックと置換、Live Link の受け渡しのフォルダとファイルの置換、.pgt の置換を含む）。GPU・画面の統合テストは対象外です。
+- macOS（`macos-14`、Apple Silicon）: Windows のジョブの前半と同じ手順で、`cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・brush-sets・protocol・ops・cli のテスト、app の `--test api`。続けて、束の中の `headless_` のテストのうち `--test headless -- recovery::headless_ livelink_files::headless_`（復旧のロックと、Live Link の受け渡しのフォルダとファイルの置換）だけを回します（更新・ブラシの一覧・選択範囲・ポーズの保存の `headless_` は、このジョブでは回しません。Linux の画面のテストが Unix で回しています）。macOS のタブレットの入力（`pen::mac_tablet`）がビルドできることと、値の直し（`pen::tablet`。OS に依らないので Linux でも回る）に加えて NSEvent の定数との一致のテストが通ることを見ます。GPU・画面の統合テストは対象外です。配る物（.app と ad-hoc の署名）はこのジョブでは作らず、`dist` のジョブ（`dist-build.yml`）が macOS の runner で作ります（[配布の手順](RELEASING.md#macos-の試作)）。
 - どの OS でも [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) を使い、同じブランチの古い CI は後続の実行で取り消します。
 
 0.4.x までの Unity ブリッジ（C#）を実行する正解の再生成・照合は、その実装のソースと Unity 同梱の .NET・Mono が必要なため、この CI では回しません。収録済みの人工データを使う Rust の照合テストは通常の `cargo test` に含みます。
@@ -148,7 +148,7 @@ cargo xtask netguard         # 許す一覧の使われ方の表を出す。一�
 cargo test -p xtask netguard # 同じ確かめ（CI では `cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu` の中で回る）と、見張りが効くことのテスト
 ```
 
-実装は `crates/xtask/src/netguard/` です（`mod.rs`: 全体の流れと結果の表、`lex.rs`: 字句、`markers.rs`: 印と宛先、`allowed.rs`: 許す一覧、`deps.rs`: 依存、`uses.rs`: `use` の読み、`tests.rs`: 見張りが効くことのテスト）。
+実装は `crates/xtask/src/netguard/` です（`mod.rs`: 全体の流れと結果の表、`lex.rs`: 字句、`markers.rs`: 印と宛先、`allowed.rs`: 許す一覧、`deps.rs`: 依存、`uses.rs`: `use` の読み。見張りが効くことのテストは `crates/xtask/tests/api.rs` の `netguard`）。
 
 - ソース: `crates/*/src/**/*.rs` と `crates/*/build.rs`（配らない xtask は除く）から、通信と外への出口の印（`MARKERS`）を探します。ソケットの型（`TcpStream`・`TcpListener`・`UdpSocket`・`std::net`・`tokio::net`・`rustix::net` など）、
   HTTP・TLS・WebSocket の部品（`hyper`・`reqwest`・`WinHttp*`・`WinInet`・`Urlmon` など）、プロセスの起動と「開く」の呼び出し（`Command::new`・`tokio::process`・`ShellExecute*`・`xdg-open`・`open::that`・egui の `open_url`/`hyperlink`）、
@@ -257,7 +257,7 @@ Mac（Apple Silicon）の NEON の効きは、同じコマンドを `PIGMENTRA_S
 
 ```text
 cargo test -p pigmentra-io --test projects generation::   世代の置き場（量の数え方・書く前の空きの確かめ）
-cargo test -p pigmentra-app --lib recovery::        上限の消し方・空きの守り・設定
+cargo test -p pigmentra-app --test api recovery_      上限の消し方・空きの守り・設定
 cargo test -p pigmentra-app --test headless recovery::   書き置きと上限・空きの守り・ウィンドウの数え直し
 cargo test -p pigmentra-app --test gui_shell recovery_ui::   ウィンドウ（使う量・詳しく・使用中）
 ```

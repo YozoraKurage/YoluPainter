@@ -167,34 +167,3 @@ pub fn mirrored_points(s: &pigmentra_core::CanvasSymmetry, x: f64, y: f64) -> Ve
         .map(|ts| ts.iter().skip(1).map(|t| t.map(x, y)).collect())
         .unwrap_or_default()
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_core::RulerId;
-
-    #[test]
-    fn symmetry_rays_split_the_turn_evenly_from_the_first_line() {
-        let mut r = Ruler::canvas(
-            RulerId(1),
-            RulerKind::Symmetry,
-            DVec2::new(5.0, 5.0),
-            DVec2::new(5.0, 9.0),
-        );
-        r.lines = 4;
-        let rays = symmetry_directions(&r);
-        assert_eq!(rays.len(), 4);
-        assert!((rays[0] - DVec2::Y).length() < 1e-12, "最初の線の向き");
-        assert!((rays[1] - DVec2::NEG_X).length() < 1e-12);
-        assert!((rays[2] - DVec2::NEG_Y).length() < 1e-12);
-        assert!((rays[3] - DVec2::X).length() < 1e-12);
-        let two = {
-            r.lines = 2;
-            symmetry_directions(&r)
-        };
-        assert!(
-            (two[0] + two[1]).length() < 1e-12,
-            "線対称 2 本は 1 本の直線"
-        );
-    }
-}

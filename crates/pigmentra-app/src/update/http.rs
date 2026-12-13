@@ -105,17 +105,19 @@ impl Body<'_> {
 
 /// 取得先の URL（検査済み）。
 #[derive(Debug, PartialEq, Eq)]
-struct Url {
+#[doc(hidden)]
+pub struct Url {
     text: String,
-    secure: bool,
-    host: String,
-    port: u16,
+    pub secure: bool,
+    pub host: String,
+    pub port: u16,
     /// パスと問い合わせ（`/` から）。
-    target: String,
+    pub target: String,
 }
 
 impl Url {
-    fn parse(text: &str, loopback_http: bool) -> Result<Url, Error> {
+    #[doc(hidden)]
+    pub fn parse(text: &str, loopback_http: bool) -> Result<Url, Error> {
         let fail = |message: &str| Err(Error(message.into()));
         if text.is_empty() || !text.bytes().all(|b| b.is_ascii_graphic()) {
             return fail("URL の文字が不正です");
@@ -318,7 +320,8 @@ mod platform {
 }
 
 #[cfg(not(windows))]
-mod platform {
+#[doc(hidden)]
+pub mod platform {
     use std::io::Read;
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -327,7 +330,7 @@ mod platform {
     use super::{Body, Error, Url, CHUNK, USER_AGENT};
 
     /// curl に渡す引数。-q: 利用者の .curlrc を読まない。転送は 5 回まで。プロトコルは https だけ（転送先も）。
-    pub(super) fn curl_args(url: &Url, limit_seconds: u32) -> Vec<String> {
+    pub fn curl_args(url: &Url, limit_seconds: u32) -> Vec<String> {
         let mut args: Vec<String> = [
             "-q",
             "--silent",
@@ -421,350 +424,5 @@ mod platform {
             ))),
             Err(e) => Err(Error(format!("curl を待てません（{e}）"))),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::io::{Read, Write};
-    use std::net::{TcpListener, TcpStream};
-    use std::time::{Duration, Instant};
-
-    fn parse(text: &str) -> Result<Url, Error> {
-        Url::parse(text, false)
-    }
-
-    #[test]
-    fn only_https_urls_with_plain_hosts_are_taken() {
-        let url = parse("https://github.com/o/r/releases/latest/download/u.json").unwrap();
-        assert_eq!(
-            (url.host.as_str(), url.port, url.secure),
-            ("github.com", 443, true)
-        );
-        assert_eq!(url.target, "/o/r/releases/latest/download/u.json");
-        assert_eq!(
-            parse("https://example.org:8443/a?b=1#frag").unwrap().target,
-            "/a?b=1"
-        );
-        assert_eq!(parse("https://example.org").unwrap().target, "/");
-        assert_eq!(parse("https://example.org?x=1").unwrap().target, "/?x=1");
-        for bad in [
-            "",
-            "http://github.com/x",
-            "ftp://github.com/x",
-            "file:///etc/passwd",
-            "//github.com/x",
-            "https://",
-            "https://user@github.com/x",
-            "https://github.com:0/x",
-            "https://github.com:99999/x",
-            "https://git hub.com/x",
-            "https://github.com/a b",
-            "https://github.com/日本",
-            "https://[::1]/x",
-            "https://exa_mple.org/x",
-        ] {
-            assert!(parse(bad).is_err(), "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn plain_http_is_only_for_this_machine_and_only_when_a_test_asks() {
-        assert!(Url::parse("http://127.0.0.1:8080/x", true).is_ok());
-        assert!(Url::parse("http://localhost:8080/x", true).is_ok());
-        assert!(Url::parse("http://github.com/x", true).is_err());
-        assert!(Url::parse("http://127.0.0.1:8080/x", false).is_err());
-        // 本番の口は、同じ機械でも http を断る。
-        let transport = HttpTransport::new(Link::default());
-        assert!(transport.get("http://127.0.0.1:1/x", 10).is_err());
-    }
-
-    /// 1 回の接続に決まった返事を返す小さなサーバー（要求の 1 行目を記録する）。
-    struct Server {
-        port: u16,
-        requests: std::sync::mpsc::Receiver<String>,
-    }
-
-    type Responder = Box<dyn Fn(&str, &mut TcpStream) + Send>;
-
-    fn serve(connections: usize, responder: Responder) -> Server {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let (sender, requests) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            for _ in 0..connections {
-                let Ok((mut stream, _)) = listener.accept() else {
-                    return;
-                };
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") {
-                    if stream.read(&mut byte).unwrap_or(0) == 0 {
-                        break;
-                    }
-                    head.push(byte[0]);
-                }
-                let line = String::from_utf8_lossy(&head)
-                    .lines()
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned();
-                let _ = sender.send(line.clone());
-                responder(&line, &mut stream);
-            }
-        });
-        Server { port, requests }
-    }
-
-    fn respond(stream: &mut TcpStream, status: &str, headers: &str, body: &[u8]) {
-        let head = format!(
-            "HTTP/1.1 {status}\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
-        );
-        let _ = stream.write_all(head.as_bytes());
-        let _ = stream.write_all(body);
-    }
-
-    fn get(port: u16, path: &str, max: usize, link: Link) -> Result<Vec<u8>, Error> {
-        HttpTransport::for_loopback_test(link).get(&format!("http://127.0.0.1:{port}{path}"), max)
-    }
-
-    #[test]
-    fn a_plain_get_returns_the_body_and_reports_progress() {
-        let server = serve(
-            1,
-            Box::new(|_, s| {
-                respond(
-                    s,
-                    "200 OK",
-                    "Content-Type: application/json\r\n",
-                    b"{\"a\":1}",
-                )
-            }),
-        );
-        let link = Link::default();
-        let body = get(server.port, "/updater-v1.json", 100, link.clone()).unwrap();
-        assert_eq!(body, b"{\"a\":1}");
-        assert_eq!(link.progress.load(Ordering::Relaxed), 7);
-        let line = server
-            .requests
-            .recv_timeout(Duration::from_secs(5))
-            .unwrap();
-        assert!(line.starts_with("GET /updater-v1.json HTTP/1."), "{line}");
-    }
-
-    #[test]
-    fn redirects_are_followed_like_github_release_downloads() {
-        let server = serve(
-            2,
-            Box::new(|line, s| {
-                if line.starts_with("GET /latest ") {
-                    respond(s, "302 Found", "Location: /real\r\n", b"");
-                } else {
-                    respond(s, "200 OK", "", b"final");
-                }
-            }),
-        );
-        assert_eq!(
-            get(server.port, "/latest", 100, Link::default()).unwrap(),
-            b"final"
-        );
-    }
-
-    #[test]
-    fn endless_redirects_are_a_failure_not_a_loop() {
-        // 自分へ転送し続ける相手。上限（curl は 5 回、WinHTTP は 5 回か既定の 10 回）で止まり、失敗にする。
-        // 用意した接続の数より前に止まったこと（相手が尽きたからではないこと）を、受けた要求の数で見る。
-        const PREPARED: usize = 14;
-        let server = serve(
-            PREPARED,
-            Box::new(|line, s| {
-                let n: usize = line
-                    .split(['/', ' '])
-                    .find_map(|part| part.parse().ok())
-                    .unwrap_or(0);
-                respond(
-                    s,
-                    "302 Found",
-                    &format!("Location: /hop/{}\r\n", n + 1),
-                    b"",
-                );
-            }),
-        );
-        let result = get(server.port, "/hop/0", 100, Link::default());
-        assert!(result.is_err());
-        let seen = server.requests.try_iter().count();
-        assert!(
-            (6..=11).contains(&seen),
-            "上限を超えて転送を追った、または追わなかった: {seen} 回"
-        );
-        // 使わなかった接続を空け、相手のスレッドを終わらせる。
-        for _ in seen..PREPARED {
-            drop(TcpStream::connect(("127.0.0.1", server.port)));
-        }
-    }
-
-    #[cfg(not(windows))]
-    #[test]
-    fn curl_follows_five_redirects_at_most_and_only_to_https() {
-        let args = |text: &str, loopback: bool| {
-            platform::curl_args(&Url::parse(text, loopback).unwrap(), 30)
-        };
-        let pair = |args: &[String], key: &str| {
-            let at = args.iter().position(|a| a == key).unwrap();
-            args[at + 1].clone()
-        };
-        let secure = args(
-            "https://github.com/o/r/releases/latest/download/u.json",
-            false,
-        );
-        assert_eq!(pair(&secure, "--max-redirs"), "5");
-        assert_eq!(pair(&secure, "--proto"), "=https");
-        assert_eq!(pair(&secure, "--proto-redir"), "=https");
-        assert!(
-            secure.contains(&"-q".to_owned()),
-            "利用者の .curlrc を読まない"
-        );
-        assert_eq!(
-            secure.last().unwrap(),
-            "https://github.com/o/r/releases/latest/download/u.json"
-        );
-        // 試験用の同じ機械への http だけが、http を許す（本番の URL は https しか通らない）
-        let local = args("http://127.0.0.1:8080/x", true);
-        assert_eq!(pair(&local, "--max-redirs"), "5");
-        assert_eq!(pair(&local, "--proto-redir"), "=http,https");
-    }
-
-    /// curl に渡す引数の全体を固定する。オプションを足す（`--data`・`-H`・`-b`・`-T`・`-K`・`--url`・`--referer`・`--cookie` など）と落ちる:
-    /// アプリの名前と版（User-Agent）のほかに、利用者を識別する情報は付けない約束（INSTALL）と、tools/network-watch.py の許す形が、この全体に基づく。
-    #[cfg(not(windows))]
-    #[test]
-    fn curl_arguments_are_exactly_these() {
-        let url = "https://github.com/puetsua/Pigmentra/releases/latest/download/updater-v1.json";
-        let expect = |limit: &str| -> Vec<String> {
-            [
-                "-q",
-                "--silent",
-                "--show-error",
-                "--fail",
-                "--location",
-                "--max-redirs",
-                "5",
-                "--connect-timeout",
-                "10",
-                "--max-time",
-                limit,
-                "--user-agent",
-                &format!("Pigmentra/{}", env!("CARGO_PKG_VERSION")),
-                "--proto",
-                "=https",
-                "--proto-redir",
-                "=https",
-                "--tlsv1.2",
-                "--output",
-                "-",
-                "--",
-                url,
-            ]
-            .map(String::from)
-            .to_vec()
-        };
-        let parsed = Url::parse(url, false).unwrap();
-        assert_eq!(platform::curl_args(&parsed, 30), expect("30"));
-        assert_eq!(
-            platform::curl_args(&parsed, 900),
-            expect("900"),
-            "大きい取得は待つ時間だけが違う"
-        );
-        // URL は引数の最後の 1 つだけで、問い合わせ（?）や識別子を足す口は無い
-        assert_eq!(platform::curl_args(&parsed, 30).last().unwrap(), url);
-        assert!(!url.contains('?'));
-    }
-
-    #[test]
-    fn error_statuses_are_failures() {
-        for status in ["404 Not Found", "500 Internal Server Error"] {
-            let server = serve(1, Box::new(move |_, s| respond(s, status, "", b"nope")));
-            assert!(
-                get(server.port, "/x", 100, Link::default()).is_err(),
-                "{status}"
-            );
-        }
-    }
-
-    #[test]
-    fn a_body_over_the_limit_is_refused_whether_announced_or_streamed() {
-        // 長さを名乗る
-        let server = serve(1, Box::new(|_, s| respond(s, "200 OK", "", &[b'x'; 64])));
-        assert!(get(server.port, "/x", 63, Link::default()).is_err());
-        // ちょうど上限は通る
-        let server = serve(1, Box::new(|_, s| respond(s, "200 OK", "", &[b'x'; 64])));
-        assert_eq!(
-            get(server.port, "/x", 64, Link::default()).unwrap().len(),
-            64
-        );
-        // 名乗らずに流す（chunked）: 読みながら止める
-        let server = serve(
-            1,
-            Box::new(|_, s| {
-                let _ = s.write_all(
-                    b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n",
-                );
-                for _ in 0..50 {
-                    if s.write_all(b"40\r\n").is_err()
-                        || s.write_all(&[b'y'; 64]).is_err()
-                        || s.write_all(b"\r\n").is_err()
-                    {
-                        return;
-                    }
-                }
-                let _ = s.write_all(b"0\r\n\r\n");
-            }),
-        );
-        assert!(get(server.port, "/x", 1000, Link::default()).is_err());
-    }
-
-    #[test]
-    fn canceling_stops_a_stalled_transfer_promptly() {
-        let server = serve(
-            1,
-            Box::new(|_, s| {
-                // 名乗った長さの途中で止まる（切るまで黙る）
-                let _ = s.write_all(
-                    b"HTTP/1.1 200 OK\r\nContent-Length: 1000\r\nConnection: close\r\n\r\nabc",
-                );
-                std::thread::sleep(Duration::from_secs(20));
-            }),
-        );
-        let link = Link::default();
-        let flag = link.cancel.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(500));
-            flag.store(true, Ordering::Relaxed);
-        });
-        let started = Instant::now();
-        let result = get(server.port, "/slow", 2000, link.clone());
-        assert!(result.is_err());
-        assert!(link.is_canceled());
-        // curl（Linux）は読み込みの待ちの間も取消を見る。WinHTTP の読み込みは待ちの間は抜けられず、
-        // 受信の時間切れ（15 秒）で抜ける。どちらも、止まった相手を待ち続けない。
-        let limit = if cfg!(windows) { 25 } else { 5 };
-        assert!(
-            started.elapsed() < Duration::from_secs(limit),
-            "{:?}",
-            started.elapsed()
-        );
-    }
-
-    #[test]
-    fn nothing_listening_is_a_failure_not_a_hang() {
-        let port = {
-            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-            listener.local_addr().unwrap().port()
-        };
-        let started = Instant::now();
-        assert!(get(port, "/x", 100, Link::default()).is_err());
-        assert!(started.elapsed() < Duration::from_secs(15));
     }
 }

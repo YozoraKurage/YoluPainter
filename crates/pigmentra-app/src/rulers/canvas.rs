@@ -29,7 +29,8 @@ pub fn handles(r: &Ruler) -> Vec<(Handle, DVec2)> {
 }
 
 /// つまみを動かしたあとの 2 点（`delta` は押した所からの動き。向きを決めるつまみ B は、向きの丸め `round` を通す）。
-fn moved_points(
+#[doc(hidden)]
+pub fn moved_points(
     r: &Ruler,
     handle: Handle,
     delta: DVec2,
@@ -195,125 +196,4 @@ pub fn grabbed(app: &AppState) -> Option<(LayerId, Ruler)> {
     let drag = app.rulers.drag.as_ref()?;
     let grab = drag.grab.as_ref()?;
     Some((grab.owner, dragged_ruler(&app.rulers, drag)))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use pigmentra_core::RulerId;
-
-    fn id() -> RulerId {
-        RulerId(1)
-    }
-
-    #[test]
-    fn directions_round_to_the_step_and_shift_wins() {
-        let a = DVec2::new(10.0, 10.0);
-        let b = a + DVec2::new(10.0, 3.0); // 約 16.7 度
-        let r = round_direction(a, b, false, Some(15));
-        assert!(
-            ((r - a).length() - (b - a).length()).abs() < 1e-9,
-            "長さは保つ"
-        );
-        let angle = (r - a).y.atan2((r - a).x).to_degrees();
-        assert!((angle - 15.0).abs() < 1e-9, "{angle}");
-        assert_eq!(
-            round_direction(a, b, false, None),
-            b,
-            "刻みが切なら丸めない"
-        );
-        let shifted = round_direction(a, b, true, Some(15));
-        assert!(
-            (shifted - a).y.abs() < 1e-9 && (shifted - a).x > 0.0,
-            "Shift は 45 度刻み"
-        );
-        // 軸の向きは正確な値
-        let up = round_direction(a, a + DVec2::new(0.4, 9.0), false, Some(15));
-        assert_eq!(up.x, a.x);
-    }
-
-    #[test]
-    fn handles_follow_the_kind() {
-        let line = Ruler::canvas(id(), RulerKind::Line, DVec2::ZERO, DVec2::new(10.0, 0.0));
-        let kinds: Vec<Handle> = handles(&line).into_iter().map(|h| h.0).collect();
-        assert_eq!(kinds, [Handle::A, Handle::B, Handle::Mid]);
-        // 平行線にも真ん中のつまみ（全体を動かす）。同心円・対称は中心 A と向き・半径 B だけ
-        let parallel = Ruler::canvas(
-            id(),
-            RulerKind::Parallel,
-            DVec2::ZERO,
-            DVec2::new(10.0, 0.0),
-        );
-        assert_eq!(
-            handles(&parallel),
-            [
-                (Handle::A, DVec2::ZERO),
-                (Handle::B, DVec2::new(10.0, 0.0)),
-                (Handle::Mid, DVec2::new(5.0, 0.0))
-            ]
-        );
-        for kind in [RulerKind::Concentric, RulerKind::Symmetry] {
-            let r = Ruler::canvas(id(), kind, DVec2::ZERO, DVec2::new(10.0, 0.0));
-            let kinds: Vec<Handle> = handles(&r).into_iter().map(|h| h.0).collect();
-            assert_eq!(kinds, [Handle::A, Handle::B], "{kind:?}");
-        }
-        let mut persp = Ruler::canvas(id(), RulerKind::Perspective, DVec2::ZERO, DVec2::X * 5.0);
-        assert_eq!(handles(&persp).len(), 1, "1 点のパースは消失点だけ");
-        persp.two_points = true;
-        assert_eq!(handles(&persp).len(), 2);
-        let model = Ruler::model(
-            id(),
-            RulerKind::Line,
-            pigmentra_core::glam::DVec3::ZERO,
-            pigmentra_core::glam::DVec3::X,
-            pigmentra_core::glam::DVec3::Z,
-        );
-        assert!(
-            handles(&model).is_empty(),
-            "3D の定規は 2D のつまみを持たない"
-        );
-    }
-
-    #[test]
-    fn moving_a_handle_changes_the_points_the_kind_says() {
-        let round = |_: DVec2, b: DVec2| b;
-        let d = DVec2::new(3.0, 4.0);
-        let (a, b) = (DVec2::new(10.0, 10.0), DVec2::new(30.0, 10.0));
-        let line = Ruler::canvas(id(), RulerKind::Line, a, b);
-        assert_eq!(moved_points(&line, Handle::A, d, &round), (a + d, b));
-        assert_eq!(moved_points(&line, Handle::B, d, &round), (a, b + d));
-        assert_eq!(moved_points(&line, Handle::Mid, d, &round), (a + d, b + d));
-        let parallel = Ruler::canvas(id(), RulerKind::Parallel, a, b);
-        assert_eq!(
-            moved_points(&parallel, Handle::Mid, d, &round),
-            (a + d, b + d),
-            "平行線の真ん中は全体"
-        );
-        for kind in [
-            RulerKind::Parallel,
-            RulerKind::Concentric,
-            RulerKind::Symmetry,
-        ] {
-            let r = Ruler::canvas(id(), kind, a, b);
-            assert_eq!(
-                moved_points(&r, Handle::A, d, &round),
-                (a + d, b + d),
-                "{kind:?} の A は全体"
-            );
-            assert_eq!(
-                moved_points(&r, Handle::B, d, &round),
-                (a, b + d),
-                "{kind:?} の B"
-            );
-        }
-        let mut persp = Ruler::canvas(id(), RulerKind::Perspective, a, b);
-        assert_eq!(
-            moved_points(&persp, Handle::A, d, &round),
-            (a + d, b + d),
-            "1 点は全体"
-        );
-        persp.two_points = true;
-        assert_eq!(moved_points(&persp, Handle::A, d, &round), (a + d, b));
-        assert_eq!(moved_points(&persp, Handle::B, d, &round), (a, b + d));
-    }
 }

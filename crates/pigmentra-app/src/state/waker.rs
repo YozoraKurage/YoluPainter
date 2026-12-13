@@ -24,25 +24,3 @@ impl fmt::Debug for Waker {
         f.write_str("Waker")
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    #[test]
-    fn each_wake_calls_the_wrapped_function_once_from_any_clone_and_thread() {
-        let count = Arc::new(AtomicUsize::new(0));
-        let seen = count.clone();
-        let waker = Waker::new(move || {
-            seen.fetch_add(1, Ordering::SeqCst);
-        });
-        assert_eq!(count.load(Ordering::SeqCst), 0, "作っただけでは呼ばない");
-        let copy = waker.clone();
-        waker.wake();
-        copy.wake();
-        std::thread::spawn(move || copy.wake()).join().unwrap();
-        assert_eq!(count.load(Ordering::SeqCst), 3);
-        assert_eq!(format!("{waker:?}"), "Waker");
-    }
-}

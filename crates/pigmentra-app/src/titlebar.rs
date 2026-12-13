@@ -331,7 +331,8 @@ pub fn cursor_for(direction: ResizeDirection) -> CursorIcon {
 }
 
 /// 縁の押しを譲る部品か: `rect` の、縁をまたぐ向きの大きさが `YIELD_SIZE` 以下（左右の縁なら幅、上下の縁なら高さ。角はどちらか）。
-fn yields_to(direction: ResizeDirection, rect: Rect) -> bool {
+#[doc(hidden)]
+pub fn yields_to(direction: ResizeDirection, rect: Rect) -> bool {
     use ResizeDirection::*;
     let horizontal = matches!(
         direction,
@@ -429,119 +430,4 @@ pub fn edges_with(
 /// `edges` が返した向きのポインタの形を出す（フレームの終わりで。キャンバスなどが決めた形を上書きする）。
 pub fn edge_cursor(ctx: &Context, direction: ResizeDirection) {
     ctx.set_cursor_icon(cursor_for(direction));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use egui::{pos2, vec2};
-    use ResizeDirection::*;
-
-    fn window() -> Rect {
-        Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 700.0))
-    }
-
-    #[test]
-    fn the_four_sides_and_corners_resize_in_their_directions() {
-        let w = window();
-        let cases = [
-            (pos2(500.0, 1.0), North),
-            (pos2(500.0, 699.0), South),
-            (pos2(1.0, 350.0), West),
-            (pos2(999.0, 350.0), East),
-            (pos2(1.0, 1.0), NorthWest),
-            (pos2(999.0, 1.0), NorthEast),
-            (pos2(1.0, 699.0), SouthWest),
-            (pos2(999.0, 699.0), SouthEast),
-            // 辺に乗ったまま角の近く（角の長さの内側）は角、外側は辺
-            (pos2(11.0, 1.0), NorthWest),
-            (pos2(13.0, 1.0), North),
-            (pos2(1.0, 11.0), NorthWest),
-            (pos2(1.0, 13.0), West),
-        ];
-        for (at, want) in cases {
-            assert_eq!(resize_direction(w, at), Some(want), "{at:?}");
-        }
-    }
-
-    #[test]
-    fn the_inside_and_the_outside_do_not_resize() {
-        let w = window();
-        for at in [
-            pos2(500.0, 350.0),
-            pos2(EDGE + 0.5, 350.0),
-            pos2(500.0, EDGE + 0.5),
-            pos2(-1.0, 350.0),
-            pos2(1001.0, 10.0),
-        ] {
-            assert_eq!(resize_direction(w, at), None, "{at:?}");
-        }
-    }
-
-    #[test]
-    fn each_direction_has_a_matching_cursor() {
-        assert_eq!(cursor_for(North), CursorIcon::ResizeVertical);
-        assert_eq!(cursor_for(South), CursorIcon::ResizeVertical);
-        assert_eq!(cursor_for(East), CursorIcon::ResizeHorizontal);
-        assert_eq!(cursor_for(West), CursorIcon::ResizeHorizontal);
-        assert_eq!(cursor_for(NorthWest), CursorIcon::ResizeNwSe);
-        assert_eq!(cursor_for(SouthEast), CursorIcon::ResizeNwSe);
-        assert_eq!(cursor_for(NorthEast), CursorIcon::ResizeNeSw);
-        assert_eq!(cursor_for(SouthWest), CursorIcon::ResizeNeSw);
-    }
-
-    #[test]
-    fn only_thin_controls_take_the_press_from_the_edge() {
-        // 右の縁: 幅 10 のつまみの溝は譲り、幅の広い一覧の行・キャンバスは譲らない
-        let thumb = Rect::from_min_size(pos2(990.0, 100.0), vec2(10.0, 300.0));
-        let row = Rect::from_min_size(pos2(700.0, 100.0), vec2(300.0, 22.0));
-        let canvas = Rect::from_min_size(pos2(300.0, 60.0), vec2(700.0, 600.0));
-        assert!(yields_to(East, thumb));
-        assert!(!yields_to(East, row));
-        assert!(!yields_to(East, canvas));
-        // 上の縁: 高さ 20 のメニューの見出しは譲る
-        let menu = Rect::from_min_size(pos2(6.0, 2.0), vec2(60.0, 20.0));
-        assert!(yields_to(North, menu));
-        assert!(!yields_to(North, canvas));
-    }
-
-    #[test]
-    fn the_buttons_fill_the_right_end_of_the_bar_above_its_bottom_line() {
-        let bar = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, t::MENU_BAR_HEIGHT));
-        let rects = button_rects(bar);
-        assert_eq!(rects[2].right(), 1000.0);
-        assert_eq!(rects[0].left(), 1000.0 - BUTTONS_WIDTH);
-        for pair in rects.windows(2) {
-            assert_eq!(pair[0].right(), pair[1].left());
-        }
-        for r in rects {
-            assert_eq!(r.top(), 0.0);
-            assert_eq!(r.bottom(), t::MENU_BAR_HEIGHT - 1.0, "下の線は覆わない");
-        }
-        assert_eq!(content_rect(bar, true).right(), 1000.0 - BUTTONS_WIDTH);
-        assert_eq!(content_rect(bar, false), bar);
-    }
-
-    #[test]
-    fn buttons_name_and_command_follow_the_maximized_state() {
-        for (maximized, name_en, icon) in [
-            (false, "Maximize", "window_maximize"),
-            (true, "Restore", "window_restore"),
-        ] {
-            assert_eq!(Button::Maximize.name(Lang::En, maximized), name_en);
-            assert_eq!(Button::Maximize.icon(maximized), icon);
-            assert!(
-                matches!(Button::Maximize.command(maximized), Some(ViewportCommand::Maximized(m)) if m == !maximized)
-            );
-        }
-        assert!(matches!(
-            Button::Minimize.command(false),
-            Some(ViewportCommand::Minimized(true))
-        ));
-        assert!(
-            Button::Close.command(false).is_none(),
-            "閉じるは終了の道を通る"
-        );
-        assert_eq!(Button::Close.name(Lang::Ja, false), "閉じる");
-    }
 }

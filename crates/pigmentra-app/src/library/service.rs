@@ -43,18 +43,20 @@ struct Job<R> {
     work: Work<R>,
 }
 
-struct Queue<R> {
+#[doc(hidden)]
+pub struct Queue<R> {
     jobs: VecDeque<Job<R>>,
     /// 頼んであって、結果をまだ画面が受け取っていない札（走る前・走っている間・結果の受け取り待ち）と、最後に見に来たフレーム。
     wanted: HashMap<String, u64>,
     frame: u64,
     running: usize,
     held: bool,
-    spawned: bool,
+    pub spawned: bool,
 }
 
-struct Shared<R> {
-    queue: Mutex<Queue<R>>,
+#[doc(hidden)]
+pub struct Shared<R> {
+    pub queue: Mutex<Queue<R>>,
     wake: Condvar,
     idle: Condvar,
     cancel: Cancel,
@@ -63,7 +65,7 @@ struct Shared<R> {
 
 /// 結果 `R` を別のスレッドで作る仕事場。
 pub struct Service<R: Send + 'static> {
-    shared: Arc<Shared<R>>,
+    pub shared: Arc<Shared<R>>,
     tx: Sender<(String, Option<R>)>,
     rx: Receiver<(String, Option<R>)>,
     workers: usize,
@@ -240,188 +242,5 @@ fn worker<R: Send + 'static>(shared: Arc<Shared<R>>, tx: Sender<(String, Option<
         if cancelled {
             return;
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::time::{Duration, Instant};
-
-    fn wait_for(mut done: impl FnMut() -> bool) {
-        let start = Instant::now();
-        while !done() {
-            assert!(start.elapsed() < Duration::from_secs(10), "待ちすぎ");
-            std::thread::sleep(Duration::from_millis(2));
-        }
-    }
-
-    fn collect<R: Send + 'static>(service: &Service<R>, n: usize) -> Vec<(String, Option<R>)> {
-        let mut out = Vec::new();
-        wait_for(|| {
-            out.extend(service.poll(64));
-            out.len() >= n
-        });
-        out
-    }
-
-    #[test]
-    fn a_job_runs_on_another_thread_and_its_result_is_polled() {
-        let service: Service<(String, std::thread::ThreadId)> = Service::new(1);
-        let main = std::thread::current().id();
-        service.request("a", || {
-            Box::new(|_| ("done".to_owned(), std::thread::current().id()))
-        });
-        let done = collect(&service, 1);
-        let (key, result) = &done[0];
-        let (text, thread) = result.as_ref().unwrap();
-        assert_eq!((key.as_str(), text.as_str()), ("a", "done"));
-        assert_ne!(*thread, main);
-        assert_eq!(service.pending(), 0);
-    }
-
-    #[test]
-    fn the_same_key_is_asked_once_until_its_result_is_taken() {
-        let service: Service<u32> = Service::new(1);
-        let runs = Arc::new(std::sync::atomic::AtomicU32::new(0));
-        for _ in 0..5 {
-            let runs = runs.clone();
-            service.request("k", move || {
-                Box::new(move |_| {
-                    runs.fetch_add(1, Ordering::SeqCst);
-                    7
-                })
-            });
-        }
-        service.wait_done();
-        assert_eq!(runs.load(Ordering::SeqCst), 1);
-        // 結果を受け取る前は、頼み直さない
-        assert!(!service.request("k", || Box::new(|_| 8)));
-        assert_eq!(service.pending(), 1);
-        let done = service.poll(10);
-        assert_eq!(done.len(), 1);
-        assert_eq!(service.pending(), 0);
-        // 受け取ったあとは、頼み直せる
-        assert!(service.request("k", || Box::new(|_| 9)));
-        assert_eq!(collect(&service, 1)[0].1, Some(9));
-    }
-
-    #[test]
-    fn the_poll_limit_leaves_the_rest_for_the_next_frame() {
-        let service: Service<u32> = Service::new(2);
-        for i in 0..6u32 {
-            service.request(&i.to_string(), move || Box::new(move |_| i));
-        }
-        service.wait_done();
-        assert_eq!(service.poll(2).len(), 2);
-        assert_eq!(service.pending(), 4);
-        assert_eq!(service.poll(100).len(), 4);
-        assert_eq!(service.pending(), 0);
-    }
-
-    #[test]
-    fn a_slow_job_does_not_block_the_caller() {
-        let service: Service<u32> = Service::new(1);
-        let gate = Arc::new(AtomicBool::new(false));
-        let waiting = gate.clone();
-        let start = Instant::now();
-        service.request("slow", move || {
-            Box::new(move |_| {
-                while !waiting.load(Ordering::SeqCst) {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                1
-            })
-        });
-        // 頼む・見に行く・受け取るは、仕事が終わるのを待たない
-        assert!(service.poll(10).is_empty());
-        assert!(service.is_pending("slow"));
-        assert!(start.elapsed() < Duration::from_secs(2));
-        gate.store(true, Ordering::SeqCst);
-        assert_eq!(collect(&service, 1)[0].1, Some(1));
-    }
-
-    #[test]
-    fn jobs_for_items_nobody_looks_at_any_more_are_dropped_unrun() {
-        let service: Service<u32> = Service::new(1);
-        service.hold(true);
-        let ran = Arc::new(std::sync::Mutex::new(Vec::new()));
-        for name in ["gone", "kept"] {
-            let ran = ran.clone();
-            service.request(name, move || {
-                Box::new(move |_| {
-                    ran.lock().unwrap().push(name);
-                    0
-                })
-            });
-        }
-        // スクロールして、「gone」は見に来ない・「kept」は見に来る、というフレームが続く
-        for _ in 0..(STALE_FRAMES + 2) {
-            service.begin_frame();
-            service.request("kept", || unreachable!("頼み済み"));
-        }
-        service.hold(false);
-        service.wait_done();
-        let done = service.poll(10);
-        assert_eq!(done.len(), 1);
-        assert_eq!(done[0].0, "kept");
-        assert_eq!(*ran.lock().unwrap(), vec!["kept"]);
-        // 捨てた札は、また見えれば頼み直せる
-        assert!(!service.is_pending("gone"));
-        assert!(service.request("gone", || Box::new(|_| 5)));
-        assert_eq!(collect(&service, 1)[0].1, Some(5));
-    }
-
-    #[test]
-    fn a_panicking_job_returns_none_and_the_thread_goes_on() {
-        let service: Service<u32> = Service::new(1);
-        service.request("boom", || Box::new(|_| panic!("仕事の失敗")));
-        service.request("fine", || Box::new(|_| 3));
-        let mut done = collect(&service, 2);
-        done.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(done[0], ("boom".to_owned(), None));
-        assert_eq!(done[1], ("fine".to_owned(), Some(3)));
-        assert_eq!(service.pending(), 0);
-    }
-
-    #[test]
-    fn dropping_the_service_cancels_the_running_job_and_starts_no_more() {
-        let service: Service<u32> = Service::new(1);
-        let (started_tx, started_rx) = channel();
-        let observed = Arc::new(AtomicBool::new(false));
-        let seen = observed.clone();
-        service.request("first", move || {
-            Box::new(move |cancel| {
-                started_tx.send(()).unwrap();
-                let start = Instant::now();
-                while !cancel.is_set() && start.elapsed() < Duration::from_secs(10) {
-                    std::thread::sleep(Duration::from_millis(1));
-                }
-                seen.store(cancel.is_set(), Ordering::SeqCst);
-                1
-            })
-        });
-        let second_ran = Arc::new(AtomicBool::new(false));
-        let flag = second_ran.clone();
-        service.request("second", move || {
-            Box::new(move |_| {
-                flag.store(true, Ordering::SeqCst);
-                2
-            })
-        });
-        started_rx.recv_timeout(Duration::from_secs(10)).unwrap();
-        drop(service);
-        wait_for(|| observed.load(Ordering::SeqCst));
-        std::thread::sleep(Duration::from_millis(20));
-        assert!(!second_ran.load(Ordering::SeqCst));
-    }
-
-    #[test]
-    fn a_service_that_was_never_asked_starts_no_thread() {
-        let service: Service<u32> = Service::new(4);
-        service.begin_frame();
-        assert!(service.poll(1).is_empty());
-        assert_eq!(service.pending(), 0);
-        assert!(!service.shared.queue.lock().unwrap().spawned);
     }
 }

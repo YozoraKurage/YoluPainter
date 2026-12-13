@@ -31,10 +31,11 @@ pub struct CanvasSource {
 
 /// 元から決めてブラシの `Clone { offset }` に入れた offset と、入れる前のブラシの offset。
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Applied {
-    offset: DVec2,
+#[doc(hidden)]
+pub struct Applied {
+    pub offset: DVec2,
     /// ブラシ（サブツール）の持つ offset。ブラシの「変えた」の判定と、元を忘れたときに戻す値。
-    own: DVec2,
+    pub own: DVec2,
 }
 
 /// クローンの元と、その設定。
@@ -189,7 +190,8 @@ impl CloneState {
     }
 
     /// 2D と 3D の元を忘れる（揃える・全レイヤーからの設定は残す）。ブラシに元から入れた offset があれば、戻す値を返す。
-    fn forget_sources(&mut self) -> Option<Applied> {
+    #[doc(hidden)]
+    pub fn forget_sources(&mut self) -> Option<Applied> {
         self.source = None;
         self.destination = None;
         self.canvas = None;
@@ -245,122 +247,3 @@ pub(crate) const FEATURE: Feature = Feature {
     document_replaced: Some(AppState::forget_clone_sources),
     ..Feature::new("clone_source")
 };
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    const DOC: u128 = 7;
-    const OWN: DVec2 = DVec2::new(64.0, 0.0);
-
-    #[test]
-    fn aligned_decides_the_offset_until_a_stroke_keeps_it_and_unaligned_every_stroke() {
-        let mut clone = CloneState::default();
-        // 元を決めていないあいだは、ブラシの offset のまま
-        assert_eq!(clone.canvas_offset(DOC, (10.0, 10.0), OWN), None);
-        clone.set_canvas_source(DOC, (100.0, 50.0));
-        // 揃える: 元を決めた後の最初のストロークの始めの点で決める
-        let first = DVec2::new(90.0, 30.0);
-        assert_eq!(clone.canvas_offset(DOC, (10.0, 20.0), OWN), Some(first));
-        assert_eq!(
-            clone.brush_offset(first),
-            Some(OWN),
-            "ブラシの持つ offset を覚える"
-        );
-        // 取りやめた・何も変わらなかったストロークの後は、次の始めで決め直す
-        let again = DVec2::new(80.0, 30.0);
-        assert_eq!(clone.canvas_offset(DOC, (20.0, 20.0), first), Some(again));
-        assert_eq!(
-            clone.brush_offset(again),
-            Some(OWN),
-            "入れた offset の上に入れても、ブラシの値は前のまま"
-        );
-        // 確定して変わったら、以後は同じ offset で続ける
-        clone.canvas_stroke_kept(DOC, again);
-        assert_eq!(clone.canvas_offset(DOC, (40.0, 70.0), again), Some(again));
-        // 揃えるを入れ直したら、次のストロークから揃え直す（ブラシの値は覚えたまま）
-        clone.set_aligned(false);
-        clone.set_aligned(true);
-        let realigned = DVec2::new(60.0, -20.0);
-        assert_eq!(
-            clone.canvas_offset(DOC, (40.0, 70.0), again),
-            Some(realigned)
-        );
-        assert_eq!(clone.brush_offset(realigned), Some(OWN));
-        // 揃えない: ストロークごとに始めの点が元に重なる（確定しても）
-        clone.set_aligned(false);
-        assert!(clone.canvas_resets_offset(DOC));
-        assert_eq!(
-            clone.canvas_offset(DOC, (40.0, 70.0), realigned),
-            Some(realigned)
-        );
-        clone.canvas_stroke_kept(DOC, realigned);
-        assert_eq!(
-            clone.canvas_offset(DOC, (0.0, 0.0), realigned),
-            Some(DVec2::new(100.0, 50.0))
-        );
-    }
-
-    #[test]
-    fn a_source_belongs_to_the_document_it_was_set_in() {
-        let mut clone = CloneState::default();
-        clone.set_canvas_source(DOC, (1.0, 2.0));
-        assert_eq!(clone.canvas_source_for(DOC), Some((1.0, 2.0)));
-        assert_eq!(clone.canvas_source_for(DOC + 1), None);
-        assert_eq!(clone.canvas_offset(DOC + 1, (0.0, 0.0), OWN), None);
-        assert!(!clone.canvas_resets_offset(DOC + 1));
-        let offset = clone.canvas_offset(DOC, (0.0, 0.0), OWN).unwrap();
-        // 忘れると、2D も 3D も元が無くなり、ブラシに戻す値を返す（設定は残す）
-        clone.all_layers = true;
-        let applied = clone.forget_sources().expect("入れた offset");
-        assert_eq!((applied.offset, applied.own), (offset, OWN));
-        assert_eq!(clone.canvas_source_for(DOC), None);
-        assert_eq!(clone.source, None);
-        assert_eq!(clone.brush_offset(offset), None);
-        assert!(clone.all_layers && clone.aligned);
-    }
-
-    #[test]
-    fn a_kept_offset_outlives_reloading_the_brush_and_an_edited_offset_is_the_brush_own() {
-        let mut clone = CloneState::default();
-        clone.set_canvas_source(DOC, (100.0, 50.0));
-        let decided = DVec2::new(90.0, 40.0);
-        assert_eq!(clone.canvas_offset(DOC, (10.0, 10.0), OWN), Some(decided));
-        clone.canvas_stroke_kept(DOC, decided);
-        // ブラシを読み直す（消しゴムとの往復・選び直し）: 揃える offset を入れ直し、読んだ offset をブラシの値として覚える
-        let mut eraser = BrushEffect::Paint;
-        clone.brush_loaded(&mut eraser);
-        assert_eq!(eraser, BrushEffect::Paint, "クローンでないブラシは変えない");
-        let mut reloaded = BrushEffect::Clone { offset: OWN };
-        clone.brush_loaded(&mut reloaded);
-        assert_eq!(reloaded, BrushEffect::Clone { offset: decided });
-        assert_eq!(clone.brush_offset(decided), Some(OWN), "変えたに数えない");
-        assert_eq!(
-            clone.canvas_offset(DOC, (30.0, 30.0), decided),
-            Some(decided)
-        );
-        // 決まる前（揃えない・決め直す前）は、読んだ offset のまま
-        clone.set_aligned(false);
-        let mut plain = BrushEffect::Clone { offset: OWN };
-        clone.brush_loaded(&mut plain);
-        assert_eq!(plain, BrushEffect::Clone { offset: OWN });
-        assert_eq!(clone.brush_offset(OWN), None);
-        clone.set_aligned(true);
-        // 欄で直した値は、次のストロークから使い、ブラシの値として数える（入れた offset は数えない）
-        let edited = DVec2::new(5.0, 6.0);
-        clone.offset_edited(edited);
-        assert_eq!(clone.brush_offset(edited), None);
-        assert_eq!(clone.canvas_offset(DOC, (10.0, 10.0), edited), Some(edited));
-        assert_eq!(clone.brush_offset(edited), Some(edited));
-        // 元を決め直したら、決め直す。入れた offset はブラシの値として数えないまま
-        clone.set_canvas_source(DOC, (0.0, 0.0));
-        let next = DVec2::new(-5.0, -5.0);
-        assert_eq!(clone.canvas_offset(DOC, (5.0, 5.0), OWN), Some(next));
-        clone.set_canvas_source(DOC, (1.0, 1.0));
-        assert_eq!(
-            clone.brush_offset(next),
-            Some(OWN),
-            "元を決め直しても、入れた offset は変えたに数えない"
-        );
-    }
-}

@@ -31,11 +31,13 @@ use pigmentra_core::geometry::{
     model_triangles, BvhUpdate, GeometryError, ModelMesh, SurfaceGeometry, DEFAULT_WELD_TOLERANCE,
 };
 use pigmentra_core::skin::{demo_figure, FigureDetail, Pose, Rig};
-use pigmentra_model::{load_fbx_with, LoadControl, ModelLimits};
+#[doc(hidden)]
+pub use pigmentra_model::{load_fbx_with, LoadControl, ModelLimits};
 
 use loads::LoadProgress;
 
-use super::model::{ViewError, ViewModel};
+#[doc(hidden)]
+pub use super::model::{ViewError, ViewModel};
 use super::View3dState;
 use crate::jobs::{JobSpec, Polled, Worker};
 use crate::lang::Lang;
@@ -325,7 +327,8 @@ pub fn load_figure(view3d: &mut View3dState) -> Result<(), ViewError> {
 }
 
 /// 進み具合のうち、ファイルの読み込みと変換（pigmentra-model）が占める分（残りは休みの形の組み立て）。
-const MODEL_SHARE: f32 = 0.85;
+#[doc(hidden)]
+pub const MODEL_SHARE: f32 = 0.85;
 
 /// FBX を読んで休みの形まで組む（呼んだスレッドで。取消の旗は pigmentra-model の区切りと、組み立ての区切りで見る）。
 fn load_blocking(
@@ -337,7 +340,7 @@ fn load_blocking(
 ) -> Result<Loaded, ViewError> {
     let note = |fraction: f32| {
         progress.set(fraction * MODEL_SHARE);
-        #[cfg(test)]
+        #[cfg(feature = "test-hooks")]
         loads::hold::tick(path, cancel);
     };
     let model = load_fbx_with(
@@ -605,8 +608,9 @@ fn cannot_load(lang: Lang, name: &str, error: &ViewError) -> String {
     )
 }
 
-#[cfg(test)]
-pub(crate) fn wait_for_load(view3d: &mut View3dState) -> (Option<String>, bool) {
+#[cfg(feature = "test-hooks")]
+#[doc(hidden)]
+pub fn wait_for_load(view3d: &mut View3dState) -> (Option<String>, bool) {
     if let Some(loading) = &mut view3d.pose.loading {
         let Polled::Message(result) = loading.worker.wait(std::time::Duration::from_secs(120))
         else {
@@ -1031,322 +1035,4 @@ pub fn frame(app: &mut AppState, ctx: &egui::Context) -> bool {
     let focus = installed || app.view3d.pose.focus;
     app.view3d.pose.focus = false;
     focus
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::state::{Action, AppState};
-    use pigmentra_core::glam::{Quat, Vec3};
-
-    fn app() -> AppState {
-        let mut app = AppState::new(64, 64);
-        app.apply(Action::Pose(PoseAction::LoadFigure));
-        assert!(app.view3d.pose.session.is_some(), "{}", app.message);
-        app
-    }
-
-    fn bone(app: &AppState, name: &str) -> usize {
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        s.rig.bones().iter().position(|b| b.name == name).unwrap()
-    }
-
-    fn bent(app: &AppState, angle: f32) -> Pose {
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        let mut p = s.pose().clone();
-        p.locals[bone(app, "右上腕")].rotation = Quat::from_rotation_z(angle);
-        p
-    }
-
-    fn positions(app: &AppState) -> Vec<Vec3> {
-        let m = app.view3d.model.as_ref().unwrap();
-        m.geometry
-            .triangles()
-            .iter()
-            .flat_map(|t| [t.a, t.b, t.c])
-            .collect()
-    }
-
-    #[test]
-    fn posing_refits_the_snapshot_and_undo_redo_restore_it() {
-        let mut app = app();
-        let rest_positions = positions(&app);
-        let rest = app.view3d.model.clone().unwrap();
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        assert_eq!(s.rest_geometry().revision(), rest.revision());
-        assert!(!s.is_posed());
-        {
-            let p = bent(&app, -1.2);
-            set_pose(&mut app.view3d, p)
-        }
-        .unwrap();
-        let posed = app.view3d.model.clone().unwrap();
-        assert!(posed.revision() > rest.revision(), "新しい世代");
-        assert_eq!(posed.triangle_count(), rest.triangle_count());
-        assert_ne!(positions(&app), rest_positions);
-        assert_eq!(
-            posed.geometry.brush_scale(),
-            rest.geometry.brush_scale(),
-            "ブラシの大きさは変わらない"
-        );
-        assert_eq!(posed.name, rest.name, "カメラはそのまま（同じ名前・数）");
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        assert!(s.is_posed() && s.can_undo() && !s.can_redo());
-        assert!(s.timings.total_ms > 0.0);
-        assert!(undo(&mut app.view3d).unwrap());
-        assert_eq!(positions(&app), rest_positions, "取り消すと休みの形");
-        assert!(redo(&mut app.view3d).unwrap());
-        assert_ne!(positions(&app), rest_positions);
-        assert!(!redo(&mut app.view3d).unwrap(), "やり直すものは無い");
-        // 戻すも取り消せる
-        reset(&mut app.view3d).unwrap();
-        assert_eq!(positions(&app), rest_positions);
-        assert_eq!(app.view3d.pose.session.as_ref().unwrap().undo_len(), 2);
-        undo(&mut app.view3d).unwrap();
-        assert_ne!(positions(&app), rest_positions);
-    }
-
-    #[test]
-    fn a_drag_is_one_undo_step_and_cancel_returns_to_the_start() {
-        let mut app = app();
-        begin_edit(&mut app.view3d).unwrap();
-        for a in [-0.2, -0.5, -0.9] {
-            {
-                let p = bent(&app, a);
-                edit(&mut app.view3d, p)
-            }
-            .unwrap();
-        }
-        end_edit(&mut app.view3d, true);
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        assert_eq!(s.undo_len(), 1, "ドラッグ 1 回で 1 つ");
-        let after = s.pose().clone();
-        begin_edit(&mut app.view3d).unwrap();
-        {
-            let p = bent(&app, 0.7);
-            edit(&mut app.view3d, p)
-        }
-        .unwrap();
-        end_edit(&mut app.view3d, false);
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        assert_eq!(s.pose(), &after, "やめたら始まりのポーズ");
-        assert_eq!(s.undo_len(), 1);
-        // 変えずに終えたドラッグは積まない
-        begin_edit(&mut app.view3d).unwrap();
-        end_edit(&mut app.view3d, true);
-        assert_eq!(app.view3d.pose.session.as_ref().unwrap().undo_len(), 1);
-        // 始めずに edit は断る・形の違うポーズは断る
-        assert!({
-            let p = bent(&app, 0.3);
-            edit(&mut app.view3d, p)
-        }
-        .is_err());
-        let mut wrong = bent(&app, 0.3);
-        wrong.locals.pop();
-        assert!(set_pose(&mut app.view3d, wrong).is_err());
-    }
-
-    #[test]
-    fn history_is_capped() {
-        let mut app = app();
-        for i in 0..MAX_POSE_HISTORY + 10 {
-            {
-                let p = bent(&app, i as f32 * 0.001 + 0.01);
-                set_pose(&mut app.view3d, p)
-            }
-            .unwrap();
-        }
-        assert_eq!(
-            app.view3d.pose.session.as_ref().unwrap().undo_len(),
-            MAX_POSE_HISTORY
-        );
-    }
-
-    #[test]
-    fn pose_changes_are_refused_while_stroking() {
-        let mut app = app();
-        let layer = app.session.selected_layer.unwrap();
-        let settings = app.stroke_settings(false);
-        let stroke = app.session.doc.begin_stroke(layer, &settings).unwrap();
-        app.session.stroke = Some(stroke);
-        app.view3d.view.input.stroke = Some(crate::state::StrokeSource::Mouse);
-        let before = app.view3d.model.clone().unwrap().revision();
-        assert!({
-            let p = bent(&app, -1.0);
-            set_pose(&mut app.view3d, p)
-        }
-        .is_err());
-        assert!(begin_edit(&mut app.view3d).is_err());
-        app.apply(Action::Pose(PoseAction::Reset));
-        app.apply(Action::Pose(PoseAction::ToggleMode));
-        assert_ne!(app.mode, EditorMode::Pose, "描いている間はモードも変えない");
-        assert_eq!(app.message, ViewError::Stroking.to_string());
-        app.apply(Action::Pose(PoseAction::OpenFbx));
-        assert_eq!(
-            app.outbox.dialog_request, None,
-            "描いている間はファイルのウィンドウを頼まない"
-        );
-        open_file(&mut app, Path::new("読まれない.fbx"));
-        assert!(!app.view3d.pose.is_loading(), "描いている間は読み始めない");
-        assert_eq!(app.view3d.model.clone().unwrap().revision(), before);
-        let stroke = app.session.stroke.take().unwrap();
-        app.session.doc.cancel_stroke(stroke);
-        app.view3d.stroke_ended();
-        assert!({
-            let p = bent(&app, -1.0);
-            set_pose(&mut app.view3d, p)
-        }
-        .is_ok());
-    }
-
-    #[test]
-    fn undo_goes_to_the_pose_only_in_pose_mode() {
-        let mut app = app();
-        // 画素を 1 つ変える（文書の取り消しに 1 つ）
-        let layer = app.session.selected_layer.unwrap();
-        let settings = app.stroke_settings(false);
-        let mut stroke = app.session.doc.begin_stroke(layer, &settings).unwrap();
-        stroke
-            .add_point(
-                &mut app.session.doc,
-                10.0,
-                10.0,
-                1.0,
-                pigmentra_core::glam::DVec2::ZERO,
-            )
-            .unwrap();
-        app.session.doc.end_stroke(stroke).unwrap();
-        {
-            let p = bent(&app, -1.0);
-            set_pose(&mut app.view3d, p)
-        }
-        .unwrap();
-        assert!(app.session.doc.can_undo());
-        // ポーズのモード: Ctrl+Z はポーズ（3D ビューが見えているあいだ）
-        app.apply(Action::Pose(PoseAction::ToggleMode));
-        assert_eq!(app.mode, EditorMode::Pose);
-        app.view3d.visible = false;
-        assert!(
-            !owns_undo(&app),
-            "3D ビューが別のタブの裏なら、ポーズへは回さない"
-        );
-        app.view3d.visible = true;
-        assert!(app.can_undo());
-        app.apply(Action::Undo);
-        assert!(!app.view3d.pose.session.as_ref().unwrap().is_posed());
-        assert!(app.session.doc.can_undo(), "画素はそのまま");
-        assert!(!app.can_undo(), "ポーズの取り消しはもう無い");
-        app.apply(Action::Redo);
-        assert!(app.view3d.pose.session.as_ref().unwrap().is_posed());
-        // モードを切ると画素
-        app.apply(Action::Pose(PoseAction::ToggleMode));
-        app.apply(Action::Undo);
-        assert!(!app.session.doc.can_undo());
-        assert!(
-            app.view3d.pose.session.as_ref().unwrap().is_posed(),
-            "ポーズはそのまま"
-        );
-    }
-
-    #[test]
-    fn another_model_ends_the_session() {
-        let mut app = app();
-        app.mode = EditorMode::Pose;
-        assert!(!poll(&mut app.view3d).1);
-        assert!(app.view3d.pose.session.is_some(), "自分のモデルなら続く");
-        {
-            let p = bent(&app, -1.0);
-            set_pose(&mut app.view3d, p)
-        }
-        .unwrap();
-        poll(&mut app.view3d);
-        assert!(app.view3d.pose.session.is_some(), "ポーズを付けても続く");
-        app.apply(Action::LoadDemoModel);
-        poll(&mut app.view3d);
-        assert!(app.view3d.pose.session.is_none());
-        // フレームの初め（`frame`）に、セッションの無いポーズのモードを出る
-        crate::mode::leave_pose_without_rig(&mut app);
-        assert_eq!(app.mode, EditorMode::Paint);
-    }
-
-    /// 最小の ASCII の FBX: 三角形 1 つ（UV つき）、骨なし。
-    pub(super) const TRIANGLE_FBX: &str = "; FBX 7.4.0 project file\nFBXHeaderExtension:  {\n\tFBXVersion: 7400\n}\nGlobalSettings:  {\n\tVersion: 1000\n\tProperties70:  {\n\t\tP: \"UnitScaleFactor\", \"double\", \"Number\", \"\",100\n\t}\n}\nObjects:  {\n\tModel: 100, \"Model::Tri\", \"Mesh\" {\n\t\tVersion: 232\n\t}\n\tGeometry: 200, \"Geometry::Tri\", \"Mesh\" {\n\t\tVertices: *9 {\n\t\t\ta: 0,0,0,1,0,0,0,1,0\n\t\t}\n\t\tPolygonVertexIndex: *3 {\n\t\t\ta: 0,1,-3\n\t\t}\n\t\tLayerElementUV: 0 {\n\t\t\tMappingInformationType: \"ByPolygonVertex\"\n\t\t\tReferenceInformationType: \"Direct\"\n\t\t\tUV: *6 {\n\t\t\t\ta: 0,0,1,0,0,1\n\t\t\t}\n\t\t}\n\t\tLayer: 0 {\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"\n\t\t\t\tTypedIndex: 0\n\t\t\t}\n\t\t}\n\t}\n}\nConnections:  {\n\tC: \"OO\",100,0\n\tC: \"OO\",200,100\n}\n";
-
-    fn wait(app: &mut AppState) -> (Option<String>, bool) {
-        wait_for_load(&mut app.view3d)
-    }
-
-    #[test]
-    fn fbx_loads_in_the_background_and_bad_files_report_a_reason() {
-        let dir = std::env::temp_dir().join(format!("pigmentra-app-pose-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        // 最小の ASCII の FBX: 三角形 1 つ（UV つき）、骨なし
-        let text = TRIANGLE_FBX;
-        let good = dir.join("三角.fbx");
-        std::fs::write(&good, text).unwrap();
-        let bad = dir.join("壊れた.fbx");
-        std::fs::write(&bad, &text.as_bytes()[..60]).unwrap();
-        let mut app = AppState::new(64, 64);
-        open_fbx(&mut app.view3d, &good);
-        assert!(app.view3d.pose.is_loading());
-        assert_eq!(app.view3d.pose.loading_name(), Some("三角.fbx"));
-        let (message, installed) = wait(&mut app);
-        assert!(installed, "{message:?}");
-        // 名前を知らせる（三角形・骨の数や時間は出さない）
-        let message = message.unwrap();
-        assert!(
-            message.contains("三角.fbx") && !message.contains("三角形"),
-            "{message}"
-        );
-        let s = app.view3d.pose.session.as_ref().unwrap();
-        assert_eq!(s.rig.name(), "三角");
-        assert_eq!(app.view3d.model.as_ref().unwrap().triangle_count(), 1);
-        // 壊れたファイル: 理由を知らせ、今のモデルは残す
-        open_fbx(&mut app.view3d, &bad);
-        let (message, installed) = wait(&mut app);
-        assert!(!installed);
-        assert!(message
-            .unwrap()
-            .starts_with("「壊れた.fbx」を読み込めません（"));
-        assert!(app.view3d.pose.session.is_some());
-        // 大きすぎる
-        let limits = ModelLimits {
-            max_file_bytes: 16,
-            ..ModelLimits::default()
-        };
-        open_fbx_with(&mut app.view3d, &good, limits);
-        let (message, _) = wait(&mut app);
-        assert!(message.unwrap().contains("大きすぎます"));
-        // 続けて開くと、前の読み込みは捨てる（新しいほうだけ入る）
-        open_fbx(&mut app.view3d, &bad);
-        open_fbx(&mut app.view3d, &good);
-        let (_, installed) = wait(&mut app);
-        assert!(installed);
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
-
-    #[test]
-    fn open_file_goes_through_the_new_project_window_and_the_menu_only_asks_for_the_dialog() {
-        let dir =
-            std::env::temp_dir().join(format!("pigmentra-app-pose-open-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("三角.fbx");
-        std::fs::write(&path, TRIANGLE_FBX).unwrap();
-        let mut app = AppState::new(64, 64);
-        // 状態のレイヤーは OS のウィンドウを開かない: 頼みを残すだけ
-        app.apply(Action::Pose(PoseAction::OpenFbx));
-        assert_eq!(app.outbox.dialog_request, Some(DialogRequest::OpenModel));
-        assert!(!app.view3d.pose.is_loading());
-        // 選ばれたパス（ウィンドウに落としたものも）は、何も触っていないプロジェクトなら新規プロジェクトのウィンドウで読む（3D ビューには、
-        // 決めるまで入れない）
-        open_file(&mut app, &path);
-        let win = app
-            .np
-            .window
-            .as_ref()
-            .expect("新規プロジェクトのウィンドウ");
-        assert!(!win.configure && win.is_loading());
-        assert!(!app.view3d.pose.is_loading() && app.view3d.pose.session.is_none());
-        std::fs::remove_dir_all(&dir).unwrap();
-    }
 }

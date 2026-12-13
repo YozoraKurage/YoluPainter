@@ -190,7 +190,8 @@ impl Block {
     }
 }
 
-enum Thumb {
+#[doc(hidden)]
+pub enum Thumb {
     None,
     Pending(Picture),
     /// GPU へ上げた（画素は手放した。テクスチャは画面の側の `ui_store` にある）。
@@ -224,10 +225,10 @@ pub struct Inspected {
     pub layers: usize,
     pub channels: Vec<Channel>,
     pub block: Option<Block>,
-    thumb: Thumb,
+    pub thumb: Thumb,
     /// サムネイルのために展開してよい量（`preview_budget`）が足りずに、アイコンで見せている。量を上げたときの見直しの印で、
     /// ほかの理由でサムネイルが無い素材（画像が大きい・マスクに画素が無い など）には立てない。
-    budget_skipped: bool,
+    pub budget_skipped: bool,
 }
 
 impl Inspected {
@@ -260,7 +261,8 @@ impl Inspected {
     }
 
     /// サムネイルを付ける（別のスレッドで作った絵）。
-    pub(crate) fn with_picture(mut self, picture: Picture) -> Inspected {
+    #[doc(hidden)]
+    pub fn with_picture(mut self, picture: Picture) -> Inspected {
         self.thumb = Thumb::Pending(picture);
         self
     }
@@ -278,7 +280,8 @@ impl Inspected {
         }
     }
 
-    pub(crate) fn bare(block: Option<Block>) -> Inspected {
+    #[doc(hidden)]
+    pub fn bare(block: Option<Block>) -> Inspected {
         Inspected {
             width: 0,
             height: 0,
@@ -362,7 +365,8 @@ impl Input {
 }
 
 /// キャッシュにあればそれを、無ければ `make` で作って（置けない理由が無く、サムネイルがあるときだけ）覚える。
-pub(crate) fn remembered(
+#[doc(hidden)]
+pub fn remembered(
     cache: Option<&Cache>,
     key: &str,
     stopped: impl Fn() -> bool,
@@ -410,7 +414,8 @@ pub(crate) fn to_cached(info: &Inspected, kind: Option<SmartKind>) -> Option<Cac
 }
 
 /// 覚えていた絵と説明から（読めない説明は、寸法 0 のまま絵だけ）。
-pub(crate) fn from_cached(cached: Cached) -> (Inspected, Option<SmartKind>) {
+#[doc(hidden)]
+pub fn from_cached(cached: Cached) -> (Inspected, Option<SmartKind>) {
     let mut out = Inspected::bare(None);
     let mut kind = None;
     for line in cached.info.lines() {
@@ -1150,7 +1155,8 @@ impl ShelfState {
 
 /// 項目の説明（画像は大きさ、スマートマテリアルはレイヤーの数・大きさ・チャンネル、スマートマスクは大きさ。まだ見ていない項目は空）。
 /// 同梱の素材は大きさに依らない（値と Generator だけ）ので、大きさを出さない。
-pub(crate) fn describe(
+#[doc(hidden)]
+pub fn describe(
     lang: Lang,
     kind: ItemKind,
     info: Option<&Inspected>,
@@ -1177,7 +1183,8 @@ pub(crate) fn describe(
 }
 
 /// .NET の GUID の並びから、.pgt の ID の文字列へ（pigmentra-io の `guid` と同じ）。
-fn guid_text(b: &[u8; 16]) -> String {
+#[doc(hidden)]
+pub fn guid_text(b: &[u8; 16]) -> String {
     format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         b[3],
@@ -1275,7 +1282,8 @@ pub(crate) fn image_picture(img: &image::RgbaImage) -> Picture {
 }
 
 /// 長い辺が `THUMB` に収まる大きさ（細長くても 1 以上）。
-fn fit_size(w: u32, h: u32) -> (u32, u32) {
+#[doc(hidden)]
+pub fn fit_size(w: u32, h: u32) -> (u32, u32) {
     let k = THUMB as f32 / w.max(h).max(1) as f32;
     (
         ((w as f32 * k).round() as u32).clamp(1, THUMB),
@@ -1548,7 +1556,8 @@ pub struct ShelfDrag {
 
 /// 棚の画像を、1 枚のペイントのレイヤーの素材にする（置くときに文書の大きさへ引き伸ばす。置くのは 1 回の Undo のレイヤーの挿入と同じ道）。
 /// 画素は straight RGBA8 のまま（透明の画素の RGB も保つ）。読めない・大きさが索引と違うときの理由は棚の画像の言葉で言う。
-pub(crate) fn image_as_material(
+#[doc(hidden)]
+pub fn image_as_material(
     lang: Lang,
     png: &[u8],
     width: u32,
@@ -2506,188 +2515,5 @@ fn resized_note(lang: Lang, material: &SmartMaterial, resampled: bool) -> String
         Lang::Ja => format!("、{}×{} から変更", material.width(), material.height()),
         Lang::En => format!(", resized from {}×{}", material.width(), material.height()),
         Lang::ZhTw => format!("，由 {}×{} 調整大小", material.width(), material.height()),
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_smart_materials_description_says_the_layer_count_once() {
-        let info = |layers| Inspected {
-            width: 8,
-            height: 4,
-            layers,
-            ..Inspected::bare(None)
-        };
-        for (lang, one, three) in [
-            (Lang::Ja, "1 レイヤー · 8 × 4", "3 レイヤー"),
-            (Lang::En, "1 layer · 8 × 4", "3 layers"),
-        ] {
-            let one_layer = describe(lang, ItemKind::SmartMaterial, Some(&info(1)), (0, 0), false);
-            assert_eq!(one_layer, one);
-            let builtin = describe(lang, ItemKind::SmartMaterial, Some(&info(3)), (0, 0), true);
-            assert_eq!(builtin, three);
-        }
-    }
-
-    #[test]
-    fn thumbnails_fit_the_long_side() {
-        assert_eq!(fit_size(2048, 1024), (64, 32));
-        assert_eq!(fit_size(3, 2), (64, 43));
-        assert_eq!(fit_size(1, 4096), (1, 64));
-        assert_eq!(fit_size(8, 8), (64, 64));
-    }
-
-    #[test]
-    fn guid_text_matches_the_dotnet_layout() {
-        let b = [
-            0x44, 0x33, 0x22, 0x11, 0x66, 0x55, 0x88, 0x77, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee,
-            0xff, 0x00,
-        ];
-        assert_eq!(guid_text(&b), "11223344-5566-7788-99aa-bbccddeeff00");
-    }
-
-    fn png(w: u32, h: u32) -> Vec<u8> {
-        let mut out = Vec::new();
-        image::RgbaImage::new(w, h)
-            .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png)
-            .unwrap();
-        out
-    }
-
-    #[test]
-    fn a_broken_or_mismatched_shelf_image_is_refused_in_the_shelfs_own_words() {
-        let mut cut = png(2, 1);
-        cut.truncate(cut.len() - 20);
-        for (lang, unreadable, mismatch) in [
-            (Lang::Ja, "画像を読めません", "画像の大きさが索引と違います"),
-            (
-                Lang::En,
-                "Cannot read the image",
-                "Image size differs from the index",
-            ),
-        ] {
-            for bytes in [b"not a png".to_vec(), Vec::new(), cut.clone()] {
-                let error = image_as_material(lang, &bytes, 2, 1, "x").unwrap_err();
-                assert_eq!(error, unreadable);
-            }
-            // 大きさが索引と違う（どちら向きにも）
-            for (w, h) in [(3, 1), (2, 2), (1, 1)] {
-                let error = image_as_material(lang, &png(w, h), 2, 1, "x").unwrap_err();
-                assert_eq!(error, mismatch, "{w}×{h}");
-            }
-            // 保存した合成の絵の話にはしない
-            assert!(!unreadable.contains("合成") && !mismatch.contains("合成"));
-            assert!(image_as_material(lang, &png(2, 1), 2, 1, "x").is_ok());
-        }
-    }
-
-    fn picture(seed: u8) -> Picture {
-        Picture {
-            width: 2,
-            height: 1,
-            rgba: vec![seed, 2, 3, 0, 5, 6, seed, 255],
-        }
-    }
-
-    fn cache_in(name: &str) -> (Cache, std::path::PathBuf) {
-        let dir = std::env::temp_dir().join(format!(
-            "pigmentra-shelf-cache-{name}-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        (Cache::new(dir.clone()), dir)
-    }
-
-    #[test]
-    fn a_remembered_picture_and_its_description_come_back_instead_of_being_made_again() {
-        let (cache, dir) = cache_in("again");
-        let key = Cache::key("smart", "abc");
-        let made = || {
-            let mut info = Inspected::bare(None);
-            info.width = 3;
-            info.height = 2;
-            info.layers = 2;
-            info.channels = vec![Channel::Color, Channel::Roughness];
-            (info.with_picture(picture(9)), Some(SmartKind::Mask))
-        };
-        let (first, kind) = remembered(Some(&cache), &key, || false, made);
-        assert_eq!(kind, Some(SmartKind::Mask));
-        assert_eq!(cache.usage().0, 1);
-        let (again, kind) = remembered(
-            Some(&cache),
-            &key,
-            || false,
-            || panic!("覚えているので作り直さない"),
-        );
-        assert_eq!(kind, Some(SmartKind::Mask));
-        assert_eq!(
-            (again.width, again.height, again.layers, &again.channels),
-            (first.width, first.height, first.layers, &first.channels)
-        );
-        assert_eq!(
-            again.picture(),
-            Some(&picture(9)),
-            "透明な画素の RGB も同じ"
-        );
-        // 覚えるのは、置けない理由が無く、絵のあるものだけ
-        let blocked = Cache::key("smart", "blocked");
-        remembered(
-            Some(&cache),
-            &blocked,
-            || false,
-            || (Inspected::bare(Some(Block::Images)), None),
-        );
-        let bare = Cache::key("smart", "bare");
-        remembered(
-            Some(&cache),
-            &bare,
-            || false,
-            || (Inspected::bare(None), None),
-        );
-        assert_eq!(cache.usage().0, 1);
-        // 取り消されたら（結果は捨てられるので）覚えない
-        let stopped = Cache::key("smart", "stopped");
-        remembered(Some(&cache), &stopped, || true, || (made().0, None));
-        assert_eq!(cache.usage().0, 1);
-        // キャッシュが無ければ、いつも作る
-        let (info, _) = remembered(None, &key, || false, made);
-        assert_eq!(info.layers, 2);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn the_description_kept_with_a_picture_reads_back_even_if_a_line_is_missing_or_unknown() {
-        let cached = Cached {
-            info: "w=7\nfuture=1\nlayers=oops\nchannels=Color,Bogus\nkind=other\n".into(),
-            width: 1,
-            height: 1,
-            rgba: vec![1, 2, 3, 4],
-        };
-        let (info, kind) = from_cached(cached);
-        assert_eq!((info.width, info.height, info.layers), (7, 0, 0));
-        assert_eq!(info.channels, [Channel::Color]);
-        assert_eq!(kind, None);
-        assert_eq!(
-            info.picture().map(|p| p.rgba.clone()),
-            Some(vec![1, 2, 3, 4])
-        );
-    }
-
-    #[test]
-    fn kinds_round_trip_the_index_names() {
-        for k in ItemKind::ALL {
-            let name = match k {
-                ItemKind::Image => "image",
-                ItemKind::Brush => "brush",
-                ItemKind::Material => "material",
-                ItemKind::SmartMaterial => "smartMaterial",
-                ItemKind::SmartMask => "smartMask",
-            };
-            assert_eq!(ItemKind::of(name), Some(k));
-        }
-        assert_eq!(ItemKind::of("future"), None);
     }
 }

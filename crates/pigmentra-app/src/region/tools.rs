@@ -479,7 +479,8 @@ pub fn bucket(app: &mut AppState, w: Where, at: Pos2) {
 // ───────── ポリゴン塗りつぶし ─────────
 
 /// 前の位置から今の位置までの線の上（画面で 4 px おき、多くて 64 点）。速く動かしても間の三角形を飛ばしにくい。
-pub(super) fn samples(from: Pos2, to: Pos2) -> Vec<Pos2> {
+#[doc(hidden)]
+pub fn samples(from: Pos2, to: Pos2) -> Vec<Pos2> {
     let steps = ((from.distance(to) / 4.0).ceil() as usize).clamp(1, 64);
     (1..=steps)
         .map(|i| from + (to - from) * (i as f32 / steps as f32))
@@ -839,27 +840,5 @@ pub fn update_hover(app: &mut AppState, w: Where, at: Option<Pos2>) {
 impl AppState {
     pub fn region_hover_len(&self) -> Option<usize> {
         self.region.hover.as_ref().map(|h| h.tris.len())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn samples_step_every_four_points_and_end_at_the_target() {
-        let s = samples(Pos2::new(0.0, 0.0), Pos2::new(40.0, 0.0));
-        assert_eq!(s.len(), 10);
-        assert_eq!(*s.last().unwrap(), Pos2::new(40.0, 0.0));
-        assert_eq!(
-            samples(Pos2::ZERO, Pos2::ZERO),
-            vec![Pos2::ZERO],
-            "動かなくても 1 点"
-        );
-        assert_eq!(
-            samples(Pos2::ZERO, Pos2::new(10_000.0, 0.0)).len(),
-            64,
-            "多くて 64 点"
-        );
     }
 }

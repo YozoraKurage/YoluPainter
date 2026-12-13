@@ -24,9 +24,10 @@ use eframe::egui_wgpu::wgpu;
 use crate::lang::Lang;
 
 /// 覚えておく誤りの文の数の上限（同じ文は 1 つ。画面のスレッドが読むまでの分）。
-const ERROR_KEEP: usize = 16;
+#[doc(hidden)]
+pub const ERROR_KEEP: usize = 16;
 /// 1 回の実行で、別々の文として記録する誤りの数の上限（毎フレーム違う文の誤りで、ログが埋まらないように）。
-const ERROR_KINDS: usize = 64;
+pub const ERROR_KINDS: usize = 64;
 
 /// 失った GPU の様子。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,12 +48,13 @@ pub struct Events {
 }
 
 #[derive(Default)]
-struct Inner {
+#[doc(hidden)]
+pub struct Inner {
     adapter: String,
     lost: Option<Lost>,
     announced: bool,
     errors: VecDeque<String>,
-    seen: HashSet<u64>,
+    pub seen: HashSet<u64>,
 }
 
 /// デバイスの見張り。複製は同じ状態を指す（wgpu の受け口へ渡す側と、読む側）。
@@ -76,7 +78,8 @@ impl GpuWatch {
         watch
     }
 
-    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+    #[doc(hidden)]
+    pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -179,144 +182,4 @@ pub fn lost_detail(adapter: &str, lost: &Lost, saved: Saved) -> String {
         "Adapter: {adapter}\nReason: {}\nMessage: {}\nSaved for recovery: {saved:?}",
         lost.reason, lost.message
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_loss_is_announced_once_and_the_first_reason_stays() {
-        let watch = GpuWatch::default();
-        assert_eq!(watch.take(), Events::default());
-        assert!(!watch.is_lost());
-        watch.inject_loss("Unknown", "driver reset");
-        watch.inject_loss("Destroyed", "after the first");
-        assert!(watch.is_lost());
-        let first = watch.take();
-        assert_eq!(
-            first.lost,
-            Some(Lost {
-                reason: "Unknown".into(),
-                message: "driver reset".into()
-            })
-        );
-        assert_eq!(watch.take().lost, None, "知らせは 1 度だけ");
-        assert!(watch.is_lost(), "失ったことは残る");
-    }
-
-    #[test]
-    fn identical_errors_are_one_and_the_kinds_are_capped() {
-        let watch = GpuWatch::default();
-        for _ in 0..1000 {
-            watch.inject_error("validation: same");
-        }
-        assert_eq!(watch.take().errors, vec!["validation: same".to_owned()]);
-        assert!(
-            watch.take().errors.is_empty(),
-            "同じ文は、取り出したあとも数えない"
-        );
-        for i in 0..1000 {
-            watch.inject_error(&format!("error {i}"));
-        }
-        let taken = watch.take().errors;
-        assert!(taken.len() <= ERROR_KEEP);
-        for i in 1000..2000 {
-            watch.inject_error(&format!("error {i}"));
-        }
-        let total_kinds = watch.inner().seen.len();
-        assert!(total_kinds <= ERROR_KINDS, "{total_kinds}");
-    }
-
-    #[test]
-    fn the_reason_names_the_state_and_never_tells_what_to_do() {
-        for lang in [Lang::Ja, Lang::En] {
-            for saved in [Saved::Yes, Saved::NothingToSave, Saved::No] {
-                let text = lost_text(lang, saved);
-                assert!(
-                    text.starts_with(lang.pick(
-                        "GPU でエラーが起きたため、続けられません。",
-                        "A GPU error occurred, so Pigmentra cannot continue."
-                    )),
-                    "{text}"
-                );
-                let dialog = lost_dialog_text(lang, saved);
-                assert!(
-                    dialog.starts_with(&text) && dialog.lines().count() == 2,
-                    "{dialog}"
-                );
-                if lang == Lang::En {
-                    assert!(text.is_ascii(), "{text}");
-                }
-                // 画面・ウィンドウの文に、利用者に分かりにくい言葉（装置・機械・device）を使わない
-                for word in ["装置", "機械", "device", "Device"] {
-                    assert!(!dialog.contains(word), "{word}: {dialog}");
-                }
-            }
-        }
-        assert!(lost_text(Lang::Ja, Saved::Yes).contains("復旧用に保存しました"));
-        assert!(lost_text(Lang::En, Saved::Yes).contains("saved for recovery"));
-        assert!(lost_text(Lang::Ja, Saved::No).contains("保存できませんでした"));
-        assert!(lost_text(Lang::En, Saved::No).contains("Could not save"));
-        assert!(!lost_text(Lang::En, Saved::NothingToSave).contains("recovery"));
-    }
-
-    /// 画面・ウィンドウに出る文は、日英とも次のとおり（書き置きの有無の 3 通りずつ）。
-    #[test]
-    fn the_texts_are_exactly_these() {
-        let ja = |saved| lost_text(Lang::Ja, saved);
-        let en = |saved| lost_text(Lang::En, saved);
-        assert_eq!(
-            ja(Saved::Yes),
-            "GPU でエラーが起きたため、続けられません。描いていた絵は復旧用に保存しました。"
-        );
-        assert_eq!(
-            ja(Saved::NothingToSave),
-            "GPU でエラーが起きたため、続けられません。"
-        );
-        assert_eq!(
-            ja(Saved::No),
-            "GPU でエラーが起きたため、続けられません。復旧用に保存できませんでした。"
-        );
-        assert_eq!(
-            en(Saved::Yes),
-            "A GPU error occurred, so Pigmentra cannot continue. Your work was saved for recovery."
-        );
-        assert_eq!(
-            en(Saved::NothingToSave),
-            "A GPU error occurred, so Pigmentra cannot continue."
-        );
-        assert_eq!(
-            en(Saved::No),
-            "A GPU error occurred, so Pigmentra cannot continue. Could not save for recovery."
-        );
-        assert_eq!(
-            lost_dialog_text(Lang::Ja, Saved::NothingToSave),
-            "GPU でエラーが起きたため、続けられません。\nこのあと終了します。"
-        );
-        assert_eq!(
-            lost_dialog_text(Lang::En, Saved::NothingToSave),
-            "A GPU error occurred, so Pigmentra cannot continue.\nPigmentra will now close."
-        );
-    }
-
-    #[test]
-    fn the_crash_record_names_the_adapter_reason_and_whether_the_work_was_saved() {
-        let lost = Lost {
-            reason: "Unknown".into(),
-            message: "driver reset".into(),
-        };
-        for (saved, word) in [
-            (Saved::Yes, "Yes"),
-            (Saved::NothingToSave, "NothingToSave"),
-            (Saved::No, "No"),
-        ] {
-            assert_eq!(
-                lost_detail("Sample (Vulkan)", &lost, saved),
-                format!(
-                    "Adapter: Sample (Vulkan)\nReason: Unknown\nMessage: driver reset\nSaved for recovery: {word}"
-                )
-            );
-        }
-    }
 }

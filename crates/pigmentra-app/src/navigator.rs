@@ -11,14 +11,16 @@ use crate::{
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions};
 
 #[derive(Clone, Default)]
-struct Navigator {
-    key: Option<(u128, u64, u64, Channel, crate::engine::LayerSetId)>,
-    texture: Option<TextureHandle>,
+#[doc(hidden)]
+pub struct Navigator {
+    pub key: Option<(u128, u64, u64, Channel, crate::engine::LayerSetId)>,
+    pub texture: Option<TextureHandle>,
     drag_offset: Option<(f64, f64)>,
 }
 
 impl Navigator {
-    fn sync(&mut self, ctx: &egui::Context, app: &AppState) {
+    #[doc(hidden)]
+    pub fn sync(&mut self, ctx: &egui::Context, app: &AppState) {
         let key = (
             app.session.doc.id(),
             app.session.doc_epoch(),
@@ -42,7 +44,8 @@ impl Navigator {
     }
 }
 
-fn outline(view: &CanvasView, viewport: Rect, miniature: &CanvasView) -> [Pos2; 4] {
+#[doc(hidden)]
+pub fn outline(view: &CanvasView, viewport: Rect, miniature: &CanvasView) -> [Pos2; 4] {
     [
         viewport.left_top(),
         viewport.right_top(),
@@ -55,7 +58,8 @@ fn outline(view: &CanvasView, viewport: Rect, miniature: &CanvasView) -> [Pos2; 
     })
 }
 
-fn center_on(state: &mut ViewState, viewport: Rect, size: (u32, u32), at: (f64, f64)) {
+#[doc(hidden)]
+pub fn center_on(state: &mut ViewState, viewport: Rect, size: (u32, u32), at: (f64, f64)) {
     let p = state.view(viewport, size.0, size.1).to_screen(at.0, at.1);
     let delta = viewport.center() - p;
     if delta.length_sq() > 1e-8 {
@@ -233,195 +237,4 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppState) {
         });
     });
     ui.ctx().data_mut(|d| d.insert_temp(id, nav));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::engine::{Document, Rgba8};
-
-    #[test]
-    fn navigator_outline_and_movement_follow_every_view_transform() {
-        let viewport = Rect::from_min_size(pos2(30.0, 50.0), vec2(600.0, 400.0));
-        let miniature = ViewState::default().view(
-            Rect::from_min_size(Pos2::ZERO, vec2(200.0, 100.0)),
-            800,
-            400,
-        );
-        for zoom in [0.5, 1.0, 3.0] {
-            for angle in [0.0, 30.0, 90.0, -150.0] {
-                for flip in [false, true] {
-                    let mut state = ViewState {
-                        zoom,
-                        angle,
-                        flip,
-                        pan: vec2(37.0, -64.0),
-                    };
-                    let view = state.view(viewport, 800, 400);
-                    let points = outline(&view, viewport, &miniature);
-                    for (p, expected) in points.into_iter().zip([
-                        viewport.left_top(),
-                        viewport.right_top(),
-                        viewport.right_bottom(),
-                        viewport.left_bottom(),
-                    ]) {
-                        let at = miniature.to_canvas(p);
-                        assert!(view.to_screen(at.0, at.1).distance(expected) < 0.001);
-                    }
-                    center_on(&mut state, viewport, (800, 400), (125.0, 70.0));
-                    assert!(
-                        state
-                            .view(viewport, 800, 400)
-                            .to_screen(125.0, 70.0)
-                            .distance(viewport.center())
-                            < 0.001
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn navigator_cache_changes_only_with_document_revision_epoch_or_channel() {
-        let ctx = egui::Context::default();
-        let mut app = AppState::new(32, 32);
-        let mut nav = Navigator::default();
-        nav.sync(&ctx, &app);
-        let first = nav.texture.as_ref().unwrap().id();
-        app.view.rotate_by(33.0);
-        app.view.zoom = 3.0;
-        nav.sync(&ctx, &app);
-        assert_eq!(nav.texture.as_ref().unwrap().id(), first);
-        app.session.doc.add_layer("test").unwrap();
-        nav.sync(&ctx, &app);
-        let revised = nav.texture.as_ref().unwrap().id();
-        assert_ne!(first, revised);
-        app.session.advance_doc_epoch();
-        nav.sync(&ctx, &app);
-        assert_ne!(nav.texture.as_ref().unwrap().id(), revised);
-        app.m2.display_channel = Channel::Normal;
-        nav.sync(&ctx, &app);
-        assert_eq!(nav.key.unwrap().3, Channel::Normal);
-    }
-
-    #[test]
-    fn navigator_thumbnail_is_bounded_top_down_and_alpha_averaged() {
-        let mut doc = Document::new(512, 2).unwrap();
-        let layer = doc.add_layer("test").unwrap();
-        doc.set_pixel(layer, 0, 1, Rgba8::new(255, 0, 0, 255))
-            .unwrap();
-        doc.set_pixel(layer, 1, 1, Rgba8::new(0, 0, 255, 0))
-            .unwrap();
-        let image = CanvasDisplay::thumbnail(&doc, Channel::Color).unwrap();
-        assert_eq!(image.size, [256, 1]);
-        assert_eq!(
-            image.pixels[0],
-            Color32::from_rgba_premultiplied(64, 0, 0, 64)
-        );
-        let mut doc = Document::new(2, 2).unwrap();
-        let layer = doc.add_layer("test").unwrap();
-        doc.set_pixel(layer, 0, 1, Rgba8::new(255, 0, 0, 255))
-            .unwrap();
-        let image = CanvasDisplay::thumbnail(&doc, Channel::Color).unwrap();
-        assert_eq!(image.pixels[0], Color32::RED);
-        assert_eq!(image.pixels[2], Color32::TRANSPARENT);
-    }
-
-    #[test]
-    fn review_cache_pixels_follow_save_open_undo_redo_and_cancel() {
-        let ctx = egui::Context::default();
-        let mut app = AppState::new(8, 8);
-        let mut nav = Navigator::default();
-        let read = |nav: &mut Navigator, app: &AppState| {
-            nav.sync(&ctx, app);
-            let id = nav.texture.as_ref().unwrap().id();
-            let mut delta = ctx.tex_manager().write().take_delta();
-            let image = delta
-                .set
-                .iter()
-                .find(|(key, _)| **key == id)
-                .expect("画像を更新")
-                .1;
-            let egui::ImageData::Color(image) = image[0].image.clone();
-            let pixel = image.pixels[(7 - 5) * 8 + 3];
-            delta.clear();
-            pixel
-        };
-        assert_eq!(read(&mut nav, &app), Color32::TRANSPARENT);
-        let layer = app.session.doc.layers()[0].id();
-        app.session
-            .doc
-            .fill(
-                layer,
-                Channel::Color,
-                Rgba8::new(255, 0, 0, 255),
-                1.0,
-                None,
-                false,
-            )
-            .unwrap();
-        assert_eq!(read(&mut nav, &app), Color32::RED);
-        assert!(app.session.doc.undo().unwrap());
-        assert_eq!(read(&mut nav, &app), Color32::TRANSPARENT);
-        assert!(app.session.doc.redo().unwrap());
-        assert_eq!(read(&mut nav, &app), Color32::RED);
-        let undo = app.session.doc.undo_count();
-        app.session.doc.set_layer_opacity(layer, 0.0, true).unwrap();
-        assert_eq!(read(&mut nav, &app), Color32::TRANSPARENT);
-        assert!(app.session.doc.cancel_coalescing().unwrap());
-        assert_eq!(read(&mut nav, &app), Color32::RED);
-        assert_eq!(app.session.doc.undo_count(), undo);
-        let dir = std::env::temp_dir().join(format!("navigator-review-{}", app.session.doc.id()));
-        std::fs::create_dir(&dir).unwrap();
-        let path = dir.join("navigator.pgt");
-        crate::project::save_from(&mut app, &path);
-        assert!(path.is_file(), "{}", app.message);
-        app.session
-            .doc
-            .fill(
-                layer,
-                Channel::Color,
-                Rgba8::new(0, 0, 255, 255),
-                1.0,
-                None,
-                false,
-            )
-            .unwrap();
-        assert_eq!(read(&mut nav, &app), Color32::BLUE);
-        let epoch = app.session.doc_epoch();
-        crate::project::open_into(&mut app, &path);
-        std::fs::remove_file(&path).unwrap();
-        std::fs::remove_dir(&dir).unwrap();
-        assert!(app.session.doc_epoch() > epoch);
-        assert_eq!(read(&mut nav, &app), Color32::RED);
-        assert_eq!(app.session.doc.undo_count(), 0);
-        assert_eq!(app.session.doc.redo_count(), 0);
-        app.view.rotate_by(30.0);
-        app.view.flip_horizontally();
-        app.view
-            .actual_size(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0)), 8, 8);
-        nav.sync(&ctx, &app);
-        let mut delta = ctx.tex_manager().write().take_delta();
-        assert!(delta.set.is_empty());
-        delta.clear();
-        assert_eq!(app.session.doc.undo_count(), 0);
-        assert_eq!(app.session.doc.redo_count(), 0);
-    }
-
-    #[test]
-    fn navigator_actual_size_preserves_the_center() {
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, 400.0));
-        let mut state = ViewState {
-            zoom: 3.0,
-            pan: vec2(12.0, 48.0),
-            angle: 30.0,
-            flip: true,
-        };
-        let before = state.view(rect, 8192, 8192).to_canvas(rect.center());
-        state.actual_size(rect, 8192, 8192);
-        let view = state.view(rect, 8192, 8192);
-        assert!((view.pixel_size() - 1.0).abs() < 1e-6);
-        let after = view.to_canvas(rect.center());
-        assert!((before.0 - after.0).abs() < 0.001 && (before.1 - after.1).abs() < 0.001);
-    }
 }

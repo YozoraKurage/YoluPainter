@@ -117,7 +117,8 @@ pub fn item_rect(center: Pos2, slot: usize, size: Vec2) -> Rect {
 }
 
 /// 画面の中に項目が全部入るように真ん中をずらす。
-fn fit_center(center: Pos2, rects: &[Rect], screen: Rect) -> Pos2 {
+#[doc(hidden)]
+pub fn fit_center(center: Pos2, rects: &[Rect], screen: Rect) -> Pos2 {
     let Some(all) = rects.iter().copied().reduce(|a, b| a.union(b)) else {
         return center;
     };
@@ -324,100 +325,4 @@ pub fn show<K: Copy + PartialEq + From<Key>>(
             }
         });
     outcome
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn slot(label: &str) -> Option<Slot> {
-        Some(Slot {
-            label: label.into(),
-            icon: None,
-            enabled: true,
-            checked: false,
-            tooltip: None,
-        })
-    }
-
-    #[test]
-    fn slots_go_clockwise_from_the_top() {
-        let near = |a: Vec2, b: Vec2| (a - b).length() < 1e-5;
-        assert!(near(direction(0), vec2(0.0, -1.0)));
-        assert!(near(direction(2), vec2(1.0, 0.0)));
-        assert!(near(direction(4), vec2(0.0, 1.0)));
-        assert!(near(direction(6), vec2(-1.0, 0.0)));
-        let d = direction(1);
-        assert!(d.x > 0.0 && d.y < 0.0, "右上: {d:?}");
-        let d = direction(7);
-        assert!(d.x < 0.0 && d.y < 0.0, "左上: {d:?}");
-    }
-
-    #[test]
-    fn side_items_keep_their_inner_edge_on_the_ring_and_top_and_bottom_are_centered() {
-        let c = pos2(500.0, 400.0);
-        let size = vec2(80.0, ITEM_HEIGHT);
-        let right = item_rect(c, 2, size);
-        assert_eq!(right.left(), c.x + RADIUS);
-        let left = item_rect(c, 6, size);
-        assert_eq!(left.right(), c.x - RADIUS);
-        let top = item_rect(c, 0, size);
-        assert_eq!(top.center().x, c.x);
-        assert!(top.bottom() < c.y - DEAD_ZONE);
-        let bottom = item_rect(c, 4, size);
-        assert_eq!(bottom.center().x, c.x);
-        assert!(bottom.top() > c.y + DEAD_ZONE);
-    }
-
-    #[test]
-    fn the_pointer_picks_the_nearest_filled_direction_outside_the_dead_zone() {
-        let c = pos2(500.0, 400.0);
-        // 上・右・左だけ（モードのパイと同じ並び）
-        let mut slots: [Option<Slot>; SLOTS] = Default::default();
-        slots[0] = slot("上");
-        slots[2] = slot("右");
-        slots[6] = slot("左");
-        let rects: [Option<Rect>; SLOTS] = std::array::from_fn(|i| {
-            slots[i]
-                .as_ref()
-                .map(|_| item_rect(c, i, vec2(80.0, ITEM_HEIGHT)))
-        });
-        // 遊びの中は何も指さない
-        assert_eq!(pointed(c, c + vec2(5.0, -5.0), &slots, &rects), None);
-        assert_eq!(pointed(c, c + vec2(0.0, -40.0), &slots, &rects), Some(0));
-        assert_eq!(pointed(c, c + vec2(40.0, 0.0), &slots, &rects), Some(2));
-        assert_eq!(pointed(c, c + vec2(-40.0, 0.0), &slots, &rects), Some(6));
-        // 右下（135°）は右に近い（45° の差）。真下（180°）はどれからも 90° 離れているので指さない
-        assert_eq!(pointed(c, c + vec2(40.0, 40.0), &slots, &rects), Some(2));
-        assert_eq!(pointed(c, c + vec2(0.0, 40.0), &slots, &rects), None);
-        // 押せない項目は指さない（隣の押せる項目にも替えない。右下は右の向きなので、右が押せなければ何も指さない）
-        slots[2].as_mut().unwrap().enabled = false;
-        assert_eq!(pointed(c, c + vec2(40.0, 0.0), &slots, &rects), None);
-        assert_eq!(pointed(c, c + vec2(40.0, 40.0), &slots, &rects), None);
-        let right = rects[2].unwrap();
-        assert_eq!(pointed(c, right.center(), &slots, &rects), None);
-        // 項目の箱の上なら、向きにかかわらずその項目
-        let top = rects[0].unwrap();
-        assert_eq!(
-            pointed(c, top.right_top() + vec2(-2.0, 2.0), &slots, &rects),
-            Some(0)
-        );
-    }
-
-    #[test]
-    fn a_pie_at_the_screen_edge_moves_inside() {
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0));
-        let size = vec2(80.0, ITEM_HEIGHT);
-        let c = pos2(5.0, 5.0);
-        let rects: Vec<Rect> = (0..SLOTS).map(|i| item_rect(c, i, size)).collect();
-        let moved = fit_center(c, &rects, screen);
-        for i in 0..SLOTS {
-            let r = item_rect(moved, i, size);
-            assert!(screen.contains_rect(r), "{i}: {r:?}");
-        }
-        // 真ん中に開いたものは動かさない
-        let c = screen.center();
-        let rects: Vec<Rect> = (0..SLOTS).map(|i| item_rect(c, i, size)).collect();
-        assert_eq!(fit_center(c, &rects, screen), c);
-    }
 }
