@@ -2,19 +2,22 @@
 
 > Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (v0.4.0) and has merged its changes up to v0.7.0. Sections titled "YoluPainter x.y.z" below document the upstream YoluPainter history.
 
-## Unreleased
+## 0.3.0
 
 ### English
 
 - **Update window**: When you check for updates from the Help menu and a newer version exists, a window shows the new and current versions and lets you update or choose Later. Opening About Pigmentra shows it again. The check at startup still only marks the Help menu.
+- **Smaller source tree** (development only): Removed about 34 MB of reference data that no remaining test reads (it stays in the git history at tag 0.2.0), and CI builds only the test programs it runs.
 
 ### 正體中文
 
 - **更新視窗**：從「說明」選單檢查更新且有新版本時，會出現視窗並列出新版本與目前版本，可選擇更新或「稍後」。開啟「關於 Pigmentra」時也會再次顯示。啟動時的檢查仍只在「說明」選單上加上標記。
+- **縮小原始碼**（僅限開發）：移除約 34 MB 已無測試讀取的參考資料（仍保留在 git 歷史的 0.2.0 標籤中），CI 也只建置實際執行的測試程式。
 
 ### 日本語
 
 - **更新のウィンドウ**：ヘルプのメニューから更新を確かめて新しい版があると、新しい版と今の版を並べたウィンドウが開き、更新するか「あとで」を選べます。「Pigmentra について」を開いたときもまた出ます。起動時の確かめは、これまでどおりヘルプのメニューに印を付けるだけです。
+- **ソースの整理**（開発のみ）：もうどのテストも読まない 約 34 MB の正解のデータを消しました（タグ 0.2.0 の git の履歴に残ります）。CI は回すテストのプログラムだけをビルドします。
 
 ## 0.2.0
 

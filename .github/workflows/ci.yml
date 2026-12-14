@@ -48,7 +48,7 @@ jobs:
             libegl1 libgl1-mesa-dri libglx-mesa0 libvulkan1 mesa-vulkan-drivers \
             xvfb xauth nsis python3-yaml
       - name: 描画しないクレートの試験（並列）
-        run: cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu --exclude pigmentra-mock --locked --no-fail-fast
+        run: cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu --exclude pigmentra-mock --locked --no-fail-fast --test '*'
       - name: 配る物のツールの試験（tools/dist.py・tools/check-workflows.py）、画面の試験を並べるツールの試験、通信の見張りのツールの試験
         if: ${{ !cancelled() }}
         run: |
@@ -206,7 +206,10 @@ jobs:
         run: cargo build -p pigmentra-app -p pigmentra-cli --locked
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -p pigmentra-update -p xtask -- --test-threads=1
+        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -p pigmentra-update -p xtask --test '*' -- --test-threads=1
+      - name: 計測の example のコンパイルの確かめ（試験は結合テストだけをビルドするので、example はここで見る。リンクはしない）
+        if: ${{ !cancelled() }}
+        run: cargo check --locked --examples -p pigmentra-core -p pigmentra-io
       - name: アプリの画面なしの試験
         if: ${{ !cancelled() }}
         run: cargo test -p pigmentra-app --test headless --locked -- --test-threads=1
@@ -233,7 +236,10 @@ jobs:
         run: cargo build -p pigmentra-app -p pigmentra-cli --locked
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -p pigmentra-update -p xtask -- --test-threads=1
+        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -p pigmentra-update -p xtask --test '*' -- --test-threads=1
+      - name: 計測の example のコンパイルの確かめ（試験は結合テストだけをビルドするので、example はここで見る。リンクはしない）
+        if: ${{ !cancelled() }}
+        run: cargo check --locked --examples -p pigmentra-core -p pigmentra-io
       - name: アプリの画面なしの試験
         if: ${{ !cancelled() }}
         run: cargo test -p pigmentra-app --test headless --locked -- --test-threads=1
