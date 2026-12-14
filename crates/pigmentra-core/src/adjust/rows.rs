@@ -421,4 +421,3 @@ pub(super) fn balance_rows_at(level: Level, b: &Balance32, src: &[u8], out: &mut
         Level::Scalar => unsafe { balance_rows_lanes::<Scalar1>(b, src, out) },
     }
 }
-

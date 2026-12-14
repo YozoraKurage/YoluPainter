@@ -99,4 +99,3 @@ pub static KRITA4: [Tip; 76] = [
     Tip { file: "water_still.gih", bytes: include_bytes!("../data/krita4/brushes/water_still.gih") },
     Tip { file: "watercolor.gih", bytes: include_bytes!("../data/krita4/brushes/watercolor.gih") },
 ];
-

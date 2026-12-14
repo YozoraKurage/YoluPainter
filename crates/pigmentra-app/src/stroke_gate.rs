@@ -119,4 +119,3 @@ pub(crate) fn symmetry_effect(
 pub(crate) fn cannot_paint(lang: Lang, reason: &str) -> String {
     lang.with_reason(lang.t("stroke_gate-cannot-paint"), reason)
 }
-

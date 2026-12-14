@@ -320,4 +320,3 @@ pub fn wait_until_idle(
         std::thread::sleep(Duration::from_millis(2));
     }
 }
-

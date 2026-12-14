@@ -455,4 +455,3 @@ impl CanvasDisplay {
         self.cpu.page_texture(index)
     }
 }
-

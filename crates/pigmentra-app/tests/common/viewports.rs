@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use egui::{Event, Rect, TexturesDelta, ViewportId, ViewportInfo};
+use egui::{Event, Rect, TexturesDelta, ViewportId};
 use egui_kittest::TestRenderer;
 
 /// 子ウィンドウ 1 つの、試験が決める様子。
@@ -37,84 +37,7 @@ struct State {
 #[derive(Clone, Default)]
 pub struct Driver(Arc<Mutex<State>>);
 
-impl Driver {
-    /// 試験のスレッドの文脈に、子の viewport を別のパスとして回す口を入れる（埋め込みを切る）。
-    pub fn install(&self, ctx: &egui::Context) {
-        ctx.set_embed_viewports(false);
-        let driver = self.clone();
-        egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
-            let id = viewport.ids.this;
-            let input = driver.input_for(id);
-            let mut out = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
-            let mut state = driver.0.lock().unwrap();
-            state.ran.push(id);
-            state.deltas.push(std::mem::take(&mut out.textures_delta));
-        });
-    }
-
-    /// 子ウィンドウの様子を変える。
-    pub fn child(&self, id: ViewportId, change: impl FnOnce(&mut Child)) {
-        let mut state = self.0.lock().unwrap();
-        change(state.children.entry(id).or_default());
-    }
-
-    /// 回った子のパスを取り出す。
-    pub fn take_ran(&self) -> Vec<ViewportId> {
-        std::mem::take(&mut self.0.lock().unwrap().ran)
-    }
-
-    /// 根の入力に、子ウィンドウの情報を入れる形（根のパスがウィンドウの位置を読む）。
-    pub fn infos(&self) -> Vec<(ViewportId, ViewportInfo)> {
-        let state = self.0.lock().unwrap();
-        state
-            .children
-            .iter()
-            .map(|(id, c)| (*id, info(c)))
-            .collect()
-    }
-
-    fn input_for(&self, id: ViewportId) -> egui::RawInput {
-        let mut state = self.0.lock().unwrap();
-        let child = state.children.entry(id).or_default();
-        let size = child.inner.map_or(egui::vec2(400.0, 300.0), |r| r.size());
-        let mut info = info(child);
-        if std::mem::take(&mut child.close) {
-            info.events.push(egui::ViewportEvent::Close);
-        }
-        let events = std::mem::take(&mut child.events);
-        let mut viewports = egui::ViewportIdMap::default();
-        viewports.insert(id, info);
-        egui::RawInput {
-            viewport_id: id,
-            viewports,
-            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
-            focused: child.focused,
-            events,
-            ..Default::default()
-        }
-    }
-
-    /// 根の描画器（子のパスの差分を先に当てる）。
-    pub fn renderer<R: TestRenderer>(&self, inner: R) -> Forwarding<R> {
-        Forwarding {
-            inner,
-            driver: self.clone(),
-        }
-    }
-}
-
-fn info(child: &Child) -> ViewportInfo {
-    ViewportInfo {
-        native_pixels_per_point: Some(1.0),
-        inner_rect: child.inner,
-        outer_rect: child.inner,
-        minimized: Some(false),
-        occluded: Some(false),
-        focused: Some(child.focused),
-        maximized: Some(child.maximized),
-        ..Default::default()
-    }
-}
+impl Driver {}
 
 /// 子のパスのテクスチャの差分を、根の差分より先に当てる描画器。
 pub struct Forwarding<R> {

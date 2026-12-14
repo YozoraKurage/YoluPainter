@@ -251,4 +251,3 @@ pub fn open_page(url: &str) -> io::Result<()> {
     });
     Ok(())
 }
-

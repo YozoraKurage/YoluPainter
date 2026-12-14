@@ -1,6 +1,5 @@
 //! 正解の撮り直し（`PIGMENTRA_GOLDEN_UPDATE=1`）の共通のツール。撮り直しでは、違った正解を今の出力で書き直し、比べの失敗にしない。
 //! 撮り直したら差分（git diff）を見て、意図した変化だけかを確かめる。正解のファイルの見出しの行（# …）はそのまま残す。
-#![allow(dead_code)]
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

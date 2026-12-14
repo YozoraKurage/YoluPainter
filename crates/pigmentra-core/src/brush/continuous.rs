@@ -84,4 +84,3 @@ impl StrokeState {
         Ok(any)
     }
 }
-

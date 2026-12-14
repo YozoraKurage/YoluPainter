@@ -214,4 +214,3 @@ pub fn utc_text(ms: u64) -> String {
         &stamp[13..15]
     )
 }
-

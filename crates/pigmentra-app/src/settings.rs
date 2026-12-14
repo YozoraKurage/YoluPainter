@@ -569,7 +569,6 @@ fn read(path: &Path) -> io::Result<String> {
 
 const MAX_FILE_BYTES: u64 = 4096;
 
-
 /// 3D の塗りの設定の鍵（`parse_paint` が読む）。
 const PAINT_KEYS: [&str; 7] = [
     "view3d_paint_hidden",
@@ -1095,4 +1094,3 @@ pub fn apply_thread_setting() {
 pub fn startup_vsync() -> bool {
     path().is_some_and(|path| load(&path).0.vsync)
 }
-

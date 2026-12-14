@@ -265,4 +265,3 @@ pub fn outline_lit_op(min: f32, max: f32, drag: bool) -> LookOp {
         drag,
     }
 }
-

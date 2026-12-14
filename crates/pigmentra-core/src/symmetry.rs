@@ -261,4 +261,3 @@ impl SymmetryTransform {
         self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0
     }
 }
-

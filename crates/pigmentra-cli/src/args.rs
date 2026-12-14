@@ -628,4 +628,3 @@ fn insert_path(
     }
     Ok(())
 }
-

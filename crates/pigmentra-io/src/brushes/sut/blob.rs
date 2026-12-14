@@ -237,5 +237,3 @@ pub(super) fn parse_refs(bytes: &[u8]) -> Refs {
     }
     Refs { items, complete }
 }
-
-

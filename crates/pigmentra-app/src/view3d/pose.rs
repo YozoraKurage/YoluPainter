@@ -603,7 +603,6 @@ fn cannot_load(lang: Lang, name: &str, error: &ViewError) -> String {
     )
 }
 
-
 /// `poll_in`の、日本語のもの（試験・言語を持たない呼び出し）。知らせの種類は捨てる。
 pub fn poll(view3d: &mut View3dState) -> (Option<String>, bool) {
     let (message, installed) = poll_in(view3d, Lang::Ja);
@@ -1017,4 +1016,3 @@ pub fn frame(app: &mut AppState, ctx: &egui::Context) -> bool {
     app.view3d.pose.focus = false;
     focus
 }
-

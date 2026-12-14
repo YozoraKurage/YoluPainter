@@ -659,4 +659,3 @@ impl CameraView {
         }
     }
 }
-

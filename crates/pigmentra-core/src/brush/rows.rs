@@ -384,8 +384,6 @@ pub(super) fn usable(cx: &PixelContext<'_>, s: &DabShape<'_>) -> Option<Level> {
     .then(simd::level)
 }
 
-
-
 /// [`usable`] と [`cost_per_pixel`] が共有する、行の核を使えるかの判定。
 fn eligible(p: &Paint<'_>, s: &DabShape<'_>, no_selection: bool, tile_size: usize) -> bool {
     let kind_ok = p.stencil.is_none()
@@ -1967,4 +1965,3 @@ unsafe fn dual_rows<V: Slice32>(
     }
     Ok(())
 }
-

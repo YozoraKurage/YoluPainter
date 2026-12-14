@@ -1,5 +1,4 @@
 //! 画面の試験の共通のツール（egui_kittest。描画は wgpu のソフトの描画で、コンテナでも回る）。
-#![allow(dead_code)]
 
 pub mod canvas_device;
 pub mod core_refused;
@@ -15,9 +14,8 @@ pub mod viewports;
 pub mod wait;
 
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::Arc;
 
-use egui::{pos2, Event, Modifiers, PointerButton, Pos2, Rect};
+use egui::{Event, Modifiers, PointerButton, Pos2, Rect};
 use egui_kittest::Harness;
 use pigmentra_app::pen::{PenInput, WindowMover};
 use pigmentra_app::state::AppState;
@@ -32,36 +30,7 @@ pub struct TestMover {
     polls: AtomicUsize,
 }
 
-impl TestMover {
-    pub fn new(answer: bool) -> Arc<TestMover> {
-        Arc::new(TestMover {
-            calls: AtomicUsize::new(0),
-            answer: AtomicBool::new(answer),
-            handed: AtomicUsize::new(0),
-            polls: AtomicUsize::new(0),
-        })
-    }
-
-    /// `begin`（ペン・指で動かし始める）を呼ばれた回数。
-    pub fn calls(&self) -> usize {
-        self.calls.load(Ordering::SeqCst)
-    }
-
-    /// 以後の答えを変える（触れているポインタが分かる・分からない）。
-    pub fn answer(&self, touching: bool) {
-        self.answer.store(touching, Ordering::SeqCst);
-    }
-
-    /// OS の移動の輪に渡した `StartDrag` の数。
-    pub fn handed(&self) -> usize {
-        self.handed.load(Ordering::SeqCst)
-    }
-
-    /// 毎フレームの見張りの呼び出しの数。
-    pub fn polls(&self) -> usize {
-        self.polls.load(Ordering::SeqCst)
-    }
-}
+impl TestMover {}
 
 impl WindowMover for TestMover {
     fn begin(&self) -> bool {
@@ -75,17 +44,6 @@ impl WindowMover for TestMover {
 
     fn poll(&self) {
         self.polls.fetch_add(1, Ordering::SeqCst);
-    }
-}
-
-/// ペン・指の接触の始まりの入力（winit が `WM_POINTER` から作る Touch。egui の左ボタンの押しの前に付く）。
-pub fn touch_start(at: Pos2) -> Event {
-    Event::Touch {
-        device_id: egui::TouchDeviceId(1),
-        id: egui::TouchId(1),
-        phase: egui::TouchPhase::Start,
-        pos: at,
-        force: Some(0.5),
     }
 }
 
@@ -144,14 +102,6 @@ pub fn tabbed_center_dock(width: f32) -> egui_dock::DockState<pigmentra_app::Tab
 /// ウィンドウの全体（eframe の App として）。文書は size × size。中央は 1 つの組（`tabbed_center_dock`）。
 pub fn app(width: f32, height: f32, size: u32) -> Harness<'static, PigmentraApp> {
     app_with_renderer(width, height, size, shared_gpu::renderer())
-}
-
-/// `app` の、既定の並びのままの版（中央は 3D ビューが左・キャンバスが右）。
-pub fn app_default(width: f32, height: f32, size: u32) -> Harness<'static, PigmentraApp> {
-    let mut h = app(width, height, size);
-    h.state_mut().dock = pigmentra_app::app::default_dock_for(width);
-    h.run();
-    h
 }
 
 /// `app` の、描画器（装置）を選ぶ版（計測が `shared_gpu::renderer_with_adapter_limits` を渡す）。
@@ -223,29 +173,6 @@ pub fn move_to(h: &Harness<'_, PigmentraApp>, at: Pos2) {
     h.event(Event::PointerMoved(at));
 }
 
-/// 3D ビューで、マウスのボタンを離したのを取りこぼした状態にする（ウィンドウの外で離した）: ツールの押しの控えのボタンを、押していないボタンに替える。
-/// egui の側は押したボタン（左ボタン）を押したまま（`any_down` は true）で、ツールの押しのボタンの確かめ（`tool_down`）だけが偽になる。
-/// 実際にボタンを離した状態ではないので、`input::handle` の終わりの `nav_cancel` と `stencil::settle` の「押していない」側は通らない。
-pub fn lose_the_release_3d(h: &mut Harness<'_, PigmentraApp>) {
-    use drive::Drive;
-    h.view3d_mut()
-        .view
-        .input
-        .mouse_press
-        .as_mut()
-        .expect("ツールの押しの控え")
-        .button = pigmentra_app::state::key::PointerButton::Secondary;
-}
-
-/// ポインタを `at` に置いたまま、ツールチップが出る時間（既定 0.5 秒。1 フレーム 1/60 秒）より長く待つ。ツールチップの文字は
-/// アクセシビリティの木に出るので、`query_by_label` で読める。
-pub fn hover_and_wait(h: &mut Harness<'_, PigmentraApp>, at: Pos2) {
-    move_to(h, at);
-    for _ in 0..60 {
-        h.step();
-    }
-}
-
 /// 左ボタンで points をなぞる（1 点ごとに 1 フレーム）。
 pub fn drag(h: &mut Harness<'_, PigmentraApp>, points: &[Pos2]) {
     press(h, points[0], PointerButton::Primary);
@@ -271,36 +198,6 @@ pub fn canvas_rect(h: &Harness<'_, PigmentraApp>) -> Rect {
     h.state().canvas_view_rect().expect("canvas drawn")
 }
 
-pub fn center(r: Rect) -> Pos2 {
-    r.center()
-}
-
-pub fn offset(p: Pos2, dx: f32, dy: f32) -> Pos2 {
-    pos2(p.x + dx, p.y + dy)
-}
-
-/// 画面の点の下の、文書の合成の画素。
-pub fn canvas_pixel(h: &Harness<'_, PigmentraApp>, p: Pos2) -> [u8; 4] {
-    let app = h.state();
-    let r = canvas_rect(h);
-    let doc = &app.state.session.doc;
-    let v = app.state.view.view(r, doc.width(), doc.height());
-    let (x, y) = v.to_canvas(p);
-    pigmentra_app::engine::composite_pixel(
-        doc,
-        x.floor().max(0.0) as u32,
-        y.floor().max(0.0) as u32,
-    )
-}
-
-/// 3D ビューの右上の軸の印の矩形（描いていなければ None）。絵の画素を数える試験は、この中を数えない（3D の絵の上に重ねた印）。
-pub fn view3d_axes_rect(h: &Harness<'_, PigmentraApp>) -> Option<Rect> {
-    use egui_kittest::kittest::Queryable;
-    h.query_by_label("視点の軸")
-        .or_else(|| h.query_by_label("View axes"))
-        .map(|n| n.rect().expand(2.0))
-}
-
 /// 同じ名前の部品のうち、条件に合うもの（例: 右の列の中）の矩形。
 pub fn rect_of(h: &Harness<'_, PigmentraApp>, label: &str, pick: impl Fn(Rect) -> bool) -> Rect {
     use egui_kittest::kittest::Queryable;
@@ -309,18 +206,6 @@ pub fn rect_of(h: &Harness<'_, PigmentraApp>, label: &str, pick: impl Fn(Rect) -
         .iter()
         .find(|r| pick(**r))
         .unwrap_or_else(|| panic!("{label}: {rects:?}"))
-}
-
-/// オプションバー（メニューバーの下の帯）の部品。同じ値は左のドックのツールプロパティにも出るので、名前だけでは 2 つに当たる。
-pub fn bar_rect(h: &Harness<'_, PigmentraApp>, label: &str) -> Rect {
-    rect_of(h, label, |r| r.top() > 24.0 && r.bottom() < 62.0)
-}
-
-/// 左のドックのサブツールのパネルの中（一覧・ツールプロパティ・ブラシサイズ）の部品。
-pub fn dock_rect(h: &Harness<'_, PigmentraApp>, label: &str) -> Rect {
-    rect_of(h, label, |r| {
-        r.left() < 390.0 && r.top() > 62.0 && r.bottom() < 700.0
-    })
 }
 
 /// メニューバーの見出し（同じ名前のドックのタブより上にある）。
@@ -431,104 +316,5 @@ pub fn open_paint_channels(h: &mut Harness<'_, PigmentraApp>) {
         .ui
         .sections
         .insert("paint-channels", true);
-    h.run();
-}
-
-/// `tab` を `mate` のタブの組へ入れて前に出す（既定の並びで 1 つだけのタブの組に、別のタブを重ねたいとき）。
-pub fn put_in_group_of(
-    h: &mut Harness<'_, PigmentraApp>,
-    tab: pigmentra_app::Tab,
-    mate: pigmentra_app::Tab,
-) {
-    use egui_dock::{TabDestination, TabInsert};
-    let dock = &mut h.state_mut().dock;
-    let from = dock.find_tab(&tab).expect("動かすタブ");
-    let to = dock.find_tab(&mate).expect("入れる組").node_path();
-    dock.move_tab(from, TabDestination::Node(to, TabInsert::Append));
-    let moved = dock.find_tab(&tab).expect("動かしたあとのタブ");
-    dock.set_active_tab(moved).expect("前へ");
-    h.run();
-}
-
-/// プロパティの組の中身の矩形（組のタブの帯の下から、ウィンドウの下端まで。右はウィンドウの右）。
-pub fn props_body(h: &Harness<'_, PigmentraApp>) -> Rect {
-    let tab = h.state().tab_rects[&pigmentra_app::Tab::Properties];
-    let window = h.ctx.content_rect();
-    Rect::from_min_max(pos2(tab.left() - 2.0, tab.bottom()), window.right_bottom())
-}
-
-/// プロパティの組の中身の縦の中ほど。組を送って部品を見える所へ置くときの目安。
-pub fn props_mid(h: &Harness<'_, PigmentraApp>) -> f32 {
-    props_body(h).center().y
-}
-
-/// 右の列の上の組（テクスチャセット・ナビゲーター・チャンネル・アセット）の中身の矩形（組のタブの帯の下から、レイヤーの組のタブの上まで。右はウィンドウの右）。
-pub fn top_right_body(h: &Harness<'_, PigmentraApp>) -> Rect {
-    let tabs = &h.state().tab_rects;
-    let (first, layers) = (
-        tabs[&pigmentra_app::Tab::TextureSets],
-        tabs[&pigmentra_app::Tab::Layers],
-    );
-    Rect::from_min_max(
-        pos2(first.left() - 2.0, first.bottom()),
-        pos2(h.ctx.content_rect().right(), layers.top()),
-    )
-}
-
-/// レイヤーの組の中身の矩形（組のタブの帯の下から、プロパティの組のタブの上まで。右はウィンドウの右）。
-pub fn layers_body(h: &Harness<'_, PigmentraApp>) -> Rect {
-    let tabs = &h.state().tab_rects;
-    let (layers, properties) = (
-        tabs[&pigmentra_app::Tab::Layers],
-        tabs[&pigmentra_app::Tab::Properties],
-    );
-    Rect::from_min_max(
-        pos2(layers.left() - 2.0, layers.bottom()),
-        pos2(h.ctx.content_rect().right(), properties.top()),
-    )
-}
-
-/// レイヤーの組の行 `name` を右クリックして、レイヤーのメニューを開く。
-pub fn open_layer_menu(h: &mut Harness<'_, PigmentraApp>, name: &str) {
-    let body = layers_body(h);
-    // 行の名前（幅のある物。サムネイルなど小さい部品は除く）
-    let row = rect_of(h, name, |r| body.contains_rect(r) && r.width() > 60.0);
-    press(h, row.center(), PointerButton::Secondary);
-    h.step();
-    release(h, row.center(), PointerButton::Secondary);
-    h.run();
-}
-
-/// レイヤーの組の行 `name` を右クリックして、出たメニューの項目 `item` を押す（帯から外した操作は、このメニューにある）。
-pub fn choose_in_layer_menu(h: &mut Harness<'_, PigmentraApp>, name: &str, item: &str) {
-    open_layer_menu(h, name);
-    let at = popup_item(h, item).center();
-    click(h, at);
-}
-
-/// 右の列（レイヤーの組を含む列）を、中央（キャンバスの組）との分け方の取り分 `fraction`（中央の取り分。大きいほど右の列が狭い）に動かす。既定の右の列はどのウィンドウでも幅が広いので、
-/// 狭い列の振る舞い（名前を詰めずに積むなど）を確かめる試験が使う。
-pub fn set_center_share(h: &mut Harness<'_, PigmentraApp>, fraction: f32) {
-    use egui_dock::{Node, NodeIndex, Tree};
-    fn holds(tree: &Tree<pigmentra_app::Tab>, at: usize, tab: pigmentra_app::Tab) -> bool {
-        match tree.iter().nth(at) {
-            Some(Node::Leaf(leaf)) => leaf.tabs.contains(&tab),
-            Some(Node::Vertical(_) | Node::Horizontal(_)) => {
-                holds(tree, 2 * at + 1, tab) || holds(tree, 2 * at + 2, tab)
-            }
-            _ => false,
-        }
-    }
-    let tree = h.state_mut().dock.main_surface_mut();
-    let found = (0..tree.iter().count()).find(|&i| {
-        matches!(tree.iter().nth(i), Some(Node::Horizontal(_)))
-            && holds(tree, 2 * i + 2, pigmentra_app::Tab::Layers)
-            && holds(tree, 2 * i + 1, pigmentra_app::Tab::Canvas)
-    });
-    if let Some(i) = found {
-        if let Node::Horizontal(split) = &mut tree[NodeIndex(i)] {
-            split.fraction = fraction;
-        }
-    }
     h.run();
 }

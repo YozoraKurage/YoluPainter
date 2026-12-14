@@ -370,4 +370,3 @@ fn write_file(dir: &Path, preset: &Preset) -> Result<(), StoreError> {
     })?;
     Ok(())
 }
-

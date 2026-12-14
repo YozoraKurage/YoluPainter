@@ -182,4 +182,3 @@ pub fn tip_with_key(lang: Lang, name: &str, action: &Action) -> String {
         None => name.to_owned(),
     }
 }
-

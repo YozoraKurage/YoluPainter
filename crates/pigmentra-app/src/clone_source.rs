@@ -245,4 +245,3 @@ pub(crate) const FEATURE: Feature = Feature {
     document_replaced: Some(AppState::forget_clone_sources),
     ..Feature::new("clone_source")
 };
-

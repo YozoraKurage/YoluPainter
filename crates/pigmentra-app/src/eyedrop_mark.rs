@@ -72,4 +72,3 @@ fn arc(center: Pos2, from: f32, to: f32) -> Vec<Pos2> {
         })
         .collect()
 }
-

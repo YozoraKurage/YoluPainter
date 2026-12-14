@@ -30,4 +30,3 @@ pub(super) fn spans(row: &[u8], all: bool, mut f: impl FnMut(usize, usize)) {
         f(start, end);
     }
 }
-

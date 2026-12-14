@@ -275,4 +275,3 @@ pub(super) fn draw_surface(
     painter.end()?;
     Ok((curve.len(), 0, gaps))
 }
-

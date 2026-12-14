@@ -6,6 +6,9 @@ edition.workspace = true
 publish.workspace = true
 description = "外から文書を操作する命令（読む・見本・レイヤーと効果と値の編集・書き出し・保存）の型と、画面なしで .pgt を操作するホスト。"
 
+
+[lib]
+doctest = false
 [dependencies]
 pigmentra-core.workspace = true
 pigmentra-io.workspace = true

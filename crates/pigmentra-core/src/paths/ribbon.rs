@@ -408,4 +408,3 @@ pub(super) fn draw_surface(
     gathered.finish(painter, &paints, b.opacity)?;
     Ok((curve.len(), dabs, gaps))
 }
-

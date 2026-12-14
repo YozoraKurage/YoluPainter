@@ -676,4 +676,3 @@ pub fn layer_set_move_submenu(app: &AppState, ids: Vec<LayerId>) -> Option<Entry
         .collect();
     Some(Entry::submenu(app.lang.t("layersets-move-to-layer-set"), entries).enabled(free))
 }
-

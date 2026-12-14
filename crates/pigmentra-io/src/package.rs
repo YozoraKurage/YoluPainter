@@ -1996,4 +1996,3 @@ pub(crate) fn file_digest(path: &Path) -> Result<(String, u64)> {
     }
     Ok((format!("{:x}", sha.finalize()), len))
 }
-

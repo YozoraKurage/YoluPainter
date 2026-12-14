@@ -430,4 +430,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::AfterRecovery, AppState::sync_view3d)),
     ..Feature::new("view3d.sync")
 };
-

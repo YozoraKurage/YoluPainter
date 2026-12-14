@@ -982,4 +982,3 @@ pub fn map_name(kind: Option<MapKind>) -> String {
         None => "cursor".to_string(),
     }
 }
-

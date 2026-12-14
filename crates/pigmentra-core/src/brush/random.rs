@@ -86,4 +86,3 @@ impl NetRandom {
         (self.next_double() * max as f64) as i32
     }
 }
-

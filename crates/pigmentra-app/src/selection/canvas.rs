@@ -787,4 +787,3 @@ pub fn paint_mirrored_cursors(
         painter.circle_stroke(p, r, Stroke::new(1.2, axis_color()));
     }
 }
-

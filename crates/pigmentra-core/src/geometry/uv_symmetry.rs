@@ -573,4 +573,3 @@ fn bilinear(
     }
     (sum > 0.0 && best.1 != 0).then_some((sum as f32, best.1))
 }
-

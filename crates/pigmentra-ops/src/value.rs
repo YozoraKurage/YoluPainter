@@ -191,4 +191,3 @@ impl JsonSchema for Bytes {
         })
     }
 }
-

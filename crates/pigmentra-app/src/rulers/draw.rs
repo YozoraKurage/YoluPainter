@@ -167,4 +167,3 @@ pub fn mirrored_points(s: &pigmentra_core::CanvasSymmetry, x: f64, y: f64) -> Ve
         .map(|ts| ts.iter().skip(1).map(|t| t.map(x, y)).collect())
         .unwrap_or_default()
 }
-

@@ -3776,4 +3776,3 @@ fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
         ),
     )
 }
-

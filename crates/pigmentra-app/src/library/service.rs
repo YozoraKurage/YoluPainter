@@ -242,4 +242,3 @@ fn worker<R: Send + 'static>(shared: Arc<Shared<R>>, tx: Sender<(String, Option<
         }
     }
 }
-

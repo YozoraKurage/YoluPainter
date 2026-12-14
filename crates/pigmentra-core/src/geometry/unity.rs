@@ -230,4 +230,3 @@ impl Ray {
         self.origin + self.direction * distance
     }
 }
-

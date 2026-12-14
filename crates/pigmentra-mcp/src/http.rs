@@ -372,4 +372,3 @@ async fn refuse_busy(io: TokioIo<tokio::net::TcpStream>, header_timeout: Duratio
     )
     .await;
 }
-

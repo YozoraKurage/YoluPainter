@@ -324,4 +324,3 @@ pub fn load_all(dir: &Path) -> LoadReport {
     }
     report
 }
-

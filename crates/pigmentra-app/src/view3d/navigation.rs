@@ -541,4 +541,3 @@ pub fn shortcut(ui: &Ui, app: &mut AppState, rect: Rect, foreign: bool) {
         frame_selected(app, rect);
     }
 }
-

@@ -2978,4 +2978,3 @@ fn over_surface(output: &mut [u8], region: Rect, surface: &Surface) -> Result<()
     }
     Ok(())
 }
-

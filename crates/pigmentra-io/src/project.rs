@@ -1920,4 +1920,3 @@ pub(crate) fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
     }
     Ok(())
 }
-

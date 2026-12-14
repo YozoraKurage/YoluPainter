@@ -229,4 +229,3 @@ pub fn tooltip(usage: &Usage, lang: Lang) -> String {
     }
     lines.join("\n")
 }
-

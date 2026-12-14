@@ -452,4 +452,3 @@ impl MixRun {
         self.tally = MixTally::default();
     }
 }
-

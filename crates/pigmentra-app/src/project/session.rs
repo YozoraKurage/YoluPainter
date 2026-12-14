@@ -106,7 +106,6 @@ impl Session {
         previous
     }
 
-
     /// プロジェクトを替えたことを記す（世代を進める）。
     pub fn bump_project_epoch(&mut self) {
         self.project_epoch += 1;
@@ -153,4 +152,3 @@ impl Session {
         self.clear_modified();
     }
 }
-

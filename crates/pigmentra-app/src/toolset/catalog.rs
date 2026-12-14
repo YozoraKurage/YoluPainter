@@ -223,4 +223,3 @@ pub fn brush_of(app: &AppState, item: CatalogItem) -> Option<crate::engine::Brus
             .map(|e| e.baseline.clone()),
     }
 }
-

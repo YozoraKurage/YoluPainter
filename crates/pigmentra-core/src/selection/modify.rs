@@ -460,4 +460,3 @@ fn box_columns(
             }
         });
 }
-

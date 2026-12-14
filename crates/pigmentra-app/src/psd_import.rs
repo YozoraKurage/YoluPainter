@@ -338,4 +338,3 @@ pub(crate) fn color_mode_name(lang: Lang, mode: u16) -> String {
         n => lang.f("psd_import-color-mode", &[("n", &n)]),
     }
 }
-

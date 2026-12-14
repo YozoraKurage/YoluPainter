@@ -928,4 +928,3 @@ pub fn knob_color(handle: Handle, hover: Handle) -> Color32 {
         None => Color32::WHITE,
     }
 }
-

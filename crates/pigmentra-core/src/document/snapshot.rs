@@ -97,4 +97,3 @@ impl Document {
         Ok(copy)
     }
 }
-

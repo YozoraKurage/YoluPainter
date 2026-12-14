@@ -546,4 +546,3 @@ fn tool_settings(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         }
     }
 }
-

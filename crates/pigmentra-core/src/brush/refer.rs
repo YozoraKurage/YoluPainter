@@ -876,4 +876,3 @@ impl Document {
         Ok(copy)
     }
 }
-

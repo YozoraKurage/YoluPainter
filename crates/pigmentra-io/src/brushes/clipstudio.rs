@@ -395,4 +395,3 @@ fn disc_preview(hardness: f64, roundness: f64, side: u32) -> Vec<u8> {
     }
     out
 }
-

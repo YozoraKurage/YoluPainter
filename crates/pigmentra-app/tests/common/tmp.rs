@@ -63,17 +63,3 @@ pub fn test_dir(tag: &str) -> PathBuf {
     clean_up_after_test(&dir);
     dir
 }
-
-/// ファイルの更新時刻を、少し前（10 分前）に書き換えて、その時刻を返す。「書き直さない」ことの確かめに使う: 前に控えた時刻と後の時刻を
-/// 比べると、ファイルシステムの時刻の粒度（数ミリ秒）より早く書き直されたとき同じ値に見えて、書き直しを見逃す。少し前にしておけば、
-/// 書き直されると今の時刻になるので、待たずに必ず食い違う。ずっと前にしないのは、製品に「古い（1 時間以上）ファイルは使うとき更新時刻を
-/// 新しくする」規則（絵の覚え `library::cache` の `TOUCH_AFTER`）があり、それを起こしてしまうため。
-pub fn backdate(path: &Path) -> std::time::SystemTime {
-    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(600);
-    std::fs::OpenOptions::new()
-        .write(true)
-        .open(path)
-        .and_then(|file| file.set_modified(old))
-        .unwrap_or_else(|e| panic!("{}: 更新時刻を書き換えられない: {e}", path.display()));
-    old
-}

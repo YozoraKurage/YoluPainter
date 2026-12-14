@@ -532,4 +532,3 @@ impl Drop for GpuCanvas {
         self.release();
     }
 }
-

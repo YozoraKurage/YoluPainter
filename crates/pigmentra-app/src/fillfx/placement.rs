@@ -222,4 +222,3 @@ pub fn new_shape_gradient_of(shape: Shape, bounds: Option<&Bounds>) -> Settings 
     }
     g
 }
-

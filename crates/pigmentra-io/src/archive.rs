@@ -475,4 +475,3 @@ fn put16(b: &mut Vec<u8>, v: u16) {
 fn put32(b: &mut Vec<u8>, v: u32) {
     b.extend(v.to_le_bytes())
 }
-

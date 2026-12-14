@@ -279,4 +279,3 @@ impl TabletState {
             .collect()
     }
 }
-

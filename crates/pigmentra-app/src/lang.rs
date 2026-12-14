@@ -196,7 +196,6 @@ fn lower_first(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-
 mod catalog;
 mod errors;
 pub mod refusals;

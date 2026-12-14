@@ -40,11 +40,6 @@ fn release() {
     let _ = LEASE.try_with(|slot| slot.borrow_mut().take());
 }
 
-/// 誰もウィンドウを持っていないか（試験が貸し出しの放し忘れを確かめる）。自分が持っていれば false。
-pub fn is_free() -> bool {
-    WINDOWS.try_lock().is_ok()
-}
-
 /// kittest の harness の builder。harness を作る試験は `Harness::builder()` の代わりにこれを使う（ほかの口で作ると、
 /// `window_lease` の試験が落ちる）。`.wgpu()` を呼ぶかどうかによらず取る（上の説明）。貸し出しは最初の harness の前に取るので、
 /// `.wgpu()` で装置を作る前に重ならない。

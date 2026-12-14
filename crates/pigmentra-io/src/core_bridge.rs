@@ -2989,4 +2989,3 @@ fn write_effect_filter(w: &mut Out<'_>, f: &pigmentra_core::filter::Settings) ->
     }
     Ok(())
 }
-

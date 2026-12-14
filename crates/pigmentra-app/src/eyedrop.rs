@@ -520,4 +520,3 @@ pub(crate) const FEATURE: Feature = Feature {
     document_replaced: Some(|app| app.eyedrop.sample_cache = None),
     ..Feature::new("eyedrop")
 };
-

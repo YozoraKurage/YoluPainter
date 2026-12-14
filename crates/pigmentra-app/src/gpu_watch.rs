@@ -180,4 +180,3 @@ pub fn lost_detail(adapter: &str, lost: &Lost, saved: Saved) -> String {
         lost.reason, lost.message
     )
 }
-

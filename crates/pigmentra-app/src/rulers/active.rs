@@ -331,4 +331,3 @@ fn distance_to_line(a: DVec2, b: DVec2, p: DVec2) -> f64 {
     }
     d.perp_dot(q).abs() / length
 }
-

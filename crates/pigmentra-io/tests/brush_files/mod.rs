@@ -1,6 +1,5 @@
 //! ブラシの試験用ファイルの組み立て。C# の試験と同じく、公開された形式の並びどおりに試験の中で一から組む（外の .abr・.gbr は持ち込まない）。
 #![allow(
-    dead_code,
     clippy::vec_init_then_push,
     clippy::cloned_ref_to_slice_refs,
     clippy::too_many_arguments,
@@ -207,28 +206,6 @@ pub fn samp_record(subversion: i32, id: &str, rle: bool) -> Vec<u8> {
     let data = record.done();
     W::new().i32(data.len() as i64).bytes(&data).pad4().done()
 }
-/// 大きさ・内容を選べる `samp` の記録（内容は筆先の行そのまま・上の行から）。
-pub fn samp_sized(
-    subversion: i32,
-    id: &str,
-    width: i32,
-    height: i32,
-    rows_top_down: &[u8],
-) -> Vec<u8> {
-    let record = W::new()
-        .u8(id.len() as i32)
-        .ascii(id)
-        .bytes(&vec![0u8; if subversion == 1 { 10 } else { 264 }])
-        .i32(0)
-        .i32(0)
-        .i32(height as i64)
-        .i32(width as i64)
-        .i16(8)
-        .u8(0)
-        .bytes(rows_top_down);
-    let data = record.done();
-    W::new().i32(data.len() as i64).bytes(&data).pad4().done()
-}
 
 pub fn abr_v6(sections: &[Vec<u8>]) -> Vec<u8> {
     let mut w = W::new().i16(6).i16(1);
@@ -327,36 +304,7 @@ pub fn framed(patterns: &[Vec<u8>]) -> Vec<u8> {
 
 // ---------------- PNG ----------------
 
-/// `png` クレートで試験用の PNG を書く（行は上から）。
-pub fn png_file(
-    width: u32,
-    height: u32,
-    color: png::ColorType,
-    depth: png::BitDepth,
-    data: &[u8],
-    palette: Option<&[u8]>,
-    trns: Option<&[u8]>,
-) -> Vec<u8> {
-    let mut out = Vec::new();
-    {
-        let mut encoder = png::Encoder::new(&mut out, width, height);
-        encoder.set_color(color);
-        encoder.set_depth(depth);
-        if let Some(p) = palette {
-            encoder.set_palette(p.to_vec());
-        }
-        if let Some(t) = trns {
-            encoder.set_trns(t.to_vec());
-        }
-        let mut writer = encoder.write_header().unwrap();
-        writer.write_image_data(data).unwrap();
-    }
-    out
-}
-
 // ---------------- 組み合わせの例 ----------------
-
-pub const ID: &str = "3f1c5c3e-0000-4000-8000-0123456789ab";
 
 /// 色・デュアル・質感・コントロールを全部使う版 6 の ABR（デュアルの筆先 1 つ、模様 1 つ、プリセット 2 つ）。
 pub fn dual_file(dual_scatter: f64) -> Vec<u8> {

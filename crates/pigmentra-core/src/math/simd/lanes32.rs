@@ -515,4 +515,3 @@ impl Lanes32 for Sse41x4 {
         _mm_storeu_si128(out.as_mut_ptr().cast(), _mm_or_si128(rg, ba));
     }
 }
-

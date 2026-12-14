@@ -283,7 +283,6 @@ impl TileCell {
         Arc::try_unwrap(pinned).unwrap_or_else(|a| (*a).clone())
     }
 
-
     /// ディスクから読めなかったことがあるか（読み直して読めたら消える）。
     pub(crate) fn is_lost(&self) -> bool {
         self.state.read().unwrap_or_else(|e| e.into_inner()).lost
@@ -853,4 +852,3 @@ fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
     }
     Ok(())
 }
-

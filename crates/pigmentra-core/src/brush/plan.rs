@@ -745,4 +745,3 @@ pub(super) fn dual_shape<'a>(
     }
     shape
 }
-

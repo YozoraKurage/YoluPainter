@@ -216,4 +216,3 @@ impl Curve {
         simd::clamp01::<V>(sum)
     }
 }
-

@@ -270,4 +270,3 @@ impl<'a> MeshBakePlan<'a> {
         finish(*self.prep, raw, &self.control, &pool, progress)
     }
 }
-

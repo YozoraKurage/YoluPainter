@@ -1557,4 +1557,3 @@ pub fn new_path_tip(lang: Lang) -> String {
         )],
     )
 }
-

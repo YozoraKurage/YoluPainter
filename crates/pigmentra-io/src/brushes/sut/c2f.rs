@@ -884,7 +884,3 @@ pub(super) fn read(data: &[u8], work: &Work) -> Result<Plane> {
     }
     Err(Refusal::Empty)
 }
-
-
-
-

@@ -102,4 +102,3 @@ fn os_point(ctx: &egui::Context) -> Option<Pos2> {
 fn os_point(_ctx: &egui::Context) -> Option<Pos2> {
     None
 }
-

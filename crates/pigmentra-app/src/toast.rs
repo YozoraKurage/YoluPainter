@@ -263,4 +263,3 @@ pub fn band_color(kind: Kind) -> Color32 {
         Kind::Refusal | Kind::Error => t::ERROR,
     }
 }
-

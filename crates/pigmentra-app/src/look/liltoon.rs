@@ -1410,4 +1410,3 @@ pub fn section_in_use(look: &MaterialLook, section: Section) -> bool {
         _ => true,
     }
 }
-

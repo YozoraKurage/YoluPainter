@@ -256,4 +256,3 @@ pub fn settle(app: &mut AppState, any_button_down: bool) {
         app.stencil.end_drag(false);
     }
 }
-

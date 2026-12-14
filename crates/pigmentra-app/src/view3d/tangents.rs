@@ -116,4 +116,3 @@ pub fn mesh_tangents(mesh: &ModelMesh) -> Vec<Tangent> {
 pub fn model_tangents(meshes: &[ModelMesh]) -> Vec<Tangent> {
     meshes.iter().flat_map(mesh_tangents).collect()
 }
-

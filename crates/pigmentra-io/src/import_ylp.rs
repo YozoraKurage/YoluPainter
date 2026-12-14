@@ -470,4 +470,3 @@ fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> Vec<u
     }
     serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec())
 }
-

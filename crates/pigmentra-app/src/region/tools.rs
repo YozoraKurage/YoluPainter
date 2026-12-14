@@ -841,4 +841,3 @@ impl AppState {
         self.region.hover.as_ref().map(|h| h.tris.len())
     }
 }
-

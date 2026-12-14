@@ -1594,4 +1594,3 @@ fn layer_row(
         WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, &name)
     });
 }
-

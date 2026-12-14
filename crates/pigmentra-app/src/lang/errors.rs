@@ -984,4 +984,3 @@ pub(crate) fn hide_preset_save_error(lang: Lang, e: &HideStoreError) -> String {
 pub(crate) fn pose_preset_save_error(lang: Lang, e: &PoseStoreError) -> String {
     lang.with_reason(lang.t("lang-cannot-save-the-pose"), e.describe(lang))
 }
-

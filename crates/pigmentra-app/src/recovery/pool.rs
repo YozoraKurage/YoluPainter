@@ -520,4 +520,3 @@ pub fn discard(
     }
     Ok(())
 }
-

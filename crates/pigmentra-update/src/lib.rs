@@ -392,4 +392,3 @@ impl VerifiedDownload {
         &self.bytes
     }
 }
-

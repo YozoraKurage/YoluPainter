@@ -190,4 +190,3 @@ impl Pacing {
         after.saturating_duration_since(before)
     }
 }
-

@@ -424,4 +424,3 @@ impl ButtonMap {
         self.secondary
     }
 }
-

@@ -318,4 +318,3 @@ pub fn last_painted(ui: &Ui, id_salt: impl egui::AsIdSalt) -> Option<Curve> {
     let id = ui.make_persistent_id(id_salt);
     ui.data(|d| d.get_temp(id.with("painted")))
 }
-

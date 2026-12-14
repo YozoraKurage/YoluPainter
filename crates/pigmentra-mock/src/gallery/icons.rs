@@ -186,4 +186,3 @@ fn grid(ui: &mut Ui, sample: Rect, _: &mut SketchCtx) {
         p.galley(at, galley, t::LABEL_SMALL.color);
     }
 }
-

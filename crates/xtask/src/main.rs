@@ -1255,4 +1255,3 @@ fn keygen(output: &Path) -> Result<String> {
     file.sync_all()?;
     Ok(hex::encode(key.verifying_key().to_bytes()))
 }
-

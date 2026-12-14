@@ -234,4 +234,3 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppState) {
     });
     ui.ctx().data_mut(|d| d.insert_temp(id, nav));
 }
-

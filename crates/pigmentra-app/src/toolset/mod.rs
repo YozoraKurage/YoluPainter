@@ -1002,4 +1002,3 @@ impl ToolSet {
         self.active = self.first_of(tool);
     }
 }
-

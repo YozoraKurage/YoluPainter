@@ -792,4 +792,3 @@ fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
     }
     (t0 <= t1 && t0.is_finite() && t1.is_finite()).then_some((t0, t1))
 }
-

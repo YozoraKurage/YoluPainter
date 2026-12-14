@@ -298,4 +298,3 @@ pub(super) fn poll(app: &mut AppState) {
         );
     }
 }
-

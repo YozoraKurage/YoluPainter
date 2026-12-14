@@ -854,4 +854,3 @@ pub(crate) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     }
     Ok(())
 }
-

@@ -1082,4 +1082,3 @@ fn files_ending(dir: &Path, suffix: &str) -> io::Result<Vec<PathBuf>> {
     out.sort();
     Ok(out.into_iter().map(|(_, p)| p).collect())
 }
-

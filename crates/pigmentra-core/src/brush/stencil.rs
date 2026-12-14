@@ -720,4 +720,3 @@ fn srgb_table() -> &'static [u8; 256] {
         t
     })
 }
-

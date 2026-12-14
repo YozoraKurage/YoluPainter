@@ -990,4 +990,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_update)),
     ..Feature::new("update")
 };
-

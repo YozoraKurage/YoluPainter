@@ -892,4 +892,3 @@ impl AppState {
 fn image_key(resource: &pigmentra_io::Resource) -> String {
     format!("{}:{}", resource.content, space_of(resource).0)
 }
-

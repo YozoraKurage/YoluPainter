@@ -71,4 +71,3 @@ pub fn tool(spec: &CommandSpec) -> Value {
 pub fn tools() -> Vec<Value> {
     commands().iter().map(tool).collect()
 }
-

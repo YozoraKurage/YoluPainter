@@ -205,4 +205,3 @@ pub fn title_of(text: &str) -> &str {
         .find_map(|l| l.strip_prefix("# "))
         .map_or("Pigmentra", str::trim)
 }
-

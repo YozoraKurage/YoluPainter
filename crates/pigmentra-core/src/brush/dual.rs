@@ -290,4 +290,3 @@ pub(crate) fn spot(x: f64, y: f64, direction: f64) -> PendingDab {
         speed: 0.0,
     }
 }
-

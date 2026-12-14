@@ -726,4 +726,3 @@ pub use resident::{
     resident_requirements, Display, Readback, Requirements, ResidentCompositor, ResidentOptions,
     UpdateStats,
 };
-

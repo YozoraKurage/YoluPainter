@@ -670,4 +670,3 @@ pub(crate) fn value2_gradient(x: f64, y: f64, seed: u32) -> (f64, [f64; 2]) {
     let dy = dfade(ty) * (x1 - x0);
     (lerp(x0, x1, v), [dx, dy])
 }
-

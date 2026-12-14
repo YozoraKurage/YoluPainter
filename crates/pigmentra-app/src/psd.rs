@@ -1302,9 +1302,6 @@ pub(crate) const FEATURE: Feature = Feature {
     ..Feature::new("psd")
 };
 
-
-
-
 /// 最後に 1 回ずつ置き換える。途中で失敗したら、残りの一時ファイルを消し（捨てた `psd::Staged` が消す）、済んだ分は置き換わっていると知らせる。
 fn commit(staged: Vec<psd::Staged>) -> Result<(), Failure> {
     for (done, s) in staged.into_iter().enumerate() {
@@ -1322,5 +1319,3 @@ fn commit(staged: Vec<psd::Staged>) -> Result<(), Failure> {
     }
     Ok(())
 }
-
-

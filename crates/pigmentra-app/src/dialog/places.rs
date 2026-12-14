@@ -291,4 +291,3 @@ fn unix_documents(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     });
     from_file.unwrap_or_else(|| home.join("Documents"))
 }
-

@@ -1,6 +1,5 @@
 //! 試験の FBX をコードで組む（FBX 7.4 の ASCII。手で書くのと同じ中身を、数が多くても間違えないように）。実のアバターのデータは
 //! 使わない。座標はファイルの空間（右手系・Y が上・単位はメートル = UnitScaleFactor 100）。
-#![allow(dead_code)]
 
 use std::fmt::Write;
 
@@ -196,28 +195,6 @@ pub fn local(n: &Node) -> DMat4 {
 }
 
 impl Scene {
-    /// 同じ形を別の空間で書く: 座標を f で写し、長さを k 倍する（ノードの回転は 0 のときだけ正しい）。
-    pub fn transformed(&self, f: impl Fn([f64; 3]) -> [f64; 3], k: f64) -> Scene {
-        let g = |p: [f64; 3]| f([p[0] * k, p[1] * k, p[2] * k]);
-        let mut s = self.clone();
-        for n in &mut s.nodes {
-            assert_eq!(n.rotation, [0.0; 3]);
-            n.translation = g(n.translation);
-        }
-        for m in &mut s.meshes {
-            m.vertices.iter_mut().for_each(|v| *v = g(*v));
-            if let Some(normals) = &mut m.normals {
-                normals.iter_mut().for_each(|n| *n = f(*n));
-            }
-            for ch in &mut m.channels {
-                for sh in &mut ch.shapes {
-                    sh.deltas.iter_mut().for_each(|d| *d = g(*d));
-                }
-            }
-        }
-        s
-    }
-
     pub fn world(&self, node: usize) -> DMat4 {
         let n = &self.nodes[node];
         match n.parent {
@@ -733,72 +710,6 @@ pub fn arm_scene() -> Scene {
     s
 }
 
-/// 試しの腕（`arm_scene`）に、テイクを 3 つ（Wave・Raise・動かす値の無い Empty）を追加したもの。30 fps。
-/// Wave（0〜1 秒）: Lower の回転 z を 0 → 90 度（線形）、Upper の回転 y を 0 → 30 → 10 度（3 次）、Bend を 0 → 100（線形）。
-/// Raise（0.5〜2 秒）: Upper の移動を (0, 1, 0) → (0, 1.2, 0)（定数）、Lower の大きさ x を 1 → 1.5（線形）。
-pub fn arm_takes_scene() -> Scene {
-    let mut s = arm_scene();
-    s.frame_rate = Some(30.0);
-    s.takes = vec![
-        Take {
-            name: "Wave".into(),
-            start: 0.0,
-            stop: 1.0,
-            nodes: vec![
-                NodeCurve {
-                    node: 2,
-                    lcl: Lcl::Rotation,
-                    keys: vec![(0.0, [0.0; 3]), (1.0, [0.0, 0.0, 90.0])],
-                    interpolation: Interpolation::Linear,
-                },
-                NodeCurve {
-                    node: 1,
-                    lcl: Lcl::Rotation,
-                    keys: vec![
-                        (0.0, [0.0; 3]),
-                        (0.5, [0.0, 30.0, 0.0]),
-                        (1.0, [0.0, 10.0, 0.0]),
-                    ],
-                    interpolation: Interpolation::Cubic,
-                },
-            ],
-            shapes: vec![ShapeCurve {
-                mesh: 0,
-                channel: 1,
-                keys: vec![(0.0, 0.0), (1.0, 100.0)],
-                interpolation: Interpolation::Linear,
-            }],
-        },
-        Take {
-            name: "Raise".into(),
-            start: 0.5,
-            stop: 2.0,
-            nodes: vec![
-                NodeCurve {
-                    node: 1,
-                    lcl: Lcl::Translation,
-                    keys: vec![(0.5, [0.0, 1.0, 0.0]), (1.5, [0.0, 1.2, 0.0])],
-                    interpolation: Interpolation::Constant,
-                },
-                NodeCurve {
-                    node: 2,
-                    lcl: Lcl::Scaling,
-                    keys: vec![(0.5, [1.0; 3]), (2.0, [1.5, 1.0, 1.0])],
-                    interpolation: Interpolation::Linear,
-                },
-            ],
-            shapes: Vec::new(),
-        },
-        Take {
-            name: "Empty".into(),
-            start: 0.0,
-            stop: 1.0,
-            ..Take::default()
-        },
-    ];
-    s
-}
-
 /// 測りに使うアバターの形の大きさ（実のデータではなく、数だけを似せた物）。
 #[derive(Clone, Debug)]
 pub struct AvatarSpec {
@@ -813,136 +724,4 @@ pub struct AvatarSpec {
     /// テイクの数と、1 つのテイクのフレームの数（30 fps。どの骨も毎フレーム T・R・S にキー。BlendShape は最初の 8 個に毎フレーム）。
     pub takes: usize,
     pub frames: usize,
-}
-
-/// 数だけを似せたアバターの形（骨の鎖・四角い筒のメッシュ・スキン・BlendShape・毎フレームのキーのテイク）。
-pub fn avatar_scene(spec: &AvatarSpec) -> Scene {
-    let mut s = Scene {
-        nodes: vec![Node::new("Armature", None, [0.0; 3], false)],
-        materials: vec!["Body".into(), "Cloth".into()],
-        frame_rate: Some(30.0),
-        ..Scene::default()
-    };
-    let per_chain = (spec.bones / spec.chains.max(1)).max(1);
-    let mut chain_bones: Vec<Vec<usize>> = Vec::new();
-    for c in 0..spec.chains {
-        let mut bones = Vec::new();
-        let mut parent = 0;
-        for b in 0..per_chain {
-            let i = s.nodes.len();
-            let t = if b == 0 {
-                [c as f64 * 0.1, 1.0, 0.0]
-            } else {
-                [0.02, 0.0, 0.0]
-            };
-            s.nodes
-                .push(Node::new(&format!("Bone{c}_{b}"), Some(parent), t, true));
-            bones.push(i);
-            parent = i;
-        }
-        chain_bones.push(bones);
-    }
-    for (mi, &rings) in spec.mesh_rings.iter().enumerate() {
-        let node = s.nodes.len();
-        s.nodes
-            .push(Node::new(&format!("Mesh{mi}"), None, [0.0; 3], false));
-        let mut m = box_tube(&format!("Mesh{mi}"), node, 2.0, 1.0, 0.05, rings.max(2));
-        m.materials = vec![0, 1];
-        let chain = &chain_bones[mi % chain_bones.len()];
-        let mut clusters: Vec<Cluster> = chain
-            .iter()
-            .map(|&bone| Cluster {
-                bone,
-                indexes: Vec::new(),
-                weights: Vec::new(),
-            })
-            .collect();
-        let n = clusters.len();
-        for v in 0..m.vertices.len() {
-            let ring = v / 4;
-            let at = ring * n / rings.max(1);
-            let (a, b) = (at.min(n - 1), (at + 1).min(n - 1));
-            clusters[a].indexes.push(v as u32);
-            clusters[a].weights.push(0.6);
-            if b != a {
-                clusters[b].indexes.push(v as u32);
-                clusters[b].weights.push(0.4);
-            }
-        }
-        m.clusters = clusters
-            .into_iter()
-            .filter(|c| !c.indexes.is_empty())
-            .collect();
-        if mi == 0 {
-            let count = spec.blend_offsets.min(m.vertices.len());
-            m.channels = (0..spec.blend_channels)
-                .map(|k| Channel {
-                    name: format!("Shape{k}"),
-                    deform_percent: 0.0,
-                    shapes: vec![Shape {
-                        full_weight: 100.0,
-                        indexes: (0..count as u32).collect(),
-                        deltas: (0..count)
-                            .map(|v| [0.0, 0.001 * ((v + k) % 7) as f64, 0.0])
-                            .collect(),
-                    }],
-                })
-                .collect();
-        }
-        s.meshes.push(m);
-    }
-    let fps = 30.0;
-    for t in 0..spec.takes {
-        let times: Vec<f64> = (0..spec.frames).map(|f| f as f64 / fps).collect();
-        let mut take = Take {
-            name: format!("Take{t}"),
-            start: 0.0,
-            stop: (spec.frames.max(1) - 1) as f64 / fps,
-            ..Take::default()
-        };
-        for chain in &chain_bones {
-            for &bone in chain {
-                let base = s.nodes[bone].translation;
-                for (lcl, f) in [
-                    (Lcl::Translation, 0usize),
-                    (Lcl::Rotation, 1),
-                    (Lcl::Scaling, 2),
-                ] {
-                    let keys = times
-                        .iter()
-                        .enumerate()
-                        .map(|(i, &time)| {
-                            let w = (i as f64 * 0.1 + bone as f64 + t as f64).sin();
-                            let v = match f {
-                                0 => base,
-                                1 => [w * 10.0, w * 5.0, w * 2.0],
-                                _ => [1.0; 3],
-                            };
-                            (time, v)
-                        })
-                        .collect();
-                    take.nodes.push(NodeCurve {
-                        node: bone,
-                        lcl,
-                        keys,
-                        interpolation: Interpolation::Cubic,
-                    });
-                }
-            }
-        }
-        for k in 0..spec.blend_channels.min(8) {
-            take.shapes.push(ShapeCurve {
-                mesh: 0,
-                channel: k,
-                keys: times
-                    .iter()
-                    .enumerate()
-                    .map(|(i, &time)| (time, 50.0 + 50.0 * (i as f64 * 0.2).sin()))
-                    .collect(),
-                interpolation: Interpolation::Cubic,
-            });
-        }
-        s.takes.push(take);
-    }
-    s
 }

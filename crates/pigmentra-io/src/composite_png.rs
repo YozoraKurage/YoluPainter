@@ -272,4 +272,3 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     crc.update(data);
     out.extend(crc.finalize().to_be_bytes());
 }
-

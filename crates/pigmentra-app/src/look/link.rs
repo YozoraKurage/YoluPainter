@@ -156,4 +156,3 @@ pub fn received_look(
     }
     Some(out)
 }
-

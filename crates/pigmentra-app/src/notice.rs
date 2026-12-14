@@ -580,4 +580,3 @@ fn clock_at(at: SystemTime, offset: i64) -> String {
     let day = seconds.rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", day / 3600, day % 3600 / 60, day % 60)
 }
-

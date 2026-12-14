@@ -168,4 +168,3 @@ pub fn nearest_point(points: &[Option<Pos2>], pointer: Pos2, radius: f32) -> Opt
     }
     best.map(|(i, _)| i)
 }
-

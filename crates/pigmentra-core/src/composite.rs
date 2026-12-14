@@ -1431,4 +1431,3 @@ fn composite_band<'a>(
         }
     }
 }
-

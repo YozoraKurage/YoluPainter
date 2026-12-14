@@ -270,4 +270,3 @@ pub fn props(ui: &mut Ui, app: &mut AppState, rows: &mut Rows, _ctx: &egui::Cont
         }
     }
 }
-

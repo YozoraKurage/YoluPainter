@@ -568,4 +568,3 @@ fn walk_steps(
     *since = rest;
     Ok(())
 }
-

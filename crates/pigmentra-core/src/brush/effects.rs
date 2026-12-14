@@ -38,7 +38,6 @@ impl EffectFrame {
         self
     }
 
-
     /// 枠の行 py の、キャンバスの x 座標 from から始まる区間（書き込み用）。
     #[inline]
     pub(crate) fn row_mut(&mut self, py: i64, from: i64, len: usize) -> &mut [Rgba8] {
@@ -146,7 +145,6 @@ impl EffectFrame {
     pub(crate) fn integral_column(&self, x: i64) -> usize {
         ((x - self.x) * 4) as usize
     }
-
 }
 
 /// 0〜255 の値を四捨五入して収める（C# の Byte255: Math.Max(0, Math.Min(255, Math.Floor(v + .5)))）。
@@ -157,4 +155,3 @@ pub(crate) fn byte255(v: f64) -> u8 {
     let c = if 0.0 > m { 0.0 } else { m };
     c as u8
 }
-

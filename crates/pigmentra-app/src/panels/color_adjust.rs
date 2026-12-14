@@ -571,4 +571,3 @@ pub fn cached_histogram(
     ui.data_mut(|d| d.insert_temp(id, (serial, channel, h.clone())));
     h
 }
-

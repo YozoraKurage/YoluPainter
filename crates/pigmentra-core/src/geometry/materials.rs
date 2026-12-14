@@ -52,4 +52,3 @@ impl MaterialSet {
 pub fn admits(set: Option<&MaterialSet>, material: i32) -> bool {
     set.is_none_or(|s| s.contains(material))
 }
-

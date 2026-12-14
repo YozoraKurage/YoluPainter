@@ -1,5 +1,4 @@
 //! 試験の台: 小さな .pgt を作る・本物の HTTP の受け口を、画面なしのホスト（`FileHost`）を相手に立てる・本物の HTTP の客で話す。
-#![allow(dead_code)]
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -137,10 +136,7 @@ impl Observer for Seen {
 /// 本物の受け口（127.0.0.1 の空いた番号）を、裏のスレッドの tokio で動かす（`http::Running`）。落とすと止める。
 pub struct Served {
     pub port: u16,
-    pub host: Arc<Mutex<FileHost>>,
-    pub ran: Arc<AtomicU64>,
-    pub seen: Arc<Seen>,
-    running: http::Running,
+    _running: http::Running,
 }
 
 impl Served {
@@ -151,31 +147,15 @@ impl Served {
     pub fn start_with(host: FileHost, limits: Limits) -> Served {
         let host = Arc::new(Mutex::new(host));
         let ran = Arc::new(AtomicU64::new(0));
-        let backend = Arc::new(FileBackend {
-            host: host.clone(),
-            ran: ran.clone(),
-        });
+        let backend = Arc::new(FileBackend { host, ran });
         let listener = http::bind(0).expect("待てる");
         let seen = Arc::new(Seen::default());
         let running =
-            http::Running::start(listener, PigmentraMcp::new(backend), limits, seen.clone())
-                .unwrap();
+            http::Running::start(listener, PigmentraMcp::new(backend), limits, seen).unwrap();
         Served {
             port: running.port(),
-            host,
-            ran,
-            seen,
-            running,
+            _running: running,
         }
-    }
-
-    pub fn ran(&self) -> u64 {
-        self.ran.load(Ordering::Relaxed)
-    }
-
-    /// 止めて、口を閉じるまで待つ。
-    pub fn stop(&mut self) {
-        self.running.stop();
     }
 }
 
@@ -233,12 +213,6 @@ impl Mcp {
         (mcp, init)
     }
 
-    pub fn stateless(port: u16) -> Mcp {
-        let mut mcp = Mcp::new(port);
-        mcp.stateless = true;
-        mcp
-    }
-
     fn meta() -> Value {
         json!({
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
@@ -280,53 +254,4 @@ impl Mcp {
     pub fn call(&mut self, tool: &str, arguments: Value) -> Value {
         self.result("tools/call", json!({"name": tool, "arguments": arguments}))
     }
-}
-
-pub fn text_json(result: &Value) -> Value {
-    let text = result["content"][0]["text"]
-        .as_str()
-        .unwrap_or_else(|| panic!("{result}"));
-    serde_json::from_str(text).unwrap_or_else(|e| panic!("{e}: {text}"))
-}
-
-/// 生の HTTP の要求（頭を自由に書く。Host・Origin の試験）を送り、状態の番号を返す。
-pub fn raw_status(port: u16, request: &str) -> u16 {
-    use std::io::{Read, Write};
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
-    stream
-        .set_read_timeout(Some(Duration::from_secs(30)))
-        .unwrap();
-    stream.write_all(request.as_bytes()).unwrap();
-    let mut buffer = Vec::new();
-    let mut chunk = [0u8; 4096];
-    loop {
-        match stream.read(&mut chunk) {
-            Ok(0) => break,
-            Ok(n) => {
-                buffer.extend_from_slice(&chunk[..n]);
-                if buffer.windows(4).any(|w| w == b"\r\n\r\n") {
-                    break;
-                }
-            }
-            Err(e) => panic!("返事を読めない: {e}"),
-        }
-    }
-    let text = String::from_utf8_lossy(&buffer);
-    text.split_whitespace()
-        .nth(1)
-        .and_then(|s| s.parse().ok())
-        .unwrap_or_else(|| panic!("状態の行が無い: {text}"))
-}
-
-/// 要求の生の形（`initialize` の JSON を本文に）。
-pub fn raw_request(port: u16, host: &str, origin: Option<&str>) -> String {
-    let body = json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "raw", "version": "1"}}}).to_string();
-    let origin = origin
-        .map(|o| format!("Origin: {o}\r\n"))
-        .unwrap_or_default();
-    let _ = port;
-    format!(
-        "POST /mcp HTTP/1.1\r\nHost: {host}\r\n{origin}Content-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    )
 }

@@ -815,4 +815,3 @@ impl LiveTile {
         Ok(true)
     }
 }
-

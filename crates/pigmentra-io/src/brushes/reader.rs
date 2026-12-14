@@ -172,4 +172,3 @@ pub(crate) fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>
     }
     Ok(row)
 }
-

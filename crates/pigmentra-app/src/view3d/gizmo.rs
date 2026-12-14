@@ -365,4 +365,3 @@ pub fn draw(ui: &Ui, app: &mut AppState, rect: Rect, hover: Option<Pos2>) {
     }
     painter.circle_filled(to(r.center_screen), 3.5, ACTIVE);
 }
-

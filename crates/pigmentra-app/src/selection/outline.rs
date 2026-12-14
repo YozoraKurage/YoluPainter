@@ -152,4 +152,3 @@ fn merge(mut runs: Vec<Run>) -> Vec<Run> {
     }
     out
 }
-

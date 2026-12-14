@@ -557,4 +557,3 @@ pub fn show(ui: &mut Ui, app: &mut AppState, tex: &mut ColorTextures) {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
     }
 }
-

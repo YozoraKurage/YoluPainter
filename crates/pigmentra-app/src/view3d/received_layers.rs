@@ -353,4 +353,3 @@ fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
     }
     (out, [dw as u32, dh as u32])
 }
-

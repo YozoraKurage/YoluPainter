@@ -513,4 +513,3 @@ pub(crate) fn rows(ui: &mut egui::Ui, rows: &mut w::Rows, app: &mut AppState, vi
         app.apply(Action::Pressure(action));
     }
 }
-

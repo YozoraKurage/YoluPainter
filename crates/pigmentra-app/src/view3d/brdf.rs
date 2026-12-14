@@ -287,4 +287,3 @@ pub fn to_source(d: Vec3, rotation: Vec2) -> Vec3 {
     let (c, s) = (rotation.x, rotation.y);
     Vec3::new(d.x * c - d.z * s, d.y, d.x * s + d.z * c)
 }
-

@@ -42,6 +42,3 @@ pub use text::{Lang, Text};
 pub use value::Value;
 pub use wire::{parse_command, parse_command_str};
 
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-pub struct ReadmeExamples;

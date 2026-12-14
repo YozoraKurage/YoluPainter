@@ -1639,4 +1639,3 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
         _ => {}
     }
 }
-

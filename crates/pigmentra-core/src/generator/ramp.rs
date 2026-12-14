@@ -509,4 +509,3 @@ impl Ramp {
         .unwrap()
     }
 }
-

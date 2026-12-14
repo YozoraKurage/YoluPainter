@@ -1,5 +1,4 @@
 //! 前の C# 側と同じ入力を作る。整数のハッシュと 1 文 1 演算（f32 に入れる）だけで、C# とビット列が一致する。
-#![allow(dead_code)]
 use pigmentra_core::mesh_maps::*;
 
 pub fn mix(mut x: u32) -> u32 {

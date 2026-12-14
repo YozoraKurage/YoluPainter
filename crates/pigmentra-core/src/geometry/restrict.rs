@@ -71,4 +71,3 @@ impl SurfaceGeometry {
         Ok(g)
     }
 }
-

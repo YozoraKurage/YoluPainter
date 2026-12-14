@@ -3175,4 +3175,3 @@ fn apply_at<const SIMPLE: bool>(
         cx.budgets.growth,
     )
 }
-

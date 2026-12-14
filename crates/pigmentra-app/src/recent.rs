@@ -174,4 +174,3 @@ fn usable(path: &Path) -> bool {
             .to_str()
             .is_some_and(|s| !s.is_empty() && !s.contains(['\n', '\r']))
 }
-

@@ -301,4 +301,3 @@ pub(crate) fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     )
     .into())
 }
-

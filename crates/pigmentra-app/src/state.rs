@@ -1927,4 +1927,3 @@ pub fn blend_name(mode: BlendMode) -> &'static str {
         BlendMode::PassThrough => "通過",
     }
 }
-

@@ -48,4 +48,3 @@ pub(crate) fn require_finite(value: f64, what: crate::Reason) -> Result<(), crat
         Err(crate::CoreError::InvalidArgument(what))
     }
 }
-

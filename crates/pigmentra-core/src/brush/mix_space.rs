@@ -120,4 +120,3 @@ pub(crate) fn mix_roots(
 pub(crate) fn mix(a: [f64; 3], b: [f64; 3], t: f64, level: u8) -> [f64; 3] {
     mix_roots(a, b, roots(a), roots(b), t, level)
 }
-

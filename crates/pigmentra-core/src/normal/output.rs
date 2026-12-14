@@ -304,4 +304,3 @@ pub(super) fn heights_from_rgba(level: Level, src: &[u8], out: &mut [f64]) {
         *h = height_of(src[x * 4], src[x * 4 + 3]);
     }
 }
-

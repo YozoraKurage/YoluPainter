@@ -836,4 +836,3 @@ fn blur_box(e: &mut [f32], w: usize, h: usize, radius: f64) {
     pass(e, w, h, &|line, i| line * w + i);
     pass(e, h, w, &|line, i| i * w + line);
 }
-

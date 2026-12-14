@@ -859,4 +859,3 @@ pub(crate) struct PressureScale {
     pub mix_paint: f64,
     pub mix_density: f64,
 }
-

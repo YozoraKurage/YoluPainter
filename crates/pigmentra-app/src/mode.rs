@@ -482,4 +482,3 @@ pub fn dimmed_reason(ui: &mut Ui, app: &AppState, rect: Rect, salt: &'static str
     ui.interact(rect, ui.id().with(("mode.dimmed", salt)), Sense::hover())
         .on_hover_text(paint_only(app.lang));
 }
-

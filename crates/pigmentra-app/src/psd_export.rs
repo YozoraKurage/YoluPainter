@@ -259,7 +259,6 @@ fn summary(lang: Lang, sections: &[(Channel, Vec<ExportNote>)]) -> String {
     parts.join(" · ")
 }
 
-
 /// 毎フレーム、書く前の確認のウィンドウを描き、押された操作を当てる。
 pub fn show_confirm(ctx: &egui::Context, app: &mut AppState) {
     let Some(confirm) = app.psd.notes_confirm.as_ref() else {
@@ -599,4 +598,3 @@ pub fn blocker_text(lang: Lang, doc: &Document, channel: Option<Channel>, b: &Bl
         None => what,
     }
 }
-

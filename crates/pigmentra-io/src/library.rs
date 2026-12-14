@@ -652,4 +652,3 @@ pub fn remove(root: &Path, rel: &str) -> Result<()> {
     fs::remove_file(&path)?;
     Ok(())
 }
-

@@ -430,4 +430,3 @@ pub fn edges_with(
 pub fn edge_cursor(ctx: &Context, direction: ResizeDirection) {
     ctx.set_cursor_icon(cursor_for(direction));
 }
-

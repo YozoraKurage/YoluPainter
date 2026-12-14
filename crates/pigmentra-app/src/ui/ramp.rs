@@ -675,4 +675,3 @@ pub fn curve_editor(
     curve::curve_editor(ui, r, id_salt, ramp.value_curve(), tooltip, enabled)
         .map(|next| ramp.with_value_curve(next))
 }
-

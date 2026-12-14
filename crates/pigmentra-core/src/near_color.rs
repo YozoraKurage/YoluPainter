@@ -36,4 +36,3 @@ pub fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: ColorDistance) -> bo
         }
     }
 }
-

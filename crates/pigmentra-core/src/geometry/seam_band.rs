@@ -121,7 +121,6 @@ impl std::fmt::Debug for SeamBand {
     }
 }
 
-
 impl SeamBand {
     pub fn width(&self) -> u32 {
         self.width

@@ -230,4 +230,3 @@ pub fn slot_image(
         }
     }
 }
-

@@ -178,5 +178,3 @@ fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Option<
         preview: true,
     })
 }
-
-

@@ -754,4 +754,3 @@ fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -> St
     }
     text
 }
-

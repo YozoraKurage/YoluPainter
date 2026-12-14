@@ -698,4 +698,3 @@ pub(super) fn box_blur_at(
         Level::Scalar => None,
     }
 }
-

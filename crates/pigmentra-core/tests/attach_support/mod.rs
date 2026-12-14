@@ -1,5 +1,4 @@
 //! 効果の試験のツール: 人工の文書・メッシュマップ・画像・乱数。実データは使わない。
-#![allow(dead_code)]
 use pigmentra_core::generator::{MapKind, MapState};
 use pigmentra_core::{
     BrushSettings, Channel, Document, EffectInputs, ImageColorSpace, ImageId, ImageInput, LayerId,

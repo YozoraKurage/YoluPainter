@@ -1013,5 +1013,3 @@ fn set_grid(ui: &mut Ui, view: Rect, set: &Palette) -> Option<[u8; 3]> {
     ui.data_mut(|d| d.insert_temp(offset_id, offset));
     chosen
 }
-
-

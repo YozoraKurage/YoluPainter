@@ -153,4 +153,3 @@ pub fn adopt_kinds(settings: &mut MeshBakeSettings, loaded: &[MeshMapKind], keep
         settings.maps = kinds;
     }
 }
-

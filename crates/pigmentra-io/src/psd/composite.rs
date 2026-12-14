@@ -199,4 +199,3 @@ fn adjust(
     // 合成モードと量の混ぜは core の調整レイヤーと同じ式
     mix_rgb(c, Rgba8::new(rgb[0], rgb[1], rgb[2], c.a), amount, mode(m))
 }
-

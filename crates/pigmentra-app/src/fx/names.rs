@@ -618,4 +618,3 @@ pub fn trim(v: f64, places: usize) -> String {
     }
     s
 }
-

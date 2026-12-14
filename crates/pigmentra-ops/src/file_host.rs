@@ -640,4 +640,3 @@ impl OpHost for FileHost {
         }))
     }
 }
-

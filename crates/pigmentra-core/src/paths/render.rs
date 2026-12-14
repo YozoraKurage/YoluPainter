@@ -422,4 +422,3 @@ fn curve(p: [CanvasPoint; 4], t: f64) -> (f64, f64) {
     };
     (f(p.map(|p| p.x)), f(p.map(|p| p.y)))
 }
-

@@ -462,4 +462,3 @@ fn allows_break(prev: char, next: char) -> bool {
     }
     is_cjk(prev) || is_cjk(next)
 }
-

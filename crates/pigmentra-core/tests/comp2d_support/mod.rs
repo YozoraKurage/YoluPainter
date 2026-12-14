@@ -1,5 +1,4 @@
 //! 2D の合成の速さの試験が共有する、乱数の文書の組み立て（`mod comp2d_support;` で読む）。
-#![allow(dead_code)]
 
 use pigmentra_core::{
     AdjustmentSettings, BlendMode, Channel, Document, LayerId, LayerKind, Rgba8, TileCoord,

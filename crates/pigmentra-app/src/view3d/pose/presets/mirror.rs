@@ -144,4 +144,3 @@ pub fn mirror_path<S: AsRef<str>>(path: &[S]) -> Option<Vec<String>> {
         .collect();
     changed.then_some(out)
 }
-

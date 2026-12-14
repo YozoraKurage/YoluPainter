@@ -117,4 +117,3 @@ impl Rig {
         out
     }
 }
-

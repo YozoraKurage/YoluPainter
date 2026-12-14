@@ -46,7 +46,6 @@ pub(crate) enum Level {
 }
 
 impl Level {
-
     fn from_u8(v: u8) -> Level {
         match v {
             #[cfg(target_arch = "x86_64")]
@@ -131,7 +130,6 @@ pub(crate) fn level() -> Level {
         v => Level::from_u8(v),
     }
 }
-
 
 /// f64 のレーン（AVX2 は 4 本、SSE4.1・NEON は 2 本）の演算。メソッドはどれも `#[inline(always)]` で、`#[target_feature]` 付きの入口の中で
 /// 1 つの関数に畳まれる。比較は Rust の f64 の比較と同じ（NaN は偽）で、`min`・`max` は `if a < b { a } else { b }`・`if a > b { a } else { b }`。
@@ -249,6 +247,3 @@ mod lanes32;
 pub(crate) use lanes32::{clamp01_32, to_byte32, Lanes32, Scalar1};
 #[cfg(target_arch = "x86_64")]
 pub(crate) use lanes32::{Avx2x8, Sse41x4};
-
-
-

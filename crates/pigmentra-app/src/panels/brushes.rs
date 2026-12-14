@@ -916,4 +916,3 @@ pub(super) fn sizes_body(ui: &mut Ui, app: &mut AppState, area: Rect) {
         let _ = response.on_hover_text(label);
     }
 }
-

@@ -5,46 +5,10 @@
 //! プロセス全体の状態（rayon の全体のプール・ウィンドウの貸し出し・環境変数）を変える・数える試験は、束に入れず `tests/` の直下に 1 ファイル 1 本の
 //! 実行ファイルで置く（`threads.rs`・`window_lease.rs`・`windowpos.rs`）。新しい試験は、該当する束のフォルダにファイルを足し、この `main.rs` に `mod` を 1 行足す（`bundle_layout` が足し忘れを見つける）。
 #[path = "../common/mod.rs"]
+#[allow(dead_code)] // 4 本の束で共有する（束ごとに使う部品が違う）
 mod common;
 
-mod automation;
-mod bigdoc;
-mod brush_import;
-mod brush_list;
-mod bucket;
-mod bundle_layout;
-mod colorsets;
-mod dialog_parent;
-mod dialog_places;
-mod disk_cache;
-mod effects;
-mod fillfx;
-mod frame_pacing;
-mod ftl_keys;
-mod guide_keys;
-mod island_variation;
-mod layer_sets;
-mod liltoon_io;
 mod livelink_files;
-mod mcp_server;
-mod new_layer_position;
-mod no_developer_words;
-mod no_instruction_text;
-mod no_literal_pick;
-mod notice_rules;
-mod overlap_uv;
-mod pose_saved;
-mod pose_takes;
-mod procedural;
-mod recovery;
-mod reference_lines;
-mod save_background;
-mod saved_selections;
-mod starter_document;
-mod symmetry_seeds;
-mod tmp_cleanup;
-mod tool_layout;
-mod uv_topology;
 
 /// 画面の外枠（`PigmentraApp`）を直に持つテスト（ウィンドウを作らずフレームを回す）も、AppState の欄を運転の口で読み書きする。
 impl common::drive::Drive for pigmentra_app::PigmentraApp {

@@ -414,4 +414,3 @@ pub(crate) fn direction_degrees(d: DVec2) -> f64 {
     }
     d.y.atan2(d.x).to_degrees()
 }
-

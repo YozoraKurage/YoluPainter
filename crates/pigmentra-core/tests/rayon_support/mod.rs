@@ -1,5 +1,4 @@
 //! rayon を使う仕事の固まり（デッドロック）の試験のツール: 継ぎ目の多いモデル（人工データ）・スレッド数を選べるプール・時間切れで落とす実行。
-#![allow(dead_code)]
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::Arc;
 use std::time::Duration;

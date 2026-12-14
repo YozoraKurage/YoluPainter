@@ -582,4 +582,3 @@ impl<F: Fn(Rgba8) -> bool> MatchTiles<'_, F> {
         Ok(r)
     }
 }
-

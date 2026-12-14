@@ -233,4 +233,3 @@ pub(crate) fn f64_max(a: f64, b: f64) -> f64 {
         b
     }
 }
-

@@ -103,4 +103,3 @@ pub fn sweep(ctx: &Context) {
         .0
         .retain(|_, held| held.owner.strong_count() > 0);
 }
-

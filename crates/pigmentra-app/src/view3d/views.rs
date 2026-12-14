@@ -327,4 +327,3 @@ pub fn tab_title(app: &AppState, id: ViewId) -> String {
         &[("name", &name), ("shading", &shading)],
     )
 }
-

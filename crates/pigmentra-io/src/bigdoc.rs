@@ -946,4 +946,3 @@ impl SetDocument {
         ))
     }
 }
-

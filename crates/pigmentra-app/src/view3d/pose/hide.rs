@@ -368,4 +368,3 @@ pub fn delete_preset(app: &mut AppState, id: u32) {
         );
     }
 }
-

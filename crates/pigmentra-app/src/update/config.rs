@@ -100,4 +100,3 @@ pub fn save(path: &Path, stored: &Stored) -> io::Result<()> {
     std::fs::create_dir_all(parent)?;
     pigmentra_io::atomic::replace_bytes(path, text.as_bytes())
 }
-

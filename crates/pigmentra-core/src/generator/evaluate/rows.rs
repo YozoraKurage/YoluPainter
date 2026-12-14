@@ -1041,4 +1041,3 @@ pub(super) fn mix<B: Op>(s: f64, v: f64, strength: f64) -> f64 {
         s + (c - s) * strength
     }
 }
-

@@ -281,4 +281,3 @@ impl TexelMetric {
             .sqrt()
     }
 }
-

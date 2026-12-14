@@ -1501,4 +1501,3 @@ fn solid_block(c: [u8; 3]) -> Vec<u8> {
     }
     w
 }
-

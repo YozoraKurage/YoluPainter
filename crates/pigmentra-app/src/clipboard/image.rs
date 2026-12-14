@@ -62,4 +62,3 @@ pub fn fingerprint(image: &ClipImage) -> u64 {
     }
     hasher.finish()
 }
-

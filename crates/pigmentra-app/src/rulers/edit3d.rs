@@ -534,4 +534,3 @@ pub fn special_constraint(
         RulerKind::Line | RulerKind::Symmetry => None,
     }
 }
-

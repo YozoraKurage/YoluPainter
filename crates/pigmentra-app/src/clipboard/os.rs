@@ -316,4 +316,3 @@ fn classify(error: arboard::Error) -> OsClipboardError {
         _ => OsClipboardError::Unavailable,
     }
 }
-

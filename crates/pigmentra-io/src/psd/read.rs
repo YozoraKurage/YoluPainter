@@ -2158,4 +2158,3 @@ fn solid(mut r: Reader, s: &mut State, start: usize, len: usize) -> Result<Optio
         }
     }
 }
-

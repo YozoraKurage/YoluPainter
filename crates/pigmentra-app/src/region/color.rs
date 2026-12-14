@@ -45,7 +45,6 @@ pub fn check(cancel: &AtomicBool) -> Result<(), CoreError> {
     }
 }
 
-
 /// 近い色か（式は core の [`pigmentra_core::near_color::similar`]。赤の平均に応じて重みを変える整数の知覚近似、アルファ差は独立した上限）。
 fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: Distance) -> bool {
     pigmentra_core::near_color::similar(a, b, tolerance, distance)
@@ -434,4 +433,3 @@ pub fn compute(
     check(cancel)?;
     Ok(result)
 }
-

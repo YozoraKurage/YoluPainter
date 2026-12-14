@@ -196,4 +196,3 @@ pub fn grabbed(app: &AppState) -> Option<(LayerId, Ruler)> {
     let grab = drag.grab.as_ref()?;
     Some((grab.owner, dragged_ruler(&app.rulers, drag)))
 }
-

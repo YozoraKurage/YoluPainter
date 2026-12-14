@@ -548,4 +548,3 @@ fn box_of(a: DVec2, b: DVec2, corner: f64) -> Result<Option<(DVec2, DVec2)>, Sur
     let half = (hi - lo) * 0.5;
     Ok((half.x > 0.0 && half.y > 0.0).then_some(((lo + hi) * 0.5, half)))
 }
-

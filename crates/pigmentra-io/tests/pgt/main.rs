@@ -7,32 +7,4 @@
 #[path = "../legacy_layout/mod.rs"]
 mod legacy_layout;
 
-mod adjust_bridge;
-mod anti_alias_bridge;
-mod bake_priority_bridge;
-mod bundle_layout;
-mod compatibility;
-mod core_bridge;
 mod effects_bridge;
-mod filters_v28;
-mod format_doc;
-mod gradient_mixing_bridge;
-mod image_generator;
-mod layer_locks;
-mod layer_sets_bridge;
-mod look;
-mod m2_bridge;
-mod manual_id_colors;
-mod materials;
-mod multi_materials;
-mod nesting_native;
-mod path_lists_bridge;
-mod path_pressure;
-mod point_gradient_bridge;
-mod procedural_bridge;
-mod rejection;
-mod rulers_bridge;
-mod saved_selections;
-mod seams_bridge;
-mod selection;
-mod text_bridge;

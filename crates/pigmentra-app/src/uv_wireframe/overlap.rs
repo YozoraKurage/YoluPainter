@@ -480,4 +480,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::AfterRecovery, AppState::poll_uv_overlap)),
     ..Feature::new("uv.overlap")
 };
-

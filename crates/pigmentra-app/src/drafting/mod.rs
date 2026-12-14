@@ -311,4 +311,3 @@ pub(crate) const FEATURE: Feature = Feature {
     }),
     ..Feature::new("drafting")
 };
-

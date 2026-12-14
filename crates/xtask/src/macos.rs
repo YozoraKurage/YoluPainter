@@ -467,4 +467,3 @@ pub(crate) fn bundle() -> Result<()> {
     println!("配布物: {}", destination.display());
     Ok(())
 }
-

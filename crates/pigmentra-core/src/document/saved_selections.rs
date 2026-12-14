@@ -209,4 +209,3 @@ impl Document {
         self.saved_selections = if backwards { old.clone() } else { new.clone() };
     }
 }
-

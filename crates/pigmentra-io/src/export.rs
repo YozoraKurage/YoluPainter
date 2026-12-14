@@ -653,4 +653,3 @@ fn write_template_inner(
         padding,
     })
 }
-

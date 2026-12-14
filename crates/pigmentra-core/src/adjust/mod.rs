@@ -577,4 +577,3 @@ impl AdjustKernel {
         mix_rgb(below, adjusted, amount, mode)
     }
 }
-

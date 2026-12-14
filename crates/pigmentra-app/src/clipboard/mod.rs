@@ -435,4 +435,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_clipboard)),
     ..Feature::new("clipboard")
 };
-

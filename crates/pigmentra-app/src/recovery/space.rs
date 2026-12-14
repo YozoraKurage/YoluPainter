@@ -108,4 +108,3 @@ fn probe_system(path: &Path) -> Option<DiskSpace> {
     let _ = existing_ancestor(path);
     None
 }
-

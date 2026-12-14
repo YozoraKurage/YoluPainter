@@ -300,4 +300,3 @@ fn decode(bytes: &[u8]) -> Option<Cached> {
         rgba,
     })
 }
-

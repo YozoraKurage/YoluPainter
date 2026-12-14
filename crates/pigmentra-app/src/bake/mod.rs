@@ -1507,4 +1507,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeDroppedPsds, AppState::poll_bake)),
     ..Feature::new("bake")
 };
-

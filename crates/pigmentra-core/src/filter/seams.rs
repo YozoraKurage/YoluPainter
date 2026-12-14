@@ -327,4 +327,3 @@ fn restore_outside(
         }
     }
 }
-

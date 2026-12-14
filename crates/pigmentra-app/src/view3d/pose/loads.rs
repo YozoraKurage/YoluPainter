@@ -72,5 +72,3 @@ impl Drop for Finished {
         self.0.store(true, Ordering::Release);
     }
 }
-
-

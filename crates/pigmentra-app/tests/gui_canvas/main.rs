@@ -5,6 +5,7 @@
 //! （製品のスレッドで GPU の確認・ベイクをする、`common::canvas_device` など）は、先頭で `common::gpu_thread::lease()` を取る。GPU の装置は `common::shared_gpu` の共用を使う。
 //! 新しい試験は、該当する束のフォルダにファイルを足し、この `main.rs` に `mod` を 1 行足す（`headless/bundle_layout.rs` が足し忘れを見つける）。
 #[path = "../common/mod.rs"]
+#[allow(dead_code)] // 4 本の束で共有する（束ごとに使う部品が違う）
 mod common;
 
 use egui::{pos2, Rect};
@@ -30,48 +31,6 @@ pub fn tool_props_and_canvas(h: &Harness<'_, PigmentraApp>) -> Rect {
     common::shot::group(h, Tab::ToolProperties).union(canvas)
 }
 
-mod anti_alias_ui;
-mod brush_correction;
-mod brush_import_ui;
-mod brush_menu;
-mod brush_mix;
-mod brush_rows;
-mod brush_stroke_extras;
-mod brushes;
-mod canvas_gpu;
-mod clipboard;
-mod clipping_button;
-mod clone_parity;
-mod color_adjust;
-mod color_adjust_app;
-mod curve_editor;
-mod default_layout;
 mod distribute;
-mod drafting;
-mod effects_ui;
-mod eyedrop;
 mod fillfx_gui;
-mod gestures;
-mod grunge_picker;
-mod history;
-mod image_stage_ui;
-mod layer_menu;
-mod layerops;
-mod modified_mark;
-mod pathtool;
-mod pressure_adjust;
-mod ramp_editor;
-mod ramp_panel;
-mod region;
-mod seams_ui;
-mod selection;
-mod selection_bar;
-mod selection_build;
-mod stencil;
 mod stroke_look;
-mod taper_dot;
-mod text_tool;
-mod tool_keys;
-mod tool_layout_ui;
-mod view_controls;
-mod warp;

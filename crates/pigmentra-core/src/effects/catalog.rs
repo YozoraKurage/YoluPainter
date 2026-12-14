@@ -1674,4 +1674,3 @@ impl AdjustmentSettings {
         build_adjustment(kind.id, &bag)
     }
 }
-

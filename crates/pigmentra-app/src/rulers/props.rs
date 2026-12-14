@@ -781,4 +781,3 @@ fn center_buttons(
         }
     }
 }
-

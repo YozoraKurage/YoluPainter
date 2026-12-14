@@ -154,4 +154,3 @@ pub fn display_eval(c: [DVec3; 4], t: f64) -> DVec3 {
     let s = 1.0 - t;
     c[0] * (s * s * s) + c[1] * (3.0 * s * s * t) + c[2] * (3.0 * s * t * t) + c[3] * (t * t * t)
 }
-

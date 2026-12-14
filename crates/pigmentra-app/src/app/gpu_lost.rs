@@ -207,4 +207,3 @@ impl PigmentraApp {
         self.state.is_saving()
     }
 }
-

@@ -52,4 +52,3 @@ pub fn mix_rgb(below: Rgba8, over: Rgba8, amount: f64, mode: BlendMode) -> Rgba8
 pub fn fade(backdrop: Rgba8, inner: Rgba8, amount: f64) -> Rgba8 {
     rows::fade_pixel(backdrop, inner, amount)
 }
-

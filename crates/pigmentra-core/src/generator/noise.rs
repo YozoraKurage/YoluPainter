@@ -240,4 +240,3 @@ pub(super) fn fractal_pixel(p: [f64; 3], seeds: [u32; 4]) -> f64 {
         fractal(p, seeds, &mut state.1)
     })
 }
-

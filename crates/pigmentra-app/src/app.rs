@@ -3080,4 +3080,3 @@ impl eframe::App for PigmentraApp {
         egui::Rgba::from(t::WINDOW_BG).to_array()
     }
 }
-

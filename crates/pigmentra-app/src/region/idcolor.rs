@@ -465,4 +465,3 @@ pub fn parse_rgb(s: &str) -> Option<u32> {
 pub fn manual_state_line(lang: Lang, count: usize) -> Option<String> {
     (count > 0).then(|| lang.f("region-n-manual-colors", &[("count", &Count(count))]))
 }
-

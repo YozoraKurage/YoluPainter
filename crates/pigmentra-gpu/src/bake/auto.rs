@@ -278,4 +278,3 @@ pub fn bake_mesh_maps(
         },
     ))
 }
-

@@ -113,4 +113,3 @@ pub fn decode(bytes: &[u8]) -> Result<BrushTip, StoreError> {
     }
     BrushTip::new(&name, width, height, alpha).map_err(|_| bad())
 }
-

@@ -14,4 +14,3 @@ pub struct Outbox {
     /// 小さな知らせの出し方の状態（どの文をいつから出したか・消したか）。描くのは `toast::show`。
     pub toast: crate::toast::Toast,
 }
-

@@ -299,4 +299,3 @@ pub fn paint_squares(
         painter.rect_filled(square, 0.0, fill);
     }
 }
-

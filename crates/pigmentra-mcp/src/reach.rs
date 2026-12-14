@@ -59,4 +59,3 @@ pub fn no_reply(timeout: Duration) -> OpError {
         format!("No reply from the running Pigmentra within {} s (it is unknown whether the command ran)", timeout.as_secs_f64()),
     )
 }
-

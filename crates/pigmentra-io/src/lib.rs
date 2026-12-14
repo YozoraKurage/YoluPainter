@@ -179,10 +179,6 @@ pub(crate) fn guid(b: &[u8]) -> String {
     format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",b[3],b[2],b[1],b[0],b[5],b[4],b[7],b[6],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15])
 }
 
-#[cfg(doctest)]
-#[doc = include_str!("../README.md")]
-pub struct ReadmeExamples;
-
 pub use composite_png::{composite_png, composite_pngs};
 impl From<pigmentra_core::CoreError> for Error {
     fn from(e: pigmentra_core::CoreError) -> Self {

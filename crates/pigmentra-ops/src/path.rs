@@ -79,4 +79,3 @@ impl PathPolicy {
         Ok(out)
     }
 }
-

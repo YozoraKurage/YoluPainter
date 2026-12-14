@@ -262,7 +262,6 @@ impl CpuCanvas {
             .and_then(|p| p.texture.as_ref().map(|t| t.id()))
     }
 
-
     /// 今の画素の角を見せる補間か。
     pub(super) fn is_nearest(&self) -> bool {
         self.nearest
@@ -862,4 +861,3 @@ pub(super) fn quad(
     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
     painter.add(Shape::mesh(mesh));
 }
-

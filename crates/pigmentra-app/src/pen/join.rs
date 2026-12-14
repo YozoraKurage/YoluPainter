@@ -265,4 +265,3 @@ impl crate::state::AppState {
             || (self.canvas.nav_button.is_some() && !pen_view(&self.canvas.pen_press))
     }
 }
-

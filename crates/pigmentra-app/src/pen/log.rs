@@ -209,4 +209,3 @@ pub fn move_line(site: Site, pos: Pos2, previous: Pos2, nav: &str, applied: bool
         site.pen_frame
     )
 }
-

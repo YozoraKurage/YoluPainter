@@ -1799,4 +1799,3 @@ pub(crate) fn read_sut(
     }
     Ok(set)
 }
-

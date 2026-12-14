@@ -1879,4 +1879,3 @@ pub(crate) fn mask_reveals(app: &AppState, layer: LayerId, erase: bool) -> bool 
         .is_some_and(|m| m.inverted());
     erase == inverted
 }
-

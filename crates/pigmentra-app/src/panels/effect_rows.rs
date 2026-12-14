@@ -648,4 +648,3 @@ fn anchor_row(
         }
     }
 }
-

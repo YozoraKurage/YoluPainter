@@ -887,4 +887,3 @@ pub fn edge_white(display: &super::display::Display) -> f32 {
     }
     hi
 }
-

@@ -83,4 +83,3 @@ pub fn owner(c: &PressCtx) -> Owner {
     }
     Owner::Ignored
 }
-

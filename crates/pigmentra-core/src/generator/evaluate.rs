@@ -597,4 +597,3 @@ pub fn evaluate(
         inactive: g.inactive.clone(),
     })
 }
-

@@ -1125,4 +1125,3 @@ fn names_the_same_file(file: &File, path: &Path) -> bool {
 fn names_the_same_file(_: &File, _: &Path) -> bool {
     true
 }
-

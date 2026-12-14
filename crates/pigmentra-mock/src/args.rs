@@ -154,4 +154,3 @@ fn parse_size(text: &str) -> Result<[f32; 2], String> {
     };
     Ok([side(w).ok_or_else(bad)?, side(h).ok_or_else(bad)?])
 }
-

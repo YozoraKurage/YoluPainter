@@ -217,7 +217,6 @@ impl Row {
     }
 }
 
-
 /// `Node` の 1 行。
 #[derive(Debug)]
 pub(super) struct Node {
@@ -632,4 +631,3 @@ impl Variants<'_> {
         Ok(Some(Row { cells }))
     }
 }
-

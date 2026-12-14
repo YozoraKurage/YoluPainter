@@ -60,10 +60,8 @@ impl RowAmount<'_> {
 /// Normal のチャンネルの核（`crate::normal`）も同じ判定を使う。
 #[inline(always)]
 pub(crate) fn simd_step(step: usize) -> bool {
-    let simd = step == 0 || step == 4;
-    simd
+    step == 0 || step == 4
 }
-
 
 // ───────── N 画素の式（レーンの核。画素ごとの関数も 1 本のレーンでこれを呼ぶ） ─────────
 
@@ -624,4 +622,3 @@ unsafe fn fade_row_sse41(res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
 unsafe fn fade_row_neon(res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
     fade_row_lanes::<Neonx4>(res, inner, amount)
 }
-

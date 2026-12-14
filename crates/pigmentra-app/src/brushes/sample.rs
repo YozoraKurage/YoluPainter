@@ -646,4 +646,3 @@ impl SampleCache {
         Some(handle.id())
     }
 }
-

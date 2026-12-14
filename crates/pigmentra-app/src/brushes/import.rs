@@ -633,4 +633,3 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_brush_import)),
     ..Feature::new("brushes.import")
 };
-

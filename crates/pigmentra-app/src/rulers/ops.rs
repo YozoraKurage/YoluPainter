@@ -294,4 +294,3 @@ pub fn new_ruler(
 ) -> Ruler {
     configure_new(state, Ruler::canvas(RulerId(1), state.kind, a, b))
 }
-

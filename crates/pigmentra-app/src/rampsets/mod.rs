@@ -219,4 +219,3 @@ impl RampSets {
         self.selected = None;
     }
 }
-

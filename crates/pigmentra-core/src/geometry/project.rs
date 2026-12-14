@@ -2293,4 +2293,3 @@ fn taylor_sin(x: f64) -> f64 {
     }
     sum
 }
-

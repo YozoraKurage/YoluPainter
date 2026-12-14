@@ -133,4 +133,3 @@ pub fn default_tip(lang: crate::lang::Lang, mode: crate::mode::EditorMode) -> St
         &[crate::shortcuts::key_in("color.default", mode)],
     )
 }
-

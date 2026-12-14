@@ -2508,4 +2508,3 @@ fn resized_note(lang: Lang, material: &SmartMaterial, resampled: bool) -> String
         Lang::ZhTw => format!("，由 {}×{} 調整大小", material.width(), material.height()),
     }
 }
-

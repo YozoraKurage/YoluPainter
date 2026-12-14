@@ -389,4 +389,3 @@ pub fn point_width(path: &LayerPath, index: usize) -> Option<f64> {
         LayerPath::Surface(s) => s.points.get(index).map(Pt::width),
     }
 }
-

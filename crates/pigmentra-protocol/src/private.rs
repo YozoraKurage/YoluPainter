@@ -241,8 +241,6 @@ mod win {
         Ok(out)
     }
 
-
-
     /// 自分だけに全部を許す、保護した（受け継がない）DACL の SDDL。inherit はフォルダの中へ受け継がせる印。
     pub fn private_sddl(inherit: bool) -> io::Result<String> {
         let sid = user_sid()?;
@@ -304,5 +302,3 @@ mod win {
         }
     }
 }
-
-

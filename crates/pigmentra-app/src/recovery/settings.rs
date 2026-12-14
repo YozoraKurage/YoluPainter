@@ -261,4 +261,3 @@ impl RecoverySettings {
         pigmentra_io::atomic::replace_bytes(path, text.as_bytes())
     }
 }
-

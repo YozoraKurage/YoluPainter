@@ -277,4 +277,3 @@ fn paint(
         Stroke::new(1.5, if hot { Color32::WHITE } else { t::TEXT_DIM }),
     );
 }
-

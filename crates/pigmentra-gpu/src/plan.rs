@@ -835,4 +835,3 @@ pub(crate) fn evaluated_tile_bound(doc: &Document, channel: Channel, slot: &Slot
         None => total,
     }
 }
-

@@ -85,4 +85,3 @@ impl std::fmt::Display for Text {
         f.write_str(&self.en)
     }
 }
-

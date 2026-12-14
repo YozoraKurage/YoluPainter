@@ -547,4 +547,3 @@ fn run_ops(app: &mut AppState, json: &str) {
         }
     }
 }
-

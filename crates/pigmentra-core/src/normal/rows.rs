@@ -521,4 +521,3 @@ pub(crate) fn fade_row_at(level: Level, res: &mut [u8], inner: &[u8], amount: Ro
         Level::Scalar => unsafe { fade_row_lanes::<Scalar1>(res, inner, amount) },
     }
 }
-

@@ -207,4 +207,3 @@ impl<'a> Iterator for Stream<'a> {
         Some(Item::Event { event, time })
     }
 }
-
