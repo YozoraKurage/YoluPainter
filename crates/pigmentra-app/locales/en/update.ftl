@@ -36,3 +36,6 @@ update-update-tip = Update
 update-downloaded-tip = Downloaded
 update-unsaved-changes-tip = Unsaved changes
 update-close-window-tip = Close Window
+update-current-version = Current version: { $version }
+update-downloads-the-installer-tip = Downloads and checks the installer. You choose when to restart
+update-opens-the-release-page-tip = Opens the release page in your browser

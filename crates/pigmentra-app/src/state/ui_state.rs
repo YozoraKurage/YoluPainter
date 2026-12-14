@@ -67,6 +67,7 @@ pub struct UiState {
     /// 更新の初回の問いのウィンドウと、更新の準備のウィンドウの位置（`update::window`）。
     pub update_ask_offset: egui::Vec2,
     pub update_ready_offset: egui::Vec2,
+    pub update_offer_offset: egui::Vec2,
     /// 書き出しの置き換えの確かめと、書き終えた結果のウィンドウの位置（`windows`）。
     pub export_confirm_offset: egui::Vec2,
     pub export_report_offset: egui::Vec2,

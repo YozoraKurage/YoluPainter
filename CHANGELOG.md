@@ -2,6 +2,20 @@
 
 > Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (v0.4.0) and has merged its changes up to v0.7.0. Sections titled "YoluPainter x.y.z" below document the upstream YoluPainter history.
 
+## Unreleased
+
+### English
+
+- **Update window**: When you check for updates from the Help menu and a newer version exists, a window shows the new and current versions and lets you update or choose Later. Opening About Pigmentra shows it again. The check at startup still only marks the Help menu.
+
+### 正體中文
+
+- **更新視窗**：從「說明」選單檢查更新且有新版本時，會出現視窗並列出新版本與目前版本，可選擇更新或「稍後」。開啟「關於 Pigmentra」時也會再次顯示。啟動時的檢查仍只在「說明」選單上加上標記。
+
+### 日本語
+
+- **更新のウィンドウ**：ヘルプのメニューから更新を確かめて新しい版があると、新しい版と今の版を並べたウィンドウが開き、更新するか「あとで」を選べます。「Pigmentra について」を開いたときもまた出ます。起動時の確かめは、これまでどおりヘルプのメニューに印を付けるだけです。
+
 ## 0.2.0
 
 ### English

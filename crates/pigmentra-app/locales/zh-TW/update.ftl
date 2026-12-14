@@ -36,3 +36,6 @@ update-update-tip = 更新
 update-downloaded-tip = 已下載
 update-unsaved-changes-tip = 有尚未儲存的變更
 update-close-window-tip = 關閉視窗
+update-current-version = 目前版本：{ $version }
+update-downloads-the-installer-tip = 下載並驗證安裝程式，之後再選擇何時重新啟動
+update-opens-the-release-page-tip = 在瀏覽器中開啟發行頁面

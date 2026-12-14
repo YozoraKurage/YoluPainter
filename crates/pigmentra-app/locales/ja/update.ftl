@@ -36,3 +36,6 @@ update-update-tip = 更新
 update-downloaded-tip = ダウンロード済み
 update-unsaved-changes-tip = 保存していない変更があります
 update-close-window-tip = ウィンドウを閉じる
+update-current-version = 今の版: { $version }
+update-downloads-the-installer-tip = インストーラーを落として確かめます。再起動はあとで選べます
+update-opens-the-release-page-tip = リリースのページをブラウザーで開きます

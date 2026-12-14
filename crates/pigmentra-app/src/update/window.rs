@@ -1,4 +1,5 @@
-//! 更新のウィンドウ 2 つ: 初回の問い（起動時に更新を確かめるか）と、ダウンロードが済んだあとの準備（更新して再起動するか）。
+//! 更新のウィンドウ 3 つ: 初回の問い（起動時に更新を確かめるか）と、手で確かめて見つけた新しい版（更新するか）と、ダウンロードが済んだあとの
+//! 準備（更新して再起動するか）。
 //! ウィンドウには、名前・状態・短い理由だけを書く。説明はボタンのツールチップに置く。
 
 use crate::state::{Action, AppState};
@@ -13,6 +14,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
     if app.services.update.is_asking() {
         ask(ctx, app);
     }
+    if app.services.update.is_offer_open() {
+        offer(ctx, app);
+    }
     if app.services.update.is_ready_open() {
         ready(ctx, app);
     }
@@ -21,6 +25,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
 /// ウィンドウの名前（`windows::window_rect` で矩形を引く名前）。
 pub const ASK: &str = "update-ask";
 pub const READY: &str = "update-ready";
+pub const OFFER: &str = "update-offer";
 
 fn ask(ctx: &egui::Context, app: &mut AppState) {
     let lang = app.lang;
@@ -53,6 +58,59 @@ fn ask(ctx: &egui::Context, app: &mut AppState) {
     match reply {
         Some(Reply::Button(1)) => app.apply(Action::Update(UpdateAction::Answer(true))),
         Some(_) => app.apply(Action::Update(UpdateAction::Answer(false))),
+        None => {}
+    }
+}
+
+/// 新しい版: 見つけた版と今の版を並べ、「あとで」か、更新（インストーラーを落とす・リリースのページを開く）を選ぶ。
+fn offer(ctx: &egui::Context, app: &mut AppState) {
+    let lang = app.lang;
+    let update = &app.services.update;
+    let (Some(offer), Some(install)) = (update.offer(), update.install_label(lang)) else {
+        return;
+    };
+    let tooltip = match update.mode() {
+        crate::update::Mode::Installer => lang.t("update-downloads-the-installer-tip"),
+        crate::update::Mode::Page => lang.t("update-opens-the-release-page-tip"),
+    };
+    let spec = ListSpec {
+        id: OFFER,
+        title: lang.t("update-update-tip").into(),
+        icon: "info",
+        modal: true,
+        width: 420.0,
+        summary: Some((
+            lang.f(
+                "update-pigmentra-is-available",
+                &[("version", &offer.version)],
+            ),
+            false,
+        )),
+        rows: vec![Row::text(
+            lang.f("update-current-version", &[("version", update.current())]),
+            false,
+        )],
+        buttons: vec![
+            Button {
+                label: lang.t("update-later-tip").into(),
+                primary: false,
+                tooltip: None,
+            },
+            Button {
+                label: install,
+                primary: true,
+                tooltip: Some(tooltip.into()),
+            },
+        ],
+        close_label: lang.t("update-close-window-tip").into(),
+    };
+    let mut offset = app.ui.update_offer_offset;
+    let reply = show_list(ctx, &spec, &mut offset, &mut 0.0);
+    app.ui.update_offer_offset = offset;
+    // 閉じる・Esc は「あとで」（ヘルプのメニューの項目から、いつでも更新できる）
+    match reply {
+        Some(Reply::Button(1)) => app.apply(Action::Update(UpdateAction::Install)),
+        Some(_) => app.apply(Action::Update(UpdateAction::CloseOffer)),
         None => {}
     }
 }

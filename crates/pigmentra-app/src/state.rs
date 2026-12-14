@@ -1763,6 +1763,7 @@ impl AppState {
                     Source::Edit,
                     crate::usage::about_text(self.lang, env!("CARGO_PKG_VERSION")),
                 );
+                self.update_show_offer();
             }
             Action::SelectSet(uid) => {
                 if let Some(i) = self.session.sets.index_of(uid) {

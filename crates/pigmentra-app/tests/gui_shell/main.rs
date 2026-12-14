@@ -12,3 +12,4 @@ mod i18n;
 mod library;
 mod prefs;
 mod shots;
+mod update_offer;
