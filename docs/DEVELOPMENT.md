@@ -30,7 +30,7 @@ QEMU は浮動小数点の演算を IEEE どおりに再現するので、NEON �
 
 ### テストの置き方
 
-テストは 20 本だけです。統合テスト 5,476 本を 1 本ずつカバレッジ付きで回し、覆うコードが一番増える物から貪欲に 20 本を選びました（`#[ignore]`・画面の正解の画像と比べる物・計測の物は除外）。20 本で、元の全部が覆ったコードの 45.8% を覆います。単体テスト・ドキュメントのテスト（core・io・ops の `doctest = false`）はありません。
+テストは 20 本だけです。統合テスト 5,476 本を 1 本ずつカバレッジ付きで回し、覆うコードが一番増える物から貪欲に 20 本を選びました（`#[ignore]`・名前に snapshot・measure を含む物は除外）。20 本で、元の全部が覆ったコードの 45.8% を覆います。単体テスト・ドキュメントのテスト（core・io・ops の `doctest = false`）はありません。
 
 | クレート | 束（`--test <束>`） | テスト |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ cargo test -p pigmentra-app --test headless       # 画面なし（Windows・mac
 cargo test -p pigmentra-app --test gui_view3d     # 1 つの束
 ```
 
+- `fillfx_gui` と `overlap_uv_ui` は画面の正解の画像（`crates/pigmentra-app/tests/snapshots/` の 5 枚）と比べます。
 - 共通の部品（`crates/pigmentra-app/tests/common/`）は 4 本の束で共有するので、束の `main.rs` で `#[allow(dead_code)]` を付けて宣言しています。
 - **ウィンドウ（harness）は必ず `common::gpu_thread::builder()` から作ります**（ウィンドウを持つテストは貸し出しで 1 つずつ走ります。lavapipe の中で同時にデバイスを作ると落ちることがあったため）。`crates/pigmentra-gpu/tests/` の GPU テストは、デバイスを作る前に `support::gpu_lease::lease()` を呼びます。
 - **画面のテストは AppState の欄を直に触らず**、運転の口（`tests/common/drive.rs` の `Drive`）を通します。
@@ -58,7 +59,7 @@ cargo test -p pigmentra-app --test gui_view3d     # 1 つの束
 
 `.github/workflows/ci.yml` は `pull_request`・`workflow_dispatch` で起動します（同じブランチの古い実行は取り消します）。`main` への push では動かしません（main は CI を通した PR からしか変わらず、push の CI は PR の最後の CI と同じ中身をもう一度ビルドするだけになるため）。代わりに `.github/workflows/main-tested.yml` が、main の中身（ファイルの木）が PR の最後の CI を通した中身と同じで、その CI が成功しているかだけを確かめます（README の CI の印はこの結果です）。違うとき（PR のブランチが main より古いまま入った）は失敗にするので、`ci.yml` を手で動かします。main 向けの PR では、テストのジョブと並べて、配る物のビルド（`dist-plan` → `dist`。`.github/workflows/dist-build.yml`）も走ります。配布はその成果物を受け取ります（[RELEASING.md](RELEASING.md#配る物をビルドする場所と受け取る道)）。外の Actions はコミットの SHA で固定し、バージョンの名前をコメントに書いています。上げるときは、そのバージョンのタグが指すコミットを確かめてから SHA を書き換えます。
 
-- Linux のテストと静的検査（`ubuntu-24.04`）: `cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu --exclude pigmentra-mock --locked --no-fail-fast`（描画しないクレート。テストは既定の並列）、配る物のツールのテスト、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo fmt --all -- --check`。
+- Linux のテストと静的検査（`ubuntu-24.04`）: `cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu --exclude pigmentra-mock --locked --no-fail-fast`（描画しないクレート。テストは既定の並列）、配る物のツールのテスト、`cargo xtask netguard`、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo fmt --all -- --check`。
 - Linux の画面のテスト（`ubuntu-24.04`）: Xvfb と Mesa の lavapipe（`WGPU_BACKEND=vulkan`）のソフトウェア描画で、pigmentra-gpu・pigmentra-app のテストを `tools/render-tests.py` が回します。テストの実行ファイルごとの別のプロセスを 3 列に並べ（列の中は順に）、プロセスの中は `--test-threads=1` です（ウィンドウ・GPU のデバイスを同じプロセスで同時に作ると lavapipe の中で落ちることがあったため。プロセスどうしは別のデバイス）。`PIGMENTRA_REQUIRE_GPU=1` を付けるので、アダプターを取れないと GPU のテストは飛ばずに落ちます。回す間は全体で 20 分（`--time-limit`）で区切り、超えたテストはプロセスのグループごと殺して失敗にし、止まったテストの名前が分かるようにログの終わりをすぐに出します（その列の残りは「回さず」として落ちた物に並びます）。単体テストは `--lib`・`--bins`、ドキュメントのテストは `--doc` で回し、どれでも回らないテストの target（example・bench の `test = true`）があると、並べる前に止まります。手元で同じ形に回すときは `xvfb-run -a tools/render-tests.py --log-dir <フォルダ>`（`--lanes 1` で 1 本ずつ）。runner の Ubuntu のバージョンは、収録済みの正解が glibc と Mesa のバージョンに結びつくので固定しています。
 - Linux の通信の見張り（`ubuntu-24.04`。画面のテストとは別のジョブ）: 本物のアプリを `strace` の下で動かし、外への通信の試みが無いことを `tools/network-watch.py` が確かめます（[通信の見張り](#通信の見張り)の段 2）。別のジョブにしているのは、更新の確認を動かすために更新用の公開鍵（使い捨て）を組み込んで作る必要があり、その環境変数を変えると pigmentra-update と pigmentra-app を作り直すため（同じジョブに置くと、画面のテストの作った物のキャッシュが、次の回の画面のテストのビルドのやり直しになります）。キャッシュは画面のテストのジョブと共有キー（`shared-key: linux-render`）で読むだけにし（`save-if: false`）、鍵つきの物で上書きしません。xdotool が効かず場面を飛ばしたときは、終わりに `::warning::` を出します。ツールのテスト（`tools/test-network-watch.py`）は「Linux のテストと静的検査」でも回ります。
 - cargo-deny（`ubuntu-24.04`。`.github/workflows/cargo-deny.yml`）: 週 1 回（月曜 03:23 UTC）と手動だけで、毎回の CI には入れません。`deny.toml` の決まりで advisories（既知の脆弱性・取り下げられたバージョン）・bans・licenses・sources を確かめます

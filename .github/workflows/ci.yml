@@ -55,6 +55,9 @@ jobs:
           python3 tools/test-dist.py
           python3 tools/test-render-tests.py
           python3 tools/test-network-watch.py
+      - name: 通信の出口の静的な確かめ（cargo xtask netguard）
+        if: ${{ !cancelled() }}
+        run: cargo xtask netguard
       - name: Clippy（警告をエラーにする）
         if: ${{ !cancelled() }}
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -104,6 +107,29 @@ jobs:
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           xvfb-run -a python3 tools/render-tests.py --log-dir "$RUNNER_TEMP/render-logs"
+      - name: 画面の正解との差の画像を残す
+        if: failure()
+        shell: bash
+        run: |
+          # .new.png は落ちたときにだけ書かれる（画像の大きさが違う・正解の PNG が無い試験は .new.png だけで、.diff.png は
+          # 閾値を越えたときだけ）。.new.png を基準に回し、対応する .diff.png があれば一緒に写す。
+          mkdir -p "$RUNNER_TEMP/snapshot-diffs"
+          cd crates/pigmentra-app/tests/snapshots
+          for n in *.new.png; do
+            [ -e "$n" ] || continue
+            cp "$n" "$RUNNER_TEMP/snapshot-diffs/"
+            d="${n%.new.png}.diff.png"
+            if [ -e "$d" ]; then
+              cp "$d" "$RUNNER_TEMP/snapshot-diffs/"
+            fi
+          done
+      - name: 差の画像をアップロード
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: snapshot-diffs
+          path: ${{ runner.temp }}/snapshot-diffs
+          if-no-files-found: ignore
 
   # 実際の通信の見張り（tools/network-watch.py）。本物のアプリを strace の下で動かし、外への接続の試みが更新の確認の curl だけであることを見る。
   # 画面の試験のジョブと別にしているのは、更新の確認を動かすために更新用の公開鍵を組み込んで作るため: 公開鍵の環境変数を変えると pigmentra-update と
