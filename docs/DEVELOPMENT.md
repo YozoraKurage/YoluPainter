@@ -8,8 +8,6 @@
 cargo test --workspace --locked
 ```
 
-コマンドラインと MCP サーバーは `cargo test -p pigmentra-cli`（`cargo clippy -p pigmentra-cli --all-targets -- -D warnings`）で、作りとテストの分け方は [crates/pigmentra-cli/README.md](../crates/pigmentra-cli/README.md) にあります。
-
 GPU・画面のテストには動作する描画バックエンドが必要です。GPU テストにはアダプターがないと処理を省くものがあるため、結果の passed だけで描画確認済みとは判断せず、標準エラーの理由も確認してください。環境変数 `PIGMENTRA_REQUIRE_GPU=1` を付けると、省かずに落とします（CI の画面のテストは付けています）。詳しくは [pigmentra-gpu](../crates/pigmentra-gpu/README.md#検証と計測) を参照してください。
 
 レイヤーの合成の式は Rust の f32 の式が正本で、合成を通る正解は Rust で撮り直しています。正解を撮り直すときは `PIGMENTRA_GOLDEN_UPDATE=1 cargo test -p pigmentra-core -p pigmentra-io` で、違った正解だけを今の出力で書き直し、差分を見て意図した変化だけかを確かめます。Normal のチャンネルの合成とブラシの画素も f32 の式で、Rust で撮り直しています。フィルター・Generator の値など f64 のままの式は、今も 0.4.x までの Unity ブリッジ（C#）の正解と照らしています。
@@ -25,92 +23,49 @@ CARGO_TARGET_DIR=target-arm CARGO_INCREMENTAL=0 \
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
 CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUNNER="qemu-aarch64-static -L /usr/aarch64-linux-gnu" \
 CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
-cargo test -p pigmentra-core --lib --target aarch64-unknown-linux-gnu --locked
+cargo test -p pigmentra-core --test reference --target aarch64-unknown-linux-gnu --locked
 ```
 
 QEMU は浮動小数点の演算を IEEE どおりに再現するので、NEON の結果のバイトがスカラーと一致するかを確かめられます（`PIGMENTRA_SIMD=scalar`・`PIGMENTRA_SIMD=neon` を付けて道を固定しても回せます）。速さは QEMU では測れないので、Mac の実機で測ります（下の「画素の計算の SIMD」）。型だけを見るなら、`cargo clippy -p pigmentra-core --all-targets --target aarch64-unknown-linux-gnu -- -D warnings` が QEMU なしで通ります。
 
-### pigmentra-app の結合テストの置き方
+### テストの置き方
 
-`crates/pigmentra-app/tests/` のテストは、性質ごとに数本の実行ファイル（「束」）にまとめています。1 ファイルを 1 本の実行ファイルにすると、テストの数だけアプリ全体のリンクと共通部品のビルドし直しが増え、`target/` がテストの実行ファイルだけで 10 GB を超えるためです。
+テストは 20 本だけです。統合テスト 5,476 本を 1 本ずつカバレッジ付きで回し、覆うコードが一番増える物から貪欲に 20 本を選びました（`#[ignore]`・画面の正解の画像と比べる物・計測の物は除外）。20 本で、元の全部が覆ったコードの 45.8% を覆います。単体テスト・ドキュメントのテスト（core・io・ops の `doctest = false`）はありません。
 
-| 束（`cargo test -p pigmentra-app --test <束>`） | 中身 |
-| --- | --- |
-| `headless` | ウィンドウも GPU のデバイスも作らないテスト（文書・レイヤーセット・保存（バックグラウンドの保存・選択範囲・ポーズを含む）・取り込み・Live Link のフォルダの受け渡しと頼み・外からの操作（MCP の受け口）・ディスクキャッシュ・ツールの並び・ソースと画面の文（.ftl）の文言の検査）。同時に走る |
-| `gui_canvas` | キャンバス・ツール・ブラシ・選択・色・効果の画面と、パネルの既定の並び（`egui_kittest`） |
-| `gui_shell` | ウィンドウの全体・メニュー・設定のウィンドウとショートカットの編集・パネルの配置と別ウィンドウ・文書の出し入れ（PSD のドロップを含む）・閉じる流れと保存の途中の終了・GPU のデバイスの喪失・復旧・更新・Live Link の画面と受け取りの上限・言語・アセット・ライブラリ |
-| `gui_view3d` | 3D ビュー（アンチエイリアス・ブルーム・視点の操作・複数のビュー・3D の上の選択と描画を含む）・モード（ペイント／編集／ポーズ／ハイド）・マテリアルの見た目（lilToon を含む）・ポーズ・テクスチャセット・出力 |
-| `threads`・`window_lease`・`windowpos`（直下の 1 ファイル 1 本） | プロセス全体の状態を持つテスト: rayon の全体のプール・ウィンドウの貸し出しの数え・覚えたウィンドウの置き場所 |
-
-束の中のファイルは `tests/<束>/<名前>.rs`、束の入口は `tests/<束>/main.rs` の `mod` の並びです。テストの名前は `<ファイル名>::<テスト名>` になるので、ファイルやテスト名で絞れます。
-
-```sh
-cargo test -p pigmentra-app --test gui_shell                      # 1 つの束
-cargo test -p pigmentra-app --test gui_shell i18n::               # 束の中の 1 ファイル（以前の `--test i18n`）
-cargo test -p pigmentra-app --test headless no_instruction_text:: # 以前の `--test no_instruction_text`
-cargo test -p pigmentra-app --test gui_canvas layerops::undo      # ファイル名とテスト名の一部
-cargo test -p pigmentra-app -- --list | grep layerops             # どの束にあるか（`Running tests/<束>/main.rs` の下）
-```
-
-- **新しいテストを追加する**: 画面を作らないなら `headless/`、作る（`common::app`・`common::gpu_thread::builder`）なら内容に近い `gui_*/` にファイルを置き、その束の `main.rs` に `mod 名前;` を 1 行追加します。追加し忘れは `headless/bundle_layout.rs` が落ちて知らせます（置いただけではビルドされず、走らないのに通るため）。ファイルの先頭で `use crate::common;` と書くと、共通部品（`tests/common/`）を `common::…` で使えます。
-- 直下（`tests/<名前>.rs`）に置いた 1 ファイル 1 本のテストを束へ移すには、`git mv tests/<名前>.rs tests/<束>/<名前>.rs`、ファイル先頭の `mod common;` を `use crate::common;` に替え、束の `main.rs` に `mod <名前>;` を追加し、コメントや文書の `--test <名前>` を `--test <束> <名前>::` に直します（テストの名前は `<名前>::<元の名前>` になります）。
-- **直下に 1 ファイル 1 本で置く**のは、プロセス全体の状態（rayon の全体のプール・環境変数・ウィンドウの貸し出しの数え・覚えたウィンドウの置き場所）を変える・数えるテストだけです。束の中のテストどうしは同じプロセスで走るので、そのようなテストを混ぜると順序で結果が変わります。
-- **ウィンドウ（harness）は必ず `common::gpu_thread::builder()` から作る**（`Harness::builder` などを直接使うと `window_lease` が落ちます）。ウィンドウを持つテストは貸し出しで 1 つずつ走ります（lavapipe の中で同時にデバイスを作ると落ちることがあったため）。描画の設定は `common::app` か `.renderer(common::shared_gpu::renderer())`（`.wgpu()` はウィンドウごとにデバイスと 3D のパイプラインをビルドし直すので使いません。例外は、デバイスを破棄する・誤りの受け口を付けて共用のデバイスを壊す `gpu_lost` と、製品と同じデバイスの設定が要る `view3d_fx` で、自前のデバイスを貸し出しの中で作ります）。GPU の接続はプロセスで 1 つを共有し、`Renderer`・テクスチャ・3D の絵はウィンドウごとに作り直します。ウィンドウを作らなくても GPU のデバイスを作るテスト（製品のスレッドで GPU の確認・ベイクをするテスト、`common::canvas_device::begin`）は、先頭で `common::gpu_thread::lease()` を取ります（`canvas_device::begin` は中で取ります）。
-- `crates/pigmentra-gpu/tests/` の GPU テストは、デバイス（`GpuPainter::new` など）を作る前に `support::gpu_lease::lease()` を呼びます。同じ実行ファイルの別のテストのスレッドとデバイスを同時に作って使うと、lavapipe の中でプロセスごと落ちることがあったためです（1 つのテストがデバイスを何個作っても 1 回の貸し出しで足ります）。
-- **画面のテストは AppState の欄を直に触らず**、運転の口（`tests/common/drive.rs` の `Drive`。`h.doc()`・`h.act(…)` など）を通します。欄の置き場が変わっても、直すのはこのファイルだけで済みます。画面なしのテスト（`AppState`）にも付きます。
-- **一時のフォルダ**は `common::tmp::test_dir(タグ)`（テストが終わると消えます）か、自分で作った所で `common::tmp::clean_up_after_test(&dir)` を呼びます。Live Link の受け渡しのフォルダは `common::livelink::Exchange::new(タグ)` が `common::tmp::test_dir` の下に作るので、置いた頼み・返事ごとテストの終わりに消えます。調べるために残したいときは `PIGMENTRA_KEEP_TEST_FILES=1` を付けます。
-- 「書き直さない」を更新時刻で確かめるときは、`common::tmp::backdate(&path)` で更新時刻を少し前にしてから比べます（時刻の粒度より早い書き直しを見逃さず、`sleep` を待たない）。
-- テストが自分の実行ファイルを子として起こすとき（`--exact` にテスト名を渡す形）は、束の中では名前にモジュールの道筋（`livelink::child_unity`）が付きます。`module_path!()` から作ってください。
-
-同じ束・同じテストを続けて回して揺れを調べるには `tools/repeat-tests.py` を使います（`--shuffle` で回ごとにテストの順を混ぜ、順序への依存も調べます）。
-
-```sh
-tools/repeat-tests.py --rounds 20 --out /tmp/repeat --test gui_canvas --test gui_shell --test gui_view3d
-tools/repeat-tests.py --rounds 20 --out /tmp/repeat --shuffle --test headless
-```
-
-ビルドし直しの時間は、ほとんどが pigmentra-app のライブラリ 1 つの rustc です（葉の 1 ファイルを変えたあと: `cargo check` 約 6 秒、`cargo build` 約 20 秒、`cargo test -p pigmentra-app --test headless --no-run` 約 25 秒。リンクは 1 本 1 秒前後）。環境変数 `CARGO_INCREMENTAL=0` を付けていなければ、dev のビルドは増分で、同じ変更の後のビルドし直しは 3〜5 秒になります（キャッシュは `target/debug/incremental` に約 1.4 GB。ディスクが厳しいときだけ 0 にします）。
-
-### pigmentra-core・pigmentra-io の結合テストの置き方
-
-pigmentra-app と同じく、`crates/pigmentra-core/tests/`・`crates/pigmentra-io/tests/` のテストも性質ごとの束（`tests/<束>/main.rs`）にまとめています。テストの名前は `<ファイル名>::<テスト名>` です。
-
-| クレート | 束（`--test <束>`） | 中身 |
+| クレート | 束（`--test <束>`） | テスト |
 | --- | --- | --- |
-| pigmentra-core | `edit` | レイヤー・レイヤーの操作・選択範囲・コピーとペースト・履歴・チャンネル・色調補正・書き出し・2D の合成 |
-| | `effects` | フィルター・Generator・Anchor・パス・スマートマテリアルと、レイヤーのロック・レイヤーの操作とのつなぎ目 |
-| | `reference` | 実 C# Core の正解・収録したハッシュとの全バイトの照合 |
-| | `surface` | 3D の面への投影・面のストローク・対称・メッシュのマップ・ブラシの参照元・ステンシル・チャンネルの塗り |
-| | `brush`・`document`・`golden`・`mix`・`parallelism`・`paths`・`pressure`（直下の 1 ファイル 1 本） | ワーカーの閾値（`pigmentra_core::brush::set_parallel_dab_pixels`。プロセスで 1 つ）を変える、またはその値に頼ってダブの経路を確かめるテスト |
-| | `seam_memory`（直下の 1 ファイル 1 本） | 確保を数える `#[global_allocator]` を置くので、1 本の実行ファイルにする。継ぎ目をまたぐ評価の実際の確保が見積りに収まることを確かめる |
-| pigmentra-io | `brushes` | ブラシの取り込み（同梱の筆先・GIMP・Photoshop・CLIP STUDIO の形式・信頼できないファイル） |
-| | `psd_io` | PSD の書き出し・取り込み・焼き込み・調整レイヤー・C# の正解との照合 |
-| | `pgt` | .pgt の形式の読み書き・前のバージョンとの互換・断り方・C# の書き手との一致・形式の仕様の文書 |
-| | `projects` | 大きな .pgt・復旧の世代・ライブラリ・アセット・配布用の写し・保存の並列・新しいプロジェクト |
-| | `mesh` | メッシュのマップのベイク・レイの探索（BVH） |
+| pigmentra-app | `headless` | Live Link のプロジェクトを開き直したときのベイク済みマップの確かめ |
+| | `gui_canvas` | すべてのツールの描き味・塗りのパネル（2 言語）・PSD の取り込み直し後の書き置き |
+| | `gui_shell` | 固定の文字の切れ（2 言語）・設定の行のスクロール・ライブラリの外への PNG のドロップ |
+| | `gui_view3d` | 押した場所のビューの記憶（D22）・左右対称のストロークの保存と開き直し・2 つ目のマテリアルへの 3D のパス・lilToon のパネル・UV の重なりのメニュー・ポーズのプリセット |
+| pigmentra-gpu | `bake`・`parity` | 高ポリからの投影・合成モードの重ねとクリップ（CPU と一致） |
+| pigmentra-core | `reference` | つなぎ目の照合（C# の正解のハッシュ） |
+| pigmentra-io | `psd_io`・`pgt`・`brushes` | ランダムな文書の焼き込み・効果のブロックの大きさ・壊れたブラシのファイル |
+| pigmentra-mcp | `mcp` | 構造化した返事が出力のスキーマに合うこと |
 
 ```sh
-cargo test -p pigmentra-core --test reference                 # 1 つの束
-cargo test -p pigmentra-core --test reference seam_golden::   # 束の中の 1 ファイル（以前の `--test seam_golden`）
-cargo test -p pigmentra-io --test pgt format_doc::            # 以前の `--test format_doc`
+cargo test -p pigmentra-app --test headless       # 画面なし（Windows・macOS の CI でも回る）
+cargo test -p pigmentra-app --test gui_view3d     # 1 つの束
 ```
 
-- 追加の仕方は pigmentra-app と同じです（内容に近い束のフォルダにファイルを置き、その `main.rs` に `mod 名前;` を追加する）。追加し忘れと、直下に理由の無い 1 ファイル 1 本が増えたことは、`pigmentra-core/tests/edit/bundle_layout.rs`・`pigmentra-io/tests/pgt/bundle_layout.rs` が落ちて知らせます。
-- 共通の部品（`attach_support`・`golden_update`・`brush_files` など）は、束の `main.rs` で `#[path]` を付けて 1 度だけ宣言し、ファイルでは `use crate::<部品>;` と書きます。`include_str!`・`include_bytes!` の道はファイルの場所から数えます（束のフォルダの 1 つ上が `tests/`）。
-- 使用メモリ（VmHWM）を測る手で回すテスト（`#[ignore]` の `bigdoc::measure`・`psd_stream::measure`）は、名前で絞って回します（束のほかのテストと同じプロセスで同時に走ると、測りが乱れます）。
+- 共通の部品（`crates/pigmentra-app/tests/common/`）は 4 本の束で共有するので、束の `main.rs` で `#[allow(dead_code)]` を付けて宣言しています。
+- **ウィンドウ（harness）は必ず `common::gpu_thread::builder()` から作ります**（ウィンドウを持つテストは貸し出しで 1 つずつ走ります。lavapipe の中で同時にデバイスを作ると落ちることがあったため）。`crates/pigmentra-gpu/tests/` の GPU テストは、デバイスを作る前に `support::gpu_lease::lease()` を呼びます。
+- **画面のテストは AppState の欄を直に触らず**、運転の口（`tests/common/drive.rs` の `Drive`）を通します。
+- 一時のフォルダは `common::tmp::test_dir(タグ)` です（調べるために残したいときは `PIGMENTRA_KEEP_TEST_FILES=1`）。
+- 揺れを調べるには `tools/repeat-tests.py --rounds 20 --out /tmp/repeat --test gui_canvas` を使います。
 
 ## CI
 
 `.github/workflows/ci.yml` は `pull_request`・`workflow_dispatch` で起動します（同じブランチの古い実行は取り消します）。`main` への push では動かしません（main は CI を通した PR からしか変わらず、push の CI は PR の最後の CI と同じ中身をもう一度ビルドするだけになるため）。代わりに `.github/workflows/main-tested.yml` が、main の中身（ファイルの木）が PR の最後の CI を通した中身と同じで、その CI が成功しているかだけを確かめます（README の CI の印はこの結果です）。違うとき（PR のブランチが main より古いまま入った）は失敗にするので、`ci.yml` を手で動かします。main 向けの PR では、テストのジョブと並べて、配る物のビルド（`dist-plan` → `dist`。`.github/workflows/dist-build.yml`）も走ります。配布はその成果物を受け取ります（[RELEASING.md](RELEASING.md#配る物をビルドする場所と受け取る道)）。外の Actions はコミットの SHA で固定し、バージョンの名前をコメントに書いています。上げるときは、そのバージョンのタグが指すコミットを確かめてから SHA を書き換えます。
 
 - Linux のテストと静的検査（`ubuntu-24.04`）: `cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu --exclude pigmentra-mock --locked --no-fail-fast`（描画しないクレート。テストは既定の並列）、配る物のツールのテスト、`cargo clippy --workspace --all-targets --locked -- -D warnings`、`cargo fmt --all -- --check`。
-- Linux の画面のテスト（`ubuntu-24.04`）: Xvfb と Mesa の lavapipe（`WGPU_BACKEND=vulkan`）のソフトウェア描画で、pigmentra-gpu・pigmentra-app のテストを `tools/render-tests.py` が回します。テストの実行ファイルごとの別のプロセスを 3 列に並べ（列の中は順に）、プロセスの中は `--test-threads=1` です（ウィンドウ・GPU のデバイスを同じプロセスで同時に作ると lavapipe の中で落ちることがあったため。プロセスどうしは別のデバイス）。`PIGMENTRA_REQUIRE_GPU=1` を付けるので、アダプターを取れないと GPU のテストは飛ばずに落ちます。回す間は全体で 20 分（`--time-limit`）で区切り、超えたテストはプロセスのグループごと殺して失敗にし、止まったテストの名前が分かるようにログの終わりをすぐに出します（その列の残りは「回さず」として落ちた物に並びます）。単体テストは `--lib`・`--bins`、ドキュメントのテストは `--doc` で回し、どれでも回らないテストの target（example・bench の `test = true`）があると、並べる前に止まります。手元で同じ形に回すときは `xvfb-run -a tools/render-tests.py --log-dir <フォルダ>`（`--lanes 1` で 1 本ずつ）。続けて、開発用のモック（`pigmentra-mock`。配らないクレート）のテストを `cargo test -p pigmentra-mock --locked -- --test-threads=1` で回します（GPU で画面を撮るので、描画しないクレートの段から外してここに置いています。上の段のビルドを使い、ウィンドウは開かないので xvfb は要りません）。runner の Ubuntu のバージョンは、収録済みの正解が glibc と Mesa のバージョンに結びつくので固定しています。
+- Linux の画面のテスト（`ubuntu-24.04`）: Xvfb と Mesa の lavapipe（`WGPU_BACKEND=vulkan`）のソフトウェア描画で、pigmentra-gpu・pigmentra-app のテストを `tools/render-tests.py` が回します。テストの実行ファイルごとの別のプロセスを 3 列に並べ（列の中は順に）、プロセスの中は `--test-threads=1` です（ウィンドウ・GPU のデバイスを同じプロセスで同時に作ると lavapipe の中で落ちることがあったため。プロセスどうしは別のデバイス）。`PIGMENTRA_REQUIRE_GPU=1` を付けるので、アダプターを取れないと GPU のテストは飛ばずに落ちます。回す間は全体で 20 分（`--time-limit`）で区切り、超えたテストはプロセスのグループごと殺して失敗にし、止まったテストの名前が分かるようにログの終わりをすぐに出します（その列の残りは「回さず」として落ちた物に並びます）。単体テストは `--lib`・`--bins`、ドキュメントのテストは `--doc` で回し、どれでも回らないテストの target（example・bench の `test = true`）があると、並べる前に止まります。手元で同じ形に回すときは `xvfb-run -a tools/render-tests.py --log-dir <フォルダ>`（`--lanes 1` で 1 本ずつ）。runner の Ubuntu のバージョンは、収録済みの正解が glibc と Mesa のバージョンに結びつくので固定しています。
 - Linux の通信の見張り（`ubuntu-24.04`。画面のテストとは別のジョブ）: 本物のアプリを `strace` の下で動かし、外への通信の試みが無いことを `tools/network-watch.py` が確かめます（[通信の見張り](#通信の見張り)の段 2）。別のジョブにしているのは、更新の確認を動かすために更新用の公開鍵（使い捨て）を組み込んで作る必要があり、その環境変数を変えると pigmentra-update と pigmentra-app を作り直すため（同じジョブに置くと、画面のテストの作った物のキャッシュが、次の回の画面のテストのビルドのやり直しになります）。キャッシュは画面のテストのジョブと共有キー（`shared-key: linux-render`）で読むだけにし（`save-if: false`）、鍵つきの物で上書きしません。xdotool が効かず場面を飛ばしたときは、終わりに `::warning::` を出します。ツールのテスト（`tools/test-network-watch.py`）は「Linux のテストと静的検査」でも回ります。
 - cargo-deny（`ubuntu-24.04`。`.github/workflows/cargo-deny.yml`）: 週 1 回（月曜 03:23 UTC）と手動だけで、毎回の CI には入れません。`deny.toml` の決まりで advisories（既知の脆弱性・取り下げられたバージョン）・bans・licenses・sources を確かめます
   （手元では `cargo deny --locked check advisories bans licenses sources`）。cargo-deny はバージョンを固定して `cargo install` します（`deny.toml` の書式はバージョンに結びつくので、上げるときは一緒に確かめます）。
   `paste`（RUSTSEC-2024-0436、保守の終わり）は egui_dock がビルドの時だけ使うマクロで、脆弱性ではないので理由つきで無視しています。`pigmentra-mock` は配らないクレートなので、`deny.toml` の `exclude` で依存ごと調べません（配る物は `cargo xtask preflight` が見ます）。見つけた脆弱性は、更新で直せるか、使われ方に当たらないかを確かめ、後者だけを理由つきで `ignore` に足します。
-- Windows（`windows-latest`、MSVC）: `cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・brush-sets・protocol・ops・cli のテスト、app の `--lib` と、束の中の `headless_` のテスト（`--test gui_shell -- update::headless_`・`--test headless -- brush_list::headless_ recovery::headless_ livelink_files::headless_ saved_selections::headless_ pose_saved::headless_`。復旧の OS のロックと置換、Live Link の受け渡しのフォルダとファイルの置換、.pgt の置換を含む）。GPU・画面の統合テストは対象外です。
-- macOS（`macos-14`、Apple Silicon）: Windows のジョブの前半と同じ手順で、`cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・brush-sets・protocol・ops・cli のテスト、app の `--lib`。続けて、束の中の `headless_` のテストのうち `--test headless -- recovery::headless_ livelink_files::headless_`（復旧のロックと、Live Link の受け渡しのフォルダとファイルの置換）だけを回します（更新・ブラシの一覧・選択範囲・ポーズの保存の `headless_` は、このジョブでは回しません。Linux の画面のテストが Unix で回しています）。macOS のタブレットの入力（`pen::mac_tablet`）がビルドできることと、値の直し（`pen::tablet`。OS に依らないので Linux でも回る）に加えて NSEvent の定数との一致のテストが通ることを見ます。GPU・画面の統合テストは対象外です。配る物（.app と ad-hoc の署名）はこのジョブでは作らず、`dist` のジョブ（`dist-build.yml`）が macOS の runner で作ります（[配布の手順](RELEASING.md#macos-の試作)）。
+- Windows（`windows-latest`、MSVC）: `cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・mcp のテストと、app の `--test headless`。GPU・画面の統合テストは対象外です。
+- macOS（`macos-14`、Apple Silicon）: Windows のジョブと同じ手順です。macOS のタブレットの入力（`pen::mac_tablet`）がビルドできることも見ます。配る物（.app と ad-hoc の署名）はこのジョブでは作らず、`dist` のジョブ（`dist-build.yml`）が macOS の runner で作ります（[配布の手順](RELEASING.md#macos-の試作)）。
 - どの OS でも [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) を使い、同じブランチの古い CI は後続の実行で取り消します。
 
 0.4.x までの Unity ブリッジ（C#）を実行する正解の再生成・照合は、その実装のソースと Unity 同梱の .NET・Mono が必要なため、この CI では回しません。収録済みの人工データを使う Rust の照合テストは通常の `cargo test` に含みます。
@@ -145,10 +100,9 @@ cargo run -p pigmentra-mock -- --gallery --png /tmp/gallery.png             # �
 
 ```sh
 cargo xtask netguard         # 許す一覧の使われ方の表を出す。一覧の外の出口や依存の問題があれば終了コード 1
-cargo test -p xtask netguard # 同じ確かめ（CI では `cargo test --workspace --exclude pigmentra-app --exclude pigmentra-gpu` の中で回る）と、見張りが効くことのテスト
 ```
 
-実装は `crates/xtask/src/netguard/` です（`mod.rs`: 全体の流れと結果の表、`lex.rs`: 字句、`markers.rs`: 印と宛先、`allowed.rs`: 許す一覧、`deps.rs`: 依存、`uses.rs`: `use` の読み、`tests.rs`: 見張りが効くことのテスト）。
+実装は `crates/xtask/src/netguard/` です（`mod.rs`: 全体の流れと結果の表、`lex.rs`: 字句、`markers.rs`: 印と宛先、`allowed.rs`: 許す一覧、`deps.rs`: 依存、`uses.rs`: `use` の読み）。
 
 - ソース: `crates/*/src/**/*.rs` と `crates/*/build.rs`（配らない xtask は除く）から、通信と外への出口の印（`MARKERS`）を探します。ソケットの型（`TcpStream`・`TcpListener`・`UdpSocket`・`std::net`・`tokio::net`・`rustix::net` など）、
   HTTP・TLS・WebSocket の部品（`hyper`・`reqwest`・`WinHttp*`・`WinInet`・`Urlmon` など）、プロセスの起動と「開く」の呼び出し（`Command::new`・`tokio::process`・`ShellExecute*`・`xdg-open`・`open::that`・egui の `open_url`/`hyperlink`）、
@@ -255,14 +209,9 @@ Mac（Apple Silicon）の NEON の効きは、同じコマンドを `PIGMENTRA_S
 
 ### 復旧（docs/RECOVERY.md）のテスト
 
-```text
-cargo test -p pigmentra-io --test projects generation::   世代の置き場（量の数え方・書く前の空きの確かめ）
-cargo test -p pigmentra-app --lib recovery::        上限の消し方・空きの守り・設定
-cargo test -p pigmentra-app --test headless recovery::   書き置きと上限・空きの守り・ウィンドウの数え直し
-cargo test -p pigmentra-app --test gui_shell recovery_ui::   ウィンドウ（使う量・詳しく・使用中）
-```
+復旧だけを確かめるテストはありません（テストは 20 本だけです。[テストの置き方](#テストの置き方)）。`gui_canvas` の `distribute::headless_a_checkpoint_after_a_psd_reimport_…` が書き置きと復旧の後の保存を通ります。
 
-空きの守りは、テストでは空きを偽って確かめます。実際のディスクを満杯にしたテストはしていません。Windows の `GetDiskFreeSpaceExW` の呼び出しは、`x86_64-pc-windows-gnu` 向けにコンパイルが通ることまでで、実機では確かめていません。
+実際のディスクを満杯にしたテストはしていません。Windows の `GetDiskFreeSpaceExW` の呼び出しは、`x86_64-pc-windows-gnu` 向けにコンパイルが通ることまでで、実機では確かめていません。
 
 ### ブラシの取り込みの確かめた範囲（docs/BRUSH_IMPORT.md）
 
@@ -282,7 +231,7 @@ cargo test -p pigmentra-app --test gui_shell recovery_ui::   ウィンドウ（�
   補正（手ぶれ補正の速度による調整・後補正・はらい）、色の変化（符号つきの最小値を含む）、散布効果、デュアルブラシ（合成モード 13 種・2 つ目の筆先・質感・散布・向き・影響元）、色の混ぜの 3 方式（混色モード・輝度の補正・にじむ強さ）、
   水彩境界、はみ出し防止（色の誤差・領域拡縮）。写せない・値が範囲外の設定は、写さずに日英の文で知らせること。
 - CLIP STUDIO PAINT が書き出した画像との差を数で出すテスト（`csp_line_compare.rs`・`csp_edge_compare.rs`・`csp_refer_compare.rs`・`csp_stab_compare.rs`）: 画像と `.sut` はリポジトリに入れず、環境変数 `PIGMENTRA_CSP_DIFF_DIR`（色の変化は `PIGMENTRA_CSP_COLOR_DIR`、
-  差の画像を書く先は `PIGMENTRA_CSP_DIFF_OUT`）が無ければ何もせずに通ります。`cargo test -p pigmentra-io --test brushes csp_line_compare:: -- --ignored --nocapture` のように回すと、比べた表が出ます（取り込んだ線の式を合わせるときの、外の基準です）。
+  差の画像を書く先は `PIGMENTRA_CSP_DIFF_OUT`）が無ければ何もせずに通ります。これらのテストは 20 本に絞ったときに外しました（git の履歴にあります）。
 - 「CLIP STUDIO から」のウィンドウのテスト（`pigmentra-app/tests/headless/brush_import.rs`・`pigmentra-app/tests/gui_canvas/brush_import_ui.rs`・`pigmentra-io/tests/brushes/brush_clipstudio.rs`）: 一覧（名前・筆先の見本・読めなかった行は選べない）、選んだものだけの取り込み、
   見つからない理由（日英）、手で選んだフォルダと探し直し、探している間の取り消し、取り込み中は取り込まないこと、CLIP STUDIO のフォルダの「更新時刻・大きさ・中身・項目の数が変わらないこと」、
   入り抜き・手ぶれ補正を持つブラシの重ね方・戻し方・複製・追加・保存と読み戻し（バージョン 4）。

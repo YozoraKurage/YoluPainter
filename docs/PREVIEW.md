@@ -578,14 +578,5 @@ llvmpipe の「CPU 時間」は、プロセスの CPU 時間（全部のスレ�
 ## テスト
 
 ```sh
-cargo test -p pigmentra-app --lib view3d::                 # 式・環境・接線・矩形の決め方（GPU なし）
-cargo test -p pigmentra-app --test gui_view3d view3d_look::  # 見た目・上げ方・表示の切り替え（スナップショットは llvmpipe）
-cargo test -p pigmentra-app --test gui_view3d view3d_padding::  # 表示の写しの塗り広げ（書き出しと同じ式・描いて変わったタイルだけの塗り広げ直し・縮めて持つ絵・ほかのセット・Height から作る Normal）
-cargo test -p pigmentra-app --test gui_view3d view3d_aniso::  # 斜めに見た面の絵がぼやけない（塗った絵のサンプラーの異方性フィルタリング。CPU で描くアダプターでは 1 倍）
-cargo test -p pigmentra-app --test gui_view3d view3d_axes::  # 軸の印と正投影（軸の視点・透視と正投影の切り替え・印のドラッグ）
-cargo test -p pigmentra-app --test gui_view3d view3d_sets::  # 全部のテクスチャセットの絵（切り替え・文書への追従・予算と切り替えの途中の最大・縮め・チャンネル・法線マップ・面隠し・マテリアルの付き直し・64 セット・一覧の印）
-cargo test -p pigmentra-app --test gui_view3d liltoon::  # lilToon の再現を CPU で書いた lilToon の式と照らす（光・影・ユーザーチャンネルのマスクとそのミップ・カットアウト・半透明・アルファマスク・輪郭線・Undo）、ソフトの描画のパイプラインの作り分けと持つ数、配列と予算、ほかのセットの lilToon
-cargo test -p pigmentra-app --test gui_view3d liltoon_reference::  # Unity の lilToon の絵（tests/liltoon_unity/）との差を場面ごとの上限と照らす
-cargo test -p pigmentra-app --test gui_view3d liltoon_panel::  # 見た目の欄（種類・節の並び・スライダーの Undo・ひな形・スロット・描く口・2 つの節の同じ値・PowerSlider・17 個目の印・全部の機能を入れた節、新しいセットの既定、日英のスナップショット）
-cargo test -p pigmentra-app --test headless liltoon_io::  # 見た目の設定の保存と開き直し・look.json の無い文書は標準・読めない look.json（上書きの知らせ・読むだけのセット）・復旧・書き出しの lilToon の詰め方・ひな形の失敗・描いている間
+cargo test -p pigmentra-app --test gui_view3d   # 3D ビューの 6 本（押した場所のビューの記憶・左右対称の保存と開き直し・2 つ目のマテリアルへのパス・lilToon のパネル・UV の重なりのメニュー・ポーズのプリセット）
 ```

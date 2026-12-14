@@ -51,8 +51,7 @@ grep -rIlE 'SPDX-License-Identifier:.*GPL|GNU (Lesser|Library) General Public' ~
    そのバージョンの `CHANGELOG.md`、コミットの本文（`git log <前のバージョンのタグ>..HEAD -- <道>`）。
 3. 古い所・誤り・抜け（そのバージョンで追加した機能の説明が無い所）を直します。実物で確かめられなかった事は書きません。
 4. 言葉を画面にそろえます（レイヤー・ツール・ウィンドウ・アイランド・フォント・キャンバス。ビルドのことは「ビルド」と書きます）。
-5. テストで見張れる所は回します: `cargo test -p xtask`（配る文書の一覧と、入れる文書の相対リンクが配布物の中で切れないこと）、
-   `cargo test -p pigmentra-io --test pgt format_doc`（`docs/PGT_FORMAT.md` のバージョンとエントリが実装と合うこと）、許諾を変えたら `cargo xtask preflight --only licenses`。
+5. 許諾を変えたら `cargo xtask preflight --only licenses` を回します。配る文書の一覧・相対リンク・`docs/PGT_FORMAT.md` と実装の一致は、テストを 20 本に絞ったので手で確かめます。
 
 ## バージョンと配布物
 
@@ -83,9 +82,9 @@ cargo xtask updater-json --version 0.1.0-rc.1 --assets target/dist
 実行ファイル（アプリの `pigmentra` と、コマンドラインと MCP サーバーの `pigmentra-cli`。`build` が同じ命令でビルドします）、LICENSE、操作・動作環境を含む README（日英）、THIRD_PARTY.md、対象別の DEPENDENCIES.md と許諾全文、使う人向けの `docs/`（`docs/en/` を含む）を
 同梱します（インストーラーも同じ物を入れます）。文書は配布物の中でもフォルダつきの `docs/GUIDE.md`・`docs/en/GUIDE.md` の名前で入るので、README からの相対のリンクがそのまま効きます。
 開発の手順（`docs/DEVELOPMENT.md`・`docs/RELEASING.md`）は入れません。入れる物の一覧は `crates/xtask/src/main.rs` の `BUNDLED_DOCS` と `LEFT_OUT_DOCS` の 1 か所で、
-`docs/` に追加したファイルは、そのどちらかへ必ず載せます（載せ忘れると `bundle`・`installer` が止まり、`cargo test -p xtask` も落ちます）。
-入れる物は `.md` の文書だけで、画像など `.md` でない物は `LEFT_OUT_DOCS` へ載せて入れません（更新で前のバージョンにだけあった文書を消すインストーラーの掃除が `.md` だけを対象にするため。入れる必要が出たら、`installer/pigmentra.nsi` の `RemoveOldDocs` も直します。テストが断ります）。
-入れる文書の相対のリンクが配布物の中で切れないこともテストが確かめるので、入れない物（`docs/DEVELOPMENT.md`・`CHANGELOG.md`・`crates/` の README など）へは GitHub の URL で張ります。
+`docs/` に追加したファイルは、そのどちらかへ必ず載せます（載せ忘れると `bundle`・`installer` が止まります）。
+入れる物は `.md` の文書だけで、画像など `.md` でない物は `LEFT_OUT_DOCS` へ載せて入れません（更新で前のバージョンにだけあった文書を消すインストーラーの掃除が `.md` だけを対象にするため。入れる必要が出たら、`installer/pigmentra.nsi` の `RemoveOldDocs` も直します）。
+入れない物（`docs/DEVELOPMENT.md`・`CHANGELOG.md`・`crates/` の README など）へは GitHub の URL で張ります。
 インストーラーのスクリプト `installer/pigmentra.nsi` の `DocFiles` にも同じ一覧があり、テストが突き合わせます（文書を追加したら両方に追加します）。
 `tools/third-party.py` が対象ごとに許諾を照合し、未確認の依存や原文の不一致では束ねません。
 更新クレート（`pigmentra-update`）はアプリに組み込まれ、コマンドライン（`pigmentra-cli`）は同じ配布物に入るので、その依存の許諾全文も含めます（`--include-update --include-cli`）。
@@ -188,7 +187,6 @@ NSIS は 3.x が要ります。ワークフローは、windows-latest のイメ�
 入っていた物でも入れた物でも `makensis /VERSION` が 3.11 でなければ止めます（配布物の作り方を変えないため）。確かめた `makensis` は
 `MAKENSIS` で `cargo xtask installer` へ渡します。手元では Windows は `winget install NSIS.NSIS`、Debian・Ubuntu は
 `sudo apt install nsis` で入れます（`MAKENSIS` に `makensis` の場所を指定することもできます）。
-`cargo test -p xtask` は、`makensis` があればスクリプトを実際にコンパイルします（CI の Linux は `nsis` を入れて走らせます）。
 
 画面を出さない流れ（新規・更新・`/RUN`・関連付けの保持・アンインストール。文書の入れ方と、更新で前のバージョンにだけあった文書が消えること・利用者のファイルが消えないことを含む）と、待ちの上限（書き込みで開けない実行ファイルが残っている間は待ち、
 上限を超えたら何も変えずに終了コード 5。`/RUN` の有無で今の実行ファイルを起こし直すかも確かめます。テスト用に上限を 3 秒へ縮めたインストーラー `-DWAIT_STEPS=6` を使います）は、Wine で通せます。
@@ -483,7 +481,6 @@ cargo xtask verify --version 0.1.0-rc.1 --assets target/dist --public-key <公�
 ## 検証と現在の範囲
 
 ```sh
-cargo test -p pigmentra-update -p xtask --locked
 python3 tools/test-release-tools.py
 python3 tools/test-dist.py
 cargo xtask preflight

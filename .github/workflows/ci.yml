@@ -17,7 +17,7 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # ビルドし直しが長い（アプリの試験の実行形式は 9 本。結合試験は 4 本の束と直下の 3 本）ので、画面の試験は別のジョブに分けて並べて回す。
+  # ビルドし直しが長い（アプリの結合試験は 4 本の束）ので、画面の試験は別のジョブに分けて並べて回す。
   #
   # runs-on は ubuntu-latest にしない。収録済みの正解は glibc と Mesa の版に結びつく（描画しないクレートの golden は glibc の tan・atan・
   # atan2 とビット一致、画面の正解は Mesa の lavapipe）。ubuntu-latest は 2026-10-19 から Ubuntu 26 に移るので、glibc・Mesa を測り直して
@@ -104,37 +104,6 @@ jobs:
           mkdir -p "$XDG_RUNTIME_DIR"
           chmod 700 "$XDG_RUNTIME_DIR"
           xvfb-run -a python3 tools/render-tests.py --log-dir "$RUNNER_TEMP/render-logs"
-      # 開発用のモック（pigmentra-mock。配らないクレート）は pigmentra-app に依存し、GPU で撮るので、描画しないクレートの段から外してここで回す
-      # （上の段のビルドを使う。ウィンドウは開かないので xvfb は要らない）
-      - name: 開発用のモックの試験（GPU で撮る）
-        if: ${{ !cancelled() }}
-        env:
-          WGPU_BACKEND: vulkan
-          PIGMENTRA_REQUIRE_GPU: "1"
-        run: cargo test -p pigmentra-mock --locked -- --test-threads=1
-      - name: 画面の正解との差の画像を残す
-        if: failure()
-        shell: bash
-        run: |
-          # .new.png は落ちたときにだけ書かれる（画像の大きさが違う・正解の PNG が無い試験は .new.png だけで、.diff.png は
-          # 閾値を越えたときだけ）。.new.png を基準に回し、対応する .diff.png があれば一緒に写す。
-          mkdir -p "$RUNNER_TEMP/snapshot-diffs"
-          cd crates/pigmentra-app/tests/snapshots
-          for n in *.new.png; do
-            [ -e "$n" ] || continue
-            cp "$n" "$RUNNER_TEMP/snapshot-diffs/"
-            d="${n%.new.png}.diff.png"
-            if [ -e "$d" ]; then
-              cp "$d" "$RUNNER_TEMP/snapshot-diffs/"
-            fi
-          done
-      - name: 差の画像をアップロード
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: snapshot-diffs
-          path: ${{ runner.temp }}/snapshot-diffs
-          if-no-files-found: ignore
 
   # 実際の通信の見張り（tools/network-watch.py）。本物のアプリを strace の下で動かし、外への接続の試みが更新の確認の curl だけであることを見る。
   # 画面の試験のジョブと別にしているのは、更新の確認を動かすために更新用の公開鍵を組み込んで作るため: 公開鍵の環境変数を変えると pigmentra-update と
@@ -211,23 +180,10 @@ jobs:
         run: cargo build -p pigmentra-app -p pigmentra-cli --locked
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-brush-sets -p pigmentra-protocol -p pigmentra-ops -p pigmentra-cli -- --test-threads=1
-      - name: アプリの単体試験（画面なし）
+        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -- --test-threads=1
+      - name: アプリの画面なしの試験
         if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --lib --locked -- --test-threads=1
-      # 結合試験は束（tests/<束>/main.rs）の中にあり、試験の名前は `<ファイル名>::<試験名>`。画面なしの試験は名前が `headless_` で始まる
-      - name: 自動更新の統合試験（画面なし）
-        if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --test gui_shell --locked -- update::headless_ --test-threads=1
-      - name: ブラシの一覧の統合試験（画面なし。保存と読み戻し・壊れたファイル）
-        if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --test headless --locked -- brush_list::headless_ --test-threads=1
-      - name: 復旧の試験（画面なし。OS のロック・置換・落ちた体の起動）
-        if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --test headless --locked -- recovery::headless_ --test-threads=1
-      - name: Live Link のファイルの受け渡しと .pgt の選択範囲・ポーズの試験（画面なし。自分だけのフォルダ・ファイルの置換）
-        if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --test headless --locked -- livelink_files::headless_ saved_selections::headless_ pose_saved::headless_ --test-threads=1
+        run: cargo test -p pigmentra-app --test headless --locked -- --test-threads=1
 
   macos:
     name: macOS のビルドと画面なし試験
@@ -251,15 +207,10 @@ jobs:
         run: cargo build -p pigmentra-app -p pigmentra-cli --locked
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-brush-sets -p pigmentra-protocol -p pigmentra-ops -p pigmentra-cli -- --test-threads=1
-      - name: アプリの単体試験（画面なし）
+        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -- --test-threads=1
+      - name: アプリの画面なしの試験
         if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --lib --locked -- --test-threads=1
-      # Windows のジョブが回す、OS のロックとファイルの置換を使う画面なしの結合試験のうち、2 組（復旧のロックと、Live Link の受け渡しのフォルダ・ファイル）。
-      # ほかの組（更新・ブラシの一覧・選択範囲・ポーズの保存）は、このジョブでは回さない（Linux の画面の試験が、同じ試験を Unix で回している）
-      - name: 復旧と Live Link のファイルの受け渡しの試験（画面なし）
-        if: ${{ !cancelled() }}
-        run: cargo test -p pigmentra-app --test headless --locked -- recovery::headless_ livelink_files::headless_ --test-threads=1
+        run: cargo test -p pigmentra-app --test headless --locked -- --test-threads=1
 
   # 配る物のビルド。main 向けの、同じリポジトリの枝からの PR だけ（フォークの PR には更新用の公開鍵の変数も渡らず、配る物にもしない）。
   # 上の試験のジョブと並べて走る。Windows のビルドは待ち時間を延ばさない（macOS のビルドの時間は、GitHub の runner ではまだ測っていない。

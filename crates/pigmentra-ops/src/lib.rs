@@ -41,4 +41,3 @@ pub use reply::Reply;
 pub use text::{Lang, Text};
 pub use value::Value;
 pub use wire::{parse_command, parse_command_str};
-
