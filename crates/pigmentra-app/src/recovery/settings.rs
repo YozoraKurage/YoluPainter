@@ -196,8 +196,7 @@ impl RecoverySettings {
         Ok(Self::parse(&text))
     }
 
-    #[doc(hidden)]
-    pub fn parse(text: &str) -> (Self, Vec<Problem>) {
+    pub(crate) fn parse(text: &str) -> (Self, Vec<Problem>) {
         let mut settings = Self::default();
         let mut problems = Vec::new();
         for line in text.lines() {
@@ -262,3 +261,4 @@ impl RecoverySettings {
         pigmentra_io::atomic::replace_bytes(path, text.as_bytes())
     }
 }
+

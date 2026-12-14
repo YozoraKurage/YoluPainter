@@ -137,3 +137,4 @@ pub fn read(p: &InkPoint) -> (InkValues, [f64; 2]) {
     };
     (values, screen_position(p))
 }
+

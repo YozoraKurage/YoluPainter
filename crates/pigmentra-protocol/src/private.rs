@@ -192,8 +192,7 @@ mod imp {
 
 /// Windows のセキュリティの手伝い（自分の SID と、自分だけを許す SDDL）。
 #[cfg(windows)]
-#[doc(hidden)]
-pub mod win {
+mod win {
     use std::io;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
     use windows_sys::Win32::Security::Authorization::{
@@ -242,63 +241,7 @@ pub mod win {
         Ok(out)
     }
 
-    /// パスのもの（ファイル・フォルダ）の DACL を SDDL の文字列で（試験用）。
-    pub fn dacl_sddl(path: &str) -> io::Result<String> {
-        use windows_sys::Win32::Security::Authorization::{
-            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
-            SE_FILE_OBJECT,
-        };
-        use windows_sys::Win32::Security::DACL_SECURITY_INFORMATION;
-        let wide: Vec<u16> = path.encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            let mut sd: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
-            let r = GetNamedSecurityInfoW(
-                wide.as_ptr(),
-                SE_FILE_OBJECT,
-                DACL_SECURITY_INFORMATION,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut sd,
-            );
-            if r != 0 {
-                return Err(io::Error::from_raw_os_error(r as i32));
-            }
-            let mut text: *mut u16 = std::ptr::null_mut();
-            let ok = ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                sd,
-                SDDL_REVISION_1,
-                DACL_SECURITY_INFORMATION,
-                &mut text,
-                std::ptr::null_mut(),
-            );
-            if ok == 0 {
-                let e = io::Error::last_os_error();
-                LocalFree(sd);
-                return Err(e);
-            }
-            let mut n = 0;
-            while *text.add(n) != 0 {
-                n += 1;
-            }
-            let out = String::from_utf16_lossy(std::slice::from_raw_parts(text, n));
-            LocalFree(text.cast());
-            LocalFree(sd);
-            Ok(out)
-        }
-    }
 
-    /// Wine の上で動いているか（Wine は DACL をファイルやフォルダに保存せず、既定の許しを返す。DACL の試験は本物の Windows だけで確かめる）。
-    pub fn is_wine() -> bool {
-        use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-        let ntdll: Vec<u16> = "ntdll.dll".encode_utf16().chain(Some(0)).collect();
-        unsafe {
-            let module = GetModuleHandleW(ntdll.as_ptr());
-            !module.is_null()
-                && GetProcAddress(module, c"wine_get_version".as_ptr().cast()).is_some()
-        }
-    }
 
     /// 自分だけに全部を許す、保護した（受け継がない）DACL の SDDL。inherit はフォルダの中へ受け継がせる印。
     pub fn private_sddl(inherit: bool) -> io::Result<String> {
@@ -361,3 +304,5 @@ pub mod win {
         }
     }
 }
+
+

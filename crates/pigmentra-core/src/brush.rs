@@ -51,37 +51,33 @@
 //! ```
 
 use crate::Reason;
-#[doc(hidden)]
-pub mod color_change;
-#[doc(hidden)]
-pub mod continuous;
-pub mod correction;
+mod color_change;
+mod continuous;
+mod correction;
 pub mod curve;
-pub mod dual;
-pub mod dynamics;
-pub mod edge;
-#[doc(hidden)]
-pub mod effects;
-pub mod influence;
-pub mod mix;
-pub mod mix_space;
+mod dual;
+mod dynamics;
+pub(crate) mod edge;
+mod effects;
+mod influence;
+mod mix;
+mod mix_space;
 mod mix_stroke;
-pub mod plan;
+mod plan;
 mod presets;
 #[doc(hidden)]
 pub mod profile;
 pub mod random;
-pub mod refer;
-pub mod ribbon;
-pub mod rows;
-pub mod settings;
-#[doc(hidden)]
-pub mod sources;
-pub mod spray;
-pub mod stencil;
+pub(crate) mod refer;
+pub(crate) mod ribbon;
+mod rows;
+mod settings;
+mod sources;
+mod spray;
+mod stencil;
 mod symmetric;
-pub mod tip;
-pub mod water_edge;
+mod tip;
+mod water_edge;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -92,8 +88,7 @@ use rayon::prelude::*;
 
 pub(crate) use continuous::ContinuousClock;
 pub use continuous::{CONTINUOUS_INTERVAL, MAX_CONTINUOUS_PER_INPUT};
-#[doc(hidden)]
-pub use correction::{plan as correction_plan, PostPoint, Sweep};
+pub(crate) use correction::{plan as correction_plan, PostPoint, Sweep};
 pub use correction::{PostCorrection, StabilizerSpeed, MAX_POST_STRENGTH};
 pub(crate) use dual::{
     lifted_link, spot as dual_spot, step as dual_step, textured_at as dual_textured_at, DualLook,
@@ -101,8 +96,7 @@ pub(crate) use dual::{
 };
 pub use dynamics::{hsv_to_rgb, pen_tilt, rgb_to_hsv};
 pub use edge::AntiAlias;
-#[doc(hidden)]
-pub use edge::{Edge, TexelMetric};
+pub(crate) use edge::{Edge, TexelMetric};
 pub use influence::DualItem;
 pub use influence::{
     ColorItem, Influence, Influences, Input, InputResponse, InputUse, Item, PressureSwitches,
@@ -261,8 +255,7 @@ impl BrushSample {
 
 /// 角度（ラジアン）の cos と sin。角度が +0 のときは（libm の結果と同じ）1 と 0 をそのまま返す（回転しない筆先が大半で、三角関数を省く）。
 #[inline]
-#[doc(hidden)]
-pub fn cos_sin(angle: f64) -> (f64, f64) {
+fn cos_sin(angle: f64) -> (f64, f64) {
     if angle.to_bits() == 0 {
         (1.0, 0.0)
     } else {
@@ -287,8 +280,7 @@ fn path_dab(a: &BrushSample, b: &BrushSample, t: f64, arc: f64, direction: f64) 
 
 /// 角度 a から b へ短い向きに t だけ進んだ角度（回転の補間。差を ±π に折り返す）。
 #[inline]
-#[doc(hidden)]
-pub fn lerp_angle(a: f64, b: f64, t: f64) -> f64 {
+pub(crate) fn lerp_angle(a: f64, b: f64, t: f64) -> f64 {
     if a == b {
         return a;
     }
@@ -318,8 +310,7 @@ pub struct BrushPixel {
 
 /// ストロークが手を付けたタイル 1 枚: 画素ごとのストロークの覆い（0〜1）、ストロークの前のタイル（巻き戻し用の写し）、
 /// ダブごとの色ならストロークの色（straight RGBA 0〜1。R・G・B・A の面を TileSize² ずつ並べる）。
-#[doc(hidden)]
-pub struct StrokeTile {
+pub(crate) struct StrokeTile {
     wash: Vec<f32>,
     pub before: Option<Tile>,
     /// `before` の読んだ中身（ストロークの間は持ったまま。画素ごとに読む所はこれを読む）。
@@ -333,8 +324,7 @@ pub struct StrokeTile {
 
 /// 予算（文書の設定をストロークの始めに写す。ストロークの間は、ほかの面は変わらない）。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct Budgets {
+pub(crate) struct Budgets {
     pub growth: Growth,
     pub stroke: u64,
 }
@@ -342,8 +332,7 @@ pub struct Budgets {
 /// 道筋の上の描点（位置・筆圧・線の長さ・その時の線の向き・傾き）。抜きのために待たせるダブもこれ。3D の面のストロークも同じ形で
 /// ダブの置き方（[`plan`]）に渡す（座標は y を上向きに直した画面の点）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct PendingDab {
+pub(crate) struct PendingDab {
     pub x: f64,
     pub y: f64,
     pub pressure: f64,
@@ -383,8 +372,7 @@ struct EffectState {
 }
 
 /// 進行中のストロークの中身（文書が持つ）。
-#[doc(hidden)]
-pub struct StrokeState {
+pub(crate) struct StrokeState {
     /// 透明部分のロック: 描く画素のアルファと透明画素の RGB を守る。作るときに必ず決める（[`StrokeState::new`]）。
     keep_alpha: bool,
     /// ストロークを始めるときにチャンネルの面を作った（画素を変えずに終われば外す。段は取り消しで外す）。
@@ -523,9 +511,8 @@ pub const CURVE_PIECE_LENGTH: f64 = 1.0;
 /// 曲線の 1 区間を刻む数の上限（C# の MaxCurvePieces）。
 pub const MAX_CURVE_PIECES: u32 = 65536;
 /// 色の乱数の列（C# の ColorStream）とデュアルブラシの乱数の列（DualStream）の種へ混ぜる値。
-#[doc(hidden)]
-pub const COLOR_STREAM: i32 = 0x2545F491;
-pub const DUAL_STREAM: i32 = 0x5DEECE6;
+const COLOR_STREAM: i32 = 0x2545F491;
+pub(crate) const DUAL_STREAM: i32 = 0x5DEECE6;
 /// 回した四角い筆先の角は √2·r まで届く（C# の 1.4142135623730951 と同じ double）。
 const SQRT_2: f64 = std::f64::consts::SQRT_2;
 
@@ -2475,8 +2462,7 @@ enum Prepared {
 /// ダブの形（中心・半径・角度・真円率・筆先・硬さ）と、塗りの係数（筆圧・ゆらぎの不透明度と流量・紙の質感・デュアルの合わせ方）。
 /// 座標の枠はダブの持ち主のもの（2D は文書の画素、3D の面のダブは y を上向きに直した画面の点）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct DabShape<'a> {
+pub(crate) struct DabShape<'a> {
     pub x: f64,
     pub y: f64,
     pub radius: f64,
@@ -2709,8 +2695,7 @@ struct Paint<'a> {
 }
 
 /// 画素の処理が使う、ストロークと面の状態。
-#[doc(hidden)]
-pub struct PixelContext<'a> {
+pub(crate) struct PixelContext<'a> {
     paint: &'a Paint<'a>,
     budgets: Budgets,
     rollback_bytes: &'a mut u64,
@@ -2724,8 +2709,7 @@ pub struct PixelContext<'a> {
 
 /// ストロークの選択範囲の、1 枚のタイルの量（C# の ApplyPixelAt の selected）。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub enum Selected<'a> {
+enum Selected<'a> {
     /// 選択範囲が無い（どこでも 1）。
     Everywhere,
     /// 選択範囲はあるが、このタイルには何も選ばれていない（どこでも 0）。
@@ -2755,21 +2739,18 @@ impl<'a> Selected<'a> {
 /// 違うので、箱の大きさに画素ごとの時間の見積もり（[`rows::cost_per_pixel`]、ナノ秒）を掛けて、画素ごとの式（30 ナノ秒）で描く箱の
 /// 大きさへ換算してから比べる。ワーカーを起こす費用は、1 つのダブの直列の時間がおよそ 0.5 ミリ秒を超えて初めて勝つ
 /// （幅 128 の硬い丸の 150 ダブは、直列で 4 ミリ秒、ワーカーを使うと 43 ミリ秒。幅 512 の指先・色の混ぜは、ワーカーで 2.4〜3.4 倍速い。1 つのダブが直列で 0.6〜0.8 ミリ秒を超えるあたりが損得の境）。
-#[doc(hidden)]
-pub const PARALLEL_DAB_PIXELS: i64 = 128 * 128;
+pub(crate) const PARALLEL_DAB_PIXELS: i64 = 128 * 128;
 static PARALLEL_THRESHOLD: AtomicI64 = AtomicI64::new(PARALLEL_DAB_PIXELS);
 /// 画素ごとの式（`apply_at`）の画素ごとの時間の見積もり（ナノ秒）。しきい値の換算の基準。
-#[doc(hidden)]
-pub const SCALAR_PIXEL_NANOS: i64 = 30;
+const SCALAR_PIXEL_NANOS: i64 = 30;
 
 /// 箱が `box_pixels` 画素で、1 画素 `cost` ナノ秒かかるダブを、ワーカーで描く価値があるか。しきい値が既定（128²）未満のときは、
 /// 箱の画素数そのものの下限（試験が小さな箱でもワーカーの経路を通すため）。
-#[doc(hidden)]
-pub fn worth_parallel(box_pixels: i64, cost: i64) -> bool {
+fn worth_parallel(box_pixels: i64, cost: i64) -> bool {
     worth_parallel_for(PARALLEL_THRESHOLD.load(Ordering::Relaxed), box_pixels, cost)
 }
 
-pub fn worth_parallel_for(limit: i64, box_pixels: i64, cost: i64) -> bool {
+fn worth_parallel_for(limit: i64, box_pixels: i64, cost: i64) -> bool {
     if limit < PARALLEL_DAB_PIXELS {
         box_pixels >= limit
     } else {
@@ -3194,3 +3175,4 @@ fn apply_at<const SIMPLE: bool>(
         cx.budgets.growth,
     )
 }
+

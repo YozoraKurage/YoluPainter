@@ -287,8 +287,7 @@ unsafe fn heights_neon(src: &[u8], out: &mut [f64]) -> usize {
 }
 
 /// 合成の行（RGBA）から高さ（R × A / 65025）の行を作る。
-#[doc(hidden)]
-pub fn heights_from_rgba(level: Level, src: &[u8], out: &mut [f64]) {
+pub(super) fn heights_from_rgba(level: Level, src: &[u8], out: &mut [f64]) {
     let from = match level.min(simd::detect()) {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: level は detect() 以下なので、AVX2 と FMA を持つ
@@ -305,3 +304,4 @@ pub fn heights_from_rgba(level: Level, src: &[u8], out: &mut [f64]) {
         *h = height_of(src[x * 4], src[x * 4 + 3]);
     }
 }
+

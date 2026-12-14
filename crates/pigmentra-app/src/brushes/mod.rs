@@ -422,8 +422,7 @@ pub struct IdSource(Arc<AtomicU64>);
 const IDS_EXHAUSTED: u64 = u32::MAX as u64 + 1;
 
 impl IdSource {
-    #[doc(hidden)]
-    pub fn new() -> IdSource {
+    fn new() -> IdSource {
         IdSource(Arc::new(AtomicU64::new(1)))
     }
 
@@ -442,8 +441,7 @@ impl IdSource {
     }
 
     /// `id` までの番号は取らない。
-    #[doc(hidden)]
-    pub fn reserve_through(&self, id: u32) {
+    fn reserve_through(&self, id: u32) {
         self.0.fetch_max(id as u64 + 1, Ordering::Relaxed);
     }
 }
@@ -1806,3 +1804,4 @@ impl AppState {
         }
     }
 }
+

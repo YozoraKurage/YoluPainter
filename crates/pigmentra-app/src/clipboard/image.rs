@@ -24,8 +24,7 @@ pub fn from_image(mut image: ClipImage, channel: Channel) -> Result<PixelClipboa
 }
 
 /// 行の並びを逆にした複製（上から ↔ 下から）。写しは共有なので、OS へ書く画像は複製を作る。
-#[doc(hidden)]
-pub fn flip_rows(pixels: &[u8], row_bytes: usize) -> Vec<u8> {
+fn flip_rows(pixels: &[u8], row_bytes: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(pixels.len());
     for row in pixels.chunks_exact(row_bytes).rev() {
         out.extend_from_slice(row);
@@ -34,8 +33,7 @@ pub fn flip_rows(pixels: &[u8], row_bytes: usize) -> Vec<u8> {
 }
 
 /// 行の並びをその場で逆にする。
-#[doc(hidden)]
-pub fn flip_rows_in_place(pixels: &mut [u8], row_bytes: usize) {
+fn flip_rows_in_place(pixels: &mut [u8], row_bytes: usize) {
     if row_bytes == 0 {
         return;
     }
@@ -64,3 +62,4 @@ pub fn fingerprint(image: &ClipImage) -> u64 {
     }
     hasher.finish()
 }
+

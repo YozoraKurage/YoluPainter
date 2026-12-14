@@ -110,16 +110,14 @@ pub enum GpuProbe {
 /// ポーズを変えるたびにモデルは作り直され、1 つ前の割り当てがすぐ次のモデルに使われやすい）。持つのは割り当ての枠だけで、
 /// モデルの中身は握らない。
 #[derive(Clone)]
-#[doc(hidden)]
-pub struct ModelId(Weak<ViewModel>);
+struct ModelId(Weak<ViewModel>);
 
 impl ModelId {
     fn of(model: &Arc<ViewModel>) -> ModelId {
         ModelId(Arc::downgrade(model))
     }
 
-    #[doc(hidden)]
-    pub fn is(&self, model: &Arc<ViewModel>) -> bool {
+    fn is(&self, model: &Arc<ViewModel>) -> bool {
         Weak::ptr_eq(&self.0, &Arc::downgrade(model))
     }
 }
@@ -127,8 +125,7 @@ impl ModelId {
 /// .pgt を開いてモデルを読み直した直後の、焼いたマップの照合し直しを待つ印。開いた瞬間の 3D ビューは試しの立方体で、焼いたマップは立方体と
 /// 照合して「古い」になる。読み終えたモデルの入力（指紋）ができて効果の入力へ渡るまで、作りかけの入力を手放さない
 /// （ウィンドウが閉じていると、毎フレーム作り直しては手放し、いつまでもできない）。済んだら手放し、あとは追わない。
-#[doc(hidden)]
-pub struct ReopenCheck {
+struct ReopenCheck {
     /// 印を付けたときのプロジェクトの世代（`np.generation`。別のプロジェクトにしたら無効）。
     generation: u64,
     /// 照合するモデル: 読み終えた時点のもの（ポーズを戻した後の形。描いている最中で入れ替わりを待っているなら、そのモデル）。その後ポーズの変更や
@@ -137,9 +134,8 @@ pub struct ReopenCheck {
 }
 
 /// 作った入力（モデルの形ごとに 1 回）。失敗も覚える（毎フレーム作り直さない）。
-#[doc(hidden)]
-pub struct CachedInput {
-    pub model: ModelId,
+struct CachedInput {
+    model: ModelId,
     input: Result<Arc<MeshBakeInput>, String>,
 }
 
@@ -167,7 +163,7 @@ pub struct BakeState {
     /// 焼く場所（既定は自動）。
     pub backend: BakeBackend,
     /// GPU のデバイスとシェーダー（焼くたびに作り直さない。別のスレッドから共有する）。
-    pub gpu: Arc<GpuBakeSlot>,
+    gpu: Arc<GpuBakeSlot>,
     probe: Arc<Mutex<GpuProbe>>,
     /// GPU の確認の世代（確認に影響する設定が変わるたびに進む。古い世代の結果は書き戻さない）。
     probe_generation: Arc<AtomicU64>,
@@ -175,16 +171,16 @@ pub struct BakeState {
     queue: VecDeque<u32>,
     total: usize,
     finished: usize,
-    pub input: Option<CachedInput>,
+    input: Option<CachedInput>,
     pending: Option<PendingInput>,
     /// .pgt を開いた直後の照合し直しを待っている（`AppState::expect_reopen_check`）。
-    pub reopen_check: Option<ReopenCheck>,
+    reopen_check: Option<ReopenCheck>,
     /// 別のスレッドで入力を作り始めた回数（`bake_input_nowait`）。試験が、作りかけを毎フレーム立てていないことを数える。
     input_builds: u64,
     /// 手でアイランドを選んでいる（次に 2D・3D で押したアイランドをこの一覧へ入れる）。
     pub pick: Option<overlap::Picking>,
     /// 手で選ぶアイランドの索引（モデルの入力ごと）。
-    pub islands: Option<Arc<overlap::Islands>>,
+    islands: Option<Arc<overlap::Islands>>,
     /// 別のスレッドで作っているアイランドの索引（入力ごとに 1 つ。UI のスレッドを止めない）。
     pending_islands: Option<overlap::PendingIslands>,
     /// ポリゴン塗りつぶしの右クリックで、アイランドの索引ができるのを待っているメニュー（できたフレームで開く）。
@@ -194,7 +190,7 @@ pub struct BakeState {
     /// ウィンドウの UV の見取り図か一覧の行でポインタを置いているアイランド（キャンバスと 3D ビューでも同じアイランドを強調する）。
     pub map_hover: Option<usize>,
     /// ウィンドウの UV の見取り図の中身（モデル・マテリアル・アイランドごと）。
-    pub map: Option<Arc<uvmap::MapData>>,
+    map: Option<Arc<uvmap::MapData>>,
     /// 試験用: 次の仕事を、取消が来るまで始めずに止めておく（始めるときに下ろす）。
     #[doc(hidden)]
     pub park_next: bool,
@@ -1037,8 +1033,7 @@ impl AppState {
     /// モデルの入力（指紋）が効果の入力へ渡って照合し直しが 1 回済むまで、作りかけの入力を手放さない。開いた瞬間のマップは試しの立方体と
     /// 照合して「古い」で、読み終えた後に入力を作る間もウィンドウが閉じていると、読むだけにならずに動き続けるセット（位置の空間のノイズなど）は
     /// 「古い」のまま、いつまでも照合し直せなかった。済んだら今までどおり手放し、ポーズの変更・モデルの差し替えには追わない。
-    #[doc(hidden)]
-    pub fn expect_reopen_check(&mut self) {
+    pub(crate) fn expect_reopen_check(&mut self) {
         self.bake.reopen_check =
             self.view3d
                 .latest_model()
@@ -1512,3 +1507,4 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeDroppedPsds, AppState::poll_bake)),
     ..Feature::new("bake")
 };
+

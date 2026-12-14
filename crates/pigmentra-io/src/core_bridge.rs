@@ -39,8 +39,7 @@ fn core_id(mut guid: [u8; 16]) -> u128 {
     guid[6..8].reverse();
     u128::from_be_bytes(guid)
 }
-#[doc(hidden)]
-pub fn native_id(id: u128) -> [u8; 16] {
+pub(crate) fn native_id(id: u128) -> [u8; 16] {
     let mut guid = id.to_be_bytes();
     guid[..4].reverse();
     guid[4..6].reverse();
@@ -69,8 +68,7 @@ fn adjustment_uses(kind: i32, param: usize) -> bool {
 }
 
 /// 検証済みの正本の項目をパスで引く。
-#[doc(hidden)]
-pub struct Fields<'a>(HashMap<&'a str, &'a V>);
+pub(crate) struct Fields<'a>(HashMap<&'a str, &'a V>);
 impl<'a> Fields<'a> {
     fn new(doc: &'a NativeDocument) -> Self {
         Self::of(doc.fields())
@@ -293,8 +291,7 @@ pub(crate) fn core_issues_of(fields: &[crate::NativeField]) -> Vec<String> {
 type LoadedLayerSets = (Vec<LayerSetInfo>, Vec<(Channel, Option<LayerSetId>)>);
 
 /// 正本を core の文書へレイヤーごとに入れる（頭 → レイヤー → 終わり）。メモリの正本も、流して読む正本も同じ道を通る。
-#[doc(hidden)]
-pub struct CoreLoad {
+pub(crate) struct CoreLoad {
     doc: Document,
     version: i32,
     ids: Vec<LayerId>,
@@ -570,8 +567,7 @@ fn path_brush(path: &LayerPath) -> BrushSettings {
 /// （塗りつぶしレイヤーのパス・2 本以上・名前・隠す・種類・筆先・深さ・対称・角・取っ手）があれば 27、グラデーションマップの混色（混色モード・混合率曲線）があれば 25、
 /// Rust 版だけの色調補正（種類 64〜69）があれば 24、Rust 版だけの Generator の種類があれば 23、ユーザーチャンネルだけなら 22、どれも無ければ Unity 版と同じ 21。
 /// 手動の ID の色（版 19 から）は 21 以上のどの版でも書けるので、版を決めない（色だけを持つ文書は Unity 版が読める 21 のまま）。
-#[doc(hidden)]
-pub fn version_of(doc: &Document) -> i32 {
+pub(crate) fn version_of(doc: &Document) -> i32 {
     let user = doc.channels().into_iter().any(|c| !c.is_standard());
     if !doc.has_default_layer_sets() {
         LAYER_SETS_VERSION
@@ -623,8 +619,7 @@ fn nesting_within_limit(doc: &Document) -> bool {
 }
 
 /// 書く前の確かめ（`from_core` と、流して書く正本の両方）。
-#[doc(hidden)]
-pub fn check_writable(doc: &Document) -> Result<()> {
+pub(crate) fn check_writable(doc: &Document) -> Result<()> {
     check(!doc.has_active_stroke(), "描画中のストロークがあります")?;
     check_budget(
         doc.width() <= MAX_DOCUMENT_EDGE && doc.height() <= MAX_DOCUMENT_EDGE,
@@ -647,8 +642,7 @@ pub fn check_writable(doc: &Document) -> Result<()> {
     )
 }
 /// 文書を正本の並び（中の版 `version`。C# の `DocumentBinary.Write` と同じ並び）で `sink` へ書く。レイヤーの始まりごとに `Sink::layer` を呼ぶ。
-#[doc(hidden)]
-pub fn write_document(sink: &mut dyn Sink, doc: &Document, version: i32) -> Result<()> {
+pub(crate) fn write_document(sink: &mut dyn Sink, doc: &Document, version: i32) -> Result<()> {
     write_head(sink, doc, version)?;
     for (i, layer) in doc.layers().iter().enumerate() {
         sink.layer(i)?;
@@ -2297,8 +2291,7 @@ fn tile_coord(f: &Fields<'_>, tile: &str) -> Result<TileCoord> {
 /// 正本のバイト列（512 MiB の予算を書くたびに確かめる）。
 /// 正本の書き込み先。2 つ目は、混色の欄（正本の版 25）を書くか。
 /// 正本の並びの書き先。平の値（整数・文字列・ID など）と `Bytes` の値（色・画素）を分けて受ける（版 26 は `Bytes` の値を部分へ書く）。
-#[doc(hidden)]
-pub trait Sink {
+pub(crate) trait Sink {
     /// 平の値のバイト列。
     fn plain(&mut self, b: &[u8]) -> Result<()>;
     /// 小さな `Bytes` の値（色）。
@@ -2996,3 +2989,4 @@ fn write_effect_filter(w: &mut Out<'_>, f: &pigmentra_core::filter::Settings) ->
     }
     Ok(())
 }
+

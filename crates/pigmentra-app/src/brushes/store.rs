@@ -87,8 +87,7 @@ const ORDER_FILE: &str = "order.conf";
 /// 1 ファイルの大きさの上限。
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 /// 読むファイルの数の上限（これより多い分は読み飛ばす）。
-#[doc(hidden)]
-pub const MAX_FILES: usize = 1024;
+const MAX_FILES: usize = 1024;
 /// 取り込んだブラシの出どころの名前の長さの上限（文字数）。
 pub const MAX_SOURCE_CHARS: usize = 64;
 
@@ -1982,8 +1981,7 @@ fn id_from_file(name: &str) -> Option<u32> {
     u32::from_str_radix(hex, 16).ok()
 }
 
-#[doc(hidden)]
-pub fn file_name(id: u32) -> String {
+fn file_name(id: u32) -> String {
     format!("brush-{id:08x}.{EXTENSION}")
 }
 
@@ -2326,3 +2324,4 @@ pub fn load_all(dir: &Path) -> LoadReport {
     }
     report
 }
+

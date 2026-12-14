@@ -76,8 +76,7 @@ pub fn key_label(binding: &Binding) -> String {
     label_for(binding, cfg!(target_os = "macos"))
 }
 
-#[doc(hidden)]
-pub fn label_for(binding: &Binding, mac: bool) -> String {
+pub(crate) fn label_for(binding: &Binding, mac: bool) -> String {
     let (m, key) = match binding.trigger {
         Trigger::Text(text) => return text.to_owned(),
         Trigger::Key { modifiers, key } => (modifiers, key),
@@ -136,8 +135,7 @@ pub fn menu_key_in(command: &str, mode: EditorMode) -> Option<String> {
     menu_key_with(command, mode, cfg!(target_os = "macos"))
 }
 
-#[doc(hidden)]
-pub fn menu_key_with(command: &str, mode: EditorMode, mac: bool) -> Option<String> {
+fn menu_key_with(command: &str, mode: EditorMode, mac: bool) -> Option<String> {
     let map = keymap::current();
     let mut rows = map
         .rows_of(command)
@@ -184,3 +182,4 @@ pub fn tip_with_key(lang: Lang, name: &str, action: &Action) -> String {
         None => name.to_owned(),
     }
 }
+

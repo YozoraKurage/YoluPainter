@@ -572,8 +572,7 @@ pub fn clock_text(at: SystemTime) -> String {
 }
 
 /// UTC との差 `offset` 秒の時計の時:分:秒。
-#[doc(hidden)]
-pub fn clock_at(at: SystemTime, offset: i64) -> String {
+fn clock_at(at: SystemTime, offset: i64) -> String {
     let seconds = at
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64)
@@ -581,3 +580,4 @@ pub fn clock_at(at: SystemTime, offset: i64) -> String {
     let day = seconds.rem_euclid(86_400);
     format!("{:02}:{:02}:{:02}", day / 3600, day % 3600 / 60, day % 60)
 }
+

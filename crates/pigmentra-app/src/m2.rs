@@ -1870,8 +1870,7 @@ impl AppState {
 }
 
 /// マスクの「塗る」は白（見せる）、「消す」は黒（隠す）。白・黒はマスクのサムネイルの色なので、反転したマスクでは書く値を逆にする。
-#[doc(hidden)]
-pub fn mask_reveals(app: &AppState, layer: LayerId, erase: bool) -> bool {
+pub(crate) fn mask_reveals(app: &AppState, layer: LayerId, erase: bool) -> bool {
     let inverted = app
         .session
         .doc
@@ -1880,3 +1879,4 @@ pub fn mask_reveals(app: &AppState, layer: LayerId, erase: bool) -> bool {
         .is_some_and(|m| m.inverted());
     erase == inverted
 }
+

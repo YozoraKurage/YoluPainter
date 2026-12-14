@@ -193,27 +193,25 @@ impl Drop for Readback {
 }
 
 /// 常駐の入れ物の大きさ（予算とデバイスの上限から決まる）。`prepare` と [`resident_requirements`] が同じ式を使う。
-#[doc(hidden)]
-pub struct Layout {
+struct Layout {
     /// 1 タイルのバイト数。
     tile: u64,
     /// 1 束に要る入力（面の数 × タイル）。
-    pub per_batch: u64,
+    per_batch: u64,
     /// 命令の並びのバイト数。
     meta: u64,
     /// 調整の表のバイト数。
     tables: u64,
     /// 1 束のタイル数。
-    pub capacity: usize,
+    capacity: usize,
     /// 表示・作業域・1 束ぶんの転送（常駐のタイルを除く固定の量）。
-    pub fixed: u64,
+    fixed: u64,
     /// `fixed` のうち 1 束ぶんの転送。
     batch_transfer: u64,
 }
 
 /// デバイスの上限に収まらなければ Err、予算が表示と 1 束を保持できなければ None。
-#[doc(hidden)]
-pub fn layout(
+fn layout(
     options: &ResidentOptions,
     limits: &wgpu::Limits,
     doc: &Document,
@@ -1163,3 +1161,4 @@ impl ResidentCompositor {
         Ok(())
     }
 }
+

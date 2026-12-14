@@ -83,13 +83,6 @@ impl Lanes for Neon {
         let both = [f(0), f(1)];
         unsafe { vld1q_f64(both.as_ptr()) }
     }
-    #[cfg(feature = "test-hooks")]
-    #[inline(always)]
-    unsafe fn lane(v: float64x2_t, k: usize) -> f64 {
-        let mut out = [0.0f64; 2];
-        unsafe { vst1q_f64(out.as_mut_ptr(), v) };
-        out[k]
-    }
 
     #[inline(always)]
     unsafe fn add(a: float64x2_t, b: float64x2_t) -> float64x2_t {
@@ -312,12 +305,6 @@ impl Lanes32 for Neonx4 {
     unsafe fn from_fn(mut f: impl FnMut(usize) -> f32) -> float32x4_t {
         let all = [f(0), f(1), f(2), f(3)];
         unsafe { vld1q_f32(all.as_ptr()) }
-    }
-    #[cfg(feature = "test-hooks")]
-    unsafe fn lane(v: float32x4_t, k: usize) -> f32 {
-        let mut out = [0.0f32; 4];
-        unsafe { vst1q_f32(out.as_mut_ptr(), v) };
-        out[k]
     }
 
     #[inline(always)]

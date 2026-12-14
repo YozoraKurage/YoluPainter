@@ -216,8 +216,7 @@ const READ_ATTEMPTS: usize = 3;
 const READ_RETRY_WAIT: std::time::Duration = std::time::Duration::from_millis(40);
 
 /// ジャーナルのファイルの場所（本体のファイル名の末尾に `-journal`）。
-#[doc(hidden)]
-pub fn journal_path(path: &Path) -> PathBuf {
+fn journal_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_owned();
     name.push("-journal");
     PathBuf::from(name)
@@ -228,8 +227,7 @@ pub fn journal_path(path: &Path) -> PathBuf {
 /// 本体のページを上書きするのは同期の後なので、0 の間は本体は確定済みのまま）、TRUNCATE・PERSIST のモードでは終えたときに 0 へ
 /// 戻される。したがって、小さな書き込みの最中（まだ同期していない）でも読め、確定前のページを書き出した後だけを断れる。
 /// 開けない・読めないときは（書き手が掴んでいるなど）見分けられないので、残っているものとして扱う。
-#[doc(hidden)]
-pub fn journal_pending(path: &Path) -> bool {
+fn journal_pending(path: &Path) -> bool {
     let mut file = match File::open(journal_path(path)) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return false,
@@ -244,8 +242,7 @@ pub fn journal_pending(path: &Path) -> bool {
 }
 
 /// `read_stable`。`after_read` は、中身を読み終えて、最後の確かめをする前に呼ぶ（試験が、読んでいる間の書き込みを再現する）。
-#[doc(hidden)]
-pub fn read_stable_with(
+pub(crate) fn read_stable_with(
     path: &Path,
     limit: u64,
     after_read: &mut dyn FnMut(usize),
@@ -398,3 +395,4 @@ fn disc_preview(hardness: f64, roundness: f64, side: u32) -> Vec<u8> {
     }
     out
 }
+

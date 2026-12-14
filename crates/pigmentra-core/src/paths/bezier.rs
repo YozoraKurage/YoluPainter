@@ -10,8 +10,7 @@ use super::{CanvasPoint, Tangent};
 use crate::geometry::unity::magnitude;
 
 /// 区間（`p[1]` → `p[2]`）の、`p[1]` の出る側と `p[2]` の入る側の制御点（2D）。両端が滑らかなら None（Catmull–Rom で描く）。
-#[doc(hidden)]
-pub fn canvas_controls(p: [CanvasPoint; 4]) -> Option<[DVec2; 4]> {
+pub(super) fn canvas_controls(p: [CanvasPoint; 4]) -> Option<[DVec2; 4]> {
     if p[1].tangent.is_smooth() && p[2].tangent.is_smooth() {
         return None;
     }
@@ -74,8 +73,7 @@ pub(super) fn surface_controls(p: [Vec3; 4], ends: [Tangent<Vec3>; 2]) -> Option
     Some([p[1], c1, c2, p[2]])
 }
 
-#[doc(hidden)]
-pub fn eval2(c: [DVec2; 4], t: f64) -> DVec2 {
+pub(super) fn eval2(c: [DVec2; 4], t: f64) -> DVec2 {
     let s = 1.0 - t;
     c[0] * (s * s * s) + c[1] * (3.0 * s * s * t) + c[2] * (3.0 * s * t * t) + c[3] * (t * t * t)
 }
@@ -156,3 +154,4 @@ pub fn display_eval(c: [DVec3; 4], t: f64) -> DVec3 {
     let s = 1.0 - t;
     c[0] * (s * s * s) + c[1] * (3.0 * s * s * t) + c[2] * (3.0 * s * t * t) + c[3] * (t * t * t)
 }
+

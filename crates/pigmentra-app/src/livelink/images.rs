@@ -311,3 +311,4 @@ pub fn fit_within(picture: Picture, max: u32) -> Picture {
         rgba: resample(&picture.rgba, [picture.width, picture.height], [w, h]),
     }
 }
+

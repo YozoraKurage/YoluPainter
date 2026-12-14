@@ -212,8 +212,7 @@ impl ColorMix {
 
 /// 打点 1 つ分の混ぜの値（ダブの画素の処理が読む。ワーカーからも読む）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct MixDab {
+pub(crate) struct MixDab {
     pub mode: MixMode,
     /// 筆の荷（straight RGBA、0〜255）。アルファは描く色のもの。
     pub carry: [f64; 4],
@@ -236,8 +235,7 @@ pub struct MixDab {
 /// アルファで重みを付けた補間（straight RGBA、0〜255）: 下地 `ground` と荷 `carry` を、荷の割合 `amount` で混ぜる。重みは
 /// 下地 = アルファ × (1 − amount)、荷 = アルファ × amount。アルファは荷のまま。重みの和が 0 なら None（混ぜる色が無い）。
 #[inline]
-#[doc(hidden)]
-pub fn mix_colors(ground: [f64; 4], carry: [f64; 4], amount: f64) -> Option<[f64; 4]> {
+pub(crate) fn mix_colors(ground: [f64; 4], carry: [f64; 4], amount: f64) -> Option<[f64; 4]> {
     let wu = ground[3] * (1.0 - amount);
     let wc = carry[3] * amount;
     let w = wu + wc;
@@ -279,15 +277,13 @@ pub(crate) fn mix_colors_in(
 }
 
 #[inline]
-#[doc(hidden)]
-pub fn straight(c: Rgba8) -> [f64; 4] {
+fn straight(c: Rgba8) -> [f64; 4] {
     [c.r as f64, c.g as f64, c.b as f64, c.a as f64]
 }
 
 impl MixDab {
     /// 今の打点の値。`first` は最初の打点（筆の初めの絵の具の量が効く）。
-    #[doc(hidden)]
-    pub fn new(
+    pub(crate) fn new(
         mix: &ColorMix,
         carry: [f64; 4],
         (paint, density): (f64, f64),
@@ -367,8 +363,7 @@ impl MixDab {
     }
 
     /// この打点が終わった後の荷: 下地の平均色と混ぜたもの。何も拾えなかった（下地が透明）なら今の荷のまま。
-    #[doc(hidden)]
-    pub fn loaded_after(&self, tally: &MixTally) -> [f64; 4] {
+    pub(crate) fn loaded_after(&self, tally: &MixTally) -> [f64; 4] {
         if tally.cover <= 0.0 || tally.weight <= 0.0 {
             return self.carry;
         }
@@ -386,8 +381,7 @@ impl MixDab {
 }
 
 /// 次の打点の荷: 前の荷と描く色を、色延びで混ぜる（最初の打点・色延び 0 は描く色そのもの）。アルファは描く色のまま。
-#[doc(hidden)]
-pub fn next_carry(
+pub(crate) fn next_carry(
     loaded: Option<[f64; 4]>,
     draw: Rgba8,
     stretch: f64,
@@ -418,8 +412,7 @@ pub fn next_carry(
 
 /// 打点の下地の、被覆とアルファで重みを付けた合計（荷の更新の元。タイルごとに作ってタイルの順に足す）。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[doc(hidden)]
-pub struct MixTally {
+pub(crate) struct MixTally {
     /// 被覆の合計。
     pub cover: f64,
     /// 被覆 × 下地のアルファ（0〜1）の合計。
@@ -430,8 +423,7 @@ pub struct MixTally {
 
 impl MixTally {
     /// 別のタイルの合計を足す（呼ぶ順は経路によらずタイルの順）。
-    #[doc(hidden)]
-    pub fn merge(&mut self, other: MixTally) {
+    pub(crate) fn merge(&mut self, other: MixTally) {
         self.cover += other.cover;
         self.weight += other.weight;
         for (a, b) in self.rgb.iter_mut().zip(other.rgb) {
@@ -442,8 +434,7 @@ impl MixTally {
 
 /// ストロークが持つ混ぜの状態。
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct MixRun {
+pub(crate) struct MixRun {
     /// 前の打点が終わった後の荷（最初の打点の前は None）。
     pub loaded: Option<[f64; 4]>,
     /// 今の（まだ荷へ畳んでいない）打点の値。
@@ -454,11 +445,11 @@ pub struct MixRun {
 
 impl MixRun {
     /// 前の打点を荷へ畳む（次の打点を始める前に呼ぶ）。
-    #[doc(hidden)]
-    pub fn settle(&mut self) {
+    pub(crate) fn settle(&mut self) {
         if let Some(prev) = self.dab.take() {
             self.loaded = Some(prev.loaded_after(&self.tally));
         }
         self.tally = MixTally::default();
     }
 }
+

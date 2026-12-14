@@ -54,8 +54,7 @@ pub struct Shares {
 }
 
 impl Shares {
-    #[doc(hidden)]
-    pub fn sum(self) -> u64 {
+    fn sum(self) -> u64 {
         self.paint + self.canvas + self.shelf
     }
 }
@@ -241,3 +240,4 @@ mod platform {
         None
     }
 }
+

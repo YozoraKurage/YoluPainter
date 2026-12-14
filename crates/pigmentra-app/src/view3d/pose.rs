@@ -31,13 +31,11 @@ use pigmentra_core::geometry::{
     model_triangles, BvhUpdate, GeometryError, ModelMesh, SurfaceGeometry, DEFAULT_WELD_TOLERANCE,
 };
 use pigmentra_core::skin::{demo_figure, FigureDetail, Pose, Rig};
-#[doc(hidden)]
-pub use pigmentra_model::{load_fbx_with, LoadControl, ModelLimits};
+use pigmentra_model::{load_fbx_with, LoadControl, ModelLimits};
 
 use loads::LoadProgress;
 
-#[doc(hidden)]
-pub use super::model::{ViewError, ViewModel};
+use super::model::{ViewError, ViewModel};
 use super::View3dState;
 use crate::jobs::{JobSpec, Polled, Worker};
 use crate::lang::Lang;
@@ -327,8 +325,7 @@ pub fn load_figure(view3d: &mut View3dState) -> Result<(), ViewError> {
 }
 
 /// 進み具合のうち、ファイルの読み込みと変換（pigmentra-model）が占める分（残りは休みの形の組み立て）。
-#[doc(hidden)]
-pub const MODEL_SHARE: f32 = 0.85;
+const MODEL_SHARE: f32 = 0.85;
 
 /// FBX を読んで休みの形まで組む（呼んだスレッドで。取消の旗は pigmentra-model の区切りと、組み立ての区切りで見る）。
 fn load_blocking(
@@ -340,8 +337,6 @@ fn load_blocking(
 ) -> Result<Loaded, ViewError> {
     let note = |fraction: f32| {
         progress.set(fraction * MODEL_SHARE);
-        #[cfg(feature = "test-hooks")]
-        loads::hold::tick(path, cancel);
     };
     let model = load_fbx_with(
         path,
@@ -608,20 +603,6 @@ fn cannot_load(lang: Lang, name: &str, error: &ViewError) -> String {
     )
 }
 
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn wait_for_load(view3d: &mut View3dState) -> (Option<String>, bool) {
-    if let Some(loading) = &mut view3d.pose.loading {
-        let Polled::Message(result) = loading.worker.wait(std::time::Duration::from_secs(120))
-        else {
-            panic!("FBXの完了通知が来ない（受信切断またはハング検出上限）");
-        };
-        let (worker, tx) = Worker::parked();
-        tx.send(result).unwrap();
-        loading.worker = worker.cancel_on_drop();
-    }
-    poll(view3d)
-}
 
 /// `poll_in`の、日本語のもの（試験・言語を持たない呼び出し）。知らせの種類は捨てる。
 pub fn poll(view3d: &mut View3dState) -> (Option<String>, bool) {
@@ -1036,3 +1017,4 @@ pub fn frame(app: &mut AppState, ctx: &egui::Context) -> bool {
     app.view3d.pose.focus = false;
     focus
 }
+

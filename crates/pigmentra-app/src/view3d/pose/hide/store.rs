@@ -16,8 +16,7 @@ use crate::userfiles;
 pub const HEADER: &str = "pigmentra-hide 1";
 const EXTENSION: &str = "pghide";
 /// 1 ファイルの大きさの上限。
-#[doc(hidden)]
-pub const MAX_FILE_BYTES: u64 = 256 * 1024;
+const MAX_FILE_BYTES: u64 = 256 * 1024;
 /// プリセットの数の上限（これより多いファイルは読み飛ばす）。
 pub const MAX_PRESETS: usize = 256;
 /// 1 つのプリセットの項目の数の上限。
@@ -242,8 +241,7 @@ fn file_id(path: &Path) -> Option<u32> {
 // ───────── 形式 ─────────
 
 /// 名前の中の `%`・`/`・`,`・改行を `%XX` にする（ポーズのプリセットの形式も同じ決まり）。
-#[doc(hidden)]
-pub fn escape(text: &str) -> String {
+pub(crate) fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
         match c {
@@ -259,8 +257,7 @@ pub fn escape(text: &str) -> String {
 }
 
 /// `escape` の逆（`%XX` が正しくない・UTF-8 でないときは None）。
-#[doc(hidden)]
-pub fn unescape(text: &str) -> Option<String> {
+pub(crate) fn unescape(text: &str) -> Option<String> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -373,3 +370,4 @@ fn write_file(dir: &Path, preset: &Preset) -> Result<(), StoreError> {
     })?;
     Ok(())
 }
+

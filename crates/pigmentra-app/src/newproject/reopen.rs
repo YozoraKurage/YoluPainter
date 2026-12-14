@@ -82,8 +82,7 @@ fn file_name(path: &Path) -> String {
 }
 
 /// 絶対にして、`.` と `..` をたたむ（ファイルが無くても使える。シンボリックリンクは辿らない）。
-#[doc(hidden)]
-pub fn absolute(path: &Path) -> PathBuf {
+fn absolute(path: &Path) -> PathBuf {
     let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -299,3 +298,4 @@ pub(super) fn poll(app: &mut AppState) {
         );
     }
 }
+

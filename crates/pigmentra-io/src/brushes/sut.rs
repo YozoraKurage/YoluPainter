@@ -18,18 +18,16 @@
 //!
 //! 信頼できないファイルなので、データベースを開く・読む所は `db`（読み取り専用・メモリ上・上限つき）だけが触る。
 
-#[doc(hidden)]
-pub mod blob;
-pub mod c2f;
-pub mod color;
-pub mod db;
-pub mod dual;
-pub mod material;
+mod blob;
+mod c2f;
+mod color;
+mod db;
+mod dual;
+mod material;
 mod mixing;
 mod refer;
-#[doc(hidden)]
-pub mod spray;
-pub mod tar;
+mod spray;
+mod tar;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -259,8 +257,7 @@ const KNOWN: &[&[&str]] = &[
 ];
 
 /// 割合の設定（0〜100 の百分率か 0〜1 の割合か列によって混ざるので、1 より大きければ百分率として見る）。
-#[doc(hidden)]
-pub fn ratio(value: f64) -> f64 {
+fn ratio(value: f64) -> f64 {
     if value > 1.0 {
         value / 100.0
     } else {
@@ -271,8 +268,7 @@ pub fn ratio(value: f64) -> f64 {
 /// 割合の列を割合（0〜1 の外も許す）で。整数の列は、実物の .sut ではどれも 0〜100 の百分率（`Opacity`・`BrushFlow`・`BrushHardness`・
 /// `BrushThickness`・`TextureDensity` などが整数で宣言され、硬さの 1 は 1%）なので、いつも 100 で割る。実数の列は `ratio`
 /// （1 より大きければ百分率、以下なら割合）。
-#[doc(hidden)]
-pub fn percent(row: &Row, names: &[&str]) -> Option<f64> {
+fn percent(row: &Row, names: &[&str]) -> Option<f64> {
     names.iter().find_map(|n| match row.get(n)? {
         Cell::Int(i) => Some(*i as f64 / 100.0),
         Cell::Real(r) if r.is_finite() => Some(ratio(*r)),
@@ -283,8 +279,7 @@ pub fn percent(row: &Row, names: &[&str]) -> Option<f64> {
 // ---------------- 素材の特定 ----------------
 
 /// 参照と素材の文字列を突き合わせるための印: 場所と拡張子を落とした小文字。
-#[doc(hidden)]
-pub fn key(text: &str) -> String {
+fn key(text: &str) -> String {
     let base = text.rsplit(['/', '\\']).next().unwrap_or(text);
     let stem = match base.rsplit_once('.') {
         Some((stem, ext)) if !stem.is_empty() && ext.len() <= 5 => stem,
@@ -296,8 +291,7 @@ pub fn key(text: &str) -> String {
 /// どの素材にも付いている一般的な名前（突き合わせに使わない）。
 const GENERIC: [&str; 4] = ["thumbnail", "material", "catalog", "layer"];
 
-#[doc(hidden)]
-pub fn same_material(reference: &str, text: &str) -> bool {
+fn same_material(reference: &str, text: &str) -> bool {
     let (a, b) = (key(reference), key(text));
     if a.len() < 3 || b.len() < 3 || GENERIC.contains(&a.as_str()) || GENERIC.contains(&b.as_str())
     {
@@ -310,18 +304,16 @@ pub fn same_material(reference: &str, text: &str) -> bool {
 type Pick = (usize, bool);
 
 /// 参照の並びから決めた素材。
-#[doc(hidden)]
-pub struct Resolved {
+struct Resolved {
     /// 参照ごとの素材。決められなかった参照は None（参照の並びと同じ長さ。別の参照の素材を詰めない）。
-    pub picks: Vec<Option<Pick>>,
+    picks: Vec<Option<Pick>>,
 }
 
 /// 参照の並びから、使う素材を決める。名前で当たらなかった参照は、当たった素材を除いた素材を並び（先頭から）で当てる。ただし
 /// 並びで決めてよいのは `order_ok`（そのブラシの素材の参照が 1 種類だけで、素材を読み切れている）で、参照の個数が最後まで
 /// 読めていて、名前で当たらなかった参照の数と、まだ使われていない素材の数がちょうど同じときだけ（ファイルには、読まない設定
 /// 〔デュアルブラシなど〕の素材も入りうるので、素材が多いときは決めない）。決められなければ、名前で当たった分だけにする。
-#[doc(hidden)]
-pub fn resolve(refs: &Refs, materials: &[Material], order_ok: bool) -> Resolved {
+fn resolve(refs: &Refs, materials: &[Material], order_ok: bool) -> Resolved {
     let found: Vec<Option<usize>> = refs
         .items
         .iter()
@@ -441,8 +433,7 @@ fn dual_refs(row: &Row, column: &[&str], use_flag: Option<&[&str]>) -> Option<Re
 
 /// 影響元の曲線の点を core の筆圧の曲線の形（点 2〜16・両端は入力 0 と 1・間隔 0.02 以上・値 0〜1）にする。CLIP STUDIO の曲線は
 /// 点を通る曲線として扱う。16 点を超えるときは、16 点に取り直して `true` を返す。点が足りなければ空（直線）。
-#[doc(hidden)]
-pub fn curve_points(raw: &[(f64, f64)]) -> (Vec<CurvePoint>, bool) {
+fn curve_points(raw: &[(f64, f64)]) -> (Vec<CurvePoint>, bool) {
     let mut pts: Vec<(f64, f64)> = raw
         .iter()
         .filter(|(x, y)| x.is_finite() && y.is_finite())
@@ -1808,3 +1799,4 @@ pub(crate) fn read_sut(
     }
     Ok(set)
 }
+

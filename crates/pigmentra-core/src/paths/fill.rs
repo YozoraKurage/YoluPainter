@@ -22,25 +22,21 @@ const SUB: i64 = 4;
 const MAX_CROSSINGS: usize = 64_000_000;
 /// 多角形の点・交わり・副標本の行の覚え 1 つの見積もり（バイト）。
 const POINT_BYTES: u64 = std::mem::size_of::<DVec2>() as u64;
-#[doc(hidden)]
-pub const CROSSING_BYTES: u64 = std::mem::size_of::<(f64, i32)>() as u64;
-#[doc(hidden)]
-pub const ROW_BYTES: u64 = std::mem::size_of::<Vec<(f64, i32)>>() as u64;
+const CROSSING_BYTES: u64 = std::mem::size_of::<(f64, i32)>() as u64;
+const ROW_BYTES: u64 = std::mem::size_of::<Vec<(f64, i32)>>() as u64;
 /// 3D のアイランドの升 1 つ（鍵 (i64, i64) と三角形の番号の並び）の見積もり（バイト）。
 const GRID_CELL_BYTES: u64 =
     (std::mem::size_of::<((i64, i64), Vec<u32>)>() + std::mem::size_of::<u64>()) as u64;
 
 /// 塗りの作業の覚え（多角形・副標本の行ごとの交わり・3D の曲線とアイランドの升）の見積もり。ストロークの予算（`stroke_budget_bytes`）に数え、
 /// 超えるなら [`CoreError::StrokeBudgetExceeded`] で断る（リボンの集めた画素と同じ。実際の確保でなく、1 つあたりの大きさの見積もり）。
-#[doc(hidden)]
-pub struct Memory {
+pub(super) struct Memory {
     budget: u64,
-    pub used: u64,
+    used: u64,
 }
 
 impl Memory {
-    #[doc(hidden)]
-    pub fn new(budget: u64) -> Memory {
+    pub(super) fn new(budget: u64) -> Memory {
         Memory { budget, used: 0 }
     }
     fn add(&mut self, bytes: u64) -> Result<(), Error> {
@@ -65,8 +61,7 @@ fn fill_brush(b: BrushSettings) -> crate::Brush {
 /// 多角形（画素の座標）の内側の覆いを、画素の行を下から、行の中を左から `emit(x, y, 覆い)` へ渡す。`inside(x, y)` は副標本の点を
 /// 数えるか。キャンバスの外は渡さない。渡した画素の数を返す。`memory` に、副標本の行ごとの交わりの覚えを数える（多角形の点は呼び手が
 /// 数えてある）。取消は、画素を渡す `emit` が確かめる。
-#[doc(hidden)]
-pub fn rasterize(
+pub(super) fn rasterize(
     poly: &[DVec2],
     width: u32,
     height: u32,
@@ -280,3 +275,4 @@ pub(super) fn draw_surface(
     painter.end()?;
     Ok((curve.len(), 0, gaps))
 }
+

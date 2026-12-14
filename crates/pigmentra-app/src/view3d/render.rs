@@ -881,12 +881,11 @@ fn multisample(count: u32) -> wgpu::MultisampleState {
 
 /// 塗った絵のサンプラーの異方性の上限。斜めに見た面は、画面で縦と横の縮み方が違うので、等方のミップだと強く縮む側に合わせて全体が
 /// ぼやける。異方性フィルタリングは、縮みの小さい側の細かさを残す。wgpu の上限（16）まで。
-#[doc(hidden)]
-pub const PAINT_ANISOTROPY: u16 = 16;
+const PAINT_ANISOTROPY: u16 = 16;
 
 /// GPU が異方性フィルタリングを持つとき `wanted`（1〜16 に収める）、持たないとき 1。
 /// wgpu も持たない GPU では 1 に直すが、使っている値を確かめられるよう、ここで決める。
-pub fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
+fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
     if flags.contains(wgpu::DownlevelFlags::ANISOTROPIC_FILTERING) {
         wanted.clamp(1, 16)
     } else {
@@ -900,8 +899,7 @@ pub fn supported_anisotropy(flags: wgpu::DownlevelFlags, wanted: u16) -> u16 {
 ///
 /// 判定は wgpu のアダプターの種類（`device_type == Cpu`。lavapipe・WARP はこれで報告される）。Mesa の d3d12 の OpenGL が WARP の上で動くときのように、
 /// 種類が CPU と報告されないものは見分けられず、16 になりうる。
-#[doc(hidden)]
-pub fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
+fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
     if software {
         1
     } else {
@@ -914,8 +912,7 @@ pub fn default_anisotropy(flags: wgpu::DownlevelFlags, software: bool) -> u16 {
 ///
 /// 絵を読むサンプラーはこれだけ。環境のキューブ（`env_sampler`）は段を明示して読む（粗さからの `textureSampleLevel`）ので、異方性は効かない。
 /// ブルーム・影のサンプラーは絵ではなく、画面の効果と深さの比較。
-#[doc(hidden)]
-pub fn paint_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static> {
+fn paint_sampler_descriptor(anisotropy: u16) -> wgpu::SamplerDescriptor<'static> {
     wgpu::SamplerDescriptor {
         label: Some("pigmentra-3d-paint"),
         address_mode_u: wgpu::AddressMode::Repeat,
@@ -3757,8 +3754,7 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 /// 世界 → 影のマップの (u, v, 深さ)（光のカメラ: 外接球に合わせた平行投影）。u・v は 0〜1、深さは 0〜1 で 0 が光の側、外接球の直径が 1。
 /// 光の向きに沿う軸が深さで、残る 2 軸は真上・真下からのときだけ基準の上を替える（Unity 版の PreviewShadowMap と同じ）。
-#[doc(hidden)]
-pub fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
+fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
     let forward = -to_light.try_normalize().unwrap_or(Vec3::Y);
     let up_ref = if forward.y.abs() > 0.99 {
         Vec3::Z
@@ -3780,3 +3776,4 @@ pub fn shadow_matrix(center: Vec3, radius: f32, to_light: Vec3) -> Mat4 {
         ),
     )
 }
+

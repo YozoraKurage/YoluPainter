@@ -176,8 +176,7 @@ pub fn show(ui: &mut Ui, app: &mut AppState, display: &mut CanvasDisplay, pen: &
 }
 
 /// ブラシの円の半径（画面の点）。画面上のサイズで指定のブラシは、設定の大きさが画面の点なので、表示倍率に依らない。
-#[doc(hidden)]
-pub fn screen_brush_radius(app: &AppState, pixel_size: f32) -> f32 {
+fn screen_brush_radius(app: &AppState, pixel_size: f32) -> f32 {
     if app.m2.brush.controls.size_by_screen {
         app.brush.radius
     } else {
@@ -368,8 +367,7 @@ fn stroke_start(app: &AppState, view: &CanvasView, p: Pos2, shift: bool) -> (f64
 }
 
 /// 2D のストロークを始める。`first` は、ストロークの最初の点（文書の座標。クローンの元から offset を決めるのに使う）。
-#[doc(hidden)]
-pub fn begin_stroke(
+fn begin_stroke(
     app: &mut AppState,
     source: StrokeSource,
     eraser: bool,
@@ -478,8 +476,7 @@ pub fn begin_stroke(
 
 /// ペン・マウスの 1 点（時刻は秒。速さの制御に使う。戻さない）。傾きとペンの回転は表示の回転・反転を直してキャンバスの向きで渡す。
 /// 回転の情報が無い入力（マウス・タッチ・回転を送れないペン）は None で、core にも回転を渡さない（表示の向きで 0 でなくならない）。
-#[doc(hidden)]
-pub fn add_point(
+fn add_point(
     app: &mut AppState,
     view: &CanvasView,
     p: Pos2,
@@ -645,8 +642,7 @@ fn finish_stroke_with(app: &mut AppState, cancel: bool, release: Option<&egui::C
 
 /// 最初の点と、Shift のクリックから前の終点をつなぐ線。同じ筆圧で既存ストロークへ渡す。
 #[allow(clippy::too_many_arguments)]
-#[doc(hidden)]
-pub fn first_point(
+fn first_point(
     app: &mut AppState,
     view: &CanvasView,
     p: Pos2,
@@ -1548,3 +1544,4 @@ pub(crate) const FEATURE: Feature = Feature {
     }),
     ..Feature::new("canvas")
 };
+

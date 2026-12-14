@@ -14,8 +14,7 @@ use core::arch::x86_64::*;
 
 /// f32 のレーンの演算。比較は Rust の f32 の比較と同じ（NaN は偽）で、`min`・`max` は `if a < b { a } else { b }`・
 /// `if a > b { a } else { b }`（x86 の `minps`・`maxps` と同じ選び方。NEON は比較と選択で作る）。
-#[doc(hidden)]
-pub trait Lanes32: Copy {
+pub(crate) trait Lanes32: Copy {
     /// レーンの本数。
     const N: usize;
     /// f32 のレーン。
@@ -26,9 +25,6 @@ pub trait Lanes32: Copy {
     unsafe fn splat(x: f32) -> Self::F;
     /// レーン k に f(k) を入れる（表引きなど、ベクトルの命令にならない値を集める）。k は 0 から順に呼ぶ。
     unsafe fn from_fn(f: impl FnMut(usize) -> f32) -> Self::F;
-    /// レーン k の値（試験用）。
-    #[cfg(feature = "test-hooks")]
-    unsafe fn lane(v: Self::F, k: usize) -> f32;
 
     unsafe fn add(a: Self::F, b: Self::F) -> Self::F;
     unsafe fn sub(a: Self::F, b: Self::F) -> Self::F;
@@ -71,8 +67,7 @@ pub trait Lanes32: Copy {
 
 /// 0〜1 の値を 0〜255 の整数の値へ（floor(v × 255 + 0.5) を 0〜255 に収める。NaN は 0）。
 #[inline(always)]
-#[doc(hidden)]
-pub unsafe fn to_byte32<V: Lanes32>(value: V::F) -> V::F {
+pub(crate) unsafe fn to_byte32<V: Lanes32>(value: V::F) -> V::F {
     let v = V::add(V::mul(value, V::splat(255.0)), V::splat(0.5));
     // `max(v, 0)` は v ≤ 0 と NaN を 0 にし、`min(.., 255)` は 255 以上を 255 にする。正の v < 255 の floor は切り捨て
     V::floor(V::min(V::max(v, V::splat(0.0)), V::splat(255.0)))
@@ -80,8 +75,7 @@ pub unsafe fn to_byte32<V: Lanes32>(value: V::F) -> V::F {
 
 /// `if v < 0 { 0 } else if v > 1 { 1 } else { v }`
 #[inline(always)]
-#[doc(hidden)]
-pub unsafe fn clamp01_32<V: Lanes32>(v: V::F) -> V::F {
+pub(crate) unsafe fn clamp01_32<V: Lanes32>(v: V::F) -> V::F {
     V::select(
         V::lt(v, V::splat(0.0)),
         V::splat(0.0),
@@ -93,8 +87,7 @@ pub unsafe fn clamp01_32<V: Lanes32>(v: V::F) -> V::F {
 
 /// 1 本のレーン（スカラーの道・行の端・画素ごとの関数）。CPU の前提を持たない。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct Scalar1;
+pub(crate) struct Scalar1;
 
 impl Lanes32 for Scalar1 {
     const N: usize = 1;
@@ -107,10 +100,6 @@ impl Lanes32 for Scalar1 {
     #[inline(always)]
     unsafe fn from_fn(mut f: impl FnMut(usize) -> f32) -> f32 {
         f(0)
-    }
-    #[cfg(feature = "test-hooks")]
-    unsafe fn lane(v: f32, _k: usize) -> f32 {
-        v
     }
     #[inline(always)]
     unsafe fn add(a: f32, b: f32) -> f32 {
@@ -245,8 +234,7 @@ impl Lanes32 for Scalar1 {
 /// AVX2 の f32 のレーン（8 本）。`avx2` を有効にした入口の中からだけ呼ぶ。
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct Avx2x8;
+pub(crate) struct Avx2x8;
 
 #[cfg(target_arch = "x86_64")]
 impl Lanes32 for Avx2x8 {
@@ -261,12 +249,6 @@ impl Lanes32 for Avx2x8 {
     unsafe fn from_fn(mut f: impl FnMut(usize) -> f32) -> __m256 {
         let v = [f(0), f(1), f(2), f(3), f(4), f(5), f(6), f(7)];
         _mm256_loadu_ps(v.as_ptr())
-    }
-    #[cfg(feature = "test-hooks")]
-    unsafe fn lane(v: __m256, k: usize) -> f32 {
-        let mut a = [0.0f32; 8];
-        _mm256_storeu_ps(a.as_mut_ptr(), v);
-        a[k]
     }
     #[inline(always)]
     unsafe fn add(a: __m256, b: __m256) -> __m256 {
@@ -396,8 +378,7 @@ impl Lanes32 for Avx2x8 {
 /// SSE4.1 の f32 のレーン（4 本）。`sse4.1` を有効にした入口の中からだけ呼ぶ。
 #[cfg(target_arch = "x86_64")]
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct Sse41x4;
+pub(crate) struct Sse41x4;
 
 #[cfg(target_arch = "x86_64")]
 impl Lanes32 for Sse41x4 {
@@ -412,12 +393,6 @@ impl Lanes32 for Sse41x4 {
     unsafe fn from_fn(mut f: impl FnMut(usize) -> f32) -> __m128 {
         let v = [f(0), f(1), f(2), f(3)];
         _mm_loadu_ps(v.as_ptr())
-    }
-    #[cfg(feature = "test-hooks")]
-    unsafe fn lane(v: __m128, k: usize) -> f32 {
-        let mut a = [0.0f32; 4];
-        _mm_storeu_ps(a.as_mut_ptr(), v);
-        a[k]
     }
     #[inline(always)]
     unsafe fn add(a: __m128, b: __m128) -> __m128 {
@@ -540,3 +515,4 @@ impl Lanes32 for Sse41x4 {
         _mm_storeu_si128(out.as_mut_ptr().cast(), _mm_or_si128(rg, ba));
     }
 }
+

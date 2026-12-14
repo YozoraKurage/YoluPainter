@@ -14,14 +14,12 @@ use glam::{Vec2, Vec3};
 pub(crate) const K_EPSILON: f32 = 0.00001;
 
 #[inline(always)]
-#[doc(hidden)]
-pub fn dot(a: Vec3, b: Vec3) -> f32 {
+pub(crate) fn dot(a: Vec3, b: Vec3) -> f32 {
     a.x * b.x + a.y * b.y + a.z * b.z
 }
 
 #[inline(always)]
-#[doc(hidden)]
-pub fn cross(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn cross(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(
         a.y * b.z - a.z * b.y,
         a.z * b.x - a.x * b.z,
@@ -36,15 +34,13 @@ pub(crate) fn sqr_magnitude(a: Vec3) -> f32 {
 
 /// `(float)Math.Sqrt(x*x + y*y + z*z)`。和は単精度で、倍精度の平方根を単精度に丸めた値は f32 の平方根と同じ（正しく丸めた値同士）。
 #[inline(always)]
-#[doc(hidden)]
-pub fn magnitude(a: Vec3) -> f32 {
+pub(crate) fn magnitude(a: Vec3) -> f32 {
     sqr_magnitude(a).sqrt()
 }
 
 /// `Vector3.normalized`（長さが kEpsilon 以下なら 0。逆数を掛けずに長さで割る）。
 #[inline]
-#[doc(hidden)]
-pub fn normalized(a: Vec3) -> Vec3 {
+pub(crate) fn normalized(a: Vec3) -> Vec3 {
     let m = magnitude(a);
     if m > K_EPSILON {
         Vec3::new(a.x / m, a.y / m, a.z / m)
@@ -60,8 +56,7 @@ pub(crate) fn v2_magnitude(a: Vec2) -> f32 {
 
 /// `Mathf.Min`。
 #[inline(always)]
-#[doc(hidden)]
-pub fn fmin(a: f32, b: f32) -> f32 {
+pub(crate) fn fmin(a: f32, b: f32) -> f32 {
     if a < b {
         a
     } else {
@@ -71,8 +66,7 @@ pub fn fmin(a: f32, b: f32) -> f32 {
 
 /// `Mathf.Max`。
 #[inline(always)]
-#[doc(hidden)]
-pub fn fmax(a: f32, b: f32) -> f32 {
+pub(crate) fn fmax(a: f32, b: f32) -> f32 {
     if a > b {
         a
     } else {
@@ -81,14 +75,12 @@ pub fn fmax(a: f32, b: f32) -> f32 {
 }
 
 #[inline(always)]
-#[doc(hidden)]
-pub fn vmin(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn vmin(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(fmin(a.x, b.x), fmin(a.y, b.y), fmin(a.z, b.z))
 }
 
 #[inline(always)]
-#[doc(hidden)]
-pub fn vmax(a: Vec3, b: Vec3) -> Vec3 {
+pub(crate) fn vmax(a: Vec3, b: Vec3) -> Vec3 {
     Vec3::new(fmax(a.x, b.x), fmax(a.y, b.y), fmax(a.z, b.z))
 }
 
@@ -104,8 +96,7 @@ pub(crate) fn v2max(a: Vec2, b: Vec2) -> Vec2 {
 
 /// `Mathf.Clamp01`。
 #[inline(always)]
-#[doc(hidden)]
-pub fn clamp01(v: f32) -> f32 {
+pub(crate) fn clamp01(v: f32) -> f32 {
     if v < 0.0 {
         0.0
     } else if v > 1.0 {
@@ -117,8 +108,7 @@ pub fn clamp01(v: f32) -> f32 {
 
 /// `Mathf.SmoothStep(from, to, t)`。
 #[inline]
-#[doc(hidden)]
-pub fn smooth_step(from: f32, to: f32, t: f32) -> f32 {
+pub(crate) fn smooth_step(from: f32, to: f32, t: f32) -> f32 {
     let t = clamp01(t);
     let t = -2.0 * t * t * t + 3.0 * t * t;
     to * t + from * (1.0 - t)
@@ -130,13 +120,12 @@ pub(crate) fn finite(v: f32) -> bool {
 }
 
 #[inline(always)]
-#[doc(hidden)]
-pub fn finite2(v: Vec2) -> bool {
+pub(crate) fn finite2(v: Vec2) -> bool {
     v.x.is_finite() && v.y.is_finite()
 }
 
 #[inline(always)]
-pub fn finite3(v: Vec3) -> bool {
+pub(crate) fn finite3(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
 
@@ -241,3 +230,4 @@ impl Ray {
         self.origin + self.direction * distance
     }
 }
+

@@ -39,16 +39,14 @@
 // 画素（4 バイト）を chunks_exact(4) で回すのは読みやすさのため。0〜1 への切り詰めは C# と同じ比較の順で書く（f64::clamp にしない）。
 #![allow(clippy::chunks_exact_to_as_chunks, clippy::manual_clamp)]
 
-#[doc(hidden)]
-pub mod adjust;
+mod adjust;
 pub mod blend;
 pub mod brush;
-pub mod composite;
+mod composite;
 pub mod curve;
-pub mod document;
+mod document;
 pub mod effects;
-#[doc(hidden)]
-pub mod error;
+mod error;
 pub mod export;
 pub mod fill_image;
 pub mod fill_points;
@@ -56,32 +54,28 @@ pub mod filter;
 pub mod generator;
 pub mod geometry;
 pub mod id_colors;
-#[doc(hidden)]
-pub mod layer;
+mod layer;
 pub mod look;
 pub mod material;
 pub mod material_triangles;
-#[doc(hidden)]
-pub mod math;
+mod math;
 pub mod mesh_maps;
 pub mod near_color;
 pub mod normal;
 pub mod padding;
 pub mod paths;
-#[doc(hidden)]
-pub mod ranges;
+mod ranges;
 mod reason;
 pub mod rulers;
 pub mod selection;
 pub mod skin;
 pub mod smart;
 pub mod smart_library;
-#[doc(hidden)]
-pub mod surface;
-pub mod symmetry;
+mod surface;
+mod symmetry;
 pub mod text;
 pub mod tile_cache;
-pub mod types;
+mod types;
 pub mod uv_layout;
 
 pub use adjust::{

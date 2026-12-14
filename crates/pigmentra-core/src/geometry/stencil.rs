@@ -42,8 +42,7 @@ impl SurfaceStencil {
     }
 
     /// ダブの所での、テクセル 1 つに当たる画像の画素の数（当たった三角形が分からない・面積が 0 なら 1）。
-    #[doc(hidden)]
-    pub fn footprint(
+    pub(crate) fn footprint(
         &self,
         geometry: &SurfaceGeometry,
         view: &CameraView,
@@ -77,8 +76,7 @@ impl SurfaceStencil {
 
     /// 面のテクセルの点（モデルの空間）が読む、ステンシルの画像の点。カメラの後ろ（見えるテクセルでは起きない）や遠すぎる点は、
     /// 繰り返しでも読まない遠くの点にして塗らない。
-    #[doc(hidden)]
-    pub fn point(&self, view: &CameraView, position: Vec3, footprint: f64) -> StencilPoint {
+    pub(crate) fn point(&self, view: &CameraView, position: Vec3, footprint: f64) -> StencilPoint {
         let far = StencilImage::FAR_AWAY;
         let nowhere = StencilPoint {
             x: -far,

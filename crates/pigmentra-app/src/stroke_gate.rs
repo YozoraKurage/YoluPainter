@@ -17,8 +17,7 @@ use crate::rulers::Place;
 use crate::state::AppState;
 
 /// 読むだけのテクスチャセットなら、その断りの文（読むだけになった理由つき）。
-#[doc(hidden)]
-pub fn read_only(app: &AppState) -> Result<(), String> {
+pub(crate) fn read_only(app: &AppState) -> Result<(), String> {
     match app.read_only_reason() {
         Some(reason) => Err(crate::lang::refusals::read_only_set(app.lang, reason)),
         None => Ok(()),
@@ -26,8 +25,7 @@ pub fn read_only(app: &AppState) -> Result<(), String> {
 }
 
 /// 選んでいるレイヤー。選んでいない・選んだレイヤーが文書に無い（古い選び）ときは「描くレイヤーがありません」。
-#[doc(hidden)]
-pub fn selected(app: &AppState) -> Result<LayerId, String> {
+pub(crate) fn selected(app: &AppState) -> Result<LayerId, String> {
     app.session
         .selected_layer
         .filter(|id| app.session.doc.layer(*id).is_some())
@@ -35,8 +33,7 @@ pub fn selected(app: &AppState) -> Result<LayerId, String> {
 }
 
 /// 選んでいるレイヤーに描けないときの短い理由（ラスターでない・描くチャンネルが無効）。選んでいない・文書に無いときは None（[`selected`] が断る）。
-#[doc(hidden)]
-pub fn blocker(app: &AppState) -> Option<String> {
+pub(crate) fn blocker(app: &AppState) -> Option<String> {
     let id = app.session.selected_layer?;
     let layer = app.session.doc.layer(id)?;
     let lang = app.lang;
@@ -62,8 +59,7 @@ pub fn blocker(app: &AppState) -> Option<String> {
 }
 
 /// 描くレイヤー（[`selected`] → [`blocker`]）。
-#[doc(hidden)]
-pub fn layer(app: &AppState) -> Result<LayerId, String> {
+pub(crate) fn layer(app: &AppState) -> Result<LayerId, String> {
     let id = selected(app)?;
     match blocker(app) {
         Some(reason) => Err(reason),
@@ -72,21 +68,18 @@ pub fn layer(app: &AppState) -> Result<LayerId, String> {
 }
 
 /// 塗る・消すの前の確かめ（[`read_only`] → [`layer`]）。返すのは描くレイヤー。
-#[doc(hidden)]
-pub fn paint(app: &AppState) -> Result<LayerId, String> {
+pub(crate) fn paint(app: &AppState) -> Result<LayerId, String> {
     read_only(app)?;
     layer(app)
 }
 
 /// 「描くレイヤーがありません」。
-#[doc(hidden)]
-pub fn no_layer(lang: Lang) -> String {
+pub(crate) fn no_layer(lang: Lang) -> String {
     lang.t("stroke_gate-no-layer-to-paint-on").into()
 }
 
 /// 押した面がほかのテクスチャセット（`name`）のものだという断り。
-#[doc(hidden)]
-pub fn other_set_face(lang: Lang, name: &str) -> String {
+pub(crate) fn other_set_face(lang: Lang, name: &str) -> String {
     let name = lang.quote(name);
     lang.f(
         "stroke_gate-this-face-belongs-to-another",
@@ -99,8 +92,7 @@ pub fn other_set_face(lang: Lang, name: &str) -> String {
 ///
 /// 2D のキャンバスで効く対称は、2D の対称定規と、今のテクスチャセットの面のモデルがあるときの 3D の対称定規（core の `Brush::validate` と同じ条件）。
 /// 3D ビューで効く対称は、3D の対称定規と 2D の対称定規（UV の平面）。
-#[doc(hidden)]
-pub fn symmetry_effect(
+pub(crate) fn symmetry_effect(
     app: &AppState,
     place: Place,
     drawing: LayerId,
@@ -124,7 +116,7 @@ pub fn symmetry_effect(
 }
 
 /// 描き始めが断られた・失敗したときの文（「描けません（理由）」）。
-#[doc(hidden)]
-pub fn cannot_paint(lang: Lang, reason: &str) -> String {
+pub(crate) fn cannot_paint(lang: Lang, reason: &str) -> String {
     lang.with_reason(lang.t("stroke_gate-cannot-paint"), reason)
 }
+

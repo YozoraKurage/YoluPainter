@@ -35,8 +35,7 @@ fn config_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBu
     }
 }
 
-#[doc(hidden)]
-pub fn config_path(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+fn config_path(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     Some(
         config_base(os, env)?
             .join("Pigmentra")
@@ -407,12 +406,8 @@ fn detect_memory_mib() -> Option<u64> {
 }
 
 /// `/proc/meminfo` の MemTotal（kB）を MiB に。
-#[cfg_attr(
-    not(any(target_os = "linux", feature = "test-hooks")),
-    allow(dead_code)
-)]
-#[doc(hidden)]
-pub fn parse_meminfo(text: &str) -> Option<u64> {
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn parse_meminfo(text: &str) -> Option<u64> {
     let line = text.lines().find(|l| l.starts_with("MemTotal:"))?;
     let kib: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
     Some(kib / 1024)
@@ -574,12 +569,6 @@ fn read(path: &Path) -> io::Result<String> {
 
 const MAX_FILE_BYTES: u64 = 4096;
 
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn parse(text: &str) -> (Settings, Vec<Problem>) {
-    let (settings, problems, _) = parse_marked(text);
-    (settings, problems)
-}
 
 /// 3D の塗りの設定の鍵（`parse_paint` が読む）。
 const PAINT_KEYS: [&str; 7] = [
@@ -893,8 +882,7 @@ fn parse_folder(value: &str) -> Option<Option<PathBuf>> {
 }
 
 /// 書く内容。言語は常に、ほかは既定でないものだけ（何も変えていない間は今までと同じ中身）。
-#[doc(hidden)]
-pub fn render(settings: &Settings) -> String {
+fn render(settings: &Settings) -> String {
     let mut text = format!("language={}\n", settings.lang.t("settings-en"));
     let default = Settings::default();
     if settings.export_padding != default.export_padding {
@@ -1107,3 +1095,4 @@ pub fn apply_thread_setting() {
 pub fn startup_vsync() -> bool {
     path().is_some_and(|path| load(&path).0.vsync)
 }
+

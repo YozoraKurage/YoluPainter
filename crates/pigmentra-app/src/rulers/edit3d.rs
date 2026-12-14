@@ -73,8 +73,7 @@ pub fn frame(r: &Ruler) -> Option<Quat> {
     Some(Quat::from_mat3(&Mat3::from_cols(x, y, z)).normalize())
 }
 
-#[doc(hidden)]
-pub fn d3(v: Vec3) -> DVec3 {
+fn d3(v: Vec3) -> DVec3 {
     v.as_dvec3()
 }
 
@@ -218,8 +217,7 @@ fn model_size(app: &AppState) -> f32 {
 
 /// ドラッグで引いた対称定規の `(a, b, up)`: 押した面の点 `p` を通り、画面で引いた線 `l`（カメラに向いた面の上の動き）と視線を含む面が最初の鏡の面
 /// （`up` は引いた線に直交して面に入る向き）。`shift` なら鏡の法線をモデルの X・Y・Z のうち近い軸へ。引いた線が 0、または視線と平行なら None。
-#[doc(hidden)]
-pub fn symmetry_from_drag(
+fn symmetry_from_drag(
     view: &CameraView,
     p: Vec3,
     end: Vec3,
@@ -413,8 +411,7 @@ pub fn create(app: &mut AppState, rect: Rect, d: &SurfaceDraft) {
 
 /// 直線定規を画面へ写す 3D の線分: a を通り a→b の向きに、描く長さ（`draw3d` の線と同じ、モデルの外形の `reach` の 4 倍）まで伸ばし、カメラの手前の側
 /// （画面に写せる側）で切る。片端がカメラの後ろでも、手前に残る部分で線が決まる。全部が後ろなら None。
-#[doc(hidden)]
-pub fn visible_line(view: &CameraView, a: Vec3, b: Vec3, reach: f32) -> Option<(Vec3, Vec3)> {
+fn visible_line(view: &CameraView, a: Vec3, b: Vec3, reach: f32) -> Option<(Vec3, Vec3)> {
     let d = (b - a).try_normalize()?;
     let (p0, p1) = (a - d * reach * 4.0, a + d * reach * 4.0);
     // 写せる一番浅い奥行き（正投影は近い面、透視はカメラの面の少し前）。少し手前に余裕を見る
@@ -435,8 +432,7 @@ pub fn visible_line(view: &CameraView, a: Vec3, b: Vec3, reach: f32) -> Option<(
     Some((p0.lerp(p1, lo), p0.lerp(p1, hi)))
 }
 
-#[doc(hidden)]
-pub fn screen2(p: Vec2) -> DVec2 {
+fn screen2(p: Vec2) -> DVec2 {
     DVec2::new(p.x as f64, p.y as f64)
 }
 
@@ -538,3 +534,4 @@ pub fn special_constraint(
         RulerKind::Line | RulerKind::Symmetry => None,
     }
 }
+

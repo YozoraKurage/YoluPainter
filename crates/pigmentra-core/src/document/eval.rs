@@ -15,8 +15,7 @@ use std::sync::atomic::AtomicBool;
 use rayon::prelude::*;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-#[doc(hidden)]
-pub use super::Document;
+use super::Document;
 use crate::composite::{Entry, Stack};
 use crate::effects::{
     value_type_of, AnchorPlacement, EffectInputs, EffectSettings, FilterEffect, ImageId,
@@ -34,8 +33,7 @@ use crate::types::{Channel, ChannelKind, LayerKind, Rect, Rgba8, TileCoord};
 
 /// 評価の入力の元: レイヤーのチャンネルの画素（内容）か、レイヤーのラスターマスク。
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-#[doc(hidden)]
-pub enum SourceKey {
+pub(crate) enum SourceKey {
     Channel(Channel),
     Mask,
 }
@@ -392,8 +390,7 @@ pub(super) struct Spec {
 
 /// 合成が読む評価済みの面（レイヤーの番号から）。内容とマスクは別。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct EvalSet {
+pub(crate) struct EvalSet {
     pub content: HashMap<usize, Surface>,
     pub masks: HashMap<usize, Surface>,
     /// 面が粗く評価したもの（歩幅。幅・高さは文書の 1/歩幅、タイルの一辺は文書のタイルの 1/歩幅）なら、その歩幅。
@@ -2981,3 +2978,4 @@ fn over_surface(output: &mut [u8], region: Rect, surface: &Surface) -> Result<()
     }
     Ok(())
 }
+

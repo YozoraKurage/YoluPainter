@@ -690,8 +690,7 @@ impl EdgeCtx<'_> {
 
 /// 帯の形 s = e^(3/4)（平方根だけ）。
 #[inline]
-#[doc(hidden)]
-pub fn shape(e: f32) -> f32 {
+fn shape(e: f32) -> f32 {
     if e <= 0.0 {
         return 0.0;
     }
@@ -702,8 +701,7 @@ pub fn shape(e: f32) -> f32 {
 /// 読む箱の各セルから、覆いが 0 のセル（外）までの 2 乗の距離（(reach + 1)² 以上の距離は (reach + 1)² に詰める。そこでは e = 0）。
 /// 行の向きの距離を 2 回の走査で求め、上下 reach 行の内で (行の差)² + (その行の距離)² のいちばん小さい値を取る（reach 行より離れた
 /// 行は (reach + 1)² 以上なので、詰めた値と同じ）。どれも整数の値。
-#[doc(hidden)]
-pub fn squared_distances(cover: &[f32], ww: usize, wh: usize, reach: i64) -> Vec<u32> {
+fn squared_distances(cover: &[f32], ww: usize, wh: usize, reach: i64) -> Vec<u32> {
     let cap = (reach + 1) as u32;
     let cap2 = cap * cap;
     // 行の向き: 同じ行の外までの距離の 2 乗（無ければ cap²）
@@ -808,8 +806,7 @@ fn lower_envelope(f: &[f64], d: &mut [f64], v: &mut [usize], z: &mut [f64]) {
 }
 
 /// 箱のぼかし（半径 radius。端の 1 つは小数の割合の重み）を横・縦の順に。箱の外（キャンバスの外）は数えずに割る。
-#[doc(hidden)]
-pub fn blur_box(e: &mut [f32], w: usize, h: usize, radius: f64) {
+fn blur_box(e: &mut [f32], w: usize, h: usize, radius: f64) {
     let whole = radius.floor() as usize;
     let part = (radius - radius.floor()) as f32;
     let mut weights = vec![1.0f32; whole + 1];
@@ -839,3 +836,4 @@ pub fn blur_box(e: &mut [f32], w: usize, h: usize, radius: f64) {
     pass(e, w, h, &|line, i| line * w + i);
     pass(e, h, w, &|line, i| i * w + line);
 }
+

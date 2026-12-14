@@ -81,8 +81,7 @@ pub(crate) fn raw_layer_pixel<'a>(
 }
 
 /// レイヤーの並びと、親ごとの子の並び（下から上）。
-#[doc(hidden)]
-pub struct Stack<'a> {
+pub(crate) struct Stack<'a> {
     pub layers: &'a [Layer],
     children: std::collections::HashMap<Option<LayerId>, Vec<usize>>,
     channel: Channel,
@@ -1388,8 +1387,7 @@ pub(crate) fn composite_coarse_tiles_into(
 }
 
 /// タイルの束がこの枚数より少ないときは、呼んだスレッドだけで合成する（1 枚が 0.1 ms 前後で、ワーカーを起こす費用に見合わない）。
-#[doc(hidden)]
-pub const PARALLEL_MINIMUM_TILES: usize = 4;
+const PARALLEL_MINIMUM_TILES: usize = 4;
 
 /// 1 つの帯（タイルの行の中の y0..y1）を合成する。chunk は帯の行（order の並び）。
 #[allow(clippy::too_many_arguments)]
@@ -1433,3 +1431,4 @@ fn composite_band<'a>(
         }
     }
 }
+

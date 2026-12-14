@@ -19,8 +19,7 @@ impl fmt::Display for MeshMapError {
 }
 impl std::error::Error for MeshMapError {}
 pub type Result<T> = std::result::Result<T, MeshMapError>;
-#[doc(hidden)]
-pub fn check(ok: bool, why: crate::Reason) -> Result<()> {
+pub(crate) fn check(ok: bool, why: crate::Reason) -> Result<()> {
     if ok {
         Ok(())
     } else {
@@ -257,12 +256,11 @@ impl BakedMeshMap {
 
 mod input;
 pub use input::{MeshBakeAttributes, MeshBakeInput};
-#[doc(hidden)]
-pub mod bvh;
+mod bvh;
 pub use bvh::{FlatBvh, MeshRayBvh, MeshRayHit};
-pub mod settings;
+mod settings;
 pub use settings::*;
-pub mod ids;
+mod ids;
 pub use ids::{
     id_palette, id_palette_levels, id_palette_separation, id_part_binding, mesh_regions,
     IdColorAssignments,
@@ -276,13 +274,11 @@ pub use priority::{
     bake_islands, islands_of, MeshOverlapList, MeshOverlapPriority, MeshOverlapRule,
     MAX_OVERLAP_ISLANDS,
 };
-#[doc(hidden)]
-pub mod bake;
-pub mod curvature;
-#[doc(hidden)]
-pub mod plan;
+mod bake;
+mod curvature;
+mod plan;
 pub(crate) mod raster;
-pub mod rays;
+mod rays;
 pub use bake::{
     bake, base_name, condition_key, estimate_bytes, material_identity, MeshBakeRaw, ENGINE_VERSION,
     MAX_PARALLELISM,

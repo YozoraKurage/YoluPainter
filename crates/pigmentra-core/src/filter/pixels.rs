@@ -2,19 +2,16 @@ use super::*;
 use crate::math::UNIT;
 
 /// 取消の確認。行・段の境界で呼ぶ。試験では呼ばれた回数と取り消す位置を差し替える。
-#[doc(hidden)]
-pub type Check<'a> = &'a dyn Fn() -> Result<(), Error>;
+pub(super) type Check<'a> = &'a dyn Fn() -> Result<(), Error>;
 
-#[doc(hidden)]
-pub fn hash(mut h: u32) -> u32 {
+pub(super) fn hash(mut h: u32) -> u32 {
     h ^= h >> 16;
     h = h.wrapping_mul(0x7feb352d);
     h ^= h >> 15;
     h = h.wrapping_mul(0x846ca68b);
     h ^ (h >> 16)
 }
-#[doc(hidden)]
-pub fn lerp(a: u8, b: u8, t: f64) -> u8 {
+pub(super) fn lerp(a: u8, b: u8, t: f64) -> u8 {
     (f64::from(a) + (f64::from(b) - f64::from(a)) * t + 0.5).floor() as u8
 }
 fn normalize(v: [f64; 3]) -> [f64; 3] {
@@ -35,8 +32,7 @@ pub(super) fn encode(v: [f64; 3], a: u8) -> [u8; 4] {
         a,
     ]
 }
-#[doc(hidden)]
-pub fn mix(input: [u8; 4], output: [u8; 4], t: f64, normal: bool) -> [u8; 4] {
+pub(super) fn mix(input: [u8; 4], output: [u8; 4], t: f64, normal: bool) -> [u8; 4] {
     if t >= 1.0 {
         return output;
     }
@@ -86,8 +82,7 @@ pub fn mix(input: [u8; 4], output: [u8; 4], t: f64, normal: bool) -> [u8; 4] {
     }
 }
 #[allow(clippy::too_many_arguments)]
-#[doc(hidden)]
-pub fn neighborhood(
+pub(super) fn neighborhood(
     buf: &[u8],
     cur: Rect,
     next: Rect,
@@ -194,8 +189,7 @@ fn box_blur(
     }
 }
 /// 箱ぼかし 1 回の画素ごとの実装（SIMD の道の基準）。
-#[doc(hidden)]
-pub fn box_blur_scalar(
+pub(super) fn box_blur_scalar(
     src: &[u16],
     a: Rect,
     b: Rect,
@@ -273,8 +267,7 @@ fn combine(blend: GeneratorBlend, s: f64, v: f64, t: f64) -> f64 {
         s + (c - s) * t
     }
 }
-#[doc(hidden)]
-pub fn generate(p: &mut [u8], g: Generated, blend: GeneratorBlend, t: f64, mask: bool) {
+pub(super) fn generate(p: &mut [u8], g: Generated, blend: GeneratorBlend, t: f64, mask: bool) {
     if mask {
         let v = match g {
             Generated::Scalar(v) => v,

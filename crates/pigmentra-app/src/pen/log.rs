@@ -44,16 +44,14 @@ fn tick() -> u32 {
 }
 
 /// 記録に 1 行（先頭は時刻のミリ秒）。書き出しは `flush` まで溜めてよい。
-#[doc(hidden)]
-pub fn line(text: &str) {
+pub(super) fn line(text: &str) {
     if let Some(file) = file() {
         let mut w = file.lock().unwrap_or_else(|e| e.into_inner());
         let _ = writeln!(w, "{} {text}", tick());
     }
 }
 
-#[doc(hidden)]
-pub fn flush() {
+pub(super) fn flush() {
     if let Some(file) = file() {
         let _ = file.lock().unwrap_or_else(|e| e.into_inner()).flush();
     }
@@ -211,3 +209,4 @@ pub fn move_line(site: Site, pos: Pos2, previous: Pos2, nav: &str, applied: bool
         site.pen_frame
     )
 }
+

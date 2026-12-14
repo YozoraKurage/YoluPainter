@@ -677,3 +677,4 @@ pub(crate) const FEATURE: Feature = Feature {
     }),
     ..Feature::new("objects")
 };
+

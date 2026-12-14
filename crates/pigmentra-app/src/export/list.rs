@@ -85,8 +85,7 @@ impl AppState {
     /// 書き出しのウィンドウが、焼いた AO の照合のために、今のモデルの入力を追っているか（出力テンプレートがテンプレートで、チェックしたセットに焼いた AO が
     /// あるとき。AO を使うのはテンプレートだけ）。追っていないと、`release_idle_bake_input` が毎フレーム作りかけを手放し、一覧が入力を求めて
     /// 作り直すことを繰り返す（`bake_input_followed`）。
-    #[doc(hidden)]
-    pub fn export_window_follows_input(&self) -> bool {
+    pub(crate) fn export_window_follows_input(&self) -> bool {
         if !self.export.window.open || self.export_form().template_id().is_none() {
             return false;
         }
@@ -224,8 +223,7 @@ const EXISTS_RECHECK: Duration = Duration::from_secs(1);
 /// 出力先にもうあるファイルの調べ（ディスクを調べるので、毎フレームはやらない）。出力先と名前の並びが同じなら、次の 3 つのときだけ調べ直す: ウィンドウを開いたとき・
 /// 書き終えたとき（`invalidate`）と、前の調べから `EXISTS_RECHECK` たったとき。
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct ExistsCache {
+pub(super) struct ExistsCache {
     dir: Option<PathBuf>,
     names: Vec<String>,
     found: Vec<String>,
@@ -236,8 +234,7 @@ pub struct ExistsCache {
 
 impl ExistsCache {
     /// 次の `lookup` で、必ず調べ直す。
-    #[doc(hidden)]
-    pub fn invalidate(&mut self) {
+    pub(super) fn invalidate(&mut self) {
         self.at = None;
     }
 

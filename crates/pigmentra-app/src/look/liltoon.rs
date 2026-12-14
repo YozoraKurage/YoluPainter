@@ -784,8 +784,7 @@ const DISTANCE_FADE: &[Prop] = &[
 ];
 
 /// 節ごとのプロパティ（インスペクターの節の並び。既定に戻す単位）。
-#[doc(hidden)]
-pub const GROUPS: &[(Section, &[Prop])] = &[
+const GROUPS: &[(Section, &[Prop])] = &[
     (Section::Base, BASE),
     (Section::Lighting, LIGHTING),
     (Section::Uv, UV),
@@ -1411,3 +1410,4 @@ pub fn section_in_use(look: &MaterialLook, section: Section) -> bool {
         _ => true,
     }
 }
+

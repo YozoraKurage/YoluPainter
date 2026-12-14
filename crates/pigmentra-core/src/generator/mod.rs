@@ -1,26 +1,22 @@
 //! 文書非依存の Generator。マップは焼いた u16 画像、Anchor は評価済みのスナップショットを読む。
 use crate::Reason;
 pub mod anchor;
-#[doc(hidden)]
-pub mod evaluate;
-pub mod grunge;
-pub mod kinds050;
-pub mod mixing;
-pub mod noise;
-pub mod noisefn;
-#[doc(hidden)]
-pub mod preview;
-pub mod procedural;
-#[doc(hidden)]
-pub mod ramp;
-pub mod shape;
+mod evaluate;
+mod grunge;
+mod kinds050;
+mod mixing;
+mod noise;
+mod noisefn;
+mod preview;
+mod procedural;
+mod ramp;
+mod shape;
 pub use crate::curve::CurvePoint;
 pub use evaluate::{evaluate, BoundGenerator, Generated, Options, Output, Target};
 pub use kinds050::{
     IslandVariation, Light, MaskBuilder, MaskCombine, MaskInput, Pattern, PatternShape,
 };
-#[doc(hidden)]
-pub use mixing::{to_linear, to_srgb};
+pub(crate) use mixing::{to_linear, to_srgb};
 pub use mixing::{LuminanceCorrection, MixMode};
 pub(crate) use noisefn::MAX_OCTAVES;
 pub(crate) use noisefn::{sin_cos_deg, value2_gradient};
@@ -53,8 +49,7 @@ impl fmt::Display for Error {
     }
 }
 impl std::error::Error for Error {}
-#[doc(hidden)]
-pub fn unit(x: f64) -> bool {
+pub(super) fn unit(x: f64) -> bool {
     x.is_finite() && crate::ranges::UNIT.contains(&x)
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

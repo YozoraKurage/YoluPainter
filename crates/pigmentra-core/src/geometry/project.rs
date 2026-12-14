@@ -127,8 +127,7 @@ const INSIDE_EPSILON: f64 = 1e-7;
 const BUCKET_OVERHEAD: u64 = 64;
 
 /// 画面の上のダブの形: 投影の画素ごとの覆い（面の向きの弱めの前）。投影の画素はワーカーからも読むので Sync。
-#[doc(hidden)]
-pub trait ScreenCover: Sync {
+pub(crate) trait ScreenCover: Sync {
     /// 区画を選ぶ円の半径（画面の単位）。この円の外の投影の画素の覆いは 0 でなければならない。
     fn reach(&self) -> f64;
     /// 中心からの画面のずれ (dx, dy)（y は下向き）の所にある、テクセル (x, y) の覆い（0 以下は塗らない）。`metric` はそのテクセルの
@@ -138,16 +137,14 @@ pub trait ScreenCover: Sync {
 
 /// 画面の形の覆い（[`SurfaceProjector::sweep`]）: 中心からの画面のずれ (dx, dy)（y は下向き）の所にある投影の画素の覆い（0 以下は
 /// 塗らない）。`columns` はそのテクセルの x・y の 1 つ分の画面の動き（[jx.x, jx.y, jy.x, jy.y]。持たない投影の塗りでは 0）。
-#[doc(hidden)]
-pub trait AreaCover: Sync {
+pub(crate) trait AreaCover: Sync {
     fn cover(&self, dx: f64, dy: f64, columns: [f32; 4]) -> f32;
 }
 
 /// 丸い筆先（3D のストロークの今までの式: 中心からの距離を半径で割った値の硬さの smoothstep。円の上と外は 0）。アンチエイリアスの
 /// 段があれば、縁の帯（テクセル）を投影の画素ごとのテクセルの画面の大きさで画面の距離へ直す（[`crate::brush::AntiAlias`]）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct RoundCover {
+pub(crate) struct RoundCover {
     radius: f64,
     radius2: f64,
     hardness: f32,
@@ -169,8 +166,7 @@ impl RoundCover {
         self.hardness
     }
 
-    #[doc(hidden)]
-    pub fn new(radius: f32, hardness: f32) -> RoundCover {
+    pub(crate) fn new(radius: f32, hardness: f32) -> RoundCover {
         let r = radius as f64;
         RoundCover {
             radius: r,
@@ -183,8 +179,11 @@ impl RoundCover {
     /// アンチエイリアスの段 level を付ける。`center` はダブの中心のテクセルの画面の大きさ（届く半径の見積もり: 帯がその 2 倍の
     /// 大きさのテクセルでも収まるように取り、それより大きく写るテクセルでは帯をその半径に収まる幅で止める）。中心の値が無い・
     /// 使えないなら今の式のまま。
-    #[doc(hidden)]
-    pub fn with_anti_alias(mut self, level: AntiAlias, center: Option<TexelMetric>) -> RoundCover {
+    pub(crate) fn with_anti_alias(
+        mut self,
+        level: AntiAlias,
+        center: Option<TexelMetric>,
+    ) -> RoundCover {
         let w = level.band();
         let Some(m) = center.filter(|m| w > 0.0 && m.usable() && self.radius > 0.0) else {
             return self;
@@ -254,38 +253,35 @@ impl ScreenCover for RoundCover {
 
 /// 投影の画素 1 つ（区画に覚える）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct ProjPixel {
-    pub x: u16,
-    pub y: u16,
-    pub face: u32,
+struct ProjPixel {
+    x: u16,
+    y: u16,
+    face: u32,
     /// 画面の位置。
-    pub sx: f32,
-    pub sy: f32,
+    sx: f32,
+    sy: f32,
     /// 面の向きの弱め（0〜1）。
-    pub weight: f32,
+    weight: f32,
     /// テクセルの点（にじみは辺の上の点。モデルの空間）。
-    pub position: Vec3,
+    position: Vec3,
     /// 0 は三角形の中のテクセル、1〜3 はにじみの辺（同じ覆い・同じ三角形のときの並びに使う）。
-    pub rank: u8,
+    rank: u8,
 }
 
 /// 区画 1 つの投影の画素と、アンチエイリアスのある投影の塗りでは、投影の画素ごとのテクセル 1 つ分の画面の大きさ
 /// （[`TexelMetric`] の xx・xy・yy。y は下向き。並びは `pixels` と同じ。無い投影の塗りでは空）。画面の形を集める投影の塗りでは、
 /// 投影の画素ごとのテクセルの x・y の 1 つ分の画面の動き（テクセル → 画面の写しの列。y は下向き。無ければ空）。
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct Bucket {
-    pub pixels: Vec<ProjPixel>,
-    pub metrics: Vec<[f32; 3]>,
-    pub columns: Vec<[f32; 4]>,
+struct Bucket {
+    pixels: Vec<ProjPixel>,
+    metrics: Vec<[f32; 3]>,
+    columns: Vec<[f32; 4]>,
 }
 
 impl Bucket {
     /// 下の行から（同じ位置は三角形の番号・辺の番号の順に）並べ替えたもの。テクセルの位置・三角形・辺で順が決まるので、作る順や
     /// 並列の度合いによらない。ダブが複数の区画の候補を位置の順に併合できるようにする。
-    #[doc(hidden)]
-    pub fn sorted(self) -> Bucket {
+    fn sorted(self) -> Bucket {
         let n = self.pixels.len();
         let mut order: Vec<u32> = (0..n as u32).collect();
         order.sort_unstable_by_key(|&i| {
@@ -313,8 +309,7 @@ impl Bucket {
 
 /// 画面の形の覆いを測った投影の画素 1 つ（[`SurfaceProjector::sweep`] が渡す。覆いは 0 より大きい）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct SweepPixel {
+pub(crate) struct SweepPixel {
     pub x: u16,
     pub y: u16,
     pub coverage: f32,
@@ -671,8 +666,7 @@ impl ScreenFace {
 
 /// UV のテクセルの空間（画素の単位）での三角形と、重心座標への係数。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct UvFace {
+pub(super) struct UvFace {
     p0: DVec2,
     p1: DVec2,
     p2: DVec2,
@@ -683,8 +677,7 @@ pub struct UvFace {
 }
 
 impl UvFace {
-    #[doc(hidden)]
-    pub fn new(t: &super::SurfaceTriangle, width: i32, height: i32) -> Option<UvFace> {
+    pub(super) fn new(t: &super::SurfaceTriangle, width: i32, height: i32) -> Option<UvFace> {
         let scale = DVec2::new(width as f64, height as f64);
         let p0 = t.uv_a.as_dvec2() * scale;
         let p1 = t.uv_b.as_dvec2() * scale;
@@ -710,8 +703,7 @@ impl UvFace {
 
     /// テクセル (x, y) の中心の重心座標（A・B・C）。
     #[inline]
-    #[doc(hidden)]
-    pub fn bary(&self, x: i32, y: i32) -> DVec3 {
+    pub(super) fn bary(&self, x: i32, y: i32) -> DVec3 {
         let dx = (x as f64 + 0.5) - self.p0.x;
         let dy = (y as f64 + 0.5) - self.p0.y;
         let b1 = self.c11 * dx + self.c12 * dy;
@@ -720,8 +712,7 @@ impl UvFace {
     }
 
     #[inline]
-    #[doc(hidden)]
-    pub fn inside(b: DVec3) -> bool {
+    pub(super) fn inside(b: DVec3) -> bool {
         b.x >= -INSIDE_EPSILON && b.y >= -INSIDE_EPSILON && b.z >= -INSIDE_EPSILON
     }
 
@@ -738,8 +729,7 @@ impl UvFace {
     }
 
     /// 行 y の中で、三角形の中のテクセルの x の範囲（無ければ None）。範囲の端は、テクセルごとの判定と同じ式で確かめる。
-    #[doc(hidden)]
-    pub fn span(&self, y: i32, width: i32) -> Option<(i32, i32)> {
+    fn span(&self, y: i32, width: i32) -> Option<(i32, i32)> {
         let row = (y as f64 + 0.5) - self.p0.y;
         // b(X) = alpha·dx + beta、dx = x + 0.5 − p0.x
         let lines = [
@@ -785,41 +775,36 @@ impl UvFace {
 }
 
 /// 三角形ごとの印。
-#[doc(hidden)]
-pub const FRONT: u8 = 1;
+const FRONT: u8 = 1;
 const TARGET: u8 = 2;
 /// 辺 i（頂点 i → i+1）が UV アイランドの縁（にじみを出す）。
-pub const SEAM0: u8 = 4;
+pub(super) const SEAM0: u8 = 4;
 
 /// 塗るセットの UV が覆うテクセル（にじみを、ほかの三角形のテクセルへ出さないため）。行ごとに語の境目から始める（行の組ごとに
 /// 並列に埋められるように）。
-#[doc(hidden)]
-pub struct UvMask {
-    pub stride: usize,
-    pub words: Vec<u64>,
+struct UvMask {
+    stride: usize,
+    words: Vec<u64>,
 }
 
 impl UvMask {
-    #[doc(hidden)]
-    pub fn new(width: i32, height: i32) -> UvMask {
+    fn new(width: i32, height: i32) -> UvMask {
         let stride = (width as usize).div_ceil(64);
         UvMask {
             stride,
             words: vec![0; stride * height as usize],
         }
     }
-    #[doc(hidden)]
-    pub fn bytes(&self) -> u64 {
+    fn bytes(&self) -> u64 {
         self.words.len() as u64 * 8
     }
     #[inline]
-    #[doc(hidden)]
-    pub fn get(&self, x: i32, y: i32) -> bool {
+    fn get(&self, x: i32, y: i32) -> bool {
         let x = x as usize;
         self.words[y as usize * self.stride + x / 64] >> (x % 64) & 1 == 1
     }
     /// 1 行の語（row）の x0..=x1 を立てる。
-    pub fn fill(row: &mut [u64], x0: i32, x1: i32) {
+    fn fill(row: &mut [u64], x0: i32, x1: i32) {
         let (mut i, end) = (x0 as usize, x1 as usize + 1);
         while i < end {
             let bit = i % 64;
@@ -847,8 +832,7 @@ struct Candidate {
 
 /// カメラによらない、ストロークの間の一覧（対称の写しの投影の塗りと共有し、スナップショットに覚えて次のストロークでも使う）:
 /// 塗るセットの UV が覆うテクセルと、三角形ごとの UV アイランドの縁の辺。
-#[doc(hidden)]
-pub struct Shared {
+pub(crate) struct Shared {
     material: Option<MaterialSet>,
     width: i32,
     height: i32,
@@ -2277,8 +2261,7 @@ fn same_uv(a: Vec2, b: Vec2) -> bool {
 }
 
 /// 度の cos（四則だけの多項式。機械の数学の関数によらず同じ値）。0〜90 度。
-#[doc(hidden)]
-pub fn deterministic_cos_degrees(degrees: f64) -> f64 {
+fn deterministic_cos_degrees(degrees: f64) -> f64 {
     let d = degrees.clamp(0.0, 90.0);
     // cos(x) = sin(90° − x)。小さいほうの角で級数を使う
     let to_radians = std::f64::consts::PI / 180.0;
@@ -2310,3 +2293,4 @@ fn taylor_sin(x: f64) -> f64 {
     }
     sum
 }
+

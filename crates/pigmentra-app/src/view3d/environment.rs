@@ -64,8 +64,7 @@ fn lerp3(a: Vec3, b: Vec3, t: f32) -> Vec3 {
     a + (b - a) * t
 }
 
-#[doc(hidden)]
-pub fn srgb3(c: [f32; 3]) -> Vec3 {
+fn srgb3(c: [f32; 3]) -> Vec3 {
     Vec3::new(
         srgb_to_linear(c[0]),
         srgb_to_linear(c[1]),
@@ -207,16 +206,14 @@ pub struct CubeLevel {
 }
 
 impl CubeLevel {
-    #[doc(hidden)]
-    pub fn new(size: u32) -> CubeLevel {
+    fn new(size: u32) -> CubeLevel {
         CubeLevel {
             size,
             texels: vec![Vec3::ZERO; (6 * size * size) as usize],
         }
     }
 
-    #[doc(hidden)]
-    pub fn index(&self, face: usize, x: u32, y: u32) -> usize {
+    fn index(&self, face: usize, x: u32, y: u32) -> usize {
         (face as u32 * self.size * self.size + y * self.size + x) as usize
     }
 
@@ -268,8 +265,7 @@ pub struct Baked {
     pub sh: [Vec3; 9],
 }
 
-#[doc(hidden)]
-pub fn radical_inverse(mut bits: u32) -> f32 {
+fn radical_inverse(mut bits: u32) -> f32 {
     bits = bits.rotate_left(16);
     bits = ((bits & 0x5555_5555) << 1) | ((bits & 0xAAAA_AAAA) >> 1);
     bits = ((bits & 0x3333_3333) << 2) | ((bits & 0xCCCC_CCCC) >> 2);
@@ -431,8 +427,7 @@ fn basis(i: usize, d: Vec3) -> f32 {
 
 /// キューブの 1 つの mip から、拡散の色（照度 / π）の SH を作る（Unity 版の `Project`: c_i = 帯の畳み込み × ∫ L Y_i dω × 正規化の定数。
 /// 一様な 1 の環境で c0 = 1）。画素の立体角は面の上の位置から正確に出す。
-#[doc(hidden)]
-pub fn project_sh(level: &CubeLevel) -> [Vec3; 9] {
+fn project_sh(level: &CubeLevel) -> [Vec3; 9] {
     let n = level.size as usize;
     let mut sums = [[0.0f64; 3]; 9];
     for face in 0..6 {
@@ -489,3 +484,4 @@ impl Baked {
         }
     }
 }
+

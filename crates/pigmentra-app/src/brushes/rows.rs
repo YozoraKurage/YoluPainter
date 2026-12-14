@@ -847,3 +847,4 @@ pub fn set_shown(brush: &mut Brush, row: Row, on: bool) {
     }
     brush.shown_rows = normalize(Some(&rows));
 }
+

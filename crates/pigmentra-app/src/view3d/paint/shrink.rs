@@ -82,8 +82,7 @@ pub(super) fn used_bytes_per_texel(doc: &Document) -> u64 {
 }
 
 /// 大きさ（辺）のテクスチャ（全部の段）のバイト数。`bytes_per_texel` は 1 テクセルのバイト数（チャンネルを重ねるなら合計）。
-#[doc(hidden)]
-pub fn mip_bytes(size: [u32; 2], bytes_per_texel: u64) -> u64 {
+pub(in crate::view3d) fn mip_bytes(size: [u32; 2], bytes_per_texel: u64) -> u64 {
     let levels = 32 - size[0].max(size[1]).leading_zeros();
     (0..levels)
         .map(|l| (size[0] >> l).max(1) as u64 * (size[1] >> l).max(1) as u64)
@@ -93,8 +92,12 @@ pub fn mip_bytes(size: [u32; 2], bytes_per_texel: u64) -> u64 {
 
 /// 大きさを 2 の shift 乗で縮める段数: 辺が `limit` に収まり、全部の段のバイト数（`bytes_per_texel` は重ねるチャンネルの合計）が
 /// `budget` に収まる最小の段。1 × 1 まで縮めても収まらないなら、そこまで。
-#[doc(hidden)]
-pub fn choose_shift(size: [u32; 2], bytes_per_texel: u64, limit: u32, budget: u64) -> u32 {
+pub(in crate::view3d) fn choose_shift(
+    size: [u32; 2],
+    bytes_per_texel: u64,
+    limit: u32,
+    budget: u64,
+) -> u32 {
     let mut shift = 0;
     while shift < 31 {
         let reduced = [
@@ -115,8 +118,7 @@ pub fn choose_shift(size: [u32; 2], bytes_per_texel: u64, limit: u32, budget: u6
 // ───────── 塗り広げ ─────────
 
 /// 矩形を `by` 画素だけ外へ広げる（`bounds` で切る）。
-#[doc(hidden)]
-pub fn expand(rect: DocRect, by: u32, bounds: DocRect) -> DocRect {
+pub(super) fn expand(rect: DocRect, by: u32, bounds: DocRect) -> DocRect {
     let x0 = rect.x.saturating_sub(by);
     let y0 = rect.y.saturating_sub(by);
     let x1 = (rect.x + rect.width + by).min(bounds.width);
@@ -125,8 +127,7 @@ pub fn expand(rect: DocRect, by: u32, bounds: DocRect) -> DocRect {
 }
 
 /// 矩形を縮めの境（2^shift）に合わせて外へ広げる（キャンバスの端で切る）。
-#[doc(hidden)]
-pub fn align(rect: DocRect, shift: u32, bounds: DocRect) -> DocRect {
+pub(in crate::view3d) fn align(rect: DocRect, shift: u32, bounds: DocRect) -> DocRect {
     if shift == 0 {
         return rect;
     }
@@ -249,8 +250,7 @@ pub(super) fn union(a: &DocRect, b: &DocRect) -> DocRect {
 /// 上げる矩形をまとめる: 隣り合って合わせても余計な面積がほとんど出ない矩形を 1 つにし（1 回の書き込みの手間が大きい API でも、
 /// 1 回のストロークの隣り合うタイルは 1 回で上がる）、全面のように大きくなったものは帯に切る（`keep_whole` なら切らない）。
 /// 各矩形のタイルの数は足し合わせる。
-#[doc(hidden)]
-pub fn plan_regions(
+pub(in crate::view3d) fn plan_regions(
     mut items: Vec<(DocRect, usize)>,
     shift: u32,
     bounds: DocRect,

@@ -17,16 +17,11 @@
 //! 一覧に足すときは、README・INSTALL の約束（更新の確認のほかに通信しない・外からの操作は 127.0.0.1 だけ）を破らないか確かめ、足す行に理由を書く
 //! （`docs/DEVELOPMENT.md` の「通信の見張り」）。
 
-#[doc(hidden)]
-pub mod allowed;
-#[doc(hidden)]
-pub mod deps;
-#[doc(hidden)]
-pub mod lex;
-#[doc(hidden)]
-pub mod markers;
-#[doc(hidden)]
-pub mod uses;
+mod allowed;
+mod deps;
+mod lex;
+mod markers;
+mod uses;
 
 use crate::{root, Result};
 use allowed::*;
@@ -42,11 +37,10 @@ use std::{
 // ───────── 走査 ─────────
 
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct Scan {
-    pub hits: Vec<Hit>,
+struct Scan {
+    hits: Vec<Hit>,
     /// 宛先が 127.0.0.1 と読めない bind・connect（ファイル・行・呼び出し）。
-    pub endpoints: Vec<(String, usize, String)>,
+    endpoints: Vec<(String, usize, String)>,
     /// 走査したファイルの数（空振りを見抜く）。
     files: usize,
 }
@@ -90,8 +84,7 @@ fn crate_files(base: &Path, crate_dir: &Path) -> Result<Vec<(String, String)>> {
 }
 
 /// `crates/*/src/**/*.rs` と `crates/*/build.rs`（xtask を除く）の（`/` 区切りの相対の道・中身）。
-#[doc(hidden)]
-pub fn source_files(root: &Path) -> Result<Vec<(String, String)>> {
+fn source_files(root: &Path) -> Result<Vec<(String, String)>> {
     let mut crates: Vec<_> = fs::read_dir(root.join("crates"))?.collect::<std::io::Result<_>>()?;
     crates.sort_by_key(|e| e.path());
     let mut files = Vec::new();
@@ -139,8 +132,7 @@ fn normalize(path: &str) -> String {
 }
 
 /// ファイルの集まり（相対の道・中身）を走査する。試験だけのファイル（`#[cfg(test)] mod x;` の先と、その下のモジュール）は除く。
-#[doc(hidden)]
-pub fn scan_sources(files: &[(String, String)]) -> Scan {
+fn scan_sources(files: &[(String, String)]) -> Scan {
     let lexed: Vec<(&str, Vec<Token>, Vec<ModDecl>)> = files
         .iter()
         .map(|(file, text)| {
@@ -177,11 +169,10 @@ pub fn scan_sources(files: &[(String, String)]) -> Scan {
 // ───────── 突き合わせ ─────────
 
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct Report {
-    pub violations: Vec<String>,
+struct Report {
+    violations: Vec<String>,
     /// （ファイル・印・見つけた数・理由）。一覧のうち使われた行。
-    pub table: Vec<(String, String, usize, String)>,
+    table: Vec<(String, String, usize, String)>,
     /// 依存のうちソケット・通信の部品を使うクレート（名前・版・印の数・印）。
     dependencies: Vec<(String, String, usize, String)>,
     /// ソースを読んだ依存のクレートの数。
@@ -193,8 +184,7 @@ fn guidance() -> &'static str {
      足してよいときは crates/xtask/src/netguard/allowed.rs の ALLOWED に、ファイル・印・数と理由を足します。"
 }
 
-#[doc(hidden)]
-pub fn evaluate(scan: &Scan, allowed: &[Allow]) -> Report {
+fn evaluate(scan: &Scan, allowed: &[Allow]) -> Report {
     let mut report = Report::default();
     let mut found: BTreeMap<(&str, &str), Vec<usize>> = BTreeMap::new();
     for hit in &scan.hits {
@@ -259,8 +249,7 @@ pub fn evaluate(scan: &Scan, allowed: &[Allow]) -> Report {
 // ───────── 入り口 ─────────
 
 /// リポジトリの全部を確かめた結果。
-#[doc(hidden)]
-pub fn check_repository(root: &Path) -> Result<(Report, usize)> {
+fn check_repository(root: &Path) -> Result<(Report, usize)> {
     let sources = source_files(root)?;
     let scan = scan_sources(&sources);
     let mut report = evaluate(&scan, ALLOWED);
@@ -277,8 +266,7 @@ pub fn check_repository(root: &Path) -> Result<(Report, usize)> {
 }
 
 /// `cargo xtask netguard`: 許す一覧の使われ方の表を出し、落ちるものがあれば終了コード 1。
-#[doc(hidden)]
-pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
+pub(crate) fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     if let Some(arg) = args.next() {
         return Err(format!("未対応の引数: {arg}").into());
     }
@@ -313,3 +301,4 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     )
     .into())
 }
+

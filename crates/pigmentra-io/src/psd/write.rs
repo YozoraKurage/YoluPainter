@@ -794,8 +794,7 @@ fn put_bounds(at: &mut [u8], x: i32, y: i32, width: u32, height: u32) {
 }
 
 /// PackBits の 1 行（行をまたぐ繰り返しは作らない）。3 つ以上の同じ値は繰り返し、それ以外は 128 までの並びにする。
-#[doc(hidden)]
-pub fn packbits_row(row: &[u8], out: &mut Vec<u8>) {
+pub(super) fn packbits_row(row: &[u8], out: &mut Vec<u8>) {
     let n = row.len();
     let mut i = 0;
     while i < n {
@@ -1502,3 +1501,4 @@ fn solid_block(c: [u8; 3]) -> Vec<u8> {
     }
     w
 }
+

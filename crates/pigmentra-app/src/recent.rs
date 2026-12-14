@@ -14,10 +14,9 @@ use crate::userfiles::{self, FileError};
 /// 一覧の最大の件数。
 pub const MAX: usize = 10;
 /// ファイルの見出し（バージョンつき）。
-#[doc(hidden)]
-pub const HEADER: &str = "pigmentra-recent 1";
+const HEADER: &str = "pigmentra-recent 1";
 /// 読む行の数の上限（見出しの次から。書くのは `MAX` 行だけなので、余裕を見て）。
-pub const MAX_LINES: usize = 100;
+const MAX_LINES: usize = 100;
 /// 読むファイルの大きさの上限（10 件 × パス 1 本に十分）。
 const MAX_FILE_BYTES: u64 = 64 * 1024;
 
@@ -144,15 +143,13 @@ fn encode(items: &[PathBuf]) -> String {
 
 /// 文を読む。見出しが違えば None（読めないファイル）。読めない行（絶対パスでない）は読み飛ばし、同じファイルは落とす。`MAX` 件がそろったら
 /// 残りの行は読まない（起動を止めないため。同じファイルかを調べるたびにディスクへ尋ねる）。
-#[doc(hidden)]
-pub fn parse(text: &str) -> Option<Vec<PathBuf>> {
+fn parse(text: &str) -> Option<Vec<PathBuf>> {
     parse_with(text, userfiles::same_file)
 }
 
 /// `parse` の本体（同じファイルかの調べ方を受ける）。調べる行は、`MAX` 件がそろうまでと、`MAX_LINES` 行までに限る（このアプリが書くのは
 /// `MAX` 行だけ。同じパスが何千行も続く手編集のファイルでも、調べる数は上限で止まる）。
-#[doc(hidden)]
-pub fn parse_with(text: &str, mut same: impl FnMut(&Path, &Path) -> bool) -> Option<Vec<PathBuf>> {
+fn parse_with(text: &str, mut same: impl FnMut(&Path, &Path) -> bool) -> Option<Vec<PathBuf>> {
     let mut lines = text.lines();
     if lines.next()?.trim_end() != HEADER {
         return None;
@@ -171,10 +168,10 @@ pub fn parse_with(text: &str, mut same: impl FnMut(&Path, &Path) -> bool) -> Opt
 }
 
 /// 覚えてよいパスか（絶対パスで、1 行の UTF-8 に書ける）。
-#[doc(hidden)]
-pub fn usable(path: &Path) -> bool {
+fn usable(path: &Path) -> bool {
     path.is_absolute()
         && path
             .to_str()
             .is_some_and(|s| !s.is_empty() && !s.contains(['\n', '\r']))
 }
+

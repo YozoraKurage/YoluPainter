@@ -74,10 +74,10 @@ pub struct RampSets {
     pub group: usize,
     /// 一覧で選んでいる 1 つ（見せている組の中の番号）。
     pub selected: Option<usize>,
-    pub user: Vec<UserRamp>,
-    pub store: Option<RampSetStore>,
+    user: Vec<UserRamp>,
+    store: Option<RampSetStore>,
     /// 起動のとき読めなかった理由（読めないファイルは触らず、保存もしない）。
-    pub problem: Option<StoreError>,
+    problem: Option<StoreError>,
 }
 
 impl RampSets {
@@ -219,3 +219,4 @@ impl RampSets {
         self.selected = None;
     }
 }
+

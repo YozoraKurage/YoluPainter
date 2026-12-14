@@ -90,8 +90,7 @@ pub fn resolve(rig: &Rig, from: usize, path: &str) -> Result<usize, PathMiss> {
 }
 
 /// Unity が同じ名前の兄弟に付け直す形（`<名前> <数>`）なら、元の名前。
-#[doc(hidden)]
-pub fn renamed_base(name: &str) -> Option<&str> {
+fn renamed_base(name: &str) -> Option<&str> {
     let (base, n) = name.rsplit_once(' ')?;
     (!base.is_empty() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
@@ -264,3 +263,4 @@ impl Layout {
         unsaved
     }
 }
+

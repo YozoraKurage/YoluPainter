@@ -13,8 +13,7 @@ use crate::page::SketchCtx;
 mod buttons;
 mod colors;
 mod curves;
-#[doc(hidden)]
-pub mod icons;
+mod icons;
 mod lists;
 mod numbers;
 mod panel_parts;
@@ -237,3 +236,4 @@ pub fn store<T: Clone + Send + Sync + 'static>(ui: &Ui, key: &str, value: T) {
     let id = ui.id().with(("gallery.remember", key));
     ui.data_mut(|d| d.insert_temp(id, value));
 }
+

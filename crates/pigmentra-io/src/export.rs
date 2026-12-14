@@ -27,8 +27,7 @@ pub const MAX_SIDE: u32 = 8192;
 /// ファイル名の長さの上限（UTF-8 のバイト数。多くのファイルシステムの上限）。
 const MAX_NAME_BYTES: usize = 255;
 
-#[doc(hidden)]
-pub static NEXT: AtomicU64 = AtomicU64::new(0);
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// 書き出しの失敗。
 #[derive(Debug)]
@@ -312,8 +311,7 @@ fn cancelled(options: &WriteOptions<'_>) -> bool {
     options.cancel.is_some_and(|c| c.load(Ordering::Relaxed))
 }
 
-#[doc(hidden)]
-pub fn write_images_inner(
+fn write_images_inner(
     dir: &Path,
     files: &[ExportFile<'_>],
     options: &WriteOptions<'_>,
@@ -596,8 +594,7 @@ pub fn write_template(
 }
 
 /// [`write_template`]。`after_build(i)` は i 枚目を作り終えて、塗り広げる前に呼ばれる（試験が取消の旗をそこで立てる口）。
-#[doc(hidden)]
-pub fn write_template_inner(
+fn write_template_inner(
     dir: &Path,
     template: &ExportTemplate,
     set: &SetExport<'_>,
@@ -656,3 +653,4 @@ pub fn write_template_inner(
         padding,
     })
 }
+

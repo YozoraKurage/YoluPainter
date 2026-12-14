@@ -18,8 +18,7 @@ use crate::types::{Channel, LayerKind};
 use crate::LayerLocks;
 
 /// 文字の値の入れ替え（Undo・Redo）。画素の変化は `pixels` が持つ（値を外すだけなら無い）。
-#[doc(hidden)]
-pub struct TextCommand {
+pub(crate) struct TextCommand {
     pub(super) layer: LayerId,
     pub(super) old: Option<TextSettings>,
     pub(super) new: Option<TextSettings>,

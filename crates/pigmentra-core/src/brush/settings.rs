@@ -288,8 +288,7 @@ impl TextureMode {
         TextureMode::HardMix,
     ];
     /// 乗算以外の合わせ方（乗算は None。C# と同じ倍率の式で計算する）。
-    #[doc(hidden)]
-    pub fn as_blend(self) -> Option<DualBrushMode> {
+    pub(crate) fn as_blend(self) -> Option<DualBrushMode> {
         match self {
             TextureMode::Multiply => None,
             TextureMode::Subtract => Some(DualBrushMode::Subtract),
@@ -306,8 +305,7 @@ impl TextureMode {
 impl PaperTexture {
     /// キャンバスの座標 (x, y)（画素の中心は i + 0.5）の質感（0〜1）。角度の分だけ回して、並べた画像を読む（f64。行の核の 1 画素ずつの
     /// 式とは丸めが違うので、対称の写しの画素ごとの式だけが使う）。
-    #[doc(hidden)]
-    pub fn grain_at(&self, x: f64, y: f64) -> f64 {
+    pub(crate) fn grain_at(&self, x: f64, y: f64) -> f64 {
         let Some((cos, sin)) = self.turn() else {
             return self.image.sample_tiled(x / self.scale, y / self.scale);
         };

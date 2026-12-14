@@ -174,3 +174,4 @@ pub fn is_modified<T: PartialEq>(entry: Option<(&T, bool)>, current: bool, live:
         None => false,
     }
 }
+

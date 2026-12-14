@@ -5,8 +5,7 @@ use std::collections::BTreeSet;
 
 // ───────── 印 ─────────
 
-#[doc(hidden)]
-pub enum Pat {
+pub(super) enum Pat {
     /// その識別子そのもの。
     Ident(&'static str),
     /// その語で始まる識別子（`WinHttpOpen` など）。
@@ -25,8 +24,7 @@ pub enum Pat {
 use Pat::{Crate, Ident, Path as PathPat, Prefix, Spawn, StrHas, StrIs};
 
 /// 通信と外への出口の印（名前は [`ALLOWED`] が使う）。足りない印は足してよい（足すと、その印を持つファイルが一覧に載るまで落ちる）。
-#[doc(hidden)]
-pub const MARKERS: &[(&str, Pat)] = &[
+pub(super) const MARKERS: &[(&str, Pat)] = &[
     // ソケット・名前の引き
     ("TcpStream", Ident("TcpStream")),
     ("TcpListener", Ident("TcpListener")),
@@ -218,11 +216,10 @@ pub(super) fn marker_matches(pat: &Pat, t: &[Token], i: usize, ctx: &Ctx) -> boo
 }
 
 #[derive(Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct Hit {
-    pub file: String,
-    pub line: usize,
-    pub mark: &'static str,
+pub(super) struct Hit {
+    pub(super) file: String,
+    pub(super) line: usize,
+    pub(super) mark: &'static str,
 }
 
 fn is_sep_at(t: &[Token], i: usize) -> bool {

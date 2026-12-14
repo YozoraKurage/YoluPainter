@@ -26,15 +26,13 @@ use std::{
 };
 
 /// メモリの正本（`NativeDocument`）にできる大きさを超えた（大きな正本は流して読む: `to_core`）。
-#[doc(hidden)]
-pub const TOO_BIG_FOR_MEMORY: &str = "正本が大きすぎてメモリに読めません";
+const TOO_BIG_FOR_MEMORY: &str = "正本が大きすぎてメモリに読めません";
 
 /// 部分の区切り: `Bytes` の値の流れのバイトの範囲 `[始まり, 終わり)`。
 pub(crate) type Ranges = Vec<(u64, u64)>;
 
 /// 値の並び（`(レイヤーの番号, 長さ)`。レイヤーより前の値はレイヤー 0 に数える）から、部分の区切りを決める。
-#[doc(hidden)]
-pub fn cut(values: &[(u32, u32)], t: &Thresholds) -> Ranges {
+pub(crate) fn cut(values: &[(u32, u32)], t: &Thresholds) -> Ranges {
     let mut totals: Vec<u64> = Vec::new();
     for &(section, len) in values {
         let s = section as usize;
@@ -69,8 +67,7 @@ pub fn cut(values: &[(u32, u32)], t: &Thresholds) -> Ranges {
 
 /// 正本の形（作る前に数える。画素は写さない）。
 #[derive(Debug)]
-#[doc(hidden)]
-pub struct DocPlan {
+pub(crate) struct DocPlan {
     /// 中の版。
     pub version: i32,
     /// 平の値のバイト数（識別子と版を含む）。
@@ -118,8 +115,7 @@ impl Sink for PlanSink {
 
 /// core の文書（保存・書き置きのための写し）から作る正本。形は作るときに数え、SHA-256 と確かめ（読み手で読み直す）は初めて要るときに
 /// 1 回だけ流して数える。
-#[doc(hidden)]
-pub struct CoreDoc {
+pub(crate) struct CoreDoc {
     doc: Arc<Document>,
     plan: DocPlan,
     checked: OnceLock<std::result::Result<Checked, String>>,
@@ -540,8 +536,7 @@ fn refuse_issues(skeleton: &NativeDocument) -> Result<()> {
 // ───────── メモリの正本を分ける ─────────
 
 /// メモリの正本（`NativeDocument`）を書くエントリにする。分けない並び（中の版）が閾値を超えれば版 26 のヘッダーと部分にする。
-#[doc(hidden)]
-pub fn native_entries(doc: &NativeDocument, prefix: &str) -> Vec<(String, Blob)> {
+pub(crate) fn native_entries(doc: &NativeDocument, prefix: &str) -> Vec<(String, Blob)> {
     let bytes = doc.to_bytes();
     let t = Thresholds::current();
     if (bytes.len() as u64) <= t.split_above {
@@ -559,8 +554,7 @@ pub fn native_entries(doc: &NativeDocument, prefix: &str) -> Vec<(String, Blob)>
         .collect()
 }
 /// 項目の並びから、版 26 のヘッダーと部分を作る（`Bytes` の値は、はじめの識別子を除いて部分へ）。
-#[doc(hidden)]
-pub fn split_fields(
+pub(crate) fn split_fields(
     fields: &[NativeField],
     version: i32,
     t: &Thresholds,
@@ -616,8 +610,7 @@ pub fn split_fields(
 
 /// 置いてある正本: 分けない正本ならヘッダーだけ、版 26 ならヘッダーと部分（番号の順）。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub struct StoredDoc {
+pub(crate) struct StoredDoc {
     pub header: Blob,
     pub parts: Vec<Blob>,
 }
@@ -838,14 +831,8 @@ impl SetDocument {
             }
         }
     }
-    /// 同じ正本か（複製したものどうし。試験が、骨組みを読み直さずに同じ正本を使ったかを見るため）。
-    #[doc(hidden)]
-    pub fn same_as(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
-    }
     /// エントリ（ヘッダーと部分）が、この正本の作ったものと同じか（変わっていなければ骨組みを読み直さない）。
-    #[doc(hidden)]
-    pub fn placed_as(&self, entries: &[&Blob]) -> bool {
+    pub(crate) fn placed_as(&self, entries: &[&Blob]) -> bool {
         self.0.entries.len() == entries.len()
             && self.0.entries.iter().zip(entries).all(|(a, b)| a.same(b))
     }
@@ -959,3 +946,4 @@ impl SetDocument {
         ))
     }
 }
+

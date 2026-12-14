@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use pigmentra_io::{LowSpace, SpaceGuard};
 
-#[doc(hidden)]
-pub const GIB: u64 = 1 << 30;
+const GIB: u64 = 1 << 30;
 /// 空けておく量の上限。容量の大きいボリュームで 5% が何十 GiB にもなって、空きに余裕があるのに書かなくなるのを防ぐ。
 const RESERVE_MAX: u64 = 10 * GIB;
 
@@ -35,8 +34,7 @@ pub fn system_probe() -> SpaceProbe {
 }
 
 /// 書く前の守り。新しく書くバイト数を足しても、空きが `reserve` を割らなければ通す。
-#[doc(hidden)]
-pub fn guard(probe: SpaceProbe, root: std::path::PathBuf) -> SpaceGuard {
+pub(crate) fn guard(probe: SpaceProbe, root: std::path::PathBuf) -> SpaceGuard {
     Arc::new(move |needed| {
         let Some(disk) = probe(&root) else {
             return Ok(());
@@ -63,8 +61,7 @@ fn existing_ancestor(path: &Path) -> Option<&Path> {
 // statvfs の欄の型は、64 ビットの Linux では u64、32 ビットでは u32。どちらでも同じ書き方で u64 にする
 #[cfg(target_os = "linux")]
 #[allow(clippy::unnecessary_cast)]
-#[doc(hidden)]
-pub fn probe_system(path: &Path) -> Option<DiskSpace> {
+fn probe_system(path: &Path) -> Option<DiskSpace> {
     use std::os::unix::ffi::OsStrExt;
     let target = std::ffi::CString::new(existing_ancestor(path)?.as_os_str().as_bytes()).ok()?;
     let mut stat = std::mem::MaybeUninit::<libc::statvfs>::zeroed();
@@ -83,8 +80,7 @@ pub fn probe_system(path: &Path) -> Option<DiskSpace> {
 }
 
 #[cfg(windows)]
-#[doc(hidden)]
-pub fn probe_system(path: &Path) -> Option<DiskSpace> {
+fn probe_system(path: &Path) -> Option<DiskSpace> {
     use std::os::windows::ffi::OsStrExt;
     use windows::core::PCWSTR;
     use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
@@ -108,8 +104,8 @@ pub fn probe_system(path: &Path) -> Option<DiskSpace> {
 }
 
 #[cfg(not(any(target_os = "linux", windows)))]
-#[doc(hidden)]
-pub fn probe_system(path: &Path) -> Option<DiskSpace> {
+fn probe_system(path: &Path) -> Option<DiskSpace> {
     let _ = existing_ancestor(path);
     None
 }
+

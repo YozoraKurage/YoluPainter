@@ -20,8 +20,7 @@ pub fn drop_point(ctx: &egui::Context) -> Option<Pos2> {
 }
 
 /// egui の位置が先。無く、ファイルを落としている間だけ OS の位置を取りに行く。
-#[doc(hidden)]
-pub fn choose(
+fn choose(
     egui_pos: Option<Pos2>,
     dropping: bool,
     os: impl FnOnce() -> Option<Pos2>,
@@ -36,12 +35,7 @@ pub fn choose(
 /// Windows のカーソル（画面の物理の画素）を、ウィンドウの内側の左上を原点にした egui の点にする。
 /// egui-winit の `inner_rect`（内側の位置の画素 ÷ pixels_per_point）と同じ単位。内側の矩形が分からなければ None。
 #[cfg_attr(not(windows), allow(dead_code))]
-#[doc(hidden)]
-pub fn windows_point(
-    cursor_px: [i32; 2],
-    pixels_per_point: f32,
-    inner: Option<Rect>,
-) -> Option<Pos2> {
+fn windows_point(cursor_px: [i32; 2], pixels_per_point: f32, inner: Option<Rect>) -> Option<Pos2> {
     let inner = inner?;
     if !(pixels_per_point.is_finite() && pixels_per_point > 0.0) {
         return None;
@@ -57,8 +51,7 @@ pub fn windows_point(
 /// macOS の contentView の点（原点は反転していなければ左下）を、上が原点の egui の点にする。
 /// egui の点 = ビューの点 ÷ 拡大率（`zoom_factor`）。
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-#[doc(hidden)]
-pub fn mac_point(view_point: [f64; 2], height: f64, flipped: bool, zoom: f32) -> Option<Pos2> {
+fn mac_point(view_point: [f64; 2], height: f64, flipped: bool, zoom: f32) -> Option<Pos2> {
     if !(view_point[0].is_finite() && view_point[1].is_finite() && zoom.is_finite() && zoom > 0.0) {
         return None;
     }
@@ -109,3 +102,4 @@ fn os_point(ctx: &egui::Context) -> Option<Pos2> {
 fn os_point(_ctx: &egui::Context) -> Option<Pos2> {
     None
 }
+

@@ -121,3 +121,4 @@ impl StencilFrame {
         ]
     }
 }
+

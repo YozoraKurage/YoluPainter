@@ -11,8 +11,7 @@ pub const MAX_DECODED_BYTES: u64 = 256 * 1024 * 1024;
 
 /// 展開した画素の予算。使う分を先に引き、足りなければ `Fault::Budget`。
 #[derive(Debug)]
-#[doc(hidden)]
-pub struct Budget {
+pub(crate) struct Budget {
     remaining: u64,
 }
 
@@ -30,8 +29,7 @@ impl Budget {
 }
 
 #[derive(Clone)]
-#[doc(hidden)]
-pub struct Reader<'a> {
+pub(crate) struct Reader<'a> {
     data: &'a [u8],
     pos: usize,
 }
@@ -43,7 +41,6 @@ impl<'a> Reader<'a> {
     pub fn at(data: &'a [u8], pos: usize) -> Reader<'a> {
         Reader { data, pos }
     }
-    #[allow(clippy::len_without_is_empty)]
     pub fn len(&self) -> usize {
         self.data.len()
     }
@@ -134,8 +131,7 @@ pub(crate) fn ascii(bytes: &[u8]) -> String {
 }
 
 /// UTF-16BE の文字列（末尾の NUL は除く。壊れたサロゲートは U+FFFD）。
-#[doc(hidden)]
-pub fn utf16be(bytes: &[u8]) -> String {
+pub(crate) fn utf16be(bytes: &[u8]) -> String {
     let units: Vec<u16> = bytes
         .as_chunks::<2>()
         .0
@@ -148,8 +144,7 @@ pub fn utf16be(bytes: &[u8]) -> String {
 }
 
 /// PackBits の 1 行（ちょうど `width` バイトに展開する）。
-#[doc(hidden)]
-pub fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>> {
+pub(crate) fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>> {
     let mut row = Vec::with_capacity(width);
     let mut s = 0usize;
     while row.len() < width {
@@ -177,3 +172,4 @@ pub fn decode_packbits_row(source: &[u8], width: usize) -> Result<Vec<u8>> {
     }
     Ok(row)
 }
+

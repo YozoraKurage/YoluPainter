@@ -19,3 +19,4 @@ pub const SOURCE: &str = concat!(
     include_str!("shaders/liltoon/outline.wgsl"),
     include_str!("shaders/liltoon/view.wgsl"),
 );
+

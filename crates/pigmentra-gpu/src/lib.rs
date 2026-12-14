@@ -5,12 +5,9 @@ use pigmentra_core::{BrushSettings, Channel, Document, PressureSwitches, Rect, T
 use std::{fmt, sync::mpsc, time::Duration};
 use wgpu::util::DeviceExt;
 
-#[doc(hidden)]
-pub mod dx12;
-#[doc(hidden)]
-pub mod plan;
-#[doc(hidden)]
-pub mod source;
+mod dx12;
+mod plan;
+mod source;
 pub use dx12::{dx12_compiler, instance_descriptor};
 use plan::Plan;
 pub use plan::{supports, Unsupported};
@@ -40,8 +37,7 @@ impl From<pigmentra_core::CoreError> for GpuError {
         Self(e.to_string())
     }
 }
-#[doc(hidden)]
-pub fn error(e: impl fmt::Display) -> GpuError {
+fn error(e: impl fmt::Display) -> GpuError {
     GpuError(e.to_string())
 }
 
@@ -92,10 +88,9 @@ pub struct Dab {
 /// 調整の命令は面も塗りつぶしの色も持たないので、`slot` に調整の式の種類（`plan::adj`）、`fill` に値・表の語の番号を置く。
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq, Pod, Zeroable)]
-#[doc(hidden)]
-pub struct LayerData {
+struct LayerData {
     /// 命令の種類（`plan::op`）。
-    pub kind: u32,
+    kind: u32,
     /// そのチャンネルでの不透明度。
     opacity: f32,
     /// 合成モードの番号（`BlendMode as u32`）。
@@ -164,8 +159,7 @@ struct Job<'a> {
 }
 
 /// `run` が予算に数える作業バッファの量（GPU の入力・出力と、転送用の写しで 2 つ分）。出力は読み戻し用にもう 1 つ数える。
-#[doc(hidden)]
-pub fn work_bytes(
+fn work_bytes(
     input: u64,
     layers: u64,
     dabs: u64,
@@ -187,8 +181,7 @@ pub fn work_bytes(
 
 /// 合成の束（`tiles` タイル）を `run` に渡したときに数える量の上限。`composite_tiles` が予算から束のタイル数を決めるのに使い、`run` と
 /// 同じ式（`work_bytes`）で数える。命令の番号の列は、全部のレイヤーが描かれたタイルの最大（先頭の（始まり, 長さ）と命令の数）で数える。
-#[doc(hidden)]
-pub fn composite_bytes(plan: &Plan, layer_count: usize, tile_bytes: u64, tiles: u64) -> u64 {
+fn composite_bytes(plan: &Plan, layer_count: usize, tile_bytes: u64, tiles: u64) -> u64 {
     let slots = plan.slots.len().max(1) as u64;
     work_bytes(
         tiles.saturating_mul(tile_bytes).saturating_mul(slots),
@@ -203,8 +196,7 @@ pub fn composite_bytes(plan: &Plan, layer_count: usize, tile_bytes: u64, tiles: 
 
 /// 束のタイルごとの命令の番号の列。先頭にタイルごとの（始まり, 長さ）の組、続けて各タイルの命令の番号。`presence` は面ごと・束のタイルごと
 /// の画素の有無（`面の番号 × 束のタイルの数 + 束の中のタイルの番号`）。
-#[doc(hidden)]
-pub fn tile_programs(plan: &Plan, presence: &[u32], tiles: usize) -> Vec<u32> {
+fn tile_programs(plan: &Plan, presence: &[u32], tiles: usize) -> Vec<u32> {
     let mut out = vec![0u32; tiles * 2];
     for j in 0..tiles {
         let start = out.len();
@@ -224,7 +216,7 @@ pub struct GpuPainter {
     composite: std::collections::HashMap<plan::Variant, wgpu::ComputePipeline>,
     brush: wgpu::ComputePipeline,
     info: wgpu::AdapterInfo,
-    pub options: Options,
+    options: Options,
     failed: Option<String>,
 }
 impl GpuPainter {
@@ -723,16 +715,15 @@ impl Compositor {
     }
 }
 
-#[doc(hidden)]
-pub mod bake;
+mod bake;
 pub use bake::{
     bake_mesh_maps, is_off_value, ray_query_env_allows, BakeAdapter, BakeBackend, BakeGpu, BakeRun,
     FallbackKind, GpuBakeError, GpuBakeMethod, GpuBakeOptions, GpuBakeSlot, GpuBakeStats, GpuBaked,
     MidFailure, RayQueryWhy,
 };
-#[doc(hidden)]
-pub mod resident;
+mod resident;
 pub use resident::{
     resident_requirements, Display, Readback, Requirements, ResidentCompositor, ResidentOptions,
     UpdateStats,
 };
+

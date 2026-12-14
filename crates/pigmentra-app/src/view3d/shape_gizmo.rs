@@ -212,8 +212,7 @@ pub struct Line {
     pub filled: bool,
 }
 
-#[doc(hidden)]
-pub fn axis(i: usize) -> Vec3 {
+fn axis(i: usize) -> Vec3 {
     [Vec3::X, Vec3::Y, Vec3::Z][i]
 }
 
@@ -221,8 +220,7 @@ fn axis_color(i: usize) -> Color32 {
     [AXIS_X, AXIS_Y, AXIS_Z][i]
 }
 
-#[doc(hidden)]
-pub fn v3(a: [f64; 3]) -> Vec3 {
+fn v3(a: [f64; 3]) -> Vec3 {
     Vec3::new(a[0] as f32, a[1] as f32, a[2] as f32)
 }
 
@@ -451,8 +449,7 @@ pub fn hit(s: &Shape, root: &Root, view: &CameraView, mouse: Vec2) -> Handle {
     best
 }
 
-#[doc(hidden)]
-pub fn clamp_size(size: f64) -> f64 {
+pub(crate) fn clamp_size(size: f64) -> f64 {
     size.clamp(MIN_SIZE, MAX_SIZE)
 }
 
@@ -931,3 +928,4 @@ pub fn knob_color(handle: Handle, hover: Handle) -> Color32 {
         None => Color32::WHITE,
     }
 }
+

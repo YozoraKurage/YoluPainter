@@ -1,6 +1,5 @@
 use crate::Reason;
-#[doc(hidden)]
-pub mod rows;
+mod rows;
 use super::*;
 use crate::{
     math::{clamp01, to_byte, UNIT},
@@ -539,8 +538,7 @@ pub(super) fn allocate(
 /// 0 で埋めた `size` バイト。確保できなければ `Error::Allocation`。大きい確保は OS から 0 のページをそのまま受け取る（`alloc_zeroed`）ので、
 /// 確保のスレッドで 0 を書き込む列を通らず、ページへの最初の書き込み（行の評価）がそれぞれのスレッドで進む。
 /// `vec![0; n]` は確保に失敗すると中断して `Error::Allocation` を返せず、失敗を返す 0 埋めの確保は安定版の標準ライブラリに無いので、`unsafe` を使う。
-#[doc(hidden)]
-pub fn zeroed(size: usize) -> Result<Vec<u8>, Error> {
+fn zeroed(size: usize) -> Result<Vec<u8>, Error> {
     if size == 0 {
         return Ok(Vec::new());
     }
@@ -599,3 +597,4 @@ pub fn evaluate(
         inactive: g.inactive.clone(),
     })
 }
+

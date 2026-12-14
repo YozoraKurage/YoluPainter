@@ -29,8 +29,7 @@ const RIBBON_STREAM: i32 = 0x3C6E_F372;
 
 /// リボンのダブの帯: 線の向きの範囲 [lo, hi)（ダブの中心から、線の向きに測った距離）と、筆先の画像の中心の位置（同じ向き）。単位はダブの半径。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct RibbonCut {
+pub(crate) struct RibbonCut {
     pub lo: f64,
     pub hi: f64,
     pub center: f64,
@@ -38,8 +37,7 @@ pub struct RibbonCut {
 
 /// 1 つの帯: 写す筆先（並びの番号。None は `TipShape::image`）と反転、範囲。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct RibbonPiece {
+pub(crate) struct RibbonPiece {
     pub tip: Option<usize>,
     pub flip_x: bool,
     pub flip_y: bool,
@@ -48,8 +46,7 @@ pub struct RibbonPiece {
 
 /// リボンのストロークごとの進み（[`TipRun`] が持つ）。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub struct RibbonRun {
+pub(crate) struct RibbonRun {
     /// ここまで写した線の長さ（まだ写していなければ None）。
     frontier: Option<f64>,
     /// 今の筆先と反転、その筆先の中の位置（左の端からの、半径の単位の長さ）。
@@ -115,8 +112,7 @@ impl Brush {
 impl TipRun {
     /// 描点 `stamp`（線の長さ `arc`）の、半径 `radius` のダブが写す帯（呼び手の単位。`gap` は描点の間隔の見込み）。同じ描点は前と同じ帯。
     /// リボンでないストロークは空。写しが描点に間に合わない筆先と間隔は、`StrokeBudgetExceeded`（ストロークを取り消す）。
-    #[doc(hidden)]
-    pub fn ribbon_pieces(
+    pub(crate) fn ribbon_pieces(
         &mut self,
         brush: &Brush,
         stamp: u64,
@@ -227,3 +223,4 @@ impl TipRun {
         Ok(())
     }
 }
+

@@ -41,20 +41,16 @@ use core::arch::aarch64::*;
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::*;
 
-#[doc(hidden)]
-pub mod color;
-pub mod effect;
+mod color;
+mod effect;
 use color::apply_color_range;
-#[doc(hidden)]
-pub use color::{mixed32, tally32};
+pub(super) use color::{mixed32, tally32};
 use effect::{apply_effect_range, BLUR, CLONE, SMUDGE};
-#[doc(hidden)]
-pub use effect::{blur32, mix_effect32, sample32};
+pub(super) use effect::{blur32, mix_effect32, sample32};
 
 /// 知覚的な混ぜの画素ごとの時間の見積もり（ナノ秒。しきい値の換算に使う）。1 スレッドの CPU 時間の計測（`stroke_bench` の混ぜるに混色モードの
 /// 知覚的を足した形。柔らかさ 0.8 の丸、直径 64・200、間隔 10%、全タイルが乱数の画素のレイヤーの上）で、標準の混ぜる 11 に対して 100〜110 ナノ秒 / 画素。
-#[doc(hidden)]
-pub const PERCEPTUAL_PIXEL_NANOS: i64 = 100;
+const PERCEPTUAL_PIXEL_NANOS: i64 = 100;
 
 /// 行の長さの上限（これを超えるタイルの大きさは行の核を使わない。タイルの大きさは 1〜1024）。
 const MAX_ROW: usize = 1024;
@@ -64,8 +60,7 @@ const STACK_ROW: usize = 256;
 const ROUND_MARGIN: f64 = 1e-4;
 
 /// f32 の並び（ストロークの覆い `wash`・覆いの行・デュアルの溜まり）の読み書きと、整数の値のレーンを添字にする変換。
-#[doc(hidden)]
-pub trait Slice32: Lanes32 {
+pub(super) trait Slice32: Lanes32 {
     /// 連続する N 個の f32 をレーンへ。
     unsafe fn load_f32(p: &[f32]) -> Self::F;
     /// レーンを連続する N 個の f32 へ。
@@ -76,8 +71,7 @@ pub trait Slice32: Lanes32 {
 
 /// `cvttss2si` と同じ変換（範囲の外と NaN は `i32::MIN`）。
 #[inline(always)]
-#[doc(hidden)]
-pub fn truncate_i32(v: f32) -> i32 {
+fn truncate_i32(v: f32) -> i32 {
     if (-2_147_483_648.0..2_147_483_648.0).contains(&v) {
         v as i32
     } else {
@@ -381,10 +375,6 @@ unsafe fn block_coverage<V: Slice32>(cov: &[f32], b: Block) -> V::F {
 /// 道は 1 度だけ読み、呼び手は返った道をそのまま [`dab_tile`] に渡す（判断と実行で別々に読むと、その間に道が変わりうる。試験は
 /// 道を切り替えるので、並んで走る別の試験のストロークで起こりうる）。
 pub(super) fn usable(cx: &PixelContext<'_>, s: &DabShape<'_>) -> Option<Level> {
-    #[cfg(feature = "test-hooks")]
-    if per_pixel_forced() {
-        return None;
-    }
     eligible(
         cx.paint,
         s,
@@ -394,15 +384,7 @@ pub(super) fn usable(cx: &PixelContext<'_>, s: &DabShape<'_>) -> Option<Level> {
     .then(simd::level)
 }
 
-/// 試験だけ: 行の核を使わず、画素ごとの式（`apply_at`）で描く（行の核と画素ごとの式が同じバイトになることを比べる）。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub static PER_PIXEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(feature = "test-hooks")]
-fn per_pixel_forced() -> bool {
-    PER_PIXEL.load(std::sync::atomic::Ordering::Relaxed)
-}
 
 /// [`usable`] と [`cost_per_pixel`] が共有する、行の核を使えるかの判定。
 fn eligible(p: &Paint<'_>, s: &DabShape<'_>, no_selection: bool, tile_size: usize) -> bool {
@@ -548,8 +530,7 @@ fn box_average(p: &Paint<'_>) -> bool {
 
 /// 紙の質感の行ごとの値（乗算の紙の質感があるとき、画素ごとの不透明度の係数）。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub enum Scale<'a> {
+pub(super) enum Scale<'a> {
     /// ダブで 1 つ（質感なし）。
     Const(f32),
     Row(&'a [f32]),
@@ -705,8 +686,7 @@ impl<'a> Shape32<'a> {
 }
 
 /// ストロークとダブの、ブロックに共通の f32 の値（タイルごとに 1 回作る。画素ごとの式も同じ丸め方で作る）。
-#[doc(hidden)]
-pub struct Dab32 {
+pub(super) struct Dab32 {
     opacity: f32,
     flow: f32,
     flow_scale: f32,
@@ -1360,8 +1340,7 @@ unsafe fn combine<V: Lanes32>(mode: DualBrushMode, main: V::F, dual: V::F) -> V:
 
 /// 1 画素の [`combine`]。
 #[inline(always)]
-#[doc(hidden)]
-pub fn combine32(mode: DualBrushMode, main: f32, dual: f32) -> f32 {
+pub(super) fn combine32(mode: DualBrushMode, main: f32, dual: f32) -> f32 {
     // SAFETY: 1 本のレーンは CPU の前提を持たない
     unsafe { combine::<Scalar1>(mode, main, dual) }
 }
@@ -1404,8 +1383,7 @@ pub(super) unsafe fn dual_row<V: Slice32>(
 }
 
 /// 紙の質感の行の読み（行の y の側と、筆先の画像の大きさ・倍率）。
-#[doc(hidden)]
-pub struct Grain<'a> {
+pub(super) struct Grain<'a> {
     alpha: &'a [u8],
     width: i32,
     row0: usize,
@@ -1438,8 +1416,7 @@ impl GrainTurn<'_> {
 }
 
 impl<'a> Grain<'a> {
-    #[doc(hidden)]
-    pub fn new(tex: &'a PaperTexture, py: i64) -> Self {
+    pub(super) fn new(tex: &'a PaperTexture, py: i64) -> Self {
         let r = tex.image.tiled_row((py as f64 + 0.5) / tex.scale);
         let turn = tex.turn().map(|(cos, sin)| GrainTurn {
             image: &tex.image,
@@ -1506,8 +1483,7 @@ unsafe fn grain_block<V: Slice32>(g: &Grain<'_>, px: V::F) -> V::F {
 }
 
 /// 1 画素の紙の質感（[`grain_block`] の 1 本のレーン。乗算以外の合わせ方の紙の質感が、画素ごとの式で読む）。
-#[doc(hidden)]
-pub fn grain_one(g: &Grain<'_>, px: i64) -> f32 {
+pub(super) fn grain_one(g: &Grain<'_>, px: i64) -> f32 {
     // SAFETY: 1 本のレーンは CPU の前提を持たない
     unsafe { grain_block::<Scalar1>(g, px as f32) }
 }
@@ -1534,8 +1510,13 @@ pub(super) fn paper_blend(mode: DualBrushMode, c: f32, grain: f32, depth: f32) -
 /// 2 つ目の溜まりへ置く覆い c に、2 つ目の紙の質感 tex（深さ depth、行の読み grain）の画素 x の値を掛ける。主の天井と同じ式・同じ関数:
 /// 乗算は c × (1 − 深さ × (1 − 質感))（[`texture_scale_one`] の倍率 1）、ほかは [`paper_blend`]。
 #[inline]
-#[doc(hidden)]
-pub fn dual_textured(tex: &PaperTexture, grain: &Grain<'_>, depth: f32, c: f32, x: i64) -> f32 {
+pub(super) fn dual_textured(
+    tex: &PaperTexture,
+    grain: &Grain<'_>,
+    depth: f32,
+    c: f32,
+    x: i64,
+) -> f32 {
     match tex.mode.as_blend() {
         None => c * texture_scale_one(grain, depth, 1.0, x),
         Some(mode) => paper_blend(mode, c, grain_one(grain, x), depth),
@@ -1543,8 +1524,7 @@ pub fn dual_textured(tex: &PaperTexture, grain: &Grain<'_>, depth: f32, c: f32, 
 }
 
 /// 画素ごとの式の、乗算の紙の質感の係数（[`texture_row`] の 1 画素と同じ値）。
-#[doc(hidden)]
-pub fn texture_scale_one(g: &Grain<'_>, depth: f32, base: f32, px: i64) -> f32 {
+pub(super) fn texture_scale_one(g: &Grain<'_>, depth: f32, base: f32, px: i64) -> f32 {
     // SAFETY: 1 本のレーンは CPU の前提を持たない
     unsafe { texture_scale::<Scalar1>(g, depth, base, px as f32) }
 }
@@ -1987,3 +1967,4 @@ unsafe fn dual_rows<V: Slice32>(
     }
     Ok(())
 }
+

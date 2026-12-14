@@ -4,8 +4,7 @@
 //! 使い、項目の数に上限を置き、壊れていればそこまでの項目で止める（パニックしない）。pax・GNU の拡張ヘッダーは、長い名前
 //! （`L`）だけを使い、残りは読み飛ばす。
 
-#[doc(hidden)]
-pub const BLOCK: usize = 512;
+const BLOCK: usize = 512;
 
 /// 1 つの tar から数える項目の上限。
 pub(super) const MAX_ENTRIES: usize = 4096;
@@ -13,8 +12,7 @@ pub(super) const MAX_ENTRIES: usize = 4096;
 /// 長い名前の上限（バイト）。
 const MAX_NAME: usize = 1024;
 
-#[doc(hidden)]
-pub struct Entry<'a> {
+pub(super) struct Entry<'a> {
     pub name: String,
     pub data: &'a [u8],
 }
@@ -65,14 +63,12 @@ fn text(field: &[u8]) -> String {
 }
 
 /// 先頭が tar のヘッダーか（検査の合計が合う）。
-#[doc(hidden)]
-pub fn looks_like_tar(data: &[u8]) -> bool {
+pub(super) fn looks_like_tar(data: &[u8]) -> bool {
     data.len() >= BLOCK && data[..BLOCK].iter().any(|&b| b != 0) && checksum_ok(&data[..BLOCK])
 }
 
 /// 普通のファイルの項目を、壊れた所までの分だけ返す。
-#[doc(hidden)]
-pub fn entries(data: &[u8]) -> Vec<Entry<'_>> {
+pub(super) fn entries(data: &[u8]) -> Vec<Entry<'_>> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     let mut long_name: Option<String> = None;
@@ -124,3 +120,5 @@ pub fn entries(data: &[u8]) -> Vec<Entry<'_>> {
     }
     out
 }
+
+

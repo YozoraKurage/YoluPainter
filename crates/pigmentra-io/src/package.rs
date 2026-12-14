@@ -40,9 +40,8 @@ pub const OTHER_BYTES: u64 = 768 << 20;
 /// 正本の長さを「レイヤーのメモリ」の予算の何倍まで受けるか（一様なタイルは core では 4 バイトだが、正本では全画素を書くため）。
 pub const DOCUMENT_FACTOR: u64 = 4;
 const MANIFEST: &str = "manifest.sha256";
-#[doc(hidden)]
-pub const PGT_MIME: &str = "application/x-pigmentra";
-pub const PGT_PREFIX: &str = "PIGMENTRA-PGT-";
+const PGT_MIME: &str = "application/x-pigmentra";
+const PGT_PREFIX: &str = "PIGMENTRA-PGT-";
 /// `PGT-3` の manifest の上限（今と同じ）。
 const CLASSIC_MANIFEST: u64 = 1 << 20;
 /// `PGT-4` の manifest の上限（65000 行 × 1 行 175 バイトほど）。
@@ -177,9 +176,7 @@ pub(crate) struct FileRef {
 /// 置いた場所の持ち主（最後の 1 つが手放されたときに片付ける物）。
 pub type Keep = Arc<dyn std::any::Any + Send + Sync>;
 /// 作るエントリ（core の文書から正本を作るなど）。長さは作る前に分かり、SHA-256 は 1 度作って数える。
-#[doc(hidden)]
-#[allow(clippy::len_without_is_empty)]
-pub trait Made: Send + Sync {
+pub(crate) trait Made: Send + Sync {
     fn len(&self) -> u64;
     fn sha256(&self) -> Result<String>;
     fn write_to(&self, out: &mut dyn Write) -> Result<()>;
@@ -187,8 +184,7 @@ pub trait Made: Send + Sync {
 }
 /// .pgt の置き場（開いたファイルかメモリの中のバイト列）。
 #[derive(Clone)]
-#[doc(hidden)]
-pub enum Source {
+pub(crate) enum Source {
     File(Arc<OpenFile>),
     Bytes(Arc<[u8]>),
 }
@@ -196,8 +192,7 @@ trait ReadSeek: Read + Seek + Send {}
 impl<T: Read + Seek + Send> ReadSeek for T {}
 impl Source {
     /// ファイルを開いて置き場にする（読むのはこのハンドルから、位置を指定して。パスは付け替えと手放しの目印で、読むときは使わない）。
-    #[doc(hidden)]
-    pub fn open_file(path: &Path) -> io::Result<Self> {
+    pub(crate) fn open_file(path: &Path) -> io::Result<Self> {
         Ok(Self::File(OpenFile::open(path)?))
     }
     fn open(&self) -> Result<Box<dyn ReadSeek>> {
@@ -220,8 +215,7 @@ impl Source {
 /// 開いた .pgt のハンドル。ファイルの中の位置から読む（`read_at` / `seek_read`。ファイルのカーソルは使わないので、同時に何本読んでも
 /// 互いに動かさない）。標準の開き方（Windows は読み・書き・削除を共有）なので、外の改名・移動・削除・POSIX の置換は妨げず、ハンドルは
 /// 開いたときの中身を読み続ける。
-#[doc(hidden)]
-pub struct OpenFile {
+pub(crate) struct OpenFile {
     /// 今の名前（保存で置き換えた後は新しい名前へ付け替える）。手放す・掴み直す相手を探す目印で、読むときは使わない。
     path: Mutex<PathBuf>,
     /// ハンドル。`None` は、保存の置換のために手放した（置換できなかった形は掴み直す。置換できたなら、もう開いたときの中身ではない）。
@@ -259,8 +253,7 @@ impl OpenFile {
 /// `path` を開いている（生きている）ハンドルを手放す。保存の置換が、自分たちの開いたハンドルのせいで通らないファイルシステム（置換の
 /// 規則が POSIX でない FAT・exFAT・一部のネットワーク）のための最後の手段。手放したものは、置換に失敗したら [`Released::reacquire`]
 /// で掴み直し、置換できたら手放したまま（もう開いたときの中身ではないので、読もうとすると [`SOURCE_RELEASED`] で断る）。
-#[doc(hidden)]
-pub fn release_at(path: &Path) -> Released {
+pub(crate) fn release_at(path: &Path) -> Released {
     let mut found = Vec::new();
     for w in lock(&OPEN_FILES).iter() {
         if let Some(f) = w.upgrade() {
@@ -273,15 +266,10 @@ pub fn release_at(path: &Path) -> Released {
     Released(found)
 }
 /// 手放したハンドル（[`release_at`]）。
-#[doc(hidden)]
-pub struct Released(Vec<Arc<OpenFile>>);
+pub(crate) struct Released(Vec<Arc<OpenFile>>);
 impl Released {
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
     /// 置換に失敗して元のファイルが残ったとき、掴み直す（開いたときと長さが同じファイルだけ。違えば手放したまま）。
-    #[doc(hidden)]
-    pub fn reacquire(self) {
+    pub(crate) fn reacquire(self) {
         for f in self.0 {
             let path = lock(&f.path).clone();
             let same = File::open(&path)
@@ -352,8 +340,7 @@ impl Blob {
         Self(Repr::Made(made))
     }
     /// 中身のファイル（長さと SHA-256 は呼び手が確かめたもの）。
-    #[doc(hidden)]
-    pub fn file(path: PathBuf, name: &str, len: u64, sha: String) -> Self {
+    pub(crate) fn file(path: PathBuf, name: &str, len: u64, sha: String) -> Self {
         Self(Repr::File(Arc::new(FileRef {
             path,
             name: name.into(),
@@ -433,8 +420,7 @@ impl Blob {
         }
     }
     /// 同じ中身の持ち方か（複製したものどうし）。中身を読まずに、変わっていないエントリを見分ける。
-    #[doc(hidden)]
-    pub fn same(&self, other: &Self) -> bool {
+    pub(crate) fn same(&self, other: &Self) -> bool {
         match (&self.0, &other.0) {
             (Repr::Mem(a), Repr::Mem(b)) => Arc::ptr_eq(a, b),
             (Repr::Zip(a), Repr::Zip(b)) => Arc::ptr_eq(a, b),
@@ -708,8 +694,7 @@ impl<const N: usize> From<[u8; N]> for Blob {
 }
 
 /// 正本の部分の名前か（`document.utpaint.<1 から始まる番号>`。根かセットの下）。
-#[doc(hidden)]
-pub fn part_number(name: &str) -> Option<u32> {
+pub(crate) fn part_number(name: &str) -> Option<u32> {
     let leaf = archive::split_set(name).map_or(name, |(_, leaf)| leaf);
     let n = leaf.strip_prefix("document.utpaint.")?;
     (!n.is_empty() && !n.starts_with('0') && n.len() <= 9 && n.bytes().all(|b| b.is_ascii_digit()))
@@ -717,8 +702,7 @@ pub fn part_number(name: &str) -> Option<u32> {
         .flatten()
 }
 /// 正本のヘッダーか部分の名前なら、そのセットの置き場（根なら空）。
-#[doc(hidden)]
-pub fn document_owner(name: &str) -> Option<&str> {
+fn document_owner(name: &str) -> Option<&str> {
     let (owner, leaf) = archive::split_set(name).unwrap_or(("", name));
     (leaf == "document.utpaint" || part_number(name).is_some()).then_some(owner)
 }
@@ -731,8 +715,7 @@ fn is_whole_document<V>(name: &str, entries: &BTreeMap<String, V>) -> bool {
     leaf == "document.utpaint" && !entries.contains_key(&format!("{prefix}document.utpaint.1"))
 }
 /// 1 エントリの上限（正本の部分は小さい）。
-#[doc(hidden)]
-pub fn entry_limit(name: &str) -> u64 {
+fn entry_limit(name: &str) -> u64 {
     if part_number(name).is_some() {
         MAX_PART_BYTES
     } else {
@@ -743,9 +726,9 @@ pub fn entry_limit(name: &str) -> u64 {
 /// manifest と全エントリを検証した .pgt（中身はメモリかファイルの位置）。
 #[derive(Clone, Debug)]
 pub struct Package {
-    pub files: Files,
+    pub(crate) files: Files,
     /// manifest の版（1〜4）。書くときは、今の上限に収まれば `min(版, 3)`、収まらなければ 4。
-    pub level: u32,
+    pub(crate) level: u32,
     /// 読んだときの manifest（作ったものは書くときに作る）。
     manifest: Option<Arc<[u8]>>,
     /// 開くときに確かめながら読んだ、分けない正本の骨組み（エントリ名 → 骨組みか読めなかった理由）。同じ中身を 2 度流さないため。
@@ -755,8 +738,7 @@ pub struct Package {
 }
 impl Package {
     /// エントリと版から（名前と、正本があることを確かめる。manifest は書くときに作る）。
-    #[doc(hidden)]
-    pub fn build(files: Files, level: u32) -> Result<Self> {
+    pub(crate) fn build(files: Files, level: u32) -> Result<Self> {
         check_budget(
             files.len() <= MAX_ENTRIES,
             "エントリの数の上限を超えています",
@@ -843,8 +825,7 @@ impl Package {
         read(&Source::open_file(path)?, limits, keep)
     }
     /// 保存で置き換えた後の名前へ、エントリの置き場の名前を付け替える（[`Blob::note_path`]）。
-    #[doc(hidden)]
-    pub fn note_path(&self, path: &Path) {
+    pub(crate) fn note_path(&self, path: &Path) {
         for blob in self.files.values() {
             blob.note_path(path);
         }
@@ -855,8 +836,7 @@ impl Package {
     /// エントリごとの数え（作るエントリは作りながら数える）は互いに独立なので、エントリごとに並べて数える。結果は 1 つずつ数えるのと同じで、
     /// 断る理由も同じ（名前の順に見て、はじめに断ったエントリの理由。それより後ろのエントリは、断ったあとに数えない）。同じ正本から作る
     /// エントリ（版 26 のヘッダーと部分）は、正本の側が 1 回の流しでまとめて数える（`Made::sha256`）ので、その分は並ばない。
-    #[doc(hidden)]
-    pub fn plan(&self) -> Result<Plan> {
+    pub(crate) fn plan(&self) -> Result<Plan> {
         let t = Thresholds::current();
         let entries: Vec<(&String, &Blob)> = self.files.iter().collect();
         let counted = first_failure_in_order(&entries, |(name, blob)| {
@@ -885,8 +865,7 @@ impl Package {
         })
     }
     /// 2 回目: `out` へ書く。今の上限に収まる（`PGT-3` 以前）ときは今の `Archive::to_bytes` と同じバイト列。
-    #[doc(hidden)]
-    pub fn write_with(&self, plan: &Plan, out: &mut dyn Output) -> Result<()> {
+    pub(crate) fn write_with(&self, plan: &Plan, out: &mut dyn Output) -> Result<()> {
         let donors = if plan.level >= 4 {
             self.donor_map()
         } else {
@@ -920,8 +899,7 @@ impl Package {
             .collect()
     }
     /// 置き換えて外すエントリを、圧縮したバイト列を写せる元として覚える（.pgt の中の位置で持つものだけ。同じ中身は 1 つ）。
-    #[doc(hidden)]
-    pub fn remember_donors<'a>(&mut self, removed: impl Iterator<Item = &'a Blob>) {
+    pub(crate) fn remember_donors<'a>(&mut self, removed: impl Iterator<Item = &'a Blob>) {
         for b in removed {
             if matches!(b.0, Repr::Zip(_)) && !self.donors.iter().any(|d| d.same(b)) {
                 self.donors.push(b.clone());
@@ -939,8 +917,7 @@ impl Package {
 /// `items` の各要素に `work` を、並べて（rayon）かける。どれかが断れば、並びの順にいちばん前の断りを返す（1 つずつかけたときと同じ理由）。
 /// 断ったより後ろの要素は、まだ始めていなければ始めない（断った前のものは、断りの理由の候補なので最後までかける）。
 /// 並べる仕事は別のスレッドで動くので、スレッドごとの閾値（[`Thresholds::scoped`]）は見えない。呼ぶ側が先に値を取っておく。
-#[doc(hidden)]
-pub fn first_failure_in_order<T: Sync, R: Send>(
+pub(crate) fn first_failure_in_order<T: Sync, R: Send>(
     items: &[T],
     work: impl Fn(&T) -> Result<R> + Sync,
 ) -> Result<Vec<R>> {
@@ -970,8 +947,7 @@ pub fn first_failure_in_order<T: Sync, R: Send>(
 }
 
 /// 書く形（1 回目の結果）。
-#[doc(hidden)]
-pub struct Plan {
+pub(crate) struct Plan {
     pub level: u32,
     pub manifest: Arc<[u8]>,
     pub thresholds: Thresholds,
@@ -1047,8 +1023,7 @@ thread_local! {
 }
 
 /// 書く先（後から戻ってローカルヘッダーを直し、最後に余りを切る）。
-#[doc(hidden)]
-pub trait Output: Write + Seek {
+pub(crate) trait Output: Write + Seek {
     fn truncate_at(&mut self, len: u64) -> io::Result<()>;
 }
 impl Output for Cursor<Vec<u8>> {
@@ -1078,16 +1053,14 @@ struct ZipWriter<'a> {
 /// 最後のブロックの印を持つ）。持つのは、動いているかたまりの数（スレッドの数の 2 倍）ぶんの入力と出力だけ。どの読み手にも普通の Deflate の
 /// 流れとして読める。出力はスレッドの数に依らず同じ（かたまりの大きさと水準で決まる）。今の形（`PGT-3`）には使わない（今の書き手と
 /// バイトまで同じにするため）。かたまり 1 つの圧縮（`block`）は、書き出しの PNG の並べた圧縮も使う。
-#[doc(hidden)]
-pub struct ParallelDeflate;
+pub(crate) struct ParallelDeflate;
 /// 圧縮するかたまり（番号・中身・辞書にする前のかたまり・最後か）。
 type Job = (usize, Arc<Vec<u8>>, Option<Arc<Vec<u8>>>, bool);
 impl ParallelDeflate {
     pub(crate) const BLOCK: usize = 1 << 20;
     pub(crate) const DICT: usize = 32 << 10;
     /// 書いた（CRC、元の長さ、圧縮した長さ）。
-    #[doc(hidden)]
-    pub fn run(blob: &Blob, out: &mut dyn Write) -> Result<(u32, u64, u64)> {
+    fn run(blob: &Blob, out: &mut dyn Write) -> Result<(u32, u64, u64)> {
         use std::sync::mpsc::{channel, sync_channel};
         let threads = std::thread::available_parallelism()
             .map_or(4, |n| n.get())
@@ -1539,8 +1512,7 @@ struct Listed {
     data: u64,
 }
 
-#[doc(hidden)]
-pub fn read(source: &Source, limits: &Limits, keep: u64) -> Result<Package> {
+fn read(source: &Source, limits: &Limits, keep: u64) -> Result<Package> {
     read_profile(source, limits, keep, PGT_MIME, PGT_PREFIX, true)
 }
 
@@ -2007,8 +1979,7 @@ fn put32(b: &mut Vec<u8>, v: u32) {
 }
 
 /// ファイル全体の SHA-256 と長さを流して数える（保存の印）。
-#[doc(hidden)]
-pub fn file_digest(path: &Path) -> Result<(String, u64)> {
+pub(crate) fn file_digest(path: &Path) -> Result<(String, u64)> {
     let mut f = BufReader::with_capacity(1 << 20, File::open(path)?);
     let mut sha = Sha256::new();
     let mut buf = vec![0u8; 1 << 20];
@@ -2025,3 +1996,4 @@ pub fn file_digest(path: &Path) -> Result<(String, u64)> {
     }
     Ok((format!("{:x}", sha.finalize()), len))
 }
+

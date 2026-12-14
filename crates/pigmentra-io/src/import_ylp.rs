@@ -19,20 +19,17 @@ use std::{
     sync::Arc,
 };
 
-#[doc(hidden)]
-pub const YLP_MIME: &str = "application/x-yolupainter";
-pub const YLP_PREFIX: &str = "YOLUPAINTER-YLP-";
-#[doc(hidden)]
-pub const YLSMART_MIME: &str = "application/x-yolupainter-smart";
-pub const YLSMART_PREFIX: &str = "YOLUPAINTER-SMART-";
-pub const YLBRUSH_MIME: &str = "application/x-yolupainter-brush";
-pub const YLBRUSH_PREFIX: &str = "YOLUPAINTER-BRUSH-";
+const YLP_MIME: &str = "application/x-yolupainter";
+const YLP_PREFIX: &str = "YOLUPAINTER-YLP-";
+const YLSMART_MIME: &str = "application/x-yolupainter-smart";
+const YLSMART_PREFIX: &str = "YOLUPAINTER-SMART-";
+const YLBRUSH_MIME: &str = "application/x-yolupainter-brush";
+const YLBRUSH_PREFIX: &str = "YOLUPAINTER-BRUSH-";
 
-#[doc(hidden)]
-pub const PGSMART_MIME: &str = "application/x-pigmentra-smart";
-pub const PGSMART_PREFIX: &str = "PIGMENTRA-SMART-";
-pub const PGBRUSH_MIME: &str = "application/x-pigmentra-brush";
-pub const PGBRUSH_PREFIX: &str = "PIGMENTRA-BRUSH-";
+const PGSMART_MIME: &str = "application/x-pigmentra-smart";
+const PGSMART_PREFIX: &str = "PIGMENTRA-SMART-";
+const PGBRUSH_MIME: &str = "application/x-pigmentra-brush";
+const PGBRUSH_PREFIX: &str = "PIGMENTRA-BRUSH-";
 
 /// 末尾に付きうる `manual_id_colors` トレーラーの最大バイト数（`YLID` 4 + count 4 + len 4 + hash 64 + 4096 * 8）。
 const MAX_TRAILER_BYTES: usize = 4 + 4 + 4 + 64 + 4096 * 8;
@@ -249,8 +246,7 @@ fn read_tail(blob: &Blob, max_tail: usize) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-#[doc(hidden)]
-pub fn rewrite_utpaint_trailer(bytes: &[u8]) -> Option<Vec<u8>> {
+fn rewrite_utpaint_trailer(bytes: &[u8]) -> Option<Vec<u8>> {
     let tail_start = bytes.len().saturating_sub(MAX_TRAILER_BYTES);
     let rel = find_ylid_trailer_offset(&bytes[tail_start..])?;
     let abs = tail_start + rel;
@@ -412,8 +408,7 @@ fn convert_shelf_png_hash(png_bytes: &[u8], expected_ylp_hash: &str) -> Result<S
     Ok(rgba_domain_hash(b"PGTRGBA8", w, h, &rgba))
 }
 
-#[doc(hidden)]
-pub fn rgba_domain_hash(domain: &[u8; 8], w: u32, h: u32, rgba: &[u8]) -> String {
+fn rgba_domain_hash(domain: &[u8; 8], w: u32, h: u32, rgba: &[u8]) -> String {
     let mut sha = Sha256::new();
     sha.update(domain);
     sha.update(w.to_le_bytes());
@@ -424,8 +419,7 @@ pub fn rgba_domain_hash(domain: &[u8; 8], w: u32, h: u32, rgba: &[u8]) -> String
     format!("{:x}", sha.finalize())
 }
 
-#[doc(hidden)]
-pub fn rewrite_resources_json(
+fn rewrite_resources_json(
     bytes: &[u8],
     map: &HashMap<String, (String, Option<usize>)>,
 ) -> Result<Vec<u8>> {
@@ -454,8 +448,7 @@ pub fn rewrite_resources_json(
     Ok(serde_json::to_vec(&value)?)
 }
 
-#[doc(hidden)]
-pub fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> Vec<u8> {
+fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> Vec<u8> {
     let Ok(mut value) = serde_json::from_slice::<Value>(bytes) else {
         return bytes.to_vec();
     };
@@ -477,3 +470,4 @@ pub fn rewrite_selections_json(bytes: &[u8], map: &HashMap<String, String>) -> V
     }
     serde_json::to_vec(&value).unwrap_or_else(|_| bytes.to_vec())
 }
+

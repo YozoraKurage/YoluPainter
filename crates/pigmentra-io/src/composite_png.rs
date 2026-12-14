@@ -49,8 +49,7 @@ pub fn composite_pngs(doc: &Document) -> Result<Vec<(Channel, Vec<u8>)>> {
 const FILTER_BAND_BYTES: usize = 1 << 20;
 
 /// 文書の中に入れる PNG（.pgt の合成・アセットの画像）: 圧縮は 1 本の流れで、バイトは前の版と同じ。
-#[doc(hidden)]
-pub fn encode(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+pub(crate) fn encode(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     let zlib = zlib_in_one_stream(rgba, width as usize * 4, height as usize)?;
     Ok(png(width, height, &zlib))
 }
@@ -59,8 +58,7 @@ pub fn encode(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
 /// 1 本の zlib の流れにつなぐ（`ParallelDeflate::block`。かたまりは前の 32 KiB を辞書に、最後でなければ Sync の flush で終える）。
 /// 画素は `encode` と同じで、どの読み手にも普通の PNG。1 MiB 以下の絵は `encode` とバイトまで同じ。大きな絵のバイトはスレッドの数に
 /// 依らない（かたまりの境目は流れの中のバイトの位置で決まる）が、`encode` より少し大きい（前のかたまりの外を指せない・塊の終わりの区切り）。
-#[doc(hidden)]
-pub fn encode_export(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
+pub(crate) fn encode_export(rgba: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
     let (stride, h) = (width as usize * 4, height as usize);
     let zlib = if (stride + 1) * h <= ParallelDeflate::BLOCK {
         zlib_in_one_stream(rgba, stride, h)?
@@ -107,8 +105,7 @@ fn zlib_in_one_stream(rgba: &[u8], stride: usize, h: usize) -> Result<Vec<u8>> {
 /// かたまりに分けて並べて圧縮した zlib の流れ（line バイトの行が h 行（1 行以上）。fill(最初の行, 場所) が行を並べて書く）。行を、かたまりの数が
 /// ワーカーの 2 倍（8 以上）になるまでためてから、たまったかたまりを並べて圧縮する（持つのは、そのぶんの行と、前のかたまりの終わりの
 /// 32 KiB だけ）。かたまりの境目は流れの中のバイトの位置で決まり、行の途中でもよい。
-#[doc(hidden)]
-pub fn zlib_in_blocks(
+fn zlib_in_blocks(
     h: usize,
     line: usize,
     mut fill: impl FnMut(usize, &mut [u8]),
@@ -164,8 +161,7 @@ pub fn zlib_in_blocks(
 }
 
 /// zlib の流れの Adler-32（RFC 1950）。
-#[doc(hidden)]
-pub fn adler32(data: &[u8]) -> u32 {
+fn adler32(data: &[u8]) -> u32 {
     const MOD: u32 = 65521;
     // 和が u32 にあふれない長さ（zlib の NMAX）
     const RUN: usize = 5552;
@@ -182,8 +178,7 @@ pub fn adler32(data: &[u8]) -> u32 {
 }
 
 /// 続けた 2 つの区間の Adler-32（前の区間の値・後の区間の値と長さから。zlib の `adler32_combine` と同じ式）。
-#[doc(hidden)]
-pub fn adler32_combine(first: u32, second: u32, second_len: u64) -> u32 {
+fn adler32_combine(first: u32, second: u32, second_len: u64) -> u32 {
     const MOD: u64 = 65521;
     let rem = second_len % MOD;
     let a1 = u64::from(first & 0xffff);
@@ -210,8 +205,7 @@ fn png(width: u32, height: u32, zlib: &[u8]) -> Vec<u8> {
 }
 /// rgba の y 行目（下から）を、5 つのフィルターの中で差の絶対値の和が一番小さいものでフィルターした行（先頭にフィルターの番号）を best へ。
 /// 和が今までの一番を超えたフィルターは途中でやめる。同じ和なら番号の小さいほう。row は作業の場所。
-#[doc(hidden)]
-pub fn filter_row(
+fn filter_row(
     rgba: &[u8],
     height: usize,
     stride: usize,
@@ -278,3 +272,4 @@ fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
     crc.update(data);
     out.extend(crc.finalize().to_be_bytes());
 }
+

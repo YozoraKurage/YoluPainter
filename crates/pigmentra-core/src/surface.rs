@@ -16,8 +16,7 @@ use crate::types::{Rgba8, TileCoord};
 
 /// 1 枚のタイルの中身。「無い」は `Option<Tile>` の `None` で表す。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub enum Tile {
+pub(crate) enum Tile {
     /// 全画素が同じ色（4 バイト）。
     Uniform(Rgba8),
     /// 全画素（TileSize² × 4 バイト）の持ち主。写しと共有し、中身は変えない（書くときは新しい cell にする）。中身はディスクへ
@@ -27,8 +26,7 @@ pub enum Tile {
 
 /// 読んだタイルの中身（全画素の並びはメモリに置いたまま持つ。持っている間はディスクへ逃がさない）。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub enum Pixels {
+pub(crate) enum Pixels {
     Uniform(Rgba8),
     Data(Arc<Vec<u8>>),
 }
@@ -93,8 +91,7 @@ impl Tile {
     }
 
     /// この画素の並びのタイル: 全部 0 なら無し、全画素が同じなら一様、ほかは写し（C# の TileStorage.FromBytes）。
-    #[doc(hidden)]
-    pub fn from_bytes(bytes: &[u8]) -> Option<Tile> {
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Option<Tile> {
         if uniformity(bytes) {
             let c = Rgba8::from_slice(&bytes[0..4]);
             if c == Rgba8::TRANSPARENT {
@@ -203,8 +200,7 @@ pub(crate) fn fill(bytes: &mut [u8], c: Rgba8) {
 
 /// 面が大きくなるときの予算の確かめ（文書の画素の予算 − ほかの面の分）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct Growth {
+pub(crate) struct Growth {
     /// 文書の SourceBudgetBytes。
     pub budget: u64,
     /// この面以外が今持っているバイト数。
@@ -212,12 +208,6 @@ pub struct Growth {
 }
 
 impl Growth {
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    pub const UNLIMITED: Growth = Growth {
-        budget: u64::MAX,
-        others: 0,
-    };
     /// C# の PaintDocument.EnsureSourceGrowth: additional > 0 かつ additional > 予算 − 全体 なら断る。
     #[inline]
     pub(crate) fn ensure(&self, own: u64, additional: i64) -> Result<(), CoreError> {
@@ -237,14 +227,13 @@ pub struct Surface {
     width: u32,
     height: u32,
     tile_size: u32,
-    pub tiles: HashMap<TileCoord, Tile>,
+    pub(crate) tiles: HashMap<TileCoord, Tile>,
     /// タイルの byte_size の合計。タイルを足す・外す・入れ替える・広げるたびに増減する。
     pub(crate) allocated: u64,
 }
 
 impl Surface {
-    #[doc(hidden)]
-    pub fn new(width: u32, height: u32, tile_size: u32) -> Surface {
+    pub(crate) fn new(width: u32, height: u32, tile_size: u32) -> Surface {
         Surface {
             width,
             height,
@@ -428,8 +417,7 @@ impl Surface {
     }
 
     /// タイルを置き換える（写しを置く。`None` で外す）。Undo・取消・読み込みが使う。
-    #[doc(hidden)]
-    pub fn restore(&mut self, coord: TileCoord, snapshot: Option<&Tile>) {
+    pub(crate) fn restore(&mut self, coord: TileCoord, snapshot: Option<&Tile>) {
         if let Some(old) = self.tiles.remove(&coord) {
             self.allocated -= old.byte_size();
         }
@@ -464,8 +452,7 @@ impl Surface {
     }
 
     /// 1 タイルを丸ごと読み込む（C# の ImportTile）。余白が 0 でなければ断る。同じ中身なら false。
-    #[doc(hidden)]
-    pub fn import_tile(
+    pub(crate) fn import_tile(
         &mut self,
         coord: TileCoord,
         bytes: &[u8],
@@ -530,8 +517,7 @@ impl Surface {
     }
 
     /// 1 画素を直接書く（C# の SetPixelInternal + Compact）。変わったら true。
-    #[doc(hidden)]
-    pub fn set_pixel(
+    pub(crate) fn set_pixel(
         &mut self,
         x: u32,
         y: u32,
@@ -565,8 +551,7 @@ impl Surface {
 /// 双線形の 4 点がタイルの境をまたいでも、持っている数枚の間で引き直しを繰り返さない（引くたびに、ほかのワーカーと同じタイルの
 /// 参照の数を書き合う）。ディスクから読めないタイルは誤りを覚えて透明として進める（画素ごとの式を誤りの分岐で重くしない）。
 /// 読み終えたら `finish` で誤りを確かめ、誤りなら読んだ結果を使わない。
-#[doc(hidden)]
-pub struct PixelReader<'a> {
+pub(crate) struct PixelReader<'a> {
     surface: &'a Surface,
     /// 最近読んだタイル（座標と中身。無いタイルは None）。
     recent: [(Option<TileCoord>, Option<Pixels>); 4],
@@ -576,8 +561,7 @@ pub struct PixelReader<'a> {
 }
 
 impl<'a> PixelReader<'a> {
-    #[doc(hidden)]
-    pub fn new(surface: &'a Surface) -> Self {
+    pub(crate) fn new(surface: &'a Surface) -> Self {
         PixelReader {
             surface,
             recent: Default::default(),
@@ -626,8 +610,7 @@ impl<'a> PixelReader<'a> {
 
 /// 面ごとの `PixelReader`（画素ごとの式が、ワーカーごとに 1 つ持つ。どの面を読むかは呼ぶ所で決める）。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct Readers<'a> {
+pub(crate) struct Readers<'a> {
     list: Vec<PixelReader<'a>>,
 }
 
@@ -717,8 +700,7 @@ pub(crate) fn write_into(
 /// ストロークが 1 枚のタイルを処理する間の、そのタイルの状態（面から取り出して持ち、終わったら戻す）。
 /// 写しと共有しているタイルは、初めて書くときに 1 回だけ自分のものにする（画素ごとに持ち主を確かめない）。
 /// 予算の確かめは `write_pixel` と同じ順。
-#[doc(hidden)]
-pub enum LiveTile {
+pub(crate) enum LiveTile {
     Absent,
     Uniform(Rgba8),
     /// 面のタイルの持ち主と、読んだ中身（持っている間はディスクへ逃がさない）。
@@ -833,3 +815,4 @@ impl LiveTile {
         Ok(true)
     }
 }
+

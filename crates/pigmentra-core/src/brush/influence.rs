@@ -465,15 +465,13 @@ impl Influence {
 
     /// 筆圧の係数（筆圧を使っていなければ None）。
     #[inline]
-    #[doc(hidden)]
-    pub fn pressure_factor(&self, pressure: f64) -> Option<f64> {
+    pub(crate) fn pressure_factor(&self, pressure: f64) -> Option<f64> {
         self.pressure.factor(pressure)
     }
 
     /// v に、使っている筆圧でない入力（傾き・速度・ランダム）の係数をこの順に掛ける（使っていない入力は掛けない）。
     #[inline]
-    #[doc(hidden)]
-    pub fn times_others(&self, mut v: f64, x: &InputValues, random: Option<f64>) -> f64 {
+    pub(crate) fn times_others(&self, mut v: f64, x: &InputValues, random: Option<f64>) -> f64 {
         if let Some(f) = self.tilt.factor(x.upright) {
             v *= f;
         }
@@ -501,8 +499,7 @@ impl Influence {
 
     /// 使っている入力の係数の積（筆圧・傾き・速度・ランダムの順。どの入力も使っていなければ None）。
     #[inline]
-    #[doc(hidden)]
-    pub fn factor(&self, x: &InputValues, random: Option<f64>) -> Option<f64> {
+    pub(crate) fn factor(&self, x: &InputValues, random: Option<f64>) -> Option<f64> {
         if !self.is_on() {
             return None;
         }
@@ -798,8 +795,7 @@ impl Influences {
     }
 
     /// 描点 1 つの、ランダムを使う項目ごとの乱数（項目の並びの順に 1 つずつ引く。使わない項目は None で、引かない）。
-    #[doc(hidden)]
-    pub fn draw_random(&self, random: Option<&mut NetRandom>) -> [Option<f64>; 8] {
+    pub(crate) fn draw_random(&self, random: Option<&mut NetRandom>) -> [Option<f64>; 8] {
         let mut out = [None; 8];
         if let Some(r) = random {
             for (slot, item) in out.iter_mut().zip(Item::ALL) {
@@ -843,8 +839,7 @@ impl PressureSwitches {
 
 /// 描点 1 つの入力の値（ランダムは項目ごとに引くので含まない）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct InputValues {
+pub(crate) struct InputValues {
     pub pressure: f64,
     /// 1 − 傾きの量。
     pub upright: f64,
@@ -853,16 +848,15 @@ pub struct InputValues {
 }
 
 /// 影響元の乱数の列（ストロークの種へ混ぜる値。色・デュアルの列と重ならない）。
-#[doc(hidden)]
-pub const INFLUENCE_STREAM: i32 = 0x1B87_3593;
+pub(crate) const INFLUENCE_STREAM: i32 = 0x1B87_3593;
 
 /// 1 つのダブ（か 1 回の画素の呼び出し）の、筆圧を応えに通した後の不透明度と流量の係数（切っている項目は 1）。
 /// 色の混ぜの絵の具の量・濃さの係数も持つ（混ぜない・切っているときは 1。2D の描点では筆圧でない入力の係数も掛けてある）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct PressureScale {
+pub(crate) struct PressureScale {
     pub opacity: f64,
     pub flow: f64,
     pub mix_paint: f64,
     pub mix_density: f64,
 }
+

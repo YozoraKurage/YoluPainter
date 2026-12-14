@@ -479,8 +479,7 @@ pub fn bucket(app: &mut AppState, w: Where, at: Pos2) {
 // ───────── ポリゴン塗りつぶし ─────────
 
 /// 前の位置から今の位置までの線の上（画面で 4 px おき、多くて 64 点）。速く動かしても間の三角形を飛ばしにくい。
-#[doc(hidden)]
-pub fn samples(from: Pos2, to: Pos2) -> Vec<Pos2> {
+pub(super) fn samples(from: Pos2, to: Pos2) -> Vec<Pos2> {
     let steps = ((from.distance(to) / 4.0).ceil() as usize).clamp(1, 64);
     (1..=steps)
         .map(|i| from + (to - from) * (i as f32 / steps as f32))
@@ -842,3 +841,4 @@ impl AppState {
         self.region.hover.as_ref().map(|h| h.tris.len())
     }
 }
+

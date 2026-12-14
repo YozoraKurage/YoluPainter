@@ -16,19 +16,17 @@ use std::f64::consts::PI;
 use super::*;
 
 /// デュアルの影響元の乱数の列の種へ混ぜる値。
-#[doc(hidden)]
-pub const DUAL_INFLUENCE_STREAM: i32 = 0x6A09_E667;
+pub(crate) const DUAL_INFLUENCE_STREAM: i32 = 0x6A09_E667;
 
 /// 2 つ目の筆先の選び・反転・散布の種へ混ぜる値（今のどの列とも重ならない。反転・並べ替え・散布の列は、この種に主と同じ値を混ぜる）。
-pub const DUAL_TIP_STREAM: i32 = 0x5BE0_CD19;
+pub(crate) const DUAL_TIP_STREAM: i32 = 0x5BE0_CD19;
 
 /// 間隔の影響元の係数の下限（係数 0 で同じ所に置き続けないため）。
-#[doc(hidden)]
-pub const MIN_SPACING_FACTOR: f64 = 0.01;
+pub(crate) const MIN_SPACING_FACTOR: f64 = 0.01;
 
 /// 2 つ目のダブ 1 つの見え方（係数は使わなければ 1、足す向きは 0）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DualLook {
+pub(crate) struct DualLook {
     pub size: f64,
     pub flow: f64,
     /// 次の 2 つ目のダブまでの間隔の係数。
@@ -86,8 +84,7 @@ pub(crate) fn lifted_link(ratio: f64, min_one_pixel: bool, radius: f64) -> f64 {
 
 /// 間隔 base（呼び手の単位）に間隔の係数 factor を掛けた、次の 2 つ目のダブまでの間隔（係数 1 は base のまま）。
 #[inline]
-#[doc(hidden)]
-pub fn step(base: f64, factor: f64) -> f64 {
+pub(crate) fn step(base: f64, factor: f64) -> f64 {
     if factor == 1.0 {
         base
     } else {
@@ -97,17 +94,15 @@ pub fn step(base: f64, factor: f64) -> f64 {
 
 /// ストロークの 2 つ目のダブの見え方の進み（2D のストロークと 3D の面のストロークが 1 つずつ持つ）。
 #[derive(Clone, Debug, Default)]
-#[doc(hidden)]
-pub struct DualRun {
+pub(crate) struct DualRun {
     /// 見え方が変わるか（変わらなければ何も計算しない）。
     varies: bool,
     /// デュアルの影響元の乱数の列（ランダムを使うときだけ）。
-    pub random: Option<NetRandom>,
+    random: Option<NetRandom>,
 }
 
 impl DualRun {
-    #[doc(hidden)]
-    pub fn new(brush: &Brush) -> DualRun {
+    pub(crate) fn new(brush: &Brush) -> DualRun {
         let Some(d) = &brush.dual else {
             return DualRun::default();
         };
@@ -121,8 +116,7 @@ impl DualRun {
     }
 
     /// 道の上の位置 dab（入力はその所の値）に並べる 2 つ目のダブの見え方。
-    #[doc(hidden)]
-    pub fn look(&mut self, brush: &Brush, dab: &PendingDab) -> DualLook {
+    pub(crate) fn look(&mut self, brush: &Brush, dab: &PendingDab) -> DualLook {
         let (true, Some(d)) = (self.varies, &brush.dual) else {
             return DualLook::PLAIN;
         };
@@ -181,8 +175,7 @@ impl DualRun {
 
 /// 2 つ目のダブ 1 つの置き方（中心・半径は呼び手の単位）: 選んだ筆先と反転、散布の粒子の向き。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct DualPlace<'a> {
+pub(crate) struct DualPlace<'a> {
     pub x: f64,
     pub y: f64,
     pub radius: f64,
@@ -197,16 +190,14 @@ pub struct DualPlace<'a> {
 /// [`TipRun`]・[`SprayRun`] を、種 `ブラシの種 ^` [`DUAL_TIP_STREAM`] で 1 つ持つ: 乱数で選ぶ筆先はこの種の列から、反転・並べ替え・散布は
 /// この種に主と同じ値を混ぜた列から引く。2 つ目の筆先が 1 枚で、反転がランダムでなく、散布も無ければ、何も引かない。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub struct DualTips {
-    pub run: TipRun,
+pub(crate) struct DualTips {
+    run: TipRun,
     /// 乱数で選ぶ筆先の列（主の描点の乱数の列にあたる。2 つ目の筆先を乱数で選ぶときだけ引く）。
-    pub random: NetRandom,
+    random: NetRandom,
 }
 
 impl DualTips {
-    #[doc(hidden)]
-    pub fn new(brush: &Brush) -> DualTips {
+    pub(crate) fn new(brush: &Brush) -> DualTips {
         let seed = brush.seed ^ DUAL_TIP_STREAM;
         let (rules, spray) = match &brush.dual {
             Some(d) => (d.flip_rules(), d.spray.is_some()),
@@ -219,16 +210,14 @@ impl DualTips {
     }
 
     /// 並べた 2 つ目のダブ 1 つに置く数（散布があれば粒子の数、無ければ [`DualBrush::count`]）。
-    #[doc(hidden)]
-    pub fn count(&mut self, d: &DualBrush) -> u32 {
+    pub(crate) fn count(&mut self, d: &DualBrush) -> u32 {
         let on = d.spray.as_ref().map(|s| SprayUse::plain(s, d.angle));
         self.run.spray.particles(on).unwrap_or(d.count)
     }
 
     /// 2 つ目のダブ 1 つの置き方: `at` の所（散布の線の方向も `at` から）に半径 `radius` で置く 2 つ目のダブの筆先と反転（主の
     /// [`TipRun::pick`]）と、散布の粒子（主の [`SprayRun::place_with`]。`frame` は呼び手の枠）。並びを使い切った・大きさ 0 の粒子は None。
-    #[doc(hidden)]
-    pub fn place<'a>(
+    pub(crate) fn place<'a>(
         &mut self,
         d: &'a DualBrush,
         at: &PendingDab,
@@ -283,14 +272,12 @@ impl DualTips {
 
 /// 2 つ目の溜まりへ置く覆い c に、2 つ目の紙の質感の文書の画素 (x, y) の値を掛ける（[`rows::dual_textured`] の 1 画素。3D の面の溜まりが
 /// テクセルごとに呼ぶ）。
-#[doc(hidden)]
-pub fn textured_at(tex: &PaperTexture, c: f32, x: i64, y: i64) -> f32 {
+pub(crate) fn textured_at(tex: &PaperTexture, c: f32, x: i64, y: i64) -> f32 {
     rows::dual_textured(tex, &rows::Grain::new(tex, y), tex.depth as f32, c, x)
 }
 
 /// 2 つ目のダブを並べた所（散布の粒子の線の方向は `direction`）。散布の置き方が読むのは位置と線の方向だけ。
-#[doc(hidden)]
-pub fn spot(x: f64, y: f64, direction: f64) -> PendingDab {
+pub(crate) fn spot(x: f64, y: f64, direction: f64) -> PendingDab {
     PendingDab {
         x,
         y,
@@ -303,3 +290,4 @@ pub fn spot(x: f64, y: f64, direction: f64) -> PendingDab {
         speed: 0.0,
     }
 }
+

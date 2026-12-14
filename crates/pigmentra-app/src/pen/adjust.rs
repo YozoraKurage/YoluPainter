@@ -183,3 +183,4 @@ pub fn fit(samples: &[f32]) -> Result<PressureAdjust, FitError> {
     };
     PressureAdjust::new(low, high, curve).map_err(|_| FitError::TooNarrow)
 }
+

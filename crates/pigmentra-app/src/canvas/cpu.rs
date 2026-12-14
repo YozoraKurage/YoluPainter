@@ -82,14 +82,13 @@ pub struct Report {
     pub coarse: usize,
 }
 
-#[doc(hidden)]
-pub struct Page {
-    pub x: u32,
-    pub y: u32,
-    pub width: u32,
-    pub height: u32,
+struct Page {
+    x: u32,
+    y: u32,
+    width: u32,
+    height: u32,
     /// 初めてタイルを上げるときに作る（見えない頁の透明のテクスチャを、最初に作って上げない）。
-    pub texture: Option<TextureHandle>,
+    texture: Option<TextureHandle>,
 }
 
 /// 粗い絵のテクスチャ（文書全体の 1/歩幅。画素 (i, j) は文書の (i·歩幅, j·歩幅)）。
@@ -110,8 +109,7 @@ const STRIDE_MAX: u32 = 16;
 /// 粗い絵のテクスチャの一辺の上限（表示のテクスチャの上限に収める）。
 const COARSE_SIDE_MAX: u32 = 4096;
 
-#[doc(hidden)]
-pub struct CpuCanvas {
+pub(super) struct CpuCanvas {
     doc_id: u128,
     channel: Option<Channel>,
     /// 見せるレイヤーセット（None は最終の結果）。替わると頁を作り直す。
@@ -121,11 +119,11 @@ pub struct CpuCanvas {
     serial: u64,
     size: (u32, u32),
     tile_size: u32,
-    pub cols: u32,
-    pub rows: u32,
+    cols: u32,
+    rows: u32,
     nearest: bool,
-    pub pages: Vec<Page>,
-    pub state: Vec<TileState>,
+    pages: Vec<Page>,
+    state: Vec<TileState>,
     coarse: Option<Coarse>,
     /// 1 タイルを合成して上げるのにかかる秒（移動平均。時間の枠に入るタイルの数の見積り）。正確な絵と粗い絵で別々に。
     per_tile: f64,
@@ -156,8 +154,7 @@ fn coarse_options() -> TextureOptions {
 }
 
 /// straight RGBA8 の矩形を、乗算済みの egui の画像へ。
-#[doc(hidden)]
-pub fn to_image(width: u32, height: u32, straight: &[u8]) -> ColorImage {
+pub(super) fn to_image(width: u32, height: u32, straight: &[u8]) -> ColorImage {
     let pixels = straight
         .as_chunks::<4>()
         .0
@@ -247,8 +244,7 @@ impl CpuCanvas {
     }
 
     /// 頁の数。
-    #[doc(hidden)]
-    pub fn page_count(&self) -> usize {
+    pub(super) fn page_count(&self) -> usize {
         self.pages.len()
     }
 
@@ -260,19 +256,12 @@ impl CpuCanvas {
     }
 
     /// 頁のテクスチャの番号（描くとき・試験用）。
-    #[doc(hidden)]
-    pub fn page_texture(&self, index: usize) -> Option<egui::TextureId> {
+    pub(super) fn page_texture(&self, index: usize) -> Option<egui::TextureId> {
         self.pages
             .get(index)
             .and_then(|p| p.texture.as_ref().map(|t| t.id()))
     }
 
-    /// 粗い絵のテクスチャの番号と歩幅（試験用）。
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    pub fn coarse_texture(&self) -> Option<(egui::TextureId, u32)> {
-        self.coarse.as_ref().map(|c| (c.texture.id(), c.stride))
-    }
 
     /// 今の画素の角を見せる補間か。
     pub(super) fn is_nearest(&self) -> bool {
@@ -280,8 +269,7 @@ impl CpuCanvas {
     }
 
     /// まだ正確でないタイルの数。
-    #[doc(hidden)]
-    pub fn pending(&self) -> usize {
+    pub(super) fn pending(&self) -> usize {
         self.state
             .iter()
             .filter(|s| **s != TileState::Fresh)
@@ -317,8 +305,7 @@ impl CpuCanvas {
     }
 
     /// タイルの状態（試験用）。
-    #[doc(hidden)]
-    pub fn tile_state(&self, coord: TileCoord) -> Option<TileState> {
+    pub(super) fn tile_state(&self, coord: TileCoord) -> Option<TileState> {
         (coord.x < self.cols && coord.y < self.rows)
             .then(|| self.state[(coord.y * self.cols + coord.x) as usize])
     }
@@ -387,8 +374,7 @@ impl CpuCanvas {
     }
 
     /// 文書の変わった所を頁へ上げる。`schedule` があれば見えている所から時間の枠の中で、無ければ全部を上げてから返る。
-    #[doc(hidden)]
-    pub fn sync(
+    pub(super) fn sync(
         &mut self,
         ctx: &egui::Context,
         doc: &Document,
@@ -876,3 +862,4 @@ pub(super) fn quad(
     mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
     painter.add(Shape::mesh(mesh));
 }
+

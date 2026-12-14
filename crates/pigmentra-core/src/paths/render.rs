@@ -40,10 +40,7 @@ impl Default for Options<'_> {
     }
 }
 impl Options<'_> {
-    #[cfg_attr(feature = "test-hooks", track_caller)]
     pub(super) fn check(&self) -> Result<(), Error> {
-        #[cfg(feature = "test-hooks")]
-        super::cancellation_hooks::checkpoint(self.cancel, std::panic::Location::caller());
         if self.cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             Err(Error::Canceled)
         } else {
@@ -59,16 +56,14 @@ pub struct Rendered {
     pub gaps: usize,
 }
 /// チャンネル 1 つの作業面（一覧のパスが順に描く。文書は試しの外へ出さない）。
-#[doc(hidden)]
-pub struct Canvas {
-    pub doc: Document,
+struct Canvas {
+    doc: Document,
     layer: LayerId,
     channel: Channel,
 }
 /// 一覧のパスを描く作業面の組（チャンネルごと）と、描いているパスのストローク（そのパスの組のチャンネルごと）。
-#[doc(hidden)]
-pub struct Painter<'a, 'b> {
-    pub canvases: Vec<Canvas>,
+pub(super) struct Painter<'a, 'b> {
+    canvases: Vec<Canvas>,
     active: Vec<(usize, Stroke)>,
     options: &'a Options<'b>,
 }
@@ -363,8 +358,7 @@ fn draw_canvas_one(painter: &mut Painter<'_, '_>, path: &CanvasPath) -> Result<u
 }
 
 /// 2D のパスの曲線の標本を順に渡す（最初の点、続けて区間ごとに `step` ほどの間隔の標本。x・y・筆圧）。標本の数を返す。
-#[doc(hidden)]
-pub fn canvas_curve(
+pub(super) fn canvas_curve(
     path: &CanvasPath,
     step: f64,
     emit: &mut dyn FnMut(f64, f64, f64) -> Result<(), Error>,
@@ -406,11 +400,6 @@ pub fn canvas_curve(
     }
     Ok(samples + usize::from(!ps.is_empty()))
 }
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn curve_for_test(p: [CanvasPoint; 4], t: f64) -> (f64, f64) {
-    curve(p, t)
-}
 
 fn curve(p: [CanvasPoint; 4], t: f64) -> (f64, f64) {
     let knot = |a: CanvasPoint, b: CanvasPoint| {
@@ -433,3 +422,4 @@ fn curve(p: [CanvasPoint; 4], t: f64) -> (f64, f64) {
     };
     (f(p.map(|p| p.x)), f(p.map(|p| p.y)))
 }
+

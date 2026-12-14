@@ -6,17 +6,15 @@ use std::{
 };
 pub const MAX_ENTRY_BYTES: usize = 512 * 1024 * 1024;
 pub const MAX_TOTAL_BYTES: usize = 768 * 1024 * 1024;
-#[doc(hidden)]
-pub const MANIFEST: &str = "manifest.sha256";
-#[doc(hidden)]
-pub type Files = BTreeMap<String, Arc<[u8]>>;
+const MANIFEST: &str = "manifest.sha256";
+pub(crate) type Files = BTreeMap<String, Arc<[u8]>>;
 
 /// manifest と全エントリを検証したアーカイブ。元の manifest の文字列も保持する。
 #[derive(Clone, Debug)]
 pub struct Archive {
-    pub files: Files,
-    pub manifest: Arc<[u8]>,
-    pub level: u32,
+    pub(crate) files: Files,
+    pub(crate) manifest: Arc<[u8]>,
+    pub(crate) level: u32,
     pub(crate) mime: String,
 }
 impl Archive {
@@ -45,8 +43,7 @@ impl Archive {
         let files: Files = files.into_iter().map(|(k, v)| (k, Arc::from(v))).collect();
         Self::build(files, level, mime, prefix)
     }
-    #[doc(hidden)]
-    pub fn build(files: Files, level: u32, mime: &str, prefix: &str) -> Result<Self> {
+    pub(crate) fn build(files: Files, level: u32, mime: &str, prefix: &str) -> Result<Self> {
         check_budget(files.len() <= 1000, "エントリが1000個を超えています")?;
         let mut manifest = format!("{prefix}{level}\n");
         let mut total = 0usize;
@@ -135,8 +132,7 @@ impl Archive {
         put16(&mut out, 0);
         Ok(out)
     }
-    #[doc(hidden)]
-    pub fn read_profile(b: &[u8], mime: &str, prefix: &str, newest: u32) -> Result<Self> {
+    pub(crate) fn read_profile(b: &[u8], mime: &str, prefix: &str, newest: u32) -> Result<Self> {
         check_budget(
             b.len() <= MAX_TOTAL_BYTES + 2 * 1024 * 1024,
             "圧縮ファイルの予算超過です",
@@ -377,8 +373,7 @@ impl Archive {
         })
     }
 }
-#[doc(hidden)]
-pub fn check_extra(b: &[u8]) -> Result<()> {
+fn check_extra(b: &[u8]) -> Result<()> {
     let mut at = 0;
     while at < b.len() {
         let kind = u16at(b, at)?;
@@ -417,8 +412,7 @@ pub(crate) fn complete_pgt<'a>(
         "必要な正本エントリがありません",
     )
 }
-#[doc(hidden)]
-pub fn split_set(n: &str) -> Option<(&str, &str)> {
+pub(crate) fn split_set(n: &str) -> Option<(&str, &str)> {
     let s = n.strip_prefix("sets/")?;
     let (id, rest) = s.split_once('/')?;
     valid_id(id).then_some((id, rest))
@@ -469,18 +463,16 @@ fn slice(b: &[u8], at: usize, n: usize) -> Result<&[u8]> {
     )
     .ok_or_else(|| Error::InvalidData("ZIPが途中で切れています".into()))
 }
-#[doc(hidden)]
-pub fn u16at(b: &[u8], at: usize) -> Result<u16> {
+fn u16at(b: &[u8], at: usize) -> Result<u16> {
     Ok(u16::from_le_bytes(slice(b, at, 2)?.try_into().unwrap()))
 }
-#[doc(hidden)]
-pub fn u32at(b: &[u8], at: usize) -> Result<u32> {
+fn u32at(b: &[u8], at: usize) -> Result<u32> {
     Ok(u32::from_le_bytes(slice(b, at, 4)?.try_into().unwrap()))
 }
-pub fn put16(b: &mut Vec<u8>, v: u16) {
+fn put16(b: &mut Vec<u8>, v: u16) {
     b.extend(v.to_le_bytes())
 }
-#[doc(hidden)]
-pub fn put32(b: &mut Vec<u8>, v: u32) {
+fn put32(b: &mut Vec<u8>, v: u32) {
     b.extend(v.to_le_bytes())
 }
+

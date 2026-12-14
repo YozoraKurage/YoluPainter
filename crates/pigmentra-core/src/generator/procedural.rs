@@ -316,8 +316,7 @@ impl Procedural {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[doc(hidden)]
-pub enum Mode {
+pub(super) enum Mode {
     Space3,
     Triplanar,
     Uv,
@@ -438,16 +437,15 @@ struct Slots {
 }
 
 /// 評価の計画。設定とマップから束縛のときに作る。
-#[doc(hidden)]
-pub struct Plan {
+pub(super) struct Plan {
     pub p: Procedural,
     pub kind: Kind,
     pub mode: Mode,
     /// 位置のマップが使えなくて UV に落としている理由。
     pub fallback: Option<Inactive>,
     rot: [f64; 9],
-    pub unit: [f64; 3],
-    pub counts: [i32; 2],
+    unit: [f64; 3],
+    counts: [i32; 2],
     seed: u32,
     layers: Vec<LayerPlan>,
     cells: Vec<OctavePlan>,
@@ -755,8 +753,7 @@ impl Plan {
     /// 三角面の向きが定まらない画素（`value` が `None` を返す画素）が 1 つでもあれば `None`（呼び手が 1 画素ずつ引く）。
     #[inline(always)]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    #[doc(hidden)]
-    pub unsafe fn value_lanes<V: GenLanes>(
+    pub(super) unsafe fn value_lanes<V: GenLanes>(
         &self,
         x: u32,
         y: u32,
@@ -873,8 +870,7 @@ impl Plan {
     }
 
     /// Position の生の値を、モデルの大きさに依らない模様の単位（1 = 基本のセル）の回転した座標に。
-    #[doc(hidden)]
-    pub fn rotated(&self, p: [f64; 3]) -> [f64; 3] {
+    fn rotated(&self, p: [f64; 3]) -> [f64; 3] {
         let w = [
             p[0] * self.unit[0],
             p[1] * self.unit[1],
@@ -888,8 +884,7 @@ impl Plan {
         ]
     }
 
-    #[doc(hidden)]
-    pub fn recipe(&self, b: [f64; 3], set: &mut CellSet) -> f64 {
+    fn recipe(&self, b: [f64; 3], set: &mut CellSet) -> f64 {
         let mut cx = Ctx { plan: self, set };
         let b = cx.warp(b);
         match self.kind {
@@ -938,8 +933,7 @@ unsafe fn shift_lanes<V: Lanes>(layer: V::F, a: V::F) -> V::F {
 /// ここで道ごとに `#[target_feature]` 付きの展開しない関数を 1 つずつ置き、呼び出しの側は関数の呼び出しになる（式も演算の順も
 /// 変わらないので、値は同じ bit）。呼び出しは 1 回で N 画素ぶん（AVX2 は 4、SSE4.1・NEON は 2）。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub trait GenLanes: Lanes {
+pub(super) trait GenLanes: Lanes {
     unsafe fn layer(cx: &mut Ctx<'_>, b: [Self::F; 3], index: usize) -> Self::F;
     unsafe fn recipe(plan: &Plan, b: [Self::F; 3], set: &mut CellSet) -> Self::F;
     /// グランジの模様（模様ごとに 1 つの展開しない関数）。
@@ -992,19 +986,17 @@ gen_lanes!(Sse41, "sse4.1", sse41);
 gen_lanes!(Neon, "neon", neon);
 
 /// 1 組の格子の覚え（基底ごとに、レイヤーのオクターブ・セルの枠の数だけ）。
-#[doc(hidden)]
-pub struct CellSet {
+pub(super) struct CellSet {
     value: Vec<ValueCell>,
     perlin: Vec<PerlinCell>,
     worley: Vec<WorleyCell>,
     pub(super) segments: Vec<grunge::SegCell>,
 }
 /// `Plan::value` が使う作業領域。同じ計画の `Plan::scratch` から作り、隣の画素へ進むあいだ使い回す。
-#[doc(hidden)]
-pub struct PlanScratch {
+pub(super) struct PlanScratch {
     /// 作った計画の番号。
     plan: u64,
-    pub sets: Vec<CellSet>,
+    sets: Vec<CellSet>,
 }
 impl PlanScratch {
     /// この計画のために作ったものか（覚えた格子は計画の乱数で引いたものなので、別の計画では使えない）。
@@ -1014,8 +1006,7 @@ impl PlanScratch {
 }
 
 /// 式を評価する間の文脈（計画と、その軸の格子の覚え）。
-#[doc(hidden)]
-pub struct Ctx<'a> {
+pub(super) struct Ctx<'a> {
     pub(super) plan: &'a Plan,
     set: &'a mut CellSet,
 }
@@ -1160,9 +1151,6 @@ impl Ctx<'_> {
     }
 
     /// `layer` の N 画素ぶん。道ごとの入口（[`GenLanes::layer`]）を呼び、ノイズの式の展開はそこで止まる。
-    ///
-    /// # Safety
-    /// `V` の命令を持つ CPU で、その命令を有効にした `#[target_feature]` 付きの入口の中から呼ぶ。
     #[inline(always)]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
     pub unsafe fn layer_lanes<V: GenLanes>(&mut self, b: [V::F; 3], index: usize) -> V::F {
@@ -1208,3 +1196,4 @@ impl Ctx<'_> {
         ]
     }
 }
+

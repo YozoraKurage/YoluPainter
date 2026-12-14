@@ -276,7 +276,7 @@ fn source_files(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// `#[cfg(test)]`・`#[cfg(feature = "test-hooks")]` を付けた項目（試験のモジュール・試験用の関数・`use`。どちらも配る物に入らない）を除く。項目は、属性の次の行から、`;` で終わる行（`mod x;`・`use`）か、
+/// `#[cfg(test)]` を付けた項目（試験のモジュール・試験用の関数・`use`）を除く。項目は、属性の次の行から、`;` で終わる行（`mod x;`・`use`）か、
 /// 行頭の `}`（rustfmt の整形で、最上位の項目の終わり）までで、モジュールの試験が途中にあっても後ろの本番のコードは残る。
 /// 行数は変えない（除いた行は空行にする）ので、見つけた文字列の行番号はファイルの行と合う。
 fn strip_test_items(text: &str) -> String {
@@ -284,8 +284,7 @@ fn strip_test_items(text: &str) -> String {
     let mut keep = vec![true; lines.len()];
     let mut i = 0;
     while i < lines.len() {
-        let attr = lines[i].trim_end();
-        if attr != "#[cfg(test)]" && attr != "#[cfg(feature = \"test-hooks\")]" {
+        if lines[i].trim_end() != "#[cfg(test)]" {
             i += 1;
             continue;
         }

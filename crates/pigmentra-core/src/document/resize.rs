@@ -50,10 +50,9 @@ impl PreparedResize {
         &self.report
     }
 }
-#[doc(hidden)]
-pub struct Axis(Vec<Vec<(u32, f64)>>);
+struct Axis(Vec<Vec<(u32, f64)>>);
 impl Axis {
-    pub fn new(source: u32, target: u32, method: CanvasResampling) -> Self {
+    fn new(source: u32, target: u32, method: CanvasResampling) -> Self {
         let (s, t) = (source as i64, target as i64);
         Self(
             (0..t)
@@ -102,8 +101,7 @@ impl Axis {
 }
 
 /// 行き先のある範囲が読む元の範囲（両端を含む。元のキャンバスの中だけ）。
-#[doc(hidden)]
-pub struct Span {
+struct Span {
     lo: u32,
     hi: u32,
     /// 範囲のどの画素も元のキャンバスの中を読む（外を読む画素があると、一様な元でも外は透明なので埋められない）。
@@ -111,18 +109,16 @@ pub struct Span {
 }
 
 /// 行き先の画素が元のどこから来るか。
-#[doc(hidden)]
-pub trait Mapping: Sync {
+trait Mapping: Sync {
     /// 行き先の [lo, hi]（両端を含む）が読む元の範囲。全部が元の外なら None。
     fn span_x(&self, lo: u32, hi: u32) -> Option<Span>;
     fn span_y(&self, lo: u32, hi: u32) -> Option<Span>;
     fn pixel(&self, source: &mut PixelReader<'_>, normal: bool, x: u32, y: u32) -> Rgba8;
 }
 /// 整数比の重みで拡大・縮小する（resize_image）。
-#[doc(hidden)]
-pub struct Resampled {
-    pub xs: Axis,
-    pub ys: Axis,
+struct Resampled {
+    xs: Axis,
+    ys: Axis,
 }
 impl Mapping for Resampled {
     fn span_x(&self, lo: u32, hi: u32) -> Option<Span> {
@@ -141,10 +137,9 @@ impl Mapping for Resampled {
     }
 }
 /// 補間せずに整数の位置へずらす（resize_canvas）。offset は元の左下を置く先。
-#[doc(hidden)]
-pub struct Shifted {
-    pub offset: (i32, i32),
-    pub source: (u32, u32),
+struct Shifted {
+    offset: (i32, i32),
+    source: (u32, u32),
 }
 impl Shifted {
     fn span(lo: u32, hi: u32, offset: i32, size: u32) -> Option<Span> {
@@ -250,16 +245,14 @@ fn resampled_pixel(
 }
 
 /// 新しい面の格納量の合計と上限（None は数えるだけ）。
-#[doc(hidden)]
-pub struct Budget {
-    pub used: u64,
-    pub limit: Option<u64>,
+struct Budget {
+    used: u64,
+    limit: Option<u64>,
 }
 
 /// A だけの RGBA の面（[`super::transform::selection_surface`] の逆）から選択範囲を作る。作ったばかりの面でも、裏の書き手が上限を
 /// 超えた分をディスクへ逃がしていることがあるので、読めないタイルは誤りで返す（選ばれていないことにしない）。
-#[doc(hidden)]
-pub fn selection_from_surface(surface: &Surface) -> Result<crate::SelectionMask, CoreError> {
+pub(super) fn selection_from_surface(surface: &Surface) -> Result<crate::SelectionMask, CoreError> {
     let n = (surface.tile_size() * surface.tile_size()) as usize;
     let mut tiles = Vec::new();
     for coord in surface.tile_coords() {
@@ -281,8 +274,7 @@ pub fn selection_from_surface(surface: &Surface) -> Result<crate::SelectionMask,
 
 /// 元の面から、寸法の違う行き先の面を作る。行き先のタイルごとに、読む元のタイルが 1 枚も無ければ飛ばし、全部が同じ一様な
 /// 色なら計算せずその色で埋める。残りはタイルのまとまりごとに並列で計算し、まとまりごとに取消を確かめる。
-#[doc(hidden)]
-pub fn resample_surface(
+fn resample_surface(
     source: &Surface,
     width: u32,
     height: u32,
@@ -704,8 +696,7 @@ impl Document {
 /// 2D の定規の 2 点（動かしたあとの値）を、確かめ（[`Ruler::validate`]）に通る位置へ直す。通るものは変えない。範囲（±1e7）の外の点は中へ寄せ、
 /// それでも 2 点が 0.01 画素より近ければ、`a` を動かさず `b` を最小の間隔（少し余裕を見て）離す。離す向きは元の向き、その逆、範囲の中へ向かう
 /// 斜めの順に試し、範囲の中の最初のものを取る（斜めはどの角でも範囲の中に収まる）。返すのは 2 点と、直したか。
-#[doc(hidden)]
-pub fn fit_canvas_points(ma: DVec2, mb: DVec2) -> (DVec2, DVec2, bool) {
+fn fit_canvas_points(ma: DVec2, mb: DVec2) -> (DVec2, DVec2, bool) {
     let limit = DVec2::splat(MAX_CANVAS_COORD);
     let inside = |p: DVec2| p.is_finite() && p.abs().max_element() <= MAX_CANVAS_COORD;
     let fits =
@@ -743,8 +734,7 @@ pub fn fit_canvas_points(ma: DVec2, mb: DVec2) -> (DVec2, DVec2, bool) {
 
 /// 大きさの変更が、画素の外の設定（効果の半径・2D のパス）をどう動かすか。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub enum Fit {
+enum Fit {
     /// 拡大・縮小（resize_image）: 半径・パスの点と太さを倍率に合わせる。`scale` は縦横の倍率の幾何平均（C# の Resampled）。
     Scale { sx: f64, sy: f64, scale: f64 },
     /// キャンバスだけを動かす（resize_canvas）: 倍率は 1。パスの点を画素と同じだけずらす。C# に対応する操作が無い、Rust 独自の決め
@@ -843,8 +833,7 @@ impl Fit {
 
     /// 大きさに合わせた定規（2D の定規だけ。3D の定規は変えない）。点を縦横の倍率かずらしで動かす。範囲（±1e7）の外へ出た点や、近づきすぎた
     /// 2 点は、確かめに通る位置へ直し（[`fit_canvas_points`]）、直した定規の数をレイヤーごとに 1 つの知らせにまとめる。確かめに通らない値は残さない。
-    #[doc(hidden)]
-    pub fn rulers(self, list: &[Ruler], owner: &str, notes: &mut Vec<String>) -> Vec<Ruler> {
+    fn rulers(self, list: &[Ruler], owner: &str, notes: &mut Vec<String>) -> Vec<Ruler> {
         let map = |p: DVec2| match self {
             Fit::Scale { sx, sy, .. } => DVec2::new(p.x * sx, p.y * sy),
             Fit::Shift((dx, dy)) => DVec2::new(p.x + dx as f64, p.y + dy as f64),
@@ -902,3 +891,4 @@ impl Fit {
         next
     }
 }
+

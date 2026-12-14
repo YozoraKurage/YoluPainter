@@ -689,8 +689,7 @@ fn default_stack(id: &str) -> Option<EffectSettings> {
     })
 }
 
-#[doc(hidden)]
-pub fn default_adjustment(id: &str) -> Option<AdjustmentSettings> {
+fn default_adjustment(id: &str) -> Option<AdjustmentSettings> {
     Some(match id {
         "invert" => AdjustmentSettings::invert(),
         "levels" => AdjustmentSettings::levels(0.0, 1.0, 1.0, 0.0, 1.0).ok()?,
@@ -706,8 +705,7 @@ pub fn default_adjustment(id: &str) -> Option<AdjustmentSettings> {
 }
 
 /// 種類の既定の値（足せない種類は空）。
-#[doc(hidden)]
-pub fn default_bag(id: &str) -> Bag {
+fn default_bag(id: &str) -> Bag {
     if let Some(s) = default_stack(id) {
         return read_stack(&s).map(|(_, bag)| bag).unwrap_or_default();
     }
@@ -749,8 +747,7 @@ fn blend_from(id: &str) -> Blend {
     }
 }
 
-#[doc(hidden)]
-pub fn generator_kind_id(k: generator::Kind) -> &'static str {
+fn generator_kind_id(k: generator::Kind) -> &'static str {
     use generator::Kind as G;
     match k {
         G::EdgeWear => "edge_wear",
@@ -1319,8 +1316,7 @@ fn build_generator(
 }
 
 /// フィルターのスタックの段を、欄の値から組む。`base` は変える前の段（Generator のピンなど値の欄に無い中身を残すため。足すときは None）。
-#[doc(hidden)]
-pub fn build_stack(
+fn build_stack(
     id: &str,
     bag: &Bag,
     base: Option<&EffectSettings>,
@@ -1447,8 +1443,7 @@ pub fn build_stack(
     Ok(settings)
 }
 
-#[doc(hidden)]
-pub fn build_adjustment(id: &str, bag: &Bag) -> Result<AdjustmentSettings, ParamError> {
+fn build_adjustment(id: &str, bag: &Bag) -> Result<AdjustmentSettings, ParamError> {
     let settings = match id {
         "invert" => AdjustmentSettings::invert(),
         "levels" => AdjustmentSettings::levels(
@@ -1532,8 +1527,7 @@ fn overlay(
     Ok(base)
 }
 
-#[doc(hidden)]
-pub fn check_value(param: &Param, value: &ParamValue) -> Result<(), ParamError> {
+fn check_value(param: &Param, value: &ParamValue) -> Result<(), ParamError> {
     match (&param.ty, value) {
         (ParamType::Integer { min, max }, ParamValue::Number(v)) => {
             if !v.is_finite() || v.fract() != 0.0 {
@@ -1680,3 +1674,4 @@ impl AdjustmentSettings {
         build_adjustment(kind.id, &bag)
     }
 }
+

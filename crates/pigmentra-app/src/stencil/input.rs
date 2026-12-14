@@ -68,8 +68,7 @@ impl StencilDrag {
 
 impl super::StencilState {
     /// ドラッグを始める（押した点・表示域）。始められなければ false。
-    #[doc(hidden)]
-    pub fn begin_drag(&mut self, kind: DragKind, button: PointerButton, view: Rect, at: Pos2) {
+    fn begin_drag(&mut self, kind: DragKind, button: PointerButton, view: Rect, at: Pos2) {
         let mut drag = StencilDrag {
             kind,
             button,
@@ -257,3 +256,4 @@ pub fn settle(app: &mut AppState, any_button_down: bool) {
         app.stencil.end_drag(false);
     }
 }
+

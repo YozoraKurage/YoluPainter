@@ -65,8 +65,7 @@ impl AxisView {
     }
 
     /// カメラの前の向き（見ている向き）。
-    #[doc(hidden)]
-    pub fn forward(self) -> Vec3 {
+    fn forward(self) -> Vec3 {
         let (yaw, pitch) = self.orientation();
         orientation_rotation(yaw, pitch) * Vec3::Z
     }
@@ -231,8 +230,7 @@ pub enum Flick {
 }
 
 /// 向きにいちばん近い軸の視点（角度の近さだけで選び、範囲は見ない。同じ近さなら `AxisView::ALL` の先のもの）。
-#[doc(hidden)]
-pub fn closest_axis_view(yaw: f32, pitch: f32) -> AxisView {
+fn closest_axis_view(yaw: f32, pitch: f32) -> AxisView {
     let forward = orientation_rotation(yaw, pitch) * Vec3::Z;
     let nearness = |view: AxisView| forward.dot(view.forward());
     AxisView::ALL
@@ -661,3 +659,4 @@ impl CameraView {
         }
     }
 }
+

@@ -94,8 +94,8 @@ pub struct Offer {
 #[derive(Clone, Debug)]
 pub struct Ready {
     pub version: Version,
-    pub path: PathBuf,
-    pub asset: Asset,
+    path: PathBuf,
+    asset: Asset,
 }
 
 /// 失敗の種類（画面の文言を言語ごとに作る）。
@@ -218,8 +218,7 @@ pub struct UpdateState {
 }
 
 /// この OS・この入れ方の更新の対象（更新情報の鍵）と入れ方。
-#[doc(hidden)]
-pub fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
+fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
     target_for(std::env::consts::OS, std::env::consts::ARCH, installed_copy)
 }
 
@@ -229,8 +228,7 @@ pub fn platform_target(installed_copy: bool) -> (Option<&'static str>, Mode) {
 ///
 /// macOS は、Intel でも Apple Silicon でも同じ universal の配布物（試作の zip）の鍵を使い、入れ方は `Page` だけ。アプリは落として入れ替えず、
 /// 新しい版を知らせて、その版のリリースのページを開く（署名は ad-hoc だけで、アプリが自分を入れ替えるのは安全でないため）。
-#[doc(hidden)]
-pub fn target_for(os: &str, arch: &str, installed_copy: bool) -> (Option<&'static str>, Mode) {
+fn target_for(os: &str, arch: &str, installed_copy: bool) -> (Option<&'static str>, Mode) {
     match (os, arch) {
         ("windows", "x86_64") => {
             if installed_copy {
@@ -487,8 +485,7 @@ impl Worker {
 
 /// 検証済みの中身を置き場へ書く。前の版のインストーラーと書きかけは先に消し、一時ファイルに書いて最後に 1 回の rename で置く
 /// （書きかけのファイルを、走らせられるインストーラーとして見せない）。
-#[doc(hidden)]
-pub fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     use std::io::Write;
     // 名前は pigmentra-update が検証した配布物名だが、置く場所の外へ出ないことをここでも守る。
     if name.is_empty() || name.contains(['/', '\\']) || name.starts_with('.') {
@@ -515,8 +512,7 @@ pub fn stage(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
 
 /// 置き場のファイル名（`pigmentra-<版>-<対象の鍵>.exe`、書きかけは一時ファイル `.{名前}.{pid}-{番号}.pending~` か、前の版の
 /// 末尾の `.part`）から版を取る。
-#[doc(hidden)]
-pub fn staged_version(file: &str) -> Option<Version> {
+fn staged_version(file: &str) -> Option<Version> {
     let file = pigmentra_io::atomic::leftover_target(file).unwrap_or(file);
     let rest = file.strip_prefix("pigmentra-")?;
     let rest = rest.strip_suffix(".part").unwrap_or(rest);
@@ -528,8 +524,7 @@ pub fn staged_version(file: &str) -> Option<Version> {
 /// 起動時の片付け: 走らせ終えた（または使われなかった）インストーラーと書きかけのうち、今の版以下のものを消す。
 /// 新しい版のものは、並行して動いている別のアプリが落としている最中かもしれないので触らない（次のダウンロードが置き換える）。
 /// 走っている最中のインストーラーは消せない（Windows）。そのときは残し、次の起動で消す。失敗は無視する。
-#[doc(hidden)]
-pub fn clear_staged(dir: &Path, current: &Version) {
+fn clear_staged(dir: &Path, current: &Version) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -542,8 +537,7 @@ pub fn clear_staged(dir: &Path, current: &Version) {
 }
 
 /// 置いたファイルが、署名つきの更新情報の大きさ・SHA-256 のままか（走らせる直前に確かめる）。
-#[doc(hidden)]
-pub fn staged_file_is_intact(ready: &Ready) -> bool {
+fn staged_file_is_intact(ready: &Ready) -> bool {
     use std::io::Read;
     let Ok(file) = std::fs::File::open(&ready.path) else {
         return false;
@@ -996,3 +990,4 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_update)),
     ..Feature::new("update")
 };
+

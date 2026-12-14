@@ -46,11 +46,10 @@ pub(crate) const CHECKS: &[&str] = &[
 /// 公式の Windows 版 NSIS が持つ、インストーラーの外側の部品（stub）。amd64 の部品は公式の Windows 版には無い。
 const NSIS_STUBS: &[&str] = &["x86-unicode", "x86-ansi"];
 /// 並べる失敗の行数の上限（残りは件数で言う）。
-#[doc(hidden)]
-pub const LISTED: usize = 15;
+const LISTED: usize = 15;
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Outcome {
+pub(crate) enum Outcome {
     Passed(String),
     Failed(Vec<String>),
     Skipped(String),
@@ -58,24 +57,21 @@ pub enum Outcome {
 use Outcome::{Failed, Passed, Skipped};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Kind {
+pub(crate) enum Kind {
     Stable,
     Prerelease,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct Options {
-    pub targets: Vec<String>,
-    pub kind: Option<Kind>,
-    pub only: Vec<String>,
-    pub installer: bool,
-    pub offline: bool,
+struct Options {
+    targets: Vec<String>,
+    kind: Option<Kind>,
+    only: Vec<String>,
+    installer: bool,
+    offline: bool,
 }
 
-#[doc(hidden)]
-pub fn parse_options(args: impl Iterator<Item = String>) -> Result<Options> {
+fn parse_options(args: impl Iterator<Item = String>) -> Result<Options> {
     let mut options = Options::default();
     let mut args = args;
     while let Some(arg) = args.next() {
@@ -115,8 +111,7 @@ pub fn parse_options(args: impl Iterator<Item = String>) -> Result<Options> {
 }
 
 /// 実行する確かめ（`CHECKS` の順）。`--only` が無ければ既定（インストーラーの試験を除く）。`--installer` は試験を足す。
-#[doc(hidden)]
-pub fn selected(options: &Options) -> Vec<&'static str> {
+fn selected(options: &Options) -> Vec<&'static str> {
     CHECKS
         .iter()
         .copied()
@@ -134,8 +129,7 @@ pub fn selected(options: &Options) -> Vec<&'static str> {
 // ───────── 対象の一覧（tools/dist-targets.json。CI・配布と同じ 1 か所） ─────────
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct DistTarget {
+pub(crate) struct DistTarget {
     pub target: String,
     /// ビルドする runner（ワークフローの `runs-on`）。
     pub os: String,
@@ -152,8 +146,7 @@ pub struct DistTarget {
     pub rust_targets: Vec<String>,
 }
 
-#[doc(hidden)]
-pub fn parse_dist_targets(text: &str) -> Result<Vec<DistTarget>> {
+pub(crate) fn parse_dist_targets(text: &str) -> Result<Vec<DistTarget>> {
     let json: serde_json::Value = serde_json::from_str(text)?;
     let list = json["targets"]
         .as_array()
@@ -224,8 +217,7 @@ fn lines(bytes: &[u8]) -> Vec<String> {
 }
 
 /// 失敗の行を、上限までに丸める（アイコンのように数百のファイルが同じ理由で落ちても、画面を埋めない）。
-#[doc(hidden)]
-pub fn limited(mut problems: Vec<String>) -> Vec<String> {
+fn limited(mut problems: Vec<String>) -> Vec<String> {
     if problems.len() > LISTED {
         let rest = problems.len() - LISTED;
         problems.truncate(LISTED);
@@ -234,8 +226,7 @@ pub fn limited(mut problems: Vec<String>) -> Vec<String> {
     problems
 }
 
-#[doc(hidden)]
-pub fn check_licenses(root: &Path, target: &str, offline: bool) -> Outcome {
+fn check_licenses(root: &Path, target: &str, offline: bool) -> Outcome {
     let mut command = third_party(root, target);
     if offline {
         command.arg("--offline");
@@ -266,8 +257,7 @@ pub fn check_licenses(root: &Path, target: &str, offline: bool) -> Outcome {
 
 /// `tools/licenses-reviewed.json` の、SHA-256 で照合するリポジトリの中のファイル: `bundled`（クレートでない同梱物）と、
 /// クレートの原文のうちリポジトリに置いた文（`crates` の `repo`）。クレートの原文のそれ以外は、取得元か登録先のクレートの中の物。
-#[doc(hidden)]
-pub fn reviewed_files(root: &Path) -> Result<Vec<String>> {
+fn reviewed_files(root: &Path) -> Result<Vec<String>> {
     let json: serde_json::Value = serde_json::from_str(&fs::read_to_string(
         root.join("tools/licenses-reviewed.json"),
     )?)?;
@@ -308,8 +298,7 @@ pub fn reviewed_files(root: &Path) -> Result<Vec<String>> {
 
 /// `git check-attr -z text eol` の出力（`パス NUL 属性 NUL 値 NUL` の繰り返し）から、CRLF に変換され得るファイルの問題を拾う。
 /// 変換されないのは、`text` が unset（`-text`・`binary`）のものと、`eol=lf` のもの。
-#[doc(hidden)]
-pub fn attribute_problems(output: &[u8]) -> Vec<String> {
+fn attribute_problems(output: &[u8]) -> Vec<String> {
     let fields: Vec<&[u8]> = output.split(|b| *b == 0).collect();
     let mut found: Vec<(String, String, String)> = Vec::new();
     for triple in fields.as_chunks::<3>().0 {
@@ -338,8 +327,7 @@ pub fn attribute_problems(output: &[u8]) -> Vec<String> {
         .collect()
 }
 
-#[doc(hidden)]
-pub fn check_attributes_in(root: &Path, files: &[String]) -> Outcome {
+fn check_attributes_in(root: &Path, files: &[String]) -> Outcome {
     if files.is_empty() {
         return Passed("確かめる表記ファイルがありません".into());
     }
@@ -412,8 +400,7 @@ fn nsis_targets(script: &str) -> Vec<String> {
         .collect()
 }
 
-#[doc(hidden)]
-pub fn nsis_outcome(script: &str) -> Outcome {
+fn nsis_outcome(script: &str) -> Outcome {
     let targets = nsis_targets(script);
     if targets.is_empty() {
         return Failed(vec![format!(
@@ -472,8 +459,7 @@ fn check_mcpb(root: &Path, offline: bool) -> Outcome {
     }
 }
 
-#[doc(hidden)]
-pub fn check_nsis(root: &Path) -> Outcome {
+fn check_nsis(root: &Path) -> Outcome {
     match fs::read_to_string(root.join("installer/pigmentra.nsi")) {
         Ok(script) => nsis_outcome(&script),
         Err(error) => Failed(vec![format!(
@@ -484,8 +470,7 @@ pub fn check_nsis(root: &Path) -> Outcome {
 
 /// macOS の試作の配布物（universal の .app）を作る前の確かめ。ツールと Rust のターゲットは、macOS の上だけ見る（ほかの OS ではビルドしない）。
 /// `tool` は PATH にツールがあるか、`installed` はその Rust のターゲットのライブラリが入っているか。
-#[doc(hidden)]
-pub fn macos_problems(
+fn macos_problems(
     root: &Path,
     version: &Version,
     on_macos: bool,
@@ -542,8 +527,7 @@ fn rust_target_installed(triple: &str) -> bool {
         .is_dir()
 }
 
-#[doc(hidden)]
-pub fn check_macos(root: &Path) -> Outcome {
+fn check_macos(root: &Path) -> Outcome {
     let version = match workspace_version() {
         Ok(version) => version,
         Err(error) => return Failed(vec![format!("バージョンを取得できません: {error}")]),
@@ -567,12 +551,7 @@ pub fn check_macos(root: &Path) -> Outcome {
 }
 
 /// `remote` にタグ `<バージョン>` があるか。問い合わせられなければ `Err`（ネットが無い・origin が無い）。
-#[doc(hidden)]
-pub fn tag_exists(
-    root: &Path,
-    remote: &str,
-    version: &Version,
-) -> std::result::Result<bool, String> {
+fn tag_exists(root: &Path, remote: &str, version: &Version) -> std::result::Result<bool, String> {
     let reference = format!("refs/tags/{version}");
     let output = Command::new("git")
         .current_dir(root)
@@ -595,8 +574,7 @@ pub fn tag_exists(
     }))
 }
 
-#[doc(hidden)]
-pub fn version_outcome(
+fn version_outcome(
     version: &Version,
     kind: Option<Kind>,
     tag: std::result::Result<bool, String>,
@@ -639,8 +617,7 @@ fn check_version(root: &Path, kind: Option<Kind>) -> Outcome {
 /// `dist-targets.json` の対象が、この xtask が配れる対象であること。Windows の zip はインストーラーと並べて出す（`updater-json` の決まり）。
 /// macOS の universal は macOS の runner でビルドし（`lipo`・`codesign` は macOS にしか無い）、2 つの Rust のターゲットを入れる。
 /// `default`（入力の既定が入）は入力のある対象だけ。
-#[doc(hidden)]
-pub fn targets_outcome(targets: &[DistTarget]) -> Outcome {
+fn targets_outcome(targets: &[DistTarget]) -> Outcome {
     let mut problems = Vec::new();
     for item in targets {
         if !is_archive_target(&item.target) {
@@ -727,8 +704,7 @@ pub fn targets_outcome(targets: &[DistTarget]) -> Outcome {
     }
 }
 
-#[doc(hidden)]
-pub fn check_targets(root: &Path) -> Outcome {
+fn check_targets(root: &Path) -> Outcome {
     match dist_targets(root) {
         Ok(targets) => targets_outcome(&targets),
         Err(error) => Failed(vec![format!(
@@ -737,8 +713,7 @@ pub fn check_targets(root: &Path) -> Outcome {
     }
 }
 
-#[doc(hidden)]
-pub fn check_workflows(root: &Path) -> Outcome {
+fn check_workflows(root: &Path) -> Outcome {
     match python(root).arg("tools/check-workflows.py").output() {
         Err(error) => Failed(vec![format!("Python を起動できません: {error}")]),
         Ok(output) => match output.status.code() {
@@ -767,14 +742,12 @@ fn check_installer(root: &Path) -> Outcome {
 
 // ───────── 実行 ─────────
 
-#[doc(hidden)]
-pub struct Report {
+struct Report {
     name: String,
-    pub outcome: Outcome,
+    outcome: Outcome,
 }
 
-#[doc(hidden)]
-pub fn report(out: &mut impl Write, name: &str, outcome: Outcome) -> Result<Report> {
+fn report(out: &mut impl Write, name: &str, outcome: Outcome) -> Result<Report> {
     match &outcome {
         Passed(detail) => writeln!(out, "[成功] {name}: {detail}")?,
         Skipped(why) => writeln!(out, "[飛ばした] {name}: {why}")?,
@@ -881,3 +854,4 @@ pub(crate) fn run(args: impl Iterator<Item = String>) -> Result<()> {
     }
     Ok(())
 }
+

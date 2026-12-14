@@ -17,8 +17,7 @@ use crate::math::simd::{self, Lanes};
 pub const MAX_OCTAVES: u32 = 8;
 
 /// 度の sin・cos（多項式。libm を使わない）。`deg` は有限であること（検査済みの入力）。
-#[doc(hidden)]
-pub fn sin_cos_deg(deg: f64) -> (f64, f64) {
+pub(crate) fn sin_cos_deg(deg: f64) -> (f64, f64) {
     let q = (deg / 90. + 0.5).floor();
     let r = (deg - 90. * q) * (std::f64::consts::PI / 180.);
     let r2 = r * r;
@@ -49,8 +48,7 @@ pub fn sin_cos_deg(deg: f64) -> (f64, f64) {
 }
 
 #[inline]
-#[doc(hidden)]
-pub fn wrap(i: i32, period: i32) -> i32 {
+pub(super) fn wrap(i: i32, period: i32) -> i32 {
     if period > 0 {
         i.rem_euclid(period)
     } else {
@@ -61,16 +59,14 @@ const KX: u32 = 0x9e37_79b1;
 const KY: u32 = 0x85eb_ca77;
 const KZ: u32 = 0xc2b2_ae3d;
 #[inline]
-#[doc(hidden)]
-pub fn cell_hash(seed: u32, x: i32, y: i32, z: i32) -> u32 {
+pub(super) fn cell_hash(seed: u32, x: i32, y: i32, z: i32) -> u32 {
     let mut h = hash(seed ^ (x as u32).wrapping_mul(KX));
     h = hash(h ^ (y as u32).wrapping_mul(KY));
     hash(h ^ (z as u32).wrapping_mul(KZ))
 }
 /// ハッシュを [0, 1) の値に。
 #[inline]
-#[doc(hidden)]
-pub fn unit24(h: u32) -> f64 {
+pub(super) fn unit24(h: u32) -> f64 {
     (h >> 8) as f64 * (1. / 16777216.)
 }
 /// 整数をハッシュして [0, 1) の値に。
@@ -79,12 +75,11 @@ pub(super) fn hash_unit(h: u32) -> f64 {
     unit24(hash(h))
 }
 #[inline(always)]
-#[doc(hidden)]
-pub fn fade(t: f64) -> f64 {
+fn fade(t: f64) -> f64 {
     t * t * t * (t * (t * 6. - 15.) + 10.)
 }
 #[inline(always)]
-pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 
@@ -115,23 +110,20 @@ type Key = [i32; 3];
 
 /// 値のノイズの、直前の格子の角の値。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct ValueCell {
+pub(super) struct ValueCell {
     valid: bool,
     key: Key,
     c: [f64; 8],
 }
 impl ValueCell {
-    #[doc(hidden)]
-    pub const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         valid: false,
         key: [0; 3],
         c: [0.; 8],
     };
 }
 /// 値のノイズ。0..1。
-#[doc(hidden)]
-pub fn value3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut ValueCell) -> f64 {
+pub(super) fn value3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut ValueCell) -> f64 {
     let (fx, fy, fz) = (p[0].floor(), p[1].floor(), p[2].floor());
     let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
     let (u, v, w) = (fade(p[0] - fx), fade(p[1] - fy), fade(p[2] - fz));
@@ -169,27 +161,24 @@ const GRAD: [(usize, f64, usize, f64); 16] = [
     (1, -1., 2, -1.), // 15: -y - z
 ];
 /// 改良版の Perlin 勾配ノイズの値域（おおよそ ±1）を、0..1 の中央に広げる倍率。
-#[doc(hidden)]
-pub const PERLIN_SPREAD: f64 = 1.25;
+const PERLIN_SPREAD: f64 = 1.25;
 
 /// 勾配のノイズの、直前の格子の角の勾配の向き。
 #[derive(Clone, Copy)]
-pub struct PerlinCell {
+pub(super) struct PerlinCell {
     valid: bool,
     key: Key,
     sel: [u8; 8],
 }
 impl PerlinCell {
-    #[doc(hidden)]
-    pub const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         valid: false,
         key: [0; 3],
         sel: [0; 8],
     };
 }
 /// 勾配（Perlin）ノイズ。0..1（0.5 が中央）。
-#[doc(hidden)]
-pub fn perlin3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut PerlinCell) -> f64 {
+pub(super) fn perlin3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut PerlinCell) -> f64 {
     let (fx, fy, fz) = (p[0].floor(), p[1].floor(), p[2].floor());
     let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
     let (x, y, z) = (p[0] - fx, p[1] - fy, p[2] - fz);
@@ -215,8 +204,7 @@ pub fn perlin3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut PerlinCell) -> 
 
 /// 最も近い特徴点までの距離（`f1`）・2 番目（`f2`）・最も近いセルの ID・その特徴点の位置。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct Cells {
+pub(super) struct Cells {
     pub f1: f64,
     pub f2: f64,
     pub id: u32,
@@ -224,22 +212,19 @@ pub struct Cells {
 }
 /// セルの特徴点（位置と、そのセルのハッシュ）。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct Point {
-    pub q: [f64; 3],
-    pub h: u32,
+struct Point {
+    q: [f64; 3],
+    h: u32,
 }
 /// Worley ノイズの、直前の格子とその周りの 27 セルの特徴点（z・y・x の順の走査と同じ並び）。
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct WorleyCell {
+pub(super) struct WorleyCell {
     valid: bool,
     key: Key,
     points: [Point; 27],
 }
 impl WorleyCell {
-    #[doc(hidden)]
-    pub const EMPTY: Self = Self {
+    pub(super) const EMPTY: Self = Self {
         valid: false,
         key: [0; 3],
         points: [Point { q: [0.; 3], h: 0 }; 27],
@@ -269,8 +254,7 @@ fn fill_points(seed: u32, ix: i32, iy: i32, iz: i32, per: [i32; 2]) -> [Point; 2
     points
 }
 /// Worley（セル）ノイズ。セルごとに 1 つの特徴点を置く（隣の 27 セルを調べる）。
-#[doc(hidden)]
-pub fn worley3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut WorleyCell) -> Cells {
+pub(super) fn worley3(p: [f64; 3], seed: u32, per: [i32; 2], cell: &mut WorleyCell) -> Cells {
     let (fx, fy, fz) = (p[0].floor(), p[1].floor(), p[2].floor());
     let (ix, iy, iz) = (fx as i32, fy as i32, fz as i32);
     if !(cell.valid && cell.key == [ix, iy, iz]) {
@@ -345,8 +329,7 @@ unsafe fn per_lane<V: Lanes>(p: [V::F; 3], mut f: impl FnMut([f64; 3]) -> f64) -
 /// N 画素の値のノイズ（`value3` と同じ値）。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn value3_lanes<V: Lanes>(
+pub(super) unsafe fn value3_lanes<V: Lanes>(
     p: [V::F; 3],
     seed: u32,
     per: [i32; 2],
@@ -384,8 +367,7 @@ pub unsafe fn value3_lanes<V: Lanes>(
 /// N 画素の勾配（Perlin）ノイズ（`perlin3` と同じ値）。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn perlin3_lanes<V: Lanes>(
+pub(super) unsafe fn perlin3_lanes<V: Lanes>(
     p: [V::F; 3],
     seed: u32,
     per: [i32; 2],
@@ -433,8 +415,7 @@ pub unsafe fn perlin3_lanes<V: Lanes>(
 /// `Cells` の N 画素ぶん。`id` は整数の値を持つ f64（`u32` を厳密に表せる）。
 #[derive(Clone, Copy)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub struct CellsLanes<V: Lanes> {
+pub(super) struct CellsLanes<V: Lanes> {
     pub f1: V::F,
     pub f2: V::F,
     pub id: V::F,
@@ -445,8 +426,7 @@ pub struct CellsLanes<V: Lanes> {
 /// 早い範囲の点、2 番目は 4 つの値（各範囲の最寄りと 2 番目）の 2 番目に小さい値なので、1 本の列で `d < d1` の順に更新した結果と同じになる。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn nearest_lanes<V: Lanes>(points: &[Point; 27], p: [V::F; 3]) -> (V::F, V::F, V::F) {
+unsafe fn nearest_lanes<V: Lanes>(points: &[Point; 27], p: [V::F; 3]) -> (V::F, V::F, V::F) {
     let start = (V::splat(f64::MAX), V::splat(f64::MAX), V::splat(0.));
     let mut parts = [start; 3];
     for step in 0..9 {
@@ -485,11 +465,7 @@ pub unsafe fn nearest_lanes<V: Lanes>(points: &[Point; 27], p: [V::F; 3]) -> (V:
 /// `d < d2` なら d、それ以外は d2 になるので、勝者を選ぶ版と同じ値）。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn nearest_distances_lanes<V: Lanes>(
-    points: &[Point; 27],
-    p: [V::F; 3],
-) -> (V::F, V::F) {
+unsafe fn nearest_distances_lanes<V: Lanes>(points: &[Point; 27], p: [V::F; 3]) -> (V::F, V::F) {
     let start = (V::splat(f64::MAX), V::splat(f64::MAX));
     let mut parts = [start; 3];
     for step in 0..9 {
@@ -522,8 +498,7 @@ pub unsafe fn nearest_distances_lanes<V: Lanes>(
 /// N 画素の Worley ノイズの最寄りと 2 番目の距離だけ（`worley3` の `f1`・`f2` と同じ値）。ID・点が要らない呼び手用で、その分だけ速い。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn worley_distances_lanes<V: Lanes>(
+pub(super) unsafe fn worley_distances_lanes<V: Lanes>(
     p: [V::F; 3],
     seed: u32,
     per: [i32; 2],
@@ -554,8 +529,7 @@ pub unsafe fn worley_distances_lanes<V: Lanes>(
 /// N 画素の Worley ノイズ（`worley3` と同じ値・同じ ID・同じ点。同じ距離のセルは元の走査の順で先のものが勝つ）。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn worley3_lanes<V: Lanes>(
+pub(super) unsafe fn worley3_lanes<V: Lanes>(
     p: [V::F; 3],
     seed: u32,
     per: [i32; 2],
@@ -613,8 +587,7 @@ pub unsafe fn worley3_lanes<V: Lanes>(
 /// N 画素の度の sin・cos（`sin_cos_deg` と同じ値）。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn sin_cos_deg_lanes<V: Lanes>(deg: V::F) -> (V::F, V::F) {
+pub(super) unsafe fn sin_cos_deg_lanes<V: Lanes>(deg: V::F) -> (V::F, V::F) {
     let q = V::floor(V::add(V::div(deg, V::splat(90.)), V::splat(0.5)));
     let r = V::mul(
         V::sub(deg, V::mul(V::splat(90.), q)),
@@ -673,8 +646,7 @@ pub unsafe fn sin_cos_deg_lanes<V: Lanes>(deg: V::F) -> (V::F, V::F) {
 /// N 画素のハッシュ（整数の値を持つ f64）を [0, 1) の値に（`unit24` と同じ値）。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn unit24_lanes<V: Lanes>(h: V::F) -> V::F {
+pub(super) unsafe fn unit24_lanes<V: Lanes>(h: V::F) -> V::F {
     V::mul(
         V::floor(V::mul(h, V::splat(1. / 256.))),
         V::splat(1. / 16777216.),
@@ -683,8 +655,7 @@ pub unsafe fn unit24_lanes<V: Lanes>(h: V::F) -> V::F {
 
 /// 2D の値のノイズ（`value3` の z = 0 の面と同じ値）と、その勾配（格子の単位。x・y の偏微分）。フィルターのスロープぼかし・ゆがみが
 /// 読む向きを決める。格子を巻かない。
-#[doc(hidden)]
-pub fn value2_gradient(x: f64, y: f64, seed: u32) -> (f64, [f64; 2]) {
+pub(crate) fn value2_gradient(x: f64, y: f64, seed: u32) -> (f64, [f64; 2]) {
     let (fx, fy) = (x.floor(), y.floor());
     let (ix, iy) = (fx as i32, fy as i32);
     let (tx, ty) = (x - fx, y - fy);
@@ -699,3 +670,4 @@ pub fn value2_gradient(x: f64, y: f64, seed: u32) -> (f64, [f64; 2]) {
     let dy = dfade(ty) * (x1 - x0);
     (lerp(x0, x1, v), [dx, dy])
 }
+

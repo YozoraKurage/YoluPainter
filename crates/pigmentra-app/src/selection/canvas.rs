@@ -30,10 +30,9 @@ pub(crate) const CLOSE_RADIUS: f32 = 9.0;
 /// 多角形をダブルクリックで閉じる間隔（秒）。
 pub(crate) const DOUBLE_CLICK: f64 = 0.4;
 /// 点線で流す縁の線分の上限（画面に見える数。これより多いときは点線にせず、動かさない実線で描く）。
-#[doc(hidden)]
-pub const MAX_DASHED_RUNS: usize = 6_000;
+const MAX_DASHED_RUNS: usize = 6_000;
 /// 1 画面で描く縁の線分の上限（それより多いときは先頭から描く）。
-pub const MAX_DRAWN_RUNS: usize = 40_000;
+const MAX_DRAWN_RUNS: usize = 40_000;
 /// 点線を流す間は、この間隔で描き直す。
 const ANTS_FRAME: Duration = Duration::from_millis(60);
 /// 選択ペンのストロークの被覆の色（足す: 青、消す: 橙）と濃さ。
@@ -46,9 +45,8 @@ const PEN_ERASE_TINT: Tint = Tint {
     alpha: 0.45,
 };
 /// 点線の黒の長さと 1 周期（画面の点）。
-#[doc(hidden)]
-pub const DASH_LENGTH: f32 = 4.0;
-pub const DASH_PERIOD: f32 = 8.0;
+const DASH_LENGTH: f32 = 4.0;
+const DASH_PERIOD: f32 = 8.0;
 /// 線分を切る矩形を、画面の矩形より広げる余白（線の太さや点線の切れ目が画面にかからないように）。
 const CLIP_MARGIN: f32 = 8.0;
 
@@ -380,8 +378,7 @@ struct ScreenRun {
 }
 
 /// 線分 a→b を矩形で切って、残る区間の媒介変数 (t0, t1)（0 が a、1 が b）を返す（交わらなければ None）。
-#[doc(hidden)]
-pub fn clip_segment(a: Pos2, b: Pos2, rect: Rect) -> Option<(f32, f32)> {
+fn clip_segment(a: Pos2, b: Pos2, rect: Rect) -> Option<(f32, f32)> {
     let d = b - a;
     let (mut t0, mut t1) = (0.0f32, 1.0f32);
     for (p, q) in [
@@ -437,13 +434,12 @@ fn screen_runs(view: &CanvasView, clip: Rect, runs: &[Run], limit: usize) -> Vec
 }
 
 /// 縁を描く図形（白の線の上に黒の点線）と、どう描いたか。
-#[doc(hidden)]
-pub struct Ants {
-    pub shapes: Vec<Shape>,
+struct Ants {
+    shapes: Vec<Shape>,
     /// 点線にしたか（多いときは動かさない実線）。
-    pub dashed: bool,
+    dashed: bool,
     /// 1 画面の上限で、見える線分の一部を描かなかったか。
-    pub cut: bool,
+    cut: bool,
 }
 
 /// 切った線分の点線の始まりの位置（egui は「始点から `offset` 先で最初の黒が始まる」）。切り落とした分だけ進んだ位相にする。
@@ -461,8 +457,7 @@ fn dash_offset(phase: f32, skipped: f32) -> f32 {
 }
 
 /// 縁の線分から、画面に描く図形を作る。見える線分が `MAX_DASHED_RUNS` を超えたら実線、`MAX_DRAWN_RUNS` を超えたら先頭から描く。
-#[doc(hidden)]
-pub fn ants_shapes(view: &CanvasView, clip: Rect, runs: &[Run], phase: f32) -> Ants {
+fn ants_shapes(view: &CanvasView, clip: Rect, runs: &[Run], phase: f32) -> Ants {
     let mut visible = screen_runs(view, clip, runs, MAX_DRAWN_RUNS);
     let cut = visible.len() > MAX_DRAWN_RUNS;
     visible.truncate(MAX_DRAWN_RUNS);
@@ -499,8 +494,7 @@ pub fn ants_shapes(view: &CanvasView, clip: Rect, runs: &[Run], phase: f32) -> A
 }
 
 /// 縁を一部しか描いていない理由（キャンバスの隅に出す短い状態。使い方の説明ではない）。
-#[doc(hidden)]
-pub fn partial_edge_note(lang: Lang) -> &'static str {
+fn partial_edge_note(lang: Lang) -> &'static str {
     lang.t("selection-edge-partly-shown-too-many")
 }
 
@@ -793,3 +787,4 @@ pub fn paint_mirrored_cursors(
         painter.circle_stroke(p, r, Stroke::new(1.2, axis_color()));
     }
 }
+

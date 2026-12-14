@@ -139,8 +139,7 @@ fn columns(width: f32) -> usize {
 }
 
 /// 幅に合わせた見本の高さ。
-#[doc(hidden)]
-pub fn height_at(width: f32) -> f32 {
+fn height_at(width: f32) -> f32 {
     NAMES.len().div_ceil(columns(width)) as f32 * CELL.y + 12.0
 }
 
@@ -187,3 +186,4 @@ fn grid(ui: &mut Ui, sample: Rect, _: &mut SketchCtx) {
         p.galley(at, galley, t::LABEL_SMALL.color);
     }
 }
+

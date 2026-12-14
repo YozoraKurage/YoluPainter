@@ -460,8 +460,7 @@ fn texture(ctx: &egui::Context, map: &UvOverlap, color: [u8; 4], nearest: bool) 
 }
 
 /// 重なったテクセルの印を `limit` × `limit` に収まるようにまとめた面（幅・高さ・まとめた辺 k・印。左下原点の行を下から）。
-#[doc(hidden)]
-pub fn mask(map: &UvOverlap, limit: u32) -> (u32, u32, u32, Vec<bool>) {
+fn mask(map: &UvOverlap, limit: u32) -> (u32, u32, u32, Vec<bool>) {
     let (width, height) = (map.width(), map.height());
     let step = width.max(height).div_ceil(limit.max(1)).max(1);
     let (w, h) = (width.div_ceil(step), height.div_ceil(step));
@@ -481,3 +480,4 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::AfterRecovery, AppState::poll_uv_overlap)),
     ..Feature::new("uv.overlap")
 };
+

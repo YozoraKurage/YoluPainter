@@ -86,8 +86,7 @@ impl OverlayInput {
 }
 
 /// ミップの段の数（辺が 1 になるまで）。
-#[doc(hidden)]
-pub fn level_count(size: [u32; 2]) -> u32 {
+fn level_count(size: [u32; 2]) -> u32 {
     32 - size[0].max(size[1]).max(1).leading_zeros()
 }
 
@@ -888,3 +887,4 @@ pub fn edge_white(display: &super::display::Display) -> f32 {
     }
     hi
 }
+

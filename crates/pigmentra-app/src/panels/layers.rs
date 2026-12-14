@@ -37,16 +37,14 @@ pub const LIST_TOP: f32 = TOP_MARGIN + TOP_HEIGHT + TOP_GAP + TOOLBAR_HEIGHT;
 /// 合成モードと不透明度を 2 行に積んだときの、パネルの上の端から一覧の上の端まで。
 pub const STACKED_LIST_TOP: f32 = LIST_TOP + TOP_HEIGHT + TOP_GAP;
 /// クリッピングしている行の縦の帯の幅（サムネイルの左、選んだ行の囲いから 1 px 離す）。
-#[doc(hidden)]
-pub const CLIPPING_MARK_WIDTH: f32 = 2.5;
+const CLIPPING_MARK_WIDTH: f32 = 2.5;
 /// 1 段の字下げ。
-#[doc(hidden)]
-pub const INDENT: f32 = 14.0;
+const INDENT: f32 = 14.0;
 /// 行の右端の印（描くチャンネルを使っていないレイヤー・パスレイヤー）の幅。
 const MARK_WIDTH: f32 = 20.0;
 
 /// 右から `slot` 番目（0 が右端）の印の左端が、行の右端から内へどれだけか。
-pub fn mark_inset(slot: usize) -> f32 {
+fn mark_inset(slot: usize) -> f32 {
     24.0 + MARK_WIDTH * slot as f32
 }
 
@@ -62,8 +60,7 @@ pub fn mask_effects_tip(lang: crate::lang::Lang, count: usize) -> String {
 
 /// 名前欄の右端が、行の右端から内へどれだけか（印が `marks` 個）。印が無いときと 1 つのときは同じ（1 つぶんの場所を空けておく）で、
 /// 2 つ並ぶときだけ 2 つ目のぶん狭める。
-#[doc(hidden)]
-pub fn name_right_inset(marks: usize) -> f32 {
+fn name_right_inset(marks: usize) -> f32 {
     26.0 + MARK_WIDTH * marks.saturating_sub(1) as f32
 }
 
@@ -79,7 +76,7 @@ pub enum ThumbSource {
 /// レイヤーのサムネイル（文書の版が変わったら作り直す。core はレイヤーごとの版を持たないので文書の版で見る。描いている間は毎フレーム）。
 #[derive(Default)]
 pub struct Thumbnails {
-    pub map: HashMap<(LayerId, ThumbSource), (u64, TextureHandle)>,
+    map: HashMap<(LayerId, ThumbSource), (u64, TextureHandle)>,
     /// 作り直した回数（試験用）。
     pub rebuilt: usize,
 }
@@ -117,8 +114,7 @@ fn thumb_has_pixels(doc: &Document, id: LayerId, source: ThumbSource) -> bool {
 }
 
 impl Thumbnails {
-    #[doc(hidden)]
-    pub fn get(
+    fn get(
         &mut self,
         ctx: &egui::Context,
         doc: &Document,
@@ -181,8 +177,7 @@ impl Thumbnails {
         self.map.get(&key).map(|(_, h)| h)
     }
 
-    #[doc(hidden)]
-    pub fn retain(&mut self, doc: &Document) {
+    fn retain(&mut self, doc: &Document) {
         self.map.retain(|(id, source), _| {
             doc.layer(*id)
                 .is_some_and(|l| *source != ThumbSource::Mask || l.mask().is_some())
@@ -1599,3 +1594,4 @@ fn layer_row(
         WidgetInfo::selected(WidgetType::SelectableLabel, enabled, selected, &name)
     });
 }
+

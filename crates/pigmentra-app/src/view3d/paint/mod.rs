@@ -37,12 +37,11 @@
 //!   （版・変化の記録）だけ同期する。今のセットが替わったとき、前のセットの絵は、ミップの段をコピーして上限の大きさへ縮める
 //!   （`demote`。文書を合成し直さない）。
 
-#[doc(hidden)]
-pub mod cpu;
-pub mod mips;
+mod cpu;
+mod mips;
 mod pad;
-pub mod sets;
-pub mod shrink;
+mod sets;
+mod shrink;
 mod texture;
 
 use std::hash::{Hash, Hasher};
@@ -64,10 +63,8 @@ use rayon::prelude::*;
 use cpu::*;
 pub use cpu::{reduce_premultiplied, reduce_srgb_premultiplied};
 use mips::*;
-#[doc(hidden)]
-pub use shrink::*;
-#[doc(hidden)]
-pub use shrink::{align, choose_shift, mip_bytes, plan_regions};
+use shrink::*;
+pub(super) use shrink::{align, choose_shift, mip_bytes, plan_regions};
 
 /// 塗った絵のテクスチャの一辺の上限（GPU の上限がもっと小さければそれ）。
 const MAX_PAINT_SIZE: u32 = 8192;
@@ -147,8 +144,7 @@ impl Slot {
     }
 
     /// 使っていないチャンネルが見せる 1 テクセル（書き出しの既定と同じ）。
-    #[doc(hidden)]
-    pub fn default_texel(self) -> [u8; 4] {
+    fn default_texel(self) -> [u8; 4] {
         match self {
             Slot::Color => [0, 0, 0, 0],
             Slot::Metallic | Slot::Height => [0, 0, 0, 0],

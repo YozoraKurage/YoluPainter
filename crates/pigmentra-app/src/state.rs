@@ -22,13 +22,12 @@ use crate::view3d::View3dState;
 
 pub mod canvas_bar;
 pub mod key;
-#[doc(hidden)]
-pub mod outbox;
-pub mod services;
+mod outbox;
+mod services;
 mod ui_slot;
 mod ui_state;
 pub mod ui_store;
-pub mod waker;
+mod waker;
 pub use outbox::Outbox;
 pub use services::Services;
 pub use ui_slot::UiSlot;
@@ -1928,3 +1927,4 @@ pub fn blend_name(mode: BlendMode) -> &'static str {
         BlendMode::PassThrough => "通過",
     }
 }
+

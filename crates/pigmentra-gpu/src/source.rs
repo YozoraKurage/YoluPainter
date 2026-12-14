@@ -14,8 +14,7 @@ struct Held {
     bytes: Vec<u8>,
 }
 
-#[doc(hidden)]
-pub struct Fetcher<'a> {
+pub(crate) struct Fetcher<'a> {
     doc: &'a Document,
     channel: Channel,
     ts: usize,

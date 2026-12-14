@@ -11,8 +11,7 @@ pub mod gizmo;
 mod held;
 pub mod hide;
 pub mod input;
-#[doc(hidden)]
-pub mod liltoon_wgsl;
+mod liltoon_wgsl;
 pub mod look_gpu;
 pub mod model;
 pub mod navigation;
@@ -669,8 +668,7 @@ impl View3dState {
     }
 
     /// ストロークが終わったら、待たせていたモデル・閉じる・隠すを当てる。
-    #[doc(hidden)]
-    pub fn stroke_ended(&mut self) {
+    pub(crate) fn stroke_ended(&mut self) {
         self.view.input.stroke = None;
         self.view.input.released = false;
         self.view.input.dab_clock = pacing::DabClock::default();

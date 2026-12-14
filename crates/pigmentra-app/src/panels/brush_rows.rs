@@ -2842,3 +2842,4 @@ pub fn dynamics_curve_frame(body: Rect, n: usize) -> Rect {
         vec2(column, h),
     )
 }
+

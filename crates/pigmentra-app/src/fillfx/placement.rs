@@ -20,8 +20,7 @@ fn size(s: f32) -> f64 {
     f64::from(s.abs() * 1.02).clamp(MIN_SIZE, MAX_SIZE)
 }
 
-#[doc(hidden)]
-pub fn v3(v: Vec3) -> [f64; 3] {
+fn v3(v: Vec3) -> [f64; 3] {
     [f64::from(v.x), f64::from(v.y), f64::from(v.z)]
 }
 
@@ -223,3 +222,4 @@ pub fn new_shape_gradient_of(shape: Shape, bounds: Option<&Bounds>) -> Settings 
     }
     g
 }
+

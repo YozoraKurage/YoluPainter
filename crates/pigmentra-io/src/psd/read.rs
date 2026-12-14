@@ -5,20 +5,19 @@ use std::collections::HashSet;
 use std::io::Read;
 use std::sync::atomic::AtomicBool;
 
-#[doc(hidden)]
-pub struct State<'a> {
-    pub limits: &'a Limits,
+pub(super) struct State<'a> {
+    pub(super) limits: &'a Limits,
     /// 参照合成との照合（時間のかかる所）が見る取消の旗。
-    pub cancel: Option<&'a AtomicBool>,
-    pub notes: Vec<Diagnostic>,
-    pub unsupported: bool,
-    pub metadata: usize,
-    pub pixels: u64,
-    pub omitted: Vec<(String, usize, usize, usize)>,
+    pub(super) cancel: Option<&'a AtomicBool>,
+    pub(super) notes: Vec<Diagnostic>,
+    pub(super) unsupported: bool,
+    pub(super) metadata: usize,
+    pub(super) pixels: u64,
+    pub(super) omitted: Vec<(String, usize, usize, usize)>,
     /// いま読んでいるタグ・合成キーの 4 文字（写しとしての取り込みが、理由の仕分けに使う）。
-    pub key: [u8; 4],
+    pub(super) key: [u8; 4],
     /// 写しとしての取り込み（`import_copy`）のときだけ。原本を保つ読みでは None で、これまでと同じ動き。
-    pub copy: Option<CopyState>,
+    pub(super) copy: Option<CopyState>,
 }
 impl State<'_> {
     fn note(&mut self, code: &str, message: impl Into<String>, offset: usize, length: usize) {
@@ -403,50 +402,46 @@ fn rect(w: i64, h: i64, s: &State) -> Result<()> {
         "PSD の矩形が不正、または予算超過です",
     )
 }
-#[doc(hidden)]
-pub struct Record {
-    pub layer: Layer,
-    pub channels: Vec<(i16, usize)>,
-    pub section: i32,
-    pub section_key: Option<[u8; 4]>,
-    pub subtype: i32,
-    pub unknown_section: bool,
-    pub adjustment_seen: bool,
-    pub fill_seen: bool,
-    pub protection: u32,
+pub(super) struct Record {
+    pub(super) layer: Layer,
+    pub(super) channels: Vec<(i16, usize)>,
+    pub(super) section: i32,
+    section_key: Option<[u8; 4]>,
+    subtype: i32,
+    unknown_section: bool,
+    pub(super) adjustment_seen: bool,
+    pub(super) fill_seen: bool,
+    protection: u32,
     /// 明るさ・コントラストの 2 つの記録（`brit` と `CgEd`）。レイヤーのタグを読み終えてから突き合わせる。
-    pub brightness: BrightnessRecords,
+    brightness: BrightnessRecords,
     /// 塗りの不透明度（`iOpa`。既定は 255）。写しとしての取り込みが不透明度に掛ける。
-    pub fill_opacity: u8,
+    pub(super) fill_opacity: u8,
     /// ベクターマスク（`vmsk`・`vsms`）を持つ。
-    pub vector_mask: bool,
+    pub(super) vector_mask: bool,
 }
 #[derive(Default)]
-#[doc(hidden)]
-pub struct BrightnessRecords {
-    pub brit: Option<BritRecord>,
-    pub cged: Option<CgedRecord>,
+struct BrightnessRecords {
+    brit: Option<BritRecord>,
+    cged: Option<CgedRecord>,
     /// 読めなかった記録の理由（旧式・新しい式のどちらも）。
-    pub failed: Option<String>,
+    failed: Option<String>,
     /// 初めの記録の位置と長さ（診断の場所）。
-    pub at: (usize, usize),
+    at: (usize, usize),
 }
 /// `brit`（旧式の記録）。
-#[doc(hidden)]
-pub struct BritRecord {
-    pub brightness: i16,
-    pub contrast: i16,
-    pub lab_only: bool,
+struct BritRecord {
+    brightness: i16,
+    contrast: i16,
+    lab_only: bool,
 }
 /// `CgEd`（新しい式の記述子）。無い項目は既定値。
-#[doc(hidden)]
-pub struct CgedRecord {
-    pub version: i64,
-    pub brightness: i64,
-    pub contrast: i64,
-    pub lab: bool,
-    pub use_legacy: bool,
-    pub auto: bool,
+struct CgedRecord {
+    version: i64,
+    brightness: i64,
+    contrast: i64,
+    lab: bool,
+    use_legacy: bool,
+    auto: bool,
 }
 pub(super) fn record(r: &mut Reader, s: &mut State) -> Result<Record> {
     let offset = r.pos;
@@ -781,8 +776,7 @@ fn mask(mut r: Reader, s: &mut State) -> Result<Option<Mask>> {
         pixels: Vec::new(),
     }))
 }
-#[doc(hidden)]
-pub fn decode(
+pub(super) fn decode(
     mut r: Reader,
     w: u32,
     h: u32,
@@ -997,8 +991,7 @@ pub(super) fn check_rows(
     check_rows_from(r, w, h, plane, s, PARALLEL_CHECK_BYTES)
 }
 /// `check_rows` の、行を並べる大きさの下限を渡す形（試験が 1 本の道と並べる道の両方を通す）。
-#[doc(hidden)]
-pub fn check_rows_from(
+fn check_rows_from(
     r: Reader,
     w: u32,
     h: u32,
@@ -1136,8 +1129,7 @@ pub(super) fn decode_window(
     Ok(outside)
 }
 /// `decode` の、無圧縮・RLE のチャンネルを行ごとに並べて復号する形（ほかの圧縮は `decode` で 1 本ずつ）。書く値・誤り・知らせは `decode` と同じ。
-#[doc(hidden)]
-pub fn decode_rows(
+pub(super) fn decode_rows(
     r: Reader,
     w: u32,
     h: u32,
@@ -1849,8 +1841,7 @@ fn cged_record(mut r: Reader) -> Parsed<CgedRecord> {
 /// レイヤーのタグを読み終えてから、明るさ・コントラストの `brit` と `CgEd` を突き合わせて調整にする。編集できるのは、新しい式（`CgEd` があり、
 /// 旧式・自動・Lab でない）で、`brit` があれば同じ値のものだけ。`brit` だけ（旧式）・旧式の `CgEd`・範囲外・読めない記録は、このツールの式で
 /// 表せないので、ほかの対応しないタグと同じく原本を保つ。
-#[doc(hidden)]
-pub fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
+fn resolve_brightness_contrast(rec: &mut Record, s: &mut State) {
     let BrightnessRecords {
         brit,
         cged,
@@ -1995,8 +1986,7 @@ fn curves(mut r: Reader) -> Parsed {
     }))
 }
 /// `curv` の末尾の拡張（`Crv `・版 3 か 4・項目数、項目は チャンネル番号・点の数・点）が、基本の曲線と同じ点か。余白（0）は許す。
-#[doc(hidden)]
-pub fn curves_extra_matches(rest: &[u8], channels: u32, base: &[Vec<[u8; 2]>; 4]) -> bool {
+fn curves_extra_matches(rest: &[u8], channels: u32, base: &[Vec<[u8; 2]>; 4]) -> bool {
     let mut r = Reader::new(rest);
     let parse = |r: &mut Reader| -> Result<bool> {
         if r.key()? != *b"Crv " {
@@ -2168,3 +2158,4 @@ fn solid(mut r: Reader, s: &mut State, start: usize, len: usize) -> Result<Optio
         }
     }
 }
+

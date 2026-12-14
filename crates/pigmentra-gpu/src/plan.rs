@@ -29,15 +29,13 @@ pub(crate) const NONE: u32 = u32::MAX;
 pub(crate) const STACK_SLOTS: u32 = 64;
 
 /// シェーダーの積みの大きさの段階（0 は積みを持たない）。計画が要る深さ以上の最小の段階でシェーダーを作る。
-#[doc(hidden)]
-pub const STACK_CLASSES: [u32; 5] = [0, 8, 16, 32, STACK_SLOTS];
+const STACK_CLASSES: [u32; 5] = [0, 8, 16, 32, STACK_SLOTS];
 
 /// 計画が要るシェーダーの形。積み（グループ）・調整の式・法線の式は、使わない文書のシェーダーには入れない: 使わない場合も入れると、
 /// 画素ごとの私的な積みと調整の式の分だけループの状態が増え、グループも調整も無い文書の合成が遅くなる（ソフトウェアの GPU の計測で
 /// 3 倍）。要る形のシェーダーは、初めて要るときに作る。
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-#[doc(hidden)]
-pub struct Variant {
+pub(crate) struct Variant {
     /// 積みの語数（[`STACK_CLASSES`] の段階。0 は積みを持たない）。
     pub stack: u32,
     /// 調整の式を持つか。
@@ -56,8 +54,7 @@ impl Variant {
 }
 
 /// 命令の種類（シェーダーの `OP_*` と同じ。シェーダーの先頭に [`shader_source`] が値を書き足す）。
-#[doc(hidden)]
-pub mod op {
+pub(crate) mod op {
     pub const LAYER: u32 = 0;
     pub const LOAD: u32 = 1;
     pub const CLIP: u32 = 2;
@@ -93,8 +90,7 @@ const GRADIENT_WORDS: usize = 256;
 
 /// シェーダーの全文（定数を Rust の値から書き足す。命令の番号・調整の種類・積みの大きさは Rust とシェーダーで同じ値を使う）。
 /// `variant` が持たない部分（積み・調整の式）は、シェーダーの `// @begin 名前` から `// @end 名前` までの区間を落とす。
-#[doc(hidden)]
-pub fn shader_source(variant: Variant) -> String {
+pub(crate) fn shader_source(variant: Variant) -> String {
     let constants = [
         ("OP_LAYER", op::LAYER),
         ("OP_LOAD", op::LOAD),
@@ -184,8 +180,7 @@ pub fn supports(doc: &Document, channel: Channel) -> Result<(), Unsupported> {
 
 /// 上げる面の元。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct Slot {
+pub(crate) struct Slot {
     /// `doc.layers()` の添字。
     pub layer: usize,
     /// true ならマスクの面（アルファが隠す量）、false ならチャンネルの面。
@@ -196,8 +191,7 @@ pub struct Slot {
 }
 
 /// GPU の合成の計画: 命令の並び（下から上の順）と、上げる面の並び・調整の表。
-#[doc(hidden)]
-pub struct Plan {
+pub(crate) struct Plan {
     pub entries: Vec<LayerData>,
     pub slots: Vec<Slot>,
     /// 調整の表と値（調整の命令が `fill` の語の番号で指す。値は f32 のビットで置く）。表を作らない計画（`build` の `tables` が false）では空。
@@ -209,8 +203,7 @@ pub struct Plan {
 }
 
 impl Plan {
-    #[doc(hidden)]
-    pub fn metadata(&self) -> Vec<LayerData> {
+    pub(crate) fn metadata(&self) -> Vec<LayerData> {
         self.entries.clone()
     }
 
@@ -220,8 +213,7 @@ impl Plan {
     /// 画素の無いレイヤーは何も変えないので、その命令を落としても結果は同じ: 下地が無ければクリッピングの組ごと、中身に描くレイヤーが 1 つも無い
     /// 独立のグループはグループごと、何も描いていない所への調整は落とす（透明な画素への調整は何も変えない）。通過のグループは、中身が
     /// 何も変えないなら下とフェードしても下のまま。多くのレイヤーが疎に描かれた文書で、タイルごとの命令を描いたレイヤーの数ほどに減らす。
-    #[doc(hidden)]
-    pub fn tile_program(&self, present: &dyn Fn(u32) -> bool, out: &mut Vec<u32>) {
+    pub(crate) fn tile_program(&self, present: &dyn Fn(u32) -> bool, out: &mut Vec<u32>) {
         let mut culler = Culler {
             ops: &self.entries,
             present,
@@ -231,8 +223,11 @@ impl Plan {
     }
 
     /// 計画を作る。`tables` が false なら調整の表を作らない（断る・見積もるだけの軽い確認用。命令の並びと面は同じ）。
-    #[doc(hidden)]
-    pub fn build(doc: &Document, channel: Channel, tables: bool) -> Result<Plan, Unsupported> {
+    pub(crate) fn build(
+        doc: &Document,
+        channel: Channel,
+        tables: bool,
+    ) -> Result<Plan, Unsupported> {
         let kind = doc
             .channel_info(channel)
             .ok_or(Unsupported::UnknownChannel)?
@@ -840,3 +835,4 @@ pub(crate) fn evaluated_tile_bound(doc: &Document, channel: Channel, slot: &Slot
         None => total,
     }
 }
+

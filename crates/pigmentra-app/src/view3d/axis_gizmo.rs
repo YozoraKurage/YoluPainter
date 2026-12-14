@@ -23,8 +23,7 @@ pub const SIZE: f32 = 84.0;
 /// 隅のアイコンの列との間。
 const GAP: f32 = 4.0;
 /// 中心から丸までの長さ。
-#[doc(hidden)]
-pub const REACH: f32 = 30.0;
+const REACH: f32 = 30.0;
 /// 正の向きの丸・負の向きの丸・真ん中の丸の半径。
 const BALL: f32 = 9.0;
 const NEG_BALL: f32 = 6.5;
@@ -278,3 +277,4 @@ fn paint(
         Stroke::new(1.5, if hot { Color32::WHITE } else { t::TEXT_DIM }),
     );
 }
+

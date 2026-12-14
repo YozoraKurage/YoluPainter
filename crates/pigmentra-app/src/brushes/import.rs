@@ -121,8 +121,7 @@ fn file_name(path: &Path) -> String {
 }
 
 /// 重ならない名前（上限の文字数に収める）。
-#[doc(hidden)]
-pub fn unique_name(base: &str, taken: &mut HashSet<String>) -> String {
+fn unique_name(base: &str, taken: &mut HashSet<String>) -> String {
     let base = clean_name(base).unwrap_or_else(|| "Imported".into());
     let mut name = base.clone();
     let mut n = 1;
@@ -634,3 +633,4 @@ pub(crate) const FEATURE: Feature = Feature {
     poll: Some((PollStage::BeforeTextColor, AppState::poll_brush_import)),
     ..Feature::new("brushes.import")
 };
+

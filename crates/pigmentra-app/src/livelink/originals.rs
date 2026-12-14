@@ -342,3 +342,4 @@ pub fn install_white(state: &mut AppState, index: usize, lang: Lang) -> Result<(
     let pixels = vec![255u8; doc.width() as usize * doc.height() as usize * 4];
     add_bottom_layer(doc, pixels, lang).map(|_| ())
 }
+

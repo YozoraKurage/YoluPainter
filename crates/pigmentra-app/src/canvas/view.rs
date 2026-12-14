@@ -318,3 +318,4 @@ pub fn angle_label(degrees: f32) -> String {
         format!("{rounded:.1}°")
     }
 }
+

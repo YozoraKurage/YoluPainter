@@ -545,8 +545,7 @@ pub(super) fn selected_amount(lifted: Option<&SelectionMask>, x: i64, y: i64) ->
     })
 }
 /// C# の選択範囲と同じ RGBA のビュー（元の 1 バイト面は変更しない）。
-#[doc(hidden)]
-pub fn selection_surface(mask: &SelectionMask) -> Surface {
+pub(super) fn selection_surface(mask: &SelectionMask) -> Surface {
     let mut surface = Surface::new(mask.width(), mask.height(), mask.tile_size());
     let n = (mask.tile_size() * mask.tile_size()) as usize;
     for coord in mask.tile_coords() {

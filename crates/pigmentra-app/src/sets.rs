@@ -741,21 +741,11 @@ impl AppState {
         self.sync_budgets();
     }
 
-    /// 今の文書を別のものに替えた（`doc` に別の `Document` を入れた）ことを知らせる。同じ文書 ID の別の中身（保存した ID が戻る
-    /// .pgt や PSD の読み直し）でも、キャンバスの表示は前の文書の合成をここで捨てる。アプリの中の入れ替えは `install_document`
-    /// （`Session::install` が世代を進める）を通るので、これを呼ぶのはテストだけ。
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    pub fn document_replaced(&mut self) {
-        self.session.advance_doc_epoch();
-        crate::features::document_replaced(self);
-    }
 
     /// 何も触っていないセット（`index`）の文書を、同じセット（uid・名前・鍵はそのまま）のまま別の文書に替える。履歴は持ち越さない。
     /// 表示（拡大・位置）と選んでいるレイヤーは、新しい文書の大きさに合わせて既定に戻す。Live Link が、何も触っていない最初のセットを元の絵の
     /// 大きさで作り直すときに使う（触っていないことは呼ぶ側が確かめる）。
-    #[doc(hidden)]
-    pub fn swap_untouched_set_document(&mut self, index: usize, doc: Document) {
+    pub(crate) fn swap_untouched_set_document(&mut self, index: usize, doc: Document) {
         self.eyedrop.sample_cache = None;
         if let Some(set) = self.session.sets.get_mut(index) {
             // 新しく作るセットと同じく、セットの ID は文書の ID と同じ値
@@ -1411,47 +1401,4 @@ impl AppState {
     }
 }
 
-/// 試験の支え: 今の文書を替える口の試験（`install_document`）が、前の文書を指す画面の途中の状態を立てて、戻ったことを確かめる。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub mod install_testing {
-    use crate::state::{AppState, OpenPopup, PopupKind};
 
-    /// 名前の変更・レイヤーのドラッグ・ポップアップ・効果の選びを、今の文書のレイヤーに向けて立て、レイヤーの欄をずらす。
-    pub fn stir(app: &mut AppState) {
-        let layer = app
-            .session
-            .selected_layer
-            .or_else(|| app.session.doc.layers().first().map(|l| l.id()))
-            .expect("レイヤーがある");
-        app.ui.renaming = Some(layer);
-        app.ui.layer_drag = Some(crate::m2::LayerDrag {
-            id: layer,
-            target: None,
-        });
-        app.ui.popup = Some(OpenPopup {
-            kind: PopupKind::LayerContext(layer),
-            state: crate::ui::menu::PopupState::new(&egui::Context::default(), egui::Rect::ZERO),
-        });
-        app.fx.selected = Some(crate::fx::Selected::Anchor {
-            id: pigmentra_core::AnchorId(1),
-        });
-        app.ui.layer_scroll = 37.0;
-    }
-
-    /// 前の文書を指す途中の状態が戻った。
-    #[doc(hidden)]
-    pub fn assert_settled(app: &AppState, what: &str) {
-        assert!(app.ui.renaming.is_none(), "{what}: 名前の変更");
-        assert!(app.ui.layer_drag.is_none(), "{what}: レイヤーのドラッグ");
-        assert!(app.ui.popup.is_none(), "{what}: ポップアップ");
-        assert!(app.fx.selected.is_none(), "{what}: 効果の選び");
-    }
-
-    /// 表示を既定から動かす。
-    #[doc(hidden)]
-    pub fn zoom(app: &mut AppState) -> crate::canvas::view::ViewState {
-        app.view.zoom = 3.0;
-        app.view
-    }
-}

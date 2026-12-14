@@ -584,8 +584,7 @@ impl AppState {
 
 // ───────── 名前 ─────────
 
-#[doc(hidden)]
-pub fn padding_name(lang: Lang, texels: i32) -> String {
+pub(crate) fn padding_name(lang: Lang, texels: i32) -> String {
     match texels {
         0 => lang.t("prefs-no-padding").into(),
         n if n < 0 => lang.t("prefs-dilation-infinite").into(),

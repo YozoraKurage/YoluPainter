@@ -175,8 +175,7 @@ pub struct SpecialRulers<'a> {
 }
 
 /// 単位の向き。すでに単位（誤差 1e-12 以内）ならそのまま返す（何度通しても同じ値）。長さが 0 か有限でなければ None。
-#[doc(hidden)]
-pub fn unit(v: DVec3) -> Option<DVec3> {
+fn unit(v: DVec3) -> Option<DVec3> {
     let len = v.length();
     if !len.is_finite() || len < 1e-12 {
         return None;
@@ -396,8 +395,7 @@ impl Ruler {
 }
 
 /// 向き（2D）の角度。度、+X から反時計回り（−180 より大きく 180 以下）。軸と 45 度の向きは正確な値。
-#[doc(hidden)]
-pub fn direction_degrees(d: DVec2) -> f64 {
+pub(crate) fn direction_degrees(d: DVec2) -> f64 {
     if d.y == 0.0 {
         return if d.x >= 0.0 { 0.0 } else { 180.0 };
     }
@@ -416,3 +414,4 @@ pub fn direction_degrees(d: DVec2) -> f64 {
     }
     d.y.atan2(d.x).to_degrees()
 }
+

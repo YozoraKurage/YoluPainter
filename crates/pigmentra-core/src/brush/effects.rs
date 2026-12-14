@@ -5,8 +5,7 @@
 use crate::types::Rgba8;
 
 /// ダブ 1 つの読み元（キャンバスの画素 [x, x + width) × [y, y + height)）。
-#[doc(hidden)]
-pub struct EffectFrame {
+pub(crate) struct EffectFrame {
     x: i64,
     y: i64,
     width: i64,
@@ -16,8 +15,7 @@ pub struct EffectFrame {
 }
 
 impl EffectFrame {
-    #[doc(hidden)]
-    pub fn new(x: i64, y: i64, width: i64, height: i64) -> EffectFrame {
+    pub(crate) fn new(x: i64, y: i64, width: i64, height: i64) -> EffectFrame {
         EffectFrame {
             x,
             y,
@@ -40,12 +38,6 @@ impl EffectFrame {
         self
     }
 
-    #[cfg(feature = "test-hooks")]
-    #[inline]
-    #[doc(hidden)]
-    pub fn set(&mut self, px: i64, py: i64, c: Rgba8) {
-        self.pixels[((py - self.y) * self.width + px - self.x) as usize] = c;
-    }
 
     /// 枠の行 py の、キャンバスの x 座標 from から始まる区間（書き込み用）。
     #[inline]
@@ -85,8 +77,7 @@ impl EffectFrame {
     }
 
     /// 積分画像（行ごとの累積の和を上へ足す。R·A・G·A・B·A・A の 4 つ）。
-    #[doc(hidden)]
-    pub fn build_integral(&mut self) {
+    pub(crate) fn build_integral(&mut self) {
         let stride = ((self.width + 1) * 4) as usize;
         let width = self.width as usize;
         let mut integral = std::mem::take(&mut self.integral);
@@ -156,21 +147,14 @@ impl EffectFrame {
         ((x - self.x) * 4) as usize
     }
 
-    /// 枠が持つバイト（予算に数える分は呼び手が C# と同じ式で見積もる）。
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    #[allow(clippy::len_without_is_empty)]
-    pub fn len(&self) -> usize {
-        self.pixels.len()
-    }
 }
 
 /// 0〜255 の値を四捨五入して収める（C# の Byte255: Math.Max(0, Math.Min(255, Math.Floor(v + .5)))）。
 #[inline]
-#[doc(hidden)]
-pub fn byte255(v: f64) -> u8 {
+pub(crate) fn byte255(v: f64) -> u8 {
     let f = (v + 0.5).floor();
     let m = if 255.0 < f { 255.0 } else { f };
     let c = if 0.0 > m { 0.0 } else { m };
     c as u8
 }
+

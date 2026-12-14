@@ -9,7 +9,7 @@ use crate::types::BlendMode;
 
 macro_rules! mode_consts {
     ($($name:ident = $mode:ident),* $(,)?) => {
-        $(#[doc(hidden)] pub const $name: u8 = BlendMode::$mode as u8;)*
+        $(pub(crate) const $name: u8 = BlendMode::$mode as u8;)*
     };
 }
 mode_consts! {
@@ -23,8 +23,7 @@ mode_consts! {
 }
 
 /// そのモードが「上の色そのもの」か（Normal・PassThrough）。
-#[doc(hidden)]
-pub const fn is_simple(mode: u8) -> bool {
+pub(crate) const fn is_simple(mode: u8) -> bool {
     mode == NORMAL || mode == PASS_THROUGH
 }
 
@@ -47,8 +46,7 @@ unsafe fn burn<V: Lanes32>(d: V::F, s: V::F) -> V::F {
 
 /// 分離できるモードの 1 成分。結果は 0〜1 に収める。
 #[inline(always)]
-#[doc(hidden)]
-pub unsafe fn separable<V: Lanes32, const MODE: u8>(d: V::F, s: V::F) -> V::F {
+pub(crate) unsafe fn separable<V: Lanes32, const MODE: u8>(d: V::F, s: V::F) -> V::F {
     let (zero, one, half, two) = (V::splat(0.0), V::splat(1.0), V::splat(0.5), V::splat(2.0));
     let v = match MODE {
         MULTIPLY => V::mul(d, s),
@@ -192,8 +190,7 @@ unsafe fn sum3<V: Lanes32>(c: Rgb<V>) -> V::F {
 
 /// モードの合成色 B(下, 上)。成分は 0〜1。
 #[inline(always)]
-#[doc(hidden)]
-pub unsafe fn blend_rgb<V: Lanes32, const MODE: u8>(d: Rgb<V>, s: Rgb<V>) -> Rgb<V> {
+pub(crate) unsafe fn blend_rgb<V: Lanes32, const MODE: u8>(d: Rgb<V>, s: Rgb<V>) -> Rgb<V> {
     match MODE {
         NORMAL | PASS_THROUGH => s,
         HUE => set_lum::<V>(set_sat::<V>(s, sat::<V>(d)), lum::<V>(d)),
@@ -222,8 +219,6 @@ pub unsafe fn blend_rgb<V: Lanes32, const MODE: u8>(d: Rgb<V>, s: Rgb<V>) -> Rgb
 }
 
 /// モードを定数にして `$f::<$v, MODE>(...)` を呼ぶ。
-#[doc(hidden)]
-#[macro_export]
 macro_rules! dispatch_mode {
     ($mode:expr, $f:ident::<$v:ty>($($arg:expr),* $(,)?)) => {
         match $mode {
@@ -257,5 +252,4 @@ macro_rules! dispatch_mode {
         }
     };
 }
-#[doc(hidden)]
-pub use dispatch_mode;
+pub(crate) use dispatch_mode;

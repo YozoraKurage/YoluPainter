@@ -4,8 +4,7 @@
 //! 1 画素ずつ引く。レーンの演算は 1 画素の式と同じ順で同じ IEEE の演算だけなので、結果のビットは道によらず同じ。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 use crate::math::simd::Lanes;
-#[doc(hidden)]
-pub fn hash(mut h: u32) -> u32 {
+pub(super) fn hash(mut h: u32) -> u32 {
     h ^= h >> 16;
     h = h.wrapping_mul(0x7feb352d);
     h ^= h >> 15;
@@ -13,23 +12,20 @@ pub fn hash(mut h: u32) -> u32 {
     h ^= h >> 16;
     h
 }
-#[doc(hidden)]
-pub fn seeds(seed: i32) -> [u32; 4] {
+pub(super) fn seeds(seed: i32) -> [u32; 4] {
     let seed = hash(seed as u32 ^ 0x9e3779b9);
     std::array::from_fn(|o| hash(seed.wrapping_add((o as u32).wrapping_mul(0x85ebca6b))))
 }
 #[inline(always)]
-#[doc(hidden)]
-pub fn lattice(hx: u32, y: i32, z: i32) -> f64 {
+fn lattice(hx: u32, y: i32, z: i32) -> f64 {
     (hash(hash(hx ^ y as u32) ^ z as u32) >> 8) as f64 * (1. / 16777215.)
 }
 #[inline(always)]
-pub fn fade(t: f64) -> f64 {
+fn fade(t: f64) -> f64 {
     t * t * t * (t * (t * 6. - 15.) + 10.)
 }
 #[inline(always)]
-#[doc(hidden)]
-pub fn lerp(a: f64, b: f64, t: f64) -> f64 {
+fn lerp(a: f64, b: f64, t: f64) -> f64 {
     a + (b - a) * t
 }
 /// 格子 `(ix, iy, iz)` の 8 つの角の値。並びは x が速く、次に y、次に z（`[c000, c100, c010, c110, c001, c101, c011, c111]`）。
@@ -71,13 +67,11 @@ impl Cell {
 }
 /// 行をたどるあいだの、オクターブごとの直前の格子。UV の空間や位置のマップがなめらかなら、隣の画素は同じ格子に入るので、
 /// hash を引き直さずに済む（違う格子に入れば引き直す）。行（または別の入力）ごとに `new` で作り直す。
-#[doc(hidden)]
-pub struct Cache {
+pub(super) struct Cache {
     cells: [Cell; 4],
 }
 impl Cache {
-    #[allow(clippy::new_without_default)]
-    pub const fn new() -> Self {
+    pub(super) const fn new() -> Self {
         Self {
             cells: [Cell::EMPTY; 4],
         }
@@ -109,8 +103,7 @@ fn value_in(p: [f64; 3], seed: u32, cell: &mut Cell) -> f64 {
 }
 /// 4 オクターブの値ノイズ（0..1）。`cache` は同じ行・同じ入力のあいだ使い回す。
 #[inline]
-#[doc(hidden)]
-pub fn fractal(mut p: [f64; 3], seeds: [u32; 4], cache: &mut Cache) -> f64 {
+pub(super) fn fractal(mut p: [f64; 3], seeds: [u32; 4], cache: &mut Cache) -> f64 {
     let mut sum = 0.;
     let mut weight = 1.;
     let mut total = 0.;
@@ -125,8 +118,7 @@ pub fn fractal(mut p: [f64; 3], seeds: [u32; 4], cache: &mut Cache) -> f64 {
 
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn fade_lanes<V: Lanes>(t: V::F) -> V::F {
+pub(super) unsafe fn fade_lanes<V: Lanes>(t: V::F) -> V::F {
     let t3 = V::mul(V::mul(t, t), t);
     let inner = V::add(
         V::mul(t, V::sub(V::mul(t, V::splat(6.)), V::splat(15.))),
@@ -136,8 +128,7 @@ pub unsafe fn fade_lanes<V: Lanes>(t: V::F) -> V::F {
 }
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn lerp_lanes<V: Lanes>(a: V::F, b: V::F, t: V::F) -> V::F {
+pub(super) unsafe fn lerp_lanes<V: Lanes>(a: V::F, b: V::F, t: V::F) -> V::F {
     V::add(a, V::mul(V::sub(b, a), t))
 }
 /// 全部のレーンの `floor` が同じなら、その格子の整数の座標（`floor` が違えば格子は違う。大きすぎて整数に収まらない座標で、違う `floor` が
@@ -213,8 +204,7 @@ unsafe fn value_lanes<V: Lanes>(p: [V::F; 3], seed: u32, cell: &mut Cell) -> V::
 /// `V` の命令を持つ CPU で、その命令を有効にした `#[target_feature]` 付きの入口の中から呼ぶ。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn fractal_lanes<V: Lanes>(
+pub(super) unsafe fn fractal_lanes<V: Lanes>(
     mut p: [V::F; 3],
     seeds: [u32; 4],
     cache: &mut Cache,
@@ -237,8 +227,7 @@ pub unsafe fn fractal_lanes<V: Lanes>(
 
 /// 1 画素ずつ呼ぶ呼び手用の 4 オクターブの値ノイズ（値は `fractal` と同じ）。格子の覚えはスレッドごとに持ち、同じ `seeds` の呼びどうしで
 /// 使い回すので、画素を隣へ進める呼びでは同じ格子の中の hash を引き直さない。`seeds` が変われば覚えを捨てる。
-#[doc(hidden)]
-pub fn fractal_pixel(p: [f64; 3], seeds: [u32; 4]) -> f64 {
+pub(super) fn fractal_pixel(p: [f64; 3], seeds: [u32; 4]) -> f64 {
     use std::cell::RefCell;
     thread_local! {
         static STATE: RefCell<([u32; 4], Cache)> = const { RefCell::new(([0; 4], Cache::new())) };
@@ -251,3 +240,4 @@ pub fn fractal_pixel(p: [f64; 3], seeds: [u32; 4]) -> f64 {
         fractal(p, seeds, &mut state.1)
     })
 }
+

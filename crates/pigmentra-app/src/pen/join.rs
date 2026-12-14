@@ -19,8 +19,7 @@ use egui::{Event, Pos2, TouchId, TouchPhase, Vec2};
 
 /// 点の出どころ。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Origin {
+enum Origin {
     /// egui-winit が Touch（Windows Ink のペン・指）から作った動き。
     Touch,
     /// 本物のマウス。
@@ -29,8 +28,7 @@ pub enum Origin {
 
 /// イベントの見分け。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Kind {
+enum Kind {
     Move(Origin),
     /// 本物のマウスのボタン（Touch から作った押し・離しではない物）。
     MouseButton {
@@ -48,8 +46,7 @@ pub enum Kind {
 /// フレームのイベントを見分ける。Touch から作った動きは、直前の `Event::Touch`（始まり・動き）と同じ位置の `PointerMoved`
 /// （egui-winit は同じ Touch の位置から両方を作るので、値まで同じ）。Touch から作った押しは「Touch の始まり → 同じ位置の動き → 押し」の並び、
 /// 離しは Touch の終わりの直後。
-#[doc(hidden)]
-pub fn classify(events: &[Event]) -> Vec<Kind> {
+fn classify(events: &[Event]) -> Vec<Kind> {
     let mut kinds: Vec<Kind> = Vec::with_capacity(events.len());
     for (i, event) in events.iter().enumerate() {
         let previous = i.checked_sub(1).map(|j| &events[j]);
@@ -268,3 +265,4 @@ impl crate::state::AppState {
             || (self.canvas.nav_button.is_some() && !pen_view(&self.canvas.pen_press))
     }
 }
+

@@ -22,8 +22,7 @@ fn check_radius(radius: u32) -> Result<(), CoreError> {
 }
 
 /// ウィンドウと周りの作業の大きさ（バイト）の見積もり: ウィンドウの量・広げたウィンドウ・出力・ワーカーの列の溜まり。
-#[doc(hidden)]
-pub fn morphology_bytes(w: Window, pad: i64, threads: usize) -> u128 {
+fn morphology_bytes(w: Window, pad: i64, threads: usize) -> u128 {
     let (ww, wh) = (w.width as u128, w.height as u128);
     let (pw, ph) = (ww + 2 * pad as u128, wh + 2 * pad as u128);
     ww * wh * 2 + pw * ph + (pad as u128 + 1) * pw * threads as u128
@@ -46,8 +45,7 @@ pub(super) fn min_tiles(tile_size: usize) -> usize {
 
 /// ぼかしの作業の大きさ（バイト）の見積もり: ウィンドウの量・出力（ウィンドウ × 2）、広げたウィンドウ（バイト）、float の 2 枚と縦の箱ぼかしの列の束
 /// （float 1 枚分）。
-#[doc(hidden)]
-pub fn feather_bytes(w: Window, pad: i64) -> u128 {
+fn feather_bytes(w: Window, pad: i64) -> u128 {
     let cells = (w.width as u128 + 2 * pad as u128) * (w.height as u128 + 2 * pad as u128);
     w.width as u128 * w.height as u128 * 2 + cells + cells * 4 * 3
 }
@@ -251,8 +249,7 @@ pub(crate) fn disk_half_heights(radius: i64) -> Vec<usize> {
 }
 
 /// GIMP の円（compute_border）: 横のずれ dx ごとの縦の半分の高さ。
-#[doc(hidden)]
-pub fn circle(radius: i64) -> Vec<usize> {
+fn circle(radius: i64) -> Vec<usize> {
     (0..=2 * radius)
         .map(|i| {
             let t = if i == radius {
@@ -373,8 +370,7 @@ fn convolve_columns(src: &[f32], dst: &mut [f32], w: usize, h: usize, kernel: &[
 }
 
 /// 3 回の箱ぼかしでガウスに近づける箱の幅（W. Jarosz / P. Kovesi。C# の BoxesForGauss）。
-#[doc(hidden)]
-pub fn boxes_for_gauss(sigma: f64, n: i64) -> Vec<i64> {
+fn boxes_for_gauss(sigma: f64, n: i64) -> Vec<i64> {
     let ideal = (12.0 * sigma * sigma / n as f64 + 1.0).sqrt();
     let mut wl = ideal.floor() as i64;
     if wl % 2 == 0 {
@@ -391,13 +387,7 @@ pub fn boxes_for_gauss(sigma: f64, n: i64) -> Vec<i64> {
 /// 1 本の線の、半幅 r の累積和の箱ぼかし（C# の Box の 1 本分。ウィンドウは配列の端で止める）。sum は double、配列は float で、
 /// 足し引きは float の差を double に足す（C# の `sum += src[a] - src[b]`）。
 #[inline]
-#[doc(hidden)]
-pub fn box_line(
-    get: impl Fn(usize) -> f32,
-    mut put: impl FnMut(usize, f32),
-    length: usize,
-    r: usize,
-) {
+fn box_line(get: impl Fn(usize) -> f32, mut put: impl FnMut(usize, f32), length: usize, r: usize) {
     let scale = 1.0 / (2 * r + 1) as f64;
     let mut sum = 0.0f64;
     let last = length as i64 - 1;
@@ -425,8 +415,7 @@ fn box_rows(src: &[f32], dst: &mut [f32], w: usize, r: usize) {
 
 /// 縦の箱ぼかし: 列の束ごとに並列に、束の中の列を行の順に同時に進め（各列の和は C# と同じ順に溜まる）、束の結果を後で
 /// 行へ書き戻す（safe なまま列を分けて書くため。blocks は束の場所で、呼び手が使い回す）。
-#[doc(hidden)]
-pub fn box_columns(
+fn box_columns(
     src: &[f32],
     dst: &mut [f32],
     w: usize,
@@ -471,3 +460,4 @@ pub fn box_columns(
             }
         });
 }
+

@@ -117,8 +117,7 @@ pub fn item_rect(center: Pos2, slot: usize, size: Vec2) -> Rect {
 }
 
 /// 画面の中に項目が全部入るように真ん中をずらす。
-#[doc(hidden)]
-pub fn fit_center(center: Pos2, rects: &[Rect], screen: Rect) -> Pos2 {
+fn fit_center(center: Pos2, rects: &[Rect], screen: Rect) -> Pos2 {
     let Some(all) = rects.iter().copied().reduce(|a, b| a.union(b)) else {
         return center;
     };
@@ -326,3 +325,4 @@ pub fn show<K: Copy + PartialEq + From<Key>>(
         });
     outcome
 }
+

@@ -202,8 +202,7 @@ pub fn hsv_to_rgb(h: f64, s: f64, v: f64) -> (f64, f64, f64) {
 
 /// フェードの係数: 長さ length（描点の数）にわたって 1 から 0 へ線形に下がる。index は 0 から。0 は切（C# の BrushStroke.Fade）。
 #[inline]
-#[doc(hidden)]
-pub fn fade(length: u32, index: u64) -> f64 {
+pub(crate) fn fade(length: u32, index: u64) -> f64 {
     if length == 0 {
         return 1.0;
     }
@@ -227,11 +226,11 @@ pub(crate) fn f64_min(a: f64, b: f64) -> f64 {
 
 /// C# の Math.Max（有限の値だけが来る）。
 #[inline(always)]
-#[doc(hidden)]
-pub fn f64_max(a: f64, b: f64) -> f64 {
+pub(crate) fn f64_max(a: f64, b: f64) -> f64 {
     if a > b {
         a
     } else {
         b
     }
 }
+

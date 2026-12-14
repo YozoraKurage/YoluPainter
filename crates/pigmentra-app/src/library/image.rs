@@ -67,3 +67,4 @@ pub fn flip_rows(raw: &mut [u8], stride: usize) {
         head[y * stride..(y + 1) * stride].swap_with_slice(&mut tail[..stride]);
     }
 }
+

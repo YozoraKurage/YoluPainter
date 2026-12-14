@@ -24,10 +24,8 @@ use pigmentra_io::{
 use super::quota::{self, Limits};
 use super::RecoveryError;
 
-#[doc(hidden)]
-pub const LOCK: &str = "session.lock";
-#[doc(hidden)]
-pub const CRASHED: &str = "crashed";
+pub(crate) const LOCK: &str = "session.lock";
+pub(crate) const CRASHED: &str = "crashed";
 
 /// プールの状態。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -85,8 +83,7 @@ pub struct Started {
     pub skipped: Option<io::Error>,
 }
 
-#[doc(hidden)]
-pub fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -94,8 +91,7 @@ pub fn now_ms() -> u64 {
 }
 
 /// 乱数 64 bit の 16 進 16 桁（プールの名前の後ろ）。
-#[doc(hidden)]
-pub fn unique() -> String {
+fn unique() -> String {
     use std::hash::{BuildHasher, Hasher};
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNT: AtomicU64 = AtomicU64::new(0);
@@ -207,8 +203,7 @@ fn resolve_crashed(pool: &Path) -> io::Result<bool> {
 
 /// 残っている印の後片付けの結果。
 #[derive(Debug)]
-#[doc(hidden)]
-pub enum Settled {
+enum Settled {
     /// 同時に始めた別の起動が先に片付けた（印か置き場が、読む前に消えた）。何もしない。
     Raced,
     /// 片付けた。保存していない作業の世代があったか。
@@ -217,8 +212,7 @@ pub enum Settled {
     Failed(io::Error),
 }
 
-#[doc(hidden)]
-pub fn settle(pool: &Path) -> Settled {
+fn settle(pool: &Path) -> Settled {
     match resolve_crashed(pool) {
         Ok(dirty) => Settled::Done(dirty),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Settled::Raced,
@@ -526,3 +520,4 @@ pub fn discard(
     }
     Ok(())
 }
+

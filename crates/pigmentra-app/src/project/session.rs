@@ -47,7 +47,7 @@ pub struct Session {
 
 impl Session {
     /// 文書 `doc`（選んだレイヤーは `selected_layer`）とテクスチャセット `sets` の、まだファイルの無いプロジェクト `project_name`。
-    pub fn new(
+    pub(crate) fn new(
         mut doc: Document,
         selected_layer: Option<LayerId>,
         sets: TextureSets,
@@ -92,8 +92,7 @@ impl Session {
 
     /// 今の文書を `doc` に替えて、文書の世代を進める。返すのは前の文書。画面の途中の状態を新しい文書に合わせるのは
     /// `AppState::install_document`。
-    #[doc(hidden)]
-    pub fn install(&mut self, mut doc: Document) -> Document {
+    pub(crate) fn install(&mut self, mut doc: Document) -> Document {
         // 入れる文書の今の中身を保存した所とする（読み込んだ直後の整え・しまっていた文書。保存していない変更は、外れるときに文書の外の印へ
         // 移してある）
         doc.mark_saved();
@@ -107,13 +106,6 @@ impl Session {
         previous
     }
 
-    /// 文書の世代だけを進める（テストが、同じ `Document` のまま中身を替えたことにして、キャンバスの表示に前の合成を捨てさせる）。
-    /// アプリの中で世代を進めるのは [`Session::install`] だけ。
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    pub fn advance_doc_epoch(&mut self) {
-        self.doc_epoch = self.doc_epoch.wrapping_add(1);
-    }
 
     /// プロジェクトを替えたことを記す（世代を進める）。
     pub fn bump_project_epoch(&mut self) {
@@ -154,11 +146,11 @@ impl Session {
     }
 
     /// プロジェクトの名乗りを初期化する（ファイルとの結び付きを空に、名前を `name` に、保存先のフォルダーを無しに、変更の印を下ろす）。
-    #[doc(hidden)]
-    pub fn reset_identity(&mut self, name: String) {
+    pub(crate) fn reset_identity(&mut self, name: String) {
         self.project = None;
         self.project_name = name;
         self.save_folder = None;
         self.clear_modified();
     }
 }
+

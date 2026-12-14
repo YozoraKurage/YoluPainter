@@ -1602,8 +1602,7 @@ fn validate_origin(v: &Value) -> Result<()> {
     }
     Ok(())
 }
-#[doc(hidden)]
-pub fn add_budget(b: &mut usize, n: usize) -> Result<()> {
+fn add_budget(b: &mut usize, n: usize) -> Result<()> {
     *b = b
         .checked_add(n)
         .ok_or_else(|| Error::Budget("リソース予算超過です".into()))?;
@@ -1693,8 +1692,7 @@ fn png_pixels(bytes: &[u8], w: u32, h: u32, budget: &mut usize) -> Result<Vec<u8
         .map_err(|e| Error::InvalidData(format!("PNG終端が不正です: {e}")))?;
     Ok(out)
 }
-#[doc(hidden)]
-pub fn validate_brush(bytes: &[u8], budget: &mut usize, notes: &mut Vec<Note>) -> Result<()> {
+fn validate_brush(bytes: &[u8], budget: &mut usize, notes: &mut Vec<Note>) -> Result<()> {
     let a = Archive::read_profile(
         bytes,
         "application/x-pigmentra-brush",
@@ -1799,8 +1797,7 @@ impl<'de> Deserialize<'de> for Strict {
         d.deserialize_any(V)
     }
 }
-#[doc(hidden)]
-pub fn json(b: &[u8], max: usize) -> Result<Value> {
+pub(crate) fn json(b: &[u8], max: usize) -> Result<Value> {
     check_budget(b.len() <= max, "JSONのバイト予算超過です")?;
     let Strict(v) = serde_json::from_slice(b)?;
     fn bounds(v: &Value, d: usize) -> bool {
@@ -1821,8 +1818,7 @@ pub fn json(b: &[u8], max: usize) -> Result<Value> {
     Ok(v)
 }
 
-#[doc(hidden)]
-pub fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
+pub(crate) fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
     let names = [
         "Color",
         "Roughness",
@@ -1924,3 +1920,4 @@ pub fn validate_smart(info: &Value, d: &NativeDocument) -> Result<()> {
     }
     Ok(())
 }
+

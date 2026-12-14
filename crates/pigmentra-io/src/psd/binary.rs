@@ -1,7 +1,6 @@
 use crate::{Error, Result};
 #[derive(Clone)]
-#[doc(hidden)]
-pub struct Reader<'a> {
+pub(super) struct Reader<'a> {
     pub data: &'a [u8],
     pub pos: usize,
     pub end: usize,
@@ -117,8 +116,7 @@ impl<'a> Reader<'a> {
             .map_err(|_| Error::InvalidData(format!("{}: 不正なUTF-16", self.pos)))
     }
 }
-#[doc(hidden)]
-pub trait Emit {
+pub(super) trait Emit {
     fn u16(&mut self, v: u16);
     fn u32(&mut self, v: u32);
     fn section(&mut self, b: &[u8]);

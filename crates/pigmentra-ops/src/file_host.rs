@@ -157,8 +157,7 @@ impl FileHost {
 /// 2 つのパスが同じファイルを指すか。書き方の違い（`..`・大文字小文字だけの違い・リンク・ハードリンク）に依らない。
 /// どちらかがまだ無いときは、親のフォルダを実体にしたものと名前で比べる（`..` や上のフォルダのリンクは畳める。
 /// 無いファイルの名前の大文字小文字の違いは、実体が無いので同じとは言えない）。
-#[doc(hidden)]
-pub fn is_same_file(a: &Path, b: &Path) -> bool {
+fn is_same_file(a: &Path, b: &Path) -> bool {
     if a == b {
         return true;
     }
@@ -641,3 +640,4 @@ impl OpHost for FileHost {
         }))
     }
 }
+

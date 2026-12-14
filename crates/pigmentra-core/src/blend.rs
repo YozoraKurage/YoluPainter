@@ -11,15 +11,10 @@
 
 use crate::types::{BlendMode, Rgba8};
 
-#[doc(hidden)]
-pub mod lanes;
-pub mod rows;
+pub(crate) mod lanes;
+mod rows;
 
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub use rows::scalar_steps;
-#[doc(hidden)]
-pub use rows::{blend_block, fade_block, mix_row_at, simd_step};
+pub(crate) use rows::{blend_block, fade_block, mix_row_at, simd_step};
 
 /// 画素の計算（合成・調整・フィルター・Normal チャンネル）が使っている SIMD の道の名前（x86_64 は `"avx2"`・`"sse41"`、aarch64 は `"neon"`、
 /// どの CPU でも `"scalar"`）。診断と計測用。CPU が持つ一番広い道を選び、環境変数 `PIGMENTRA_SIMD` で下げられる。
@@ -31,8 +26,7 @@ pub use rows::{blend_row, clip_row, fade_row, RowAmount};
 /// Darker/Lighter Color の和の比較と HardMix の境の余裕（半段）。和は 8 bit の値の和なので、違えば 1/255 以上離れている。
 pub(crate) const TIE_MARGIN: f32 = 0.5 / 255.0;
 /// これより小さい a·c は非正規化数になり得るので、下が透明のときの近道を使わない（f32 の正規化数の下限 約 1.2e-38 より十分上）。
-#[doc(hidden)]
-pub const MIN_SHORTCUT_ALPHA: f32 = 1e-30;
+pub(crate) const MIN_SHORTCUT_ALPHA: f32 = 1e-30;
 
 /// 下（destination）に上（source）を不透明度 opacity・モード mode で重ねる。opacity は 0〜1（f32 へ丸めて使う）。
 #[inline]
@@ -58,3 +52,4 @@ pub fn mix_rgb(below: Rgba8, over: Rgba8, amount: f64, mode: BlendMode) -> Rgba8
 pub fn fade(backdrop: Rgba8, inner: Rgba8, amount: f64) -> Rgba8 {
     rows::fade_pixel(backdrop, inner, amount)
 }
+

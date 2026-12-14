@@ -244,3 +244,4 @@ pub fn finish_live_edit(app: &mut AppState, pointer_down: bool) {
         end_edit(&mut app.view3d, true);
     }
 }
+

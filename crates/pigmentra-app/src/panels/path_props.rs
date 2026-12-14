@@ -276,8 +276,7 @@ fn delete_tip(lang: Lang) -> String {
 }
 
 /// 3D のパスの「描き直す」: 描くのは休みの形（`path_surface_ctx` の `render`）で、今のポーズは使わない。
-#[doc(hidden)]
-pub fn redraw_tip(lang: Lang) -> &'static str {
+fn redraw_tip(lang: Lang) -> &'static str {
     lang.t("panels-redraw-on-the-model-s-tip")
 }
 
@@ -1558,3 +1557,4 @@ pub fn new_path_tip(lang: Lang) -> String {
         )],
     )
 }
+

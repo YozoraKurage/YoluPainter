@@ -31,11 +31,10 @@ pub struct CanvasSource {
 
 /// 元から決めてブラシの `Clone { offset }` に入れた offset と、入れる前のブラシの offset。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct Applied {
-    pub offset: DVec2,
+struct Applied {
+    offset: DVec2,
     /// ブラシ（サブツール）の持つ offset。ブラシの「変えた」の判定と、元を忘れたときに戻す値。
-    pub own: DVec2,
+    own: DVec2,
 }
 
 /// クローンの元と、その設定。
@@ -190,8 +189,7 @@ impl CloneState {
     }
 
     /// 2D と 3D の元を忘れる（揃える・全レイヤーからの設定は残す）。ブラシに元から入れた offset があれば、戻す値を返す。
-    #[doc(hidden)]
-    pub fn forget_sources(&mut self) -> Option<Applied> {
+    fn forget_sources(&mut self) -> Option<Applied> {
         self.source = None;
         self.destination = None;
         self.canvas = None;
@@ -247,3 +245,4 @@ pub(crate) const FEATURE: Feature = Feature {
     document_replaced: Some(AppState::forget_clone_sources),
     ..Feature::new("clone_source")
 };
+

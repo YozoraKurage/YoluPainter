@@ -24,10 +24,9 @@ use eframe::egui_wgpu::wgpu;
 use crate::lang::Lang;
 
 /// 覚えておく誤りの文の数の上限（同じ文は 1 つ。画面のスレッドが読むまでの分）。
-#[doc(hidden)]
-pub const ERROR_KEEP: usize = 16;
+const ERROR_KEEP: usize = 16;
 /// 1 回の実行で、別々の文として記録する誤りの数の上限（毎フレーム違う文の誤りで、ログが埋まらないように）。
-pub const ERROR_KINDS: usize = 64;
+const ERROR_KINDS: usize = 64;
 
 /// 失った GPU の様子。
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,13 +47,12 @@ pub struct Events {
 }
 
 #[derive(Default)]
-#[doc(hidden)]
-pub struct Inner {
+struct Inner {
     adapter: String,
     lost: Option<Lost>,
     announced: bool,
     errors: VecDeque<String>,
-    pub seen: HashSet<u64>,
+    seen: HashSet<u64>,
 }
 
 /// デバイスの見張り。複製は同じ状態を指す（wgpu の受け口へ渡す側と、読む側）。
@@ -78,8 +76,7 @@ impl GpuWatch {
         watch
     }
 
-    #[doc(hidden)]
-    pub fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
+    fn inner(&self) -> std::sync::MutexGuard<'_, Inner> {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -183,3 +180,4 @@ pub fn lost_detail(adapter: &str, lost: &Lost, saved: Saved) -> String {
         lost.reason, lost.message
     )
 }
+

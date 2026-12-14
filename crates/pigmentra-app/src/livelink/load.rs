@@ -537,10 +537,9 @@ pub fn run(
 type Slots = BTreeMap<(usize, String), Result<Arc<ReceivedImage>, MissingImage>>;
 
 /// 絵を読んだ結果。
-#[doc(hidden)]
-pub struct Pictures {
-    pub originals: BTreeMap<usize, Original>,
-    pub flattened: BTreeMap<usize, (String, CopyRefusal)>,
+struct Pictures {
+    originals: BTreeMap<usize, Original>,
+    flattened: BTreeMap<usize, (String, CopyRefusal)>,
     slots: Slots,
     /// 次の送り直しで使い回せるスロットの絵（今の頼みが使う物だけ）。
     slot_cache: Vec<Arc<SlotPicture>>,
@@ -548,8 +547,7 @@ pub struct Pictures {
 
 /// 元の絵（`originals` のマテリアルの、Color の流し込み先のスロット）と、lilToon のスロットの絵（ほかのスロット）を読む。スロットの絵は、
 /// `cache` に同じファイル（道・更新時刻・大きさ・色の扱い）があれば読み直さない。
-#[doc(hidden)]
-pub fn read_pictures(
+fn read_pictures(
     request: &Request,
     originals: &[usize],
     cache: &[Arc<SlotPicture>],
@@ -788,3 +786,4 @@ fn layered_original(
         },
     )
 }
+

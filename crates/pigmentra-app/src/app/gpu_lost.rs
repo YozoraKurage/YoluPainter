@@ -106,8 +106,7 @@ impl PigmentraApp {
     }
 
     /// 見張りの知らせを受ける（フレームの初め。ウィンドウが隠れている間も）。失った知らせがあれば、戻らずにプロセスを終える。
-    #[doc(hidden)]
-    pub fn poll_gpu_watch(&mut self, _ctx: &egui::Context) {
+    pub(super) fn poll_gpu_watch(&mut self, _ctx: &egui::Context) {
         let Some(watch) = &self.gpu_watch else {
             return;
         };
@@ -208,3 +207,4 @@ impl PigmentraApp {
         self.state.is_saving()
     }
 }
+

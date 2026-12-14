@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// 束の名前。
-const BUNDLES: [&str; 6] = ["api", "brushes", "mesh", "pgt", "projects", "psd_io"];
+const BUNDLES: [&str; 5] = ["brushes", "mesh", "pgt", "projects", "psd_io"];
 
 /// 直下に 1 ファイル 1 本で置く試験（プロセス全体の状態を変える・数える。理由は各ファイルの頭）。今は無い。
 const STANDALONE: [&str; 0] = [];

@@ -11,16 +11,14 @@ use crate::{
 use egui::{pos2, vec2, Color32, Pos2, Rect, Sense, Stroke, TextureHandle, TextureOptions};
 
 #[derive(Clone, Default)]
-#[doc(hidden)]
-pub struct Navigator {
-    pub key: Option<(u128, u64, u64, Channel, crate::engine::LayerSetId)>,
-    pub texture: Option<TextureHandle>,
+struct Navigator {
+    key: Option<(u128, u64, u64, Channel, crate::engine::LayerSetId)>,
+    texture: Option<TextureHandle>,
     drag_offset: Option<(f64, f64)>,
 }
 
 impl Navigator {
-    #[doc(hidden)]
-    pub fn sync(&mut self, ctx: &egui::Context, app: &AppState) {
+    fn sync(&mut self, ctx: &egui::Context, app: &AppState) {
         let key = (
             app.session.doc.id(),
             app.session.doc_epoch(),
@@ -44,8 +42,7 @@ impl Navigator {
     }
 }
 
-#[doc(hidden)]
-pub fn outline(view: &CanvasView, viewport: Rect, miniature: &CanvasView) -> [Pos2; 4] {
+fn outline(view: &CanvasView, viewport: Rect, miniature: &CanvasView) -> [Pos2; 4] {
     [
         viewport.left_top(),
         viewport.right_top(),
@@ -58,8 +55,7 @@ pub fn outline(view: &CanvasView, viewport: Rect, miniature: &CanvasView) -> [Po
     })
 }
 
-#[doc(hidden)]
-pub fn center_on(state: &mut ViewState, viewport: Rect, size: (u32, u32), at: (f64, f64)) {
+fn center_on(state: &mut ViewState, viewport: Rect, size: (u32, u32), at: (f64, f64)) {
     let p = state.view(viewport, size.0, size.1).to_screen(at.0, at.1);
     let delta = viewport.center() - p;
     if delta.length_sq() > 1e-8 {
@@ -238,3 +234,4 @@ pub fn show(ui: &mut egui::Ui, app: &mut AppState) {
     });
     ui.ctx().data_mut(|d| d.insert_temp(id, nav));
 }
+

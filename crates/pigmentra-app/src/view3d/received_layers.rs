@@ -222,8 +222,7 @@ impl ReceivedLayers {
 }
 
 /// ミップ込みの 1 レイヤーのバイト数。
-#[doc(hidden)]
-pub fn mip_bytes(size: [u32; 2]) -> u64 {
+fn mip_bytes(size: [u32; 2]) -> u64 {
     let (mut w, mut h, mut total) = (size[0] as u64, size[1] as u64, 0u64);
     loop {
         total += w * h * 4;
@@ -329,8 +328,7 @@ pub fn resample(image: &ReceivedImage, size: [u32; 2]) -> Vec<u8> {
 }
 
 /// 1 段小さいミップ（2 × 2 の成分ごとの平均。straight のまま）。
-#[doc(hidden)]
-pub fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
+fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
     let (w, h) = (size[0] as usize, size[1] as usize);
     let (dw, dh) = ((w / 2).max(1), (h / 2).max(1));
     let mut out = vec![0u8; dw * dh * 4];
@@ -355,3 +353,4 @@ pub fn halve(src: &[u8], size: [u32; 2]) -> (Vec<u8>, [u32; 2]) {
     }
     (out, [dw as u32, dh as u32])
 }
+

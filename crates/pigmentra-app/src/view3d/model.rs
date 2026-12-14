@@ -310,3 +310,4 @@ impl ViewModel {
         self.geometry.revision()
     }
 }
+

@@ -344,8 +344,7 @@ pub(super) fn group_tabs(ui: &mut Ui, r: Rect, app: &mut AppState, slot: SlotId)
 }
 
 /// ドラッグの落とす先（一覧の中の高さから。行の間のいちばん近い所）。
-#[doc(hidden)]
-pub fn drop_target(list_keys: &[BrushKey], position: f32) -> DropAt {
+fn drop_target(list_keys: &[BrushKey], position: f32) -> DropAt {
     let at = (position + 0.5).floor().clamp(0.0, list_keys.len() as f32) as usize;
     match list_keys.get(at) {
         Some(key) => DropAt::Before(*key),
@@ -917,3 +916,4 @@ pub(super) fn sizes_body(ui: &mut Ui, app: &mut AppState, area: Rect) {
         let _ = response.on_hover_text(label);
     }
 }
+

@@ -100,7 +100,7 @@ pub fn created_files() -> Vec<PathBuf> {
     lock(&global().store).created.clone()
 }
 
-pub const FILE_PREFIX: &str = "pigmentra-cache-";
+const FILE_PREFIX: &str = "pigmentra-cache-";
 
 /// `pigmentra-cache-<数字>-<16 桁の 16 進>.bin` か。
 fn is_cache_file_name(name: &str) -> bool {
@@ -119,16 +119,14 @@ fn is_cache_file_name(name: &str) -> bool {
         && random.bytes().all(|b| b.is_ascii_hexdigit())
 }
 
-#[doc(hidden)]
-pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 // ───────── cell ─────────
 
 /// 1 枚のタイルの中身の持ち主。
-#[doc(hidden)]
-pub struct TileCell {
+pub(crate) struct TileCell {
     len: usize,
     /// 最後に使った時刻（`Cache::clock` の値）。
     last_used: AtomicU64,
@@ -177,16 +175,11 @@ impl TileCell {
         Self::build(global(), bytes, false).0
     }
 
-    #[doc(hidden)]
-    pub fn new_in(cache: &'static Cache, bytes: Vec<u8>) -> (Arc<TileCell>, Arc<Vec<u8>>) {
+    fn new_in(cache: &'static Cache, bytes: Vec<u8>) -> (Arc<TileCell>, Arc<Vec<u8>>) {
         Self::build(cache, bytes, true)
     }
 
-    pub fn build(
-        cache: &'static Cache,
-        bytes: Vec<u8>,
-        listed: bool,
-    ) -> (Arc<TileCell>, Arc<Vec<u8>>) {
+    fn build(cache: &'static Cache, bytes: Vec<u8>, listed: bool) -> (Arc<TileCell>, Arc<Vec<u8>>) {
         let len = bytes.len();
         let mem = Arc::new(bytes);
         let cell = Arc::new(TileCell {
@@ -223,8 +216,7 @@ impl TileCell {
     }
 
     /// 中身を読む（メモリに無ければディスクから読み戻す）。返した参照を持っている間は逃がさない。
-    #[doc(hidden)]
-    pub fn bytes(&self) -> Result<Arc<Vec<u8>>, CoreError> {
+    pub(crate) fn bytes(&self) -> Result<Arc<Vec<u8>>, CoreError> {
         self.touch();
         if let Some(m) = &self.state.read().unwrap_or_else(|e| e.into_inner()).mem {
             return Ok(m.clone());
@@ -234,8 +226,7 @@ impl TileCell {
 
     /// 中身を借りて f に渡す（メモリにあれば参照を増やさない。1 画素を読む口向け）。
     #[inline]
-    #[doc(hidden)]
-    pub fn with<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Result<R, CoreError> {
+    pub(crate) fn with<R>(&self, f: impl FnOnce(&[u8]) -> R) -> Result<R, CoreError> {
         self.touch();
         {
             let s = self.state.read().unwrap_or_else(|e| e.into_inner());
@@ -277,8 +268,7 @@ impl TileCell {
 
     /// 書くための中身。この cell をほかが持っていなければ中身を取り出し（複製しない）、共有していれば複製する
     /// （今までの写しで書く決まりと同じ結果）。`pinned` はこの cell から読んだ中身。
-    #[doc(hidden)]
-    pub fn detach(cell: Arc<TileCell>, pinned: Arc<Vec<u8>>) -> Vec<u8> {
+    pub(crate) fn detach(cell: Arc<TileCell>, pinned: Arc<Vec<u8>>) -> Vec<u8> {
         if Arc::strong_count(&cell) == 1 {
             let mut s = cell.state.write().unwrap_or_else(|e| e.into_inner());
             if let Some(m) = s.mem.take() {
@@ -293,30 +283,20 @@ impl TileCell {
         Arc::try_unwrap(pinned).unwrap_or_else(|a| (*a).clone())
     }
 
-    /// 書くための中身（`detach` の、まだ読んでいない cell の形）。
-    #[cfg(feature = "test-hooks")]
-    #[doc(hidden)]
-    pub fn into_vec(cell: Arc<TileCell>) -> Result<Vec<u8>, CoreError> {
-        let pinned = cell.bytes()?;
-        Ok(Self::detach(cell, pinned))
-    }
 
     /// ディスクから読めなかったことがあるか（読み直して読めたら消える）。
-    #[doc(hidden)]
-    pub fn is_lost(&self) -> bool {
+    pub(crate) fn is_lost(&self) -> bool {
         self.state.read().unwrap_or_else(|e| e.into_inner()).lost
     }
 
     /// メモリにあるか・ディスクにあるか（試験と計測の口）。
-    #[doc(hidden)]
-    pub fn residency(&self) -> (bool, bool) {
+    pub(crate) fn residency(&self) -> (bool, bool) {
         let s = self.state.read().unwrap_or_else(|e| e.into_inner());
         (s.mem.is_some(), s.disk.is_some())
     }
 
     /// 試験: これから先、ディスクから読むのを失敗させる。
-    #[doc(hidden)]
-    pub fn fail_reads_for_test(&self) {
+    pub(crate) fn fail_reads_for_test(&self) {
         self.state
             .write()
             .unwrap_or_else(|e| e.into_inner())
@@ -324,8 +304,7 @@ impl TileCell {
     }
 
     /// 今すぐ逃がす（読んでいる最中なら何もしない）。逃がしたら true。
-    #[doc(hidden)]
-    pub fn evict(&self) -> bool {
+    pub(crate) fn evict(&self) -> bool {
         self.cache.evict_cell(self, true).unwrap_or(false)
     }
 
@@ -384,26 +363,24 @@ impl DiskCopy {
     }
 }
 
-#[doc(hidden)]
-pub struct CacheFile {
+struct CacheFile {
     file: Arc<File>,
     /// ファイルの末尾（新しい区画はここに足す）。
-    pub end: u64,
+    end: u64,
     /// 空いた区画（大きさごと）。
     free: HashMap<usize, Vec<u64>>,
     /// 使っている区画の数。
     live: u64,
 }
 
-#[doc(hidden)]
-pub struct Store {
-    pub folder: PathBuf,
-    pub disk_limit: u64,
+struct Store {
+    folder: PathBuf,
+    disk_limit: u64,
     /// 使っている区画のバイト数の合計。
-    pub used: u64,
-    pub files: Vec<Option<CacheFile>>,
+    used: u64,
+    files: Vec<Option<CacheFile>>,
     /// 新しい区画を置くファイル（今のフォルダの物）。
-    pub current: Option<usize>,
+    current: Option<usize>,
     /// 書けなかった（満杯・外れた）。設定を入れ直すまで逃がさない。
     failed: bool,
     /// 作ったファイルの道（試験の口）。
@@ -498,26 +475,24 @@ impl Store {
 
 /// 逃がす作業 1 回の結果。
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct Pass {
+pub(crate) struct Pass {
     pub evicted: usize,
     /// ディスクが満杯・書けなかった cell があった（その cell は残し、ディスクに写しのある cell だけを続けて手放した）。
     pub full: bool,
 }
 
-#[doc(hidden)]
-pub struct Cache {
-    pub resident: AtomicU64,
+pub(crate) struct Cache {
+    resident: AtomicU64,
     /// 時計（入の間は `CLOCK_TICK` ごとと、逃がす作業の回ごとに 1 進む）。cell の最後に使った時刻はこの値。
-    pub clock: AtomicU64,
+    clock: AtomicU64,
     /// メモリの上限（切なら u64::MAX）。
     limit: AtomicU64,
     shards: Vec<Mutex<Shard>>,
     next_shard: AtomicUsize,
-    pub store: Mutex<Store>,
+    store: Mutex<Store>,
     /// 逃がす作業は 1 度に 1 つ。
     pass: Mutex<()>,
-    pub read_failures: AtomicU64,
+    read_failures: AtomicU64,
     /// 裏の書き手を起こす印。
     wake: (Mutex<bool>, Condvar),
     /// 起こすのを頼んで、まだ書き手が受けていない。
@@ -537,8 +512,7 @@ thread_local! {
 }
 
 impl Cache {
-    #[doc(hidden)]
-    pub fn new() -> Cache {
+    fn new() -> Cache {
         Cache {
             resident: AtomicU64::new(0),
             clock: AtomicU64::new(1),
@@ -686,8 +660,7 @@ impl Cache {
     }
 
     /// メモリにある中身を、合計が target 以下になるまで古い順に逃がす。
-    #[doc(hidden)]
-    pub fn evict_pass(&self, target: u64) -> Pass {
+    fn evict_pass(&self, target: u64) -> Pass {
         let _one = lock(&self.pass);
         let mut pass = Pass::default();
         if self.resident.load(Relaxed) <= target {
@@ -796,8 +769,7 @@ impl Cache {
 }
 
 /// フォルダに新しいキャッシュのファイルを作る（Unix は作ったらすぐ名前を消す。Windows は閉じたら消える印で開く）。
-#[doc(hidden)]
-pub fn open_cache_file(folder: &Path) -> io::Result<(File, PathBuf)> {
+fn open_cache_file(folder: &Path) -> io::Result<(File, PathBuf)> {
     let mut last = io::Error::other("キャッシュのファイルを作れない");
     for attempt in 0..8u64 {
         let mut h = std::collections::hash_map::RandomState::new().build_hasher();
@@ -849,8 +821,7 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-#[doc(hidden)]
-pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
     use std::os::unix::fs::FileExt;
     file.write_all_at(buf, offset)
 }
@@ -870,8 +841,7 @@ fn read_at(file: &File, buf: &mut [u8], offset: u64) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-#[doc(hidden)]
-pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
+fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
     use std::os::windows::fs::FileExt;
     let mut done = 0;
     while done < buf.len() {
@@ -883,3 +853,4 @@ pub fn write_at(file: &File, buf: &[u8], offset: u64) -> io::Result<()> {
     }
     Ok(())
 }
+

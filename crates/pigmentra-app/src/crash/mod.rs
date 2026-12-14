@@ -11,30 +11,26 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-#[doc(hidden)]
-pub mod native;
+mod native;
 mod oom;
 pub mod window;
 pub use native::cleanup;
 pub use oom::RecordingAlloc;
 
 pub const MAX_BYTES: usize = 1024 * 1024;
-#[doc(hidden)]
-pub const CRASH_KEEP: usize = 20;
+const CRASH_KEEP: usize = 20;
 const LOG_KEEP: usize = 5;
 /// 直前の操作の種類名を残す数（同じ種類の連続は 1 件にまとめる）。
 const ACTION_KEEP: usize = 30;
 /// 失敗・断りの文として覚えておく数（画面の描画で何度も作られる同じ文は 1 件）。
-#[doc(hidden)]
-pub const PROBLEM_KEEP: usize = 256;
+const PROBLEM_KEEP: usize = 256;
 /// 同じ panic の記録をまとめる間。
 const PANIC_REPEAT: Duration = Duration::from_secs(10);
-#[doc(hidden)]
-pub static LOGGER: OnceLock<Recorder> = OnceLock::new();
+static LOGGER: OnceLock<Recorder> = OnceLock::new();
 
 thread_local! {
     /// この中で起きた panic は、呼び出し側が受け止めて動き続ける（落ちではない）。
-    pub static HANDLED: Cell<u32> = const { Cell::new(0) };
+    static HANDLED: Cell<u32> = const { Cell::new(0) };
 }
 
 #[derive(Default)]
@@ -60,10 +56,9 @@ pub struct Recorder {
 }
 
 #[derive(Default)]
-#[doc(hidden)]
-pub struct Redactor {
-    pub homes: Vec<String>,
-    pub users: Vec<String>,
+struct Redactor {
+    homes: Vec<String>,
+    users: Vec<String>,
 }
 impl Redactor {
     fn environment() -> Self {
@@ -80,8 +75,7 @@ impl Redactor {
                 .collect(),
         }
     }
-    #[doc(hidden)]
-    pub fn redact(&self, input: &str) -> String {
+    fn redact(&self, input: &str) -> String {
         let mut text = input.to_owned();
         for home in &self.homes {
             text = replace_case(&text, home, "~");
@@ -153,8 +147,7 @@ fn replace_case_skipping(
 }
 
 /// `0x` と 16 進の数字が続く語（番地・基底）の範囲。語の途中の `0x`（`a0x1` など）は数えない。
-#[doc(hidden)]
-pub fn hex_words(text: &str) -> Vec<std::ops::Range<usize>> {
+fn hex_words(text: &str) -> Vec<std::ops::Range<usize>> {
     let bytes = text.as_bytes();
     let mut words = Vec::new();
     let mut at = 0;
@@ -180,8 +173,7 @@ pub fn hex_words(text: &str) -> Vec<std::ops::Range<usize>> {
 pub fn directory() -> Option<PathBuf> {
     Some(crate::settings::path()?.parent()?.join("logs"))
 }
-#[doc(hidden)]
-pub fn stamp() -> String {
+fn stamp() -> String {
     format!(
         "{:020}-{:010}",
         SystemTime::now()
@@ -202,8 +194,7 @@ fn bounded(mut text: String) -> String {
     }
     text
 }
-#[doc(hidden)]
-pub fn files(dir: &Path, prefix: &str) -> Vec<PathBuf> {
+fn files(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     let mut paths: Vec<_> = fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -224,13 +215,12 @@ pub fn files(dir: &Path, prefix: &str) -> Vec<PathBuf> {
     });
     paths
 }
-#[doc(hidden)]
-pub fn is_empty(path: &Path) -> bool {
+fn is_empty(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|m| m.len() == 0)
 }
 /// 上限を超えた古い記録を消す。長さ 0 のファイルは数えず、消しもしない（動いている別の起動のネイティブ記録先かもしれず、
 /// 持ち主のいないものは `native::sweep` が片付ける）。この起動のネイティブ記録先だけは、落ちたときに中身が入るので数える。
-pub fn prune(dir: &Path, prefix: &str, keep: usize) {
+fn prune(dir: &Path, prefix: &str, keep: usize) {
     let paths: Vec<_> = files(dir, prefix)
         .into_iter()
         .filter(|path| native::reserved(path) || !is_empty(path))
@@ -455,8 +445,7 @@ impl Recorder {
 /// 実行ファイルが読み込まれた基底の番地。落ちた記録の各フレームの番地から引くと、PDB・シンボルファイルの中の相対の番地になる
 /// （アドレス空間のランダム化で、起動のたびに基底が違う）。Windows は `GetModuleHandleW(NULL)`、Linux は主プログラムの読み込みの差分
 /// （`dl_iterate_phdr` の最初）、Mac は最初のイメージの先頭。分からなければ None。
-#[doc(hidden)]
-pub fn image_base() -> Option<usize> {
+pub(crate) fn image_base() -> Option<usize> {
     #[cfg(windows)]
     {
         // SAFETY: 引数 NULL は自分の実行ファイルのハンドルを返すだけ（参照は増やさない）。
@@ -505,8 +494,7 @@ pub fn install() {
     let Some(dir) = directory() else { return };
     install_at(dir);
 }
-#[doc(hidden)]
-pub fn install_at(dir: PathBuf) {
+pub(crate) fn install_at(dir: PathBuf) {
     if LOGGER.set(Recorder::new(dir)).is_err() {
         return;
     }
@@ -621,8 +609,7 @@ fn failure_dialog_with(reason: Option<&str>) {
 }
 
 /// 押されたのが「ログのフォルダを開く」か。文言を出せる OS は文言つきの結果、Windows は OK で返る。
-#[doc(hidden)]
-pub fn opens_folder(result: &rfd::MessageDialogResult, folder: &str) -> bool {
+fn opens_folder(result: &rfd::MessageDialogResult, folder: &str) -> bool {
     use rfd::MessageDialogResult as Result;
     match result {
         Result::Ok => true,
@@ -632,8 +619,7 @@ pub fn opens_folder(result: &rfd::MessageDialogResult, folder: &str) -> bool {
 }
 
 /// ウィンドウの文。ボタンの文言が出ない OS では、OK が何をするかを 1 行の問いで示す。
-#[doc(hidden)]
-pub fn dialog_text(lang: crate::lang::Lang, reason: Option<&str>, labelled: bool) -> String {
+fn dialog_text(lang: crate::lang::Lang, reason: Option<&str>, labelled: bool) -> String {
     let reason = short_reason(lang, reason);
     if labelled {
         reason.into()
@@ -655,8 +641,7 @@ pub fn open_folder(path: &Path) -> std::io::Result<()> {
 }
 
 /// 起動して、終わりを別のスレッドで受けておく（ゾンビを残さない。`update::launch::open_page` と同じ）。起動したプロセスの番号を返す。
-#[doc(hidden)]
-pub fn spawn_reaped(command: &mut std::process::Command) -> std::io::Result<u32> {
+fn spawn_reaped(command: &mut std::process::Command) -> std::io::Result<u32> {
     use std::process::Stdio;
     let mut child = command
         .stdin(Stdio::null())
@@ -670,8 +655,7 @@ pub fn spawn_reaped(command: &mut std::process::Command) -> std::io::Result<u32>
     Ok(id)
 }
 
-#[doc(hidden)]
-pub fn read_report(path: &Path) -> Option<String> {
+pub(crate) fn read_report(path: &Path) -> Option<String> {
     let mut bytes = Vec::new();
     File::open(path)
         .ok()?
@@ -681,8 +665,7 @@ pub fn read_report(path: &Path) -> Option<String> {
     (!bytes.is_empty()).then(|| Redactor::environment().redact(&String::from_utf8_lossy(&bytes)))
 }
 
-#[doc(hidden)]
-pub fn short_reason(lang: crate::lang::Lang, reason: Option<&str>) -> &'static str {
+fn short_reason(lang: crate::lang::Lang, reason: Option<&str>) -> &'static str {
     match reason {
         Some(reason)
             if ["gpu", "adapter"]

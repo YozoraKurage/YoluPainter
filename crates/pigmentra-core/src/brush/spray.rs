@@ -18,8 +18,7 @@ use std::f64::consts::PI;
 use super::*;
 
 /// 散布の乱数の列の種へ混ぜる値。
-#[doc(hidden)]
-pub const SPRAY_STREAM: i32 = 0x1F83_D9AB;
+pub(crate) const SPRAY_STREAM: i32 = 0x1F83_D9AB;
 
 /// 粒子密度 1 あたりの、描点 1 つの粒子の数。
 ///
@@ -100,8 +99,7 @@ impl SprayDirection {
 
 impl Spray {
     /// 範囲を確かめる（有限で範囲の中）。
-    #[doc(hidden)]
-    pub fn validate(&self) -> Result<(), CoreError> {
+    pub(crate) fn validate(&self) -> Result<(), CoreError> {
         let mut checks = vec![
             (self.density, 1.0, 100.0),
             (self.bias, -1.0, 1.0),
@@ -126,15 +124,13 @@ impl Spray {
 
 /// 一様乱数 u（[0, 1)）から、粒子の中心からの距離（R を 1 とした割合）。`u^(0.5 × 4^bias)`: bias 0 で円の中に一様（面積で一様）、
 /// +1 で中心に寄り（指数 2）、−1 で縁に寄る（指数 1/8）。
-#[doc(hidden)]
-pub fn spray_distance(u: f64, bias: f64) -> f64 {
+pub(crate) fn spray_distance(u: f64, bias: f64) -> f64 {
     u.powf(0.5 * 4f64.powf(bias))
 }
 
 /// 粒子の置き方を呼び手の枠へ直す値（ダブの半径 R、つまり [`DabPlan::radius`] 1 あたり。位置と大きさの単位が違う呼び手のため）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct SprayFrame {
+pub(crate) struct SprayFrame {
     /// [`DabPlan::radius`] 1 あたりの、届く半径（位置の単位）。
     pub reach: f64,
     /// [`DabPlan::radius`] 1 あたりの、そのダブの直径 ÷ 設定のブラシの直径（ブラシサイズに連動の係数）。
@@ -147,8 +143,7 @@ pub struct SprayFrame {
 
 impl SprayFrame {
     /// 位置も大きさも文書の画素の枠（2D の描点）。`radius` は設定のブラシの半径、`min_radius` は粒子の半径の下限。
-    #[doc(hidden)]
-    pub fn document(radius: f64, min_radius: f64) -> SprayFrame {
+    pub(crate) fn document(radius: f64, min_radius: f64) -> SprayFrame {
         SprayFrame {
             reach: 1.0,
             ratio: 1.0 / radius,
@@ -161,8 +156,7 @@ impl SprayFrame {
 /// 粒子を置くときに読む設定: 散布の設定、筆圧・傾き・速度の係数（[`StampControls::spray`] の値。使わなければ 1）と影響元（ランダムを
 /// 引くか）、散布全体の向き（度。[`SprayDirection::Whole`] が足す筆先の角度）。主のブラシと 2 つ目の筆先が同じ関数に渡す。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct SprayUse<'a> {
+pub(crate) struct SprayUse<'a> {
     pub spray: &'a Spray,
     pub factor: f64,
     pub influence: &'a Influence,
@@ -183,8 +177,7 @@ impl SprayUse<'_> {
 
 /// ストロークの散布の進み（2D のストロークと 3D の面のストロークが 1 つずつ持つ）。
 #[derive(Clone, Debug, Default)]
-#[doc(hidden)]
-pub struct SprayRun {
+pub(crate) struct SprayRun {
     /// 散布の乱数の列（散布が入ったブラシだけ）。
     random: Option<NetRandom>,
 }
@@ -202,8 +195,7 @@ impl SprayRun {
     }
 
     /// 描点 1 つに置くダブの数（散布が無ければ [`Jitter::count`]、あれば粒子の数）。
-    #[doc(hidden)]
-    pub fn count(&mut self, brush: &Brush, c: &StampControls) -> u32 {
+    pub(crate) fn count(&mut self, brush: &Brush, c: &StampControls) -> u32 {
         let main = brush.spray.as_ref().map(|spray| SprayUse {
             spray,
             factor: c.spray[1],
@@ -214,8 +206,7 @@ impl SprayRun {
     }
 
     /// 散布 `on`（無ければ None）の、描点 1 つの粒子の数。密度の係数は `on.factor`（とランダムの影響元）。
-    #[doc(hidden)]
-    pub fn particles(&mut self, on: Option<SprayUse<'_>>) -> Option<u32> {
+    pub(crate) fn particles(&mut self, on: Option<SprayUse<'_>>) -> Option<u32> {
         let (Some(on), Some(r)) = (on, self.random.as_mut()) else {
             return None;
         };
@@ -230,8 +221,7 @@ impl SprayRun {
 
     /// 粒子 1 つの置き方: `plan`（今のダブの置き方）の位置・大きさ・角度を、粒子のものへ差し替える。散布が無ければ `plan` のまま。
     /// 大きさが 0 以下の粒子は None。
-    #[doc(hidden)]
-    pub fn place<'a>(
+    pub(crate) fn place<'a>(
         &mut self,
         brush: &Brush,
         c: &StampControls,
@@ -299,3 +289,4 @@ impl SprayRun {
         })
     }
 }
+

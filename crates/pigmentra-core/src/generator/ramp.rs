@@ -268,8 +268,7 @@ impl Ramp {
     pub fn evaluate(&self, input: f64, scalar: bool) -> Result<Rgba8, Error> {
         self.sample_stops(self.curve_value(input)?, scalar)
     }
-    #[doc(hidden)]
-    pub fn evaluate_unchecked(&self, input: f64, scalar: bool) -> Rgba8 {
+    pub(super) fn evaluate_unchecked(&self, input: f64, scalar: bool) -> Rgba8 {
         self.sample_unchecked(self.curve_value_unchecked(input), scalar)
     }
     pub fn sample_stops(&self, x: f64, scalar: bool) -> Result<Rgba8, Error> {
@@ -356,8 +355,11 @@ impl Ramp {
     /// `V` の命令を持つ CPU で、その命令を有効にした `#[target_feature]` 付きの入口の中から呼ぶ。
     #[inline(always)]
     #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-    #[doc(hidden)]
-    pub unsafe fn evaluate_lanes<V: MixLanes>(&self, input: V::F, scalar: bool) -> [V::F; 4] {
+    pub(super) unsafe fn evaluate_lanes<V: MixLanes>(
+        &self,
+        input: V::F,
+        scalar: bool,
+    ) -> [V::F; 4] {
         let x = self.curve.value_lanes::<V>(input);
         // 区間の番号: 位置が x より小さい分岐点の数 + 1（`sample_unchecked` の `while` と同じ）
         let (mut ci, mut ai) = (V::splat(1.), V::splat(1.));
@@ -507,3 +509,4 @@ impl Ramp {
         .unwrap()
     }
 }
+

@@ -118,3 +118,4 @@ impl MouseClock {
         (self.start + self.step * self.index as f64).min(self.now)
     }
 }
+

@@ -105,19 +105,17 @@ impl Body<'_> {
 
 /// 取得先の URL（検査済み）。
 #[derive(Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct Url {
+struct Url {
     text: String,
-    pub secure: bool,
-    pub host: String,
-    pub port: u16,
+    secure: bool,
+    host: String,
+    port: u16,
     /// パスと問い合わせ（`/` から）。
-    pub target: String,
+    target: String,
 }
 
 impl Url {
-    #[doc(hidden)]
-    pub fn parse(text: &str, loopback_http: bool) -> Result<Url, Error> {
+    fn parse(text: &str, loopback_http: bool) -> Result<Url, Error> {
         let fail = |message: &str| Err(Error(message.into()));
         if text.is_empty() || !text.bytes().all(|b| b.is_ascii_graphic()) {
             return fail("URL の文字が不正です");
@@ -320,8 +318,7 @@ mod platform {
 }
 
 #[cfg(not(windows))]
-#[doc(hidden)]
-pub mod platform {
+mod platform {
     use std::io::Read;
     use std::process::{Command, Stdio};
     use std::sync::mpsc::{channel, RecvTimeoutError};
@@ -330,7 +327,7 @@ pub mod platform {
     use super::{Body, Error, Url, CHUNK, USER_AGENT};
 
     /// curl に渡す引数。-q: 利用者の .curlrc を読まない。転送は 5 回まで。プロトコルは https だけ（転送先も）。
-    pub fn curl_args(url: &Url, limit_seconds: u32) -> Vec<String> {
+    pub(super) fn curl_args(url: &Url, limit_seconds: u32) -> Vec<String> {
         let mut args: Vec<String> = [
             "-q",
             "--silent",
@@ -426,3 +423,4 @@ pub mod platform {
         }
     }
 }
+

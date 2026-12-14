@@ -231,3 +231,4 @@ pub fn merge(
     let rig = Rig::new(name, bones, meshes, names, weights, budget)?;
     Ok(Merged { rig, parts: ranges })
 }
+

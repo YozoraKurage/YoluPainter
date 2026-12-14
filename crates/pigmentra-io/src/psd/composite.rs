@@ -128,8 +128,7 @@ fn evaluate(p: &[Entry], mut below: Rgba8, x: i64, y: i64) -> Rgba8 {
     below
 }
 /// 1 行ずつ重ねる。行の前に `before_row` を呼び、`Err` ならそこで止める（取消の確かめの間隔はキャンバスの幅の画素。画素ごとの式は 1 つのスレッドで評価する）。
-#[doc(hidden)]
-pub fn composite_with(d: &Document, mut before_row: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
+fn composite_with(d: &Document, mut before_row: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     let p = plan(&d.layers);
     let mut out = vec![0; d.width as usize * d.height as usize * 4];
     for y in 0..d.height {
@@ -144,8 +143,7 @@ pub fn composite_with(d: &Document, mut before_row: impl FnMut() -> Result<()>) 
     Ok(out)
 }
 /// 取消の旗を行ごとに見て重ねる（立っていたら `Cancelled`）。
-#[doc(hidden)]
-pub fn composite_cancellable(d: &Document, cancel: Option<&AtomicBool>) -> Result<Vec<u8>> {
+pub(super) fn composite_cancellable(d: &Document, cancel: Option<&AtomicBool>) -> Result<Vec<u8>> {
     composite_with(d, || {
         if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
             Err(Error::Core(CoreError::Cancelled))
@@ -153,10 +151,6 @@ pub fn composite_cancellable(d: &Document, cancel: Option<&AtomicBool>) -> Resul
             Ok(())
         }
     })
-}
-#[doc(hidden)]
-pub fn composite(d: &Document) -> Vec<u8> {
-    composite_cancellable(d, None).expect("取消の旗が無ければ止まらない")
 }
 pub(super) fn matte(p: &mut [u8]) {
     for c in p.as_chunks_mut::<4>().0 {
@@ -205,3 +199,4 @@ fn adjust(
     // 合成モードと量の混ぜは core の調整レイヤーと同じ式
     mix_rgb(c, Rgba8::new(rgb[0], rgb[1], rgb[2], c.a), amount, mode(m))
 }
+

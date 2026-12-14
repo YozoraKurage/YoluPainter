@@ -333,3 +333,4 @@ impl IslandVariation {
         self.min + (self.max - self.min) * u
     }
 }
+

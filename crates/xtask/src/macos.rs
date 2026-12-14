@@ -30,14 +30,12 @@ pub(crate) const BUNDLE_ID: &str = "net.puetsua.pigmentra";
 /// アイコンのファイル名（拡張子なし。`CFBundleIconFile`）。
 const ICON_NAME: &str = "Pigmentra";
 /// アイコンの元になる、今あるアプリのロゴ（新しく描かない）。`.icns` にするのは `iconutil`。
-#[doc(hidden)]
-pub const ICON_SOURCE: &str = "crates/pigmentra-app/assets/logo/pigmentra-1024.png";
+pub(crate) const ICON_SOURCE: &str = "crates/pigmentra-app/assets/logo/pigmentra-1024.png";
 /// 実行ファイルが要求する最低の macOS の版。aarch64 の Mac が動かせる最低の版（Apple Silicon は macOS 11 から）に両方のスライスを揃える。
 /// 動作を確かめた版とは別（確かめたのは文書に書いた PC だけ）。`LSMinimumSystemVersion` にも入る。
-#[doc(hidden)]
-pub const MIN_MACOS: &str = "11.0";
+pub(crate) const MIN_MACOS: &str = "11.0";
 /// `.icns` の元になる `.iconset` の中身（ファイル名と、書き出す一辺の画素数）。macOS の標準の組。
-pub const ICONSET: [(&str, u32); 10] = [
+pub(crate) const ICONSET: [(&str, u32); 10] = [
     ("icon_16x16.png", 16),
     ("icon_16x16@2x.png", 32),
     ("icon_32x32.png", 32),
@@ -50,8 +48,7 @@ pub const ICONSET: [(&str, u32); 10] = [
     ("icon_512x512@2x.png", 1024),
 ];
 /// ロゴの一辺（`ICONSET` の最大。これより小さい元からは作らない）。
-#[doc(hidden)]
-pub const ICON_SOURCE_SIZE: u32 = 1024;
+const ICON_SOURCE_SIZE: u32 = 1024;
 /// 署名が束に足すファイル（`codesign` が作る）。
 const SIGNATURE_FILE: &str = "Contents/_CodeSignature/CodeResources";
 
@@ -61,15 +58,13 @@ fn app_executable(name: &str) -> String {
 }
 
 /// zip の最上位のフォルダの名前（配布物の名前から拡張子を除いた物。`ditto --keepParent` が、このフォルダごと入れる）。
-#[doc(hidden)]
-pub fn folder_name(version: &Version) -> String {
+pub(crate) fn folder_name(version: &Version) -> String {
     let name = asset_name(version, MACOS_ARCHIVE).expect("macOS の配布物の名前");
     name.strip_suffix(".zip").unwrap_or(&name).to_owned()
 }
 
 /// `.app` の中のファイル（`APP_DIR` の中の相対）。署名が足す `_CodeSignature` を含む。
-#[doc(hidden)]
-pub fn app_files() -> Vec<String> {
+fn app_files() -> Vec<String> {
     [
         "Contents/Info.plist".to_owned(),
         app_executable(exe_name(MACOS_ARCHIVE)),
@@ -83,8 +78,7 @@ pub fn app_files() -> Vec<String> {
 }
 
 /// フォルダの中のファイルの名前（`/` 区切り）。ここが唯一の一覧: `.app` と、Windows・Linux の配布物と同じ文書と許諾の表記。
-#[doc(hidden)]
-pub fn payload_names() -> Vec<String> {
+pub(crate) fn payload_names() -> Vec<String> {
     app_files()
         .into_iter()
         .chain(
@@ -97,8 +91,7 @@ pub fn payload_names() -> Vec<String> {
 }
 
 /// zip の中のファイルの名前（最上位のフォルダつき）。`check_archive_contents` がこれと照らす。
-#[doc(hidden)]
-pub fn archive_names(version: &Version) -> Vec<String> {
+pub(crate) fn archive_names(version: &Version) -> Vec<String> {
     let folder = folder_name(version);
     payload_names()
         .into_iter()
@@ -108,16 +101,14 @@ pub fn archive_names(version: &Version) -> Vec<String> {
 
 /// 表示の版（`CFBundleShortVersionString`）: `x.y.z` の整数だけ。試験版の識別子は入れない（macOS が整数の並びを期待する欄で、
 /// 試験版かどうかは配布物の名前と更新情報の版が持つ）。
-#[doc(hidden)]
-pub fn short_version(version: &Version) -> String {
+fn short_version(version: &Version) -> String {
     format!("{}.{}.{}", version.major, version.minor, version.patch)
 }
 
 /// ビルド番号（`CFBundleVersion`）: 正式版は `x.y.z`、試験版は `x.y.z` の後ろに識別子の番号を足した `x.y.z.N`
 /// （`0.6.1-rc.2` → `0.6.1.2`。番号の無い識別子は `.0`）。試験版どうし・試験版と正式版を区別するための形で、
 /// 新旧の並びは表さない（`alpha.2` と `rc.2` は同じ形になる。版の前後は更新情報の SemVer が決める）。
-#[doc(hidden)]
-pub fn build_number(version: &Version) -> String {
+fn build_number(version: &Version) -> String {
     let base = short_version(version);
     if version.pre.is_empty() {
         return base;
@@ -133,8 +124,7 @@ pub fn build_number(version: &Version) -> String {
 }
 
 /// `Info.plist` に入れる文字列の XML の読み替え（版・固定の文だけが入るので、`&`・`<`・`>` だけを替える）。
-#[doc(hidden)]
-pub fn xml(text: &str) -> String {
+fn xml(text: &str) -> String {
     text.replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -144,8 +134,7 @@ pub fn xml(text: &str) -> String {
 ///
 /// 書かない物: ファイルの関連付け（`CFBundleDocumentTypes`）。macOS が `.pgt` を開く要求を渡すのは Apple Event で、アプリはまだ受けていないので、
 /// 載せると「このアプリで開く」に出て、開いても何も開かない。
-#[doc(hidden)]
-pub fn info_plist(version: &Version) -> String {
+pub(crate) fn info_plist(version: &Version) -> String {
     let string = |text: &str| format!("<string>{}</string>", xml(text));
     let entries: Vec<(&str, String)> = vec![
         ("CFBundleDevelopmentRegion", string("en")),
@@ -187,16 +176,14 @@ pub fn info_plist(version: &Version) -> String {
 }
 
 /// `lipo -create` の引数（出力 → 入力の順に、2 つのスライスを並べる）。
-#[doc(hidden)]
-pub fn lipo_args(output: &Path, inputs: &[PathBuf]) -> Vec<OsString> {
+pub(crate) fn lipo_args(output: &Path, inputs: &[PathBuf]) -> Vec<OsString> {
     let mut args: Vec<OsString> = vec!["-create".into(), "-output".into(), output.into()];
     args.extend(inputs.iter().map(OsString::from));
     args
 }
 
 /// `lipo -archs` の出力が、Apple Silicon（arm64）と Intel（x86_64）の両方で、ほかを含まないこと。
-#[doc(hidden)]
-pub fn check_archs(file: &str, archs: &str) -> Result<()> {
+pub(crate) fn check_archs(file: &str, archs: &str) -> Result<()> {
     let mut found: Vec<&str> = archs.split_whitespace().collect();
     found.sort_unstable();
     if found == ["arm64", "x86_64"] {
@@ -215,8 +202,7 @@ pub fn check_archs(file: &str, archs: &str) -> Result<()> {
 }
 
 /// `.iconset` の 1 枚を作る `sips` の引数（一辺 `size` 画素に縮める。元と同じ大きさなら縮めずそのまま写す）。
-#[doc(hidden)]
-pub fn sips_args(source: &Path, size: u32, output: &Path) -> Vec<OsString> {
+pub(crate) fn sips_args(source: &Path, size: u32, output: &Path) -> Vec<OsString> {
     vec![
         "-z".into(),
         size.to_string().into(),
@@ -229,8 +215,7 @@ pub fn sips_args(source: &Path, size: u32, output: &Path) -> Vec<OsString> {
 
 /// `ditto` の引数。束ごと（`--keepParent`）zip にし、リソースフォーク・拡張属性・検疫の印は入れない（`__MACOSX/._*` の項目や
 /// `com.apple.quarantine` が zip に入ると、展開した束の署名が崩れたり、検疫の印が最初から付いたりする）。
-#[doc(hidden)]
-pub fn ditto_args(folder: &Path, zip: &Path) -> Vec<OsString> {
+pub(crate) fn ditto_args(folder: &Path, zip: &Path) -> Vec<OsString> {
     [
         "-c",
         "-k",
@@ -249,8 +234,7 @@ pub fn ditto_args(folder: &Path, zip: &Path) -> Vec<OsString> {
 /// `--identifier` は付けない: 束の識別子は `Info.plist` の `CFBundleIdentifier`（`net.puetsua.pigmentra`）から取られ、
 /// 束の中のコマンドライン（Info.plist の無い実行ファイル）には、ファイル名に中身のハッシュを足した別の識別子（`pigmentra-cli-…`）が付く。
 /// `--identifier` を付けると、`--deep` で両方に同じ識別子が付いてしまう。
-#[doc(hidden)]
-pub fn codesign_args(app: &Path) -> Vec<OsString> {
+pub(crate) fn codesign_args(app: &Path) -> Vec<OsString> {
     ["--force", "--deep", "--sign", "-"]
         .into_iter()
         .map(OsString::from)
@@ -282,8 +266,7 @@ pub(crate) fn find_tool(name: &str) -> Option<PathBuf> {
 }
 
 /// `build` が作る実行ファイル（2 つのターゲットのそれぞれと、universal）。
-#[doc(hidden)]
-pub fn build_outputs(root: &Path) -> Vec<PathBuf> {
+pub(crate) fn build_outputs(root: &Path) -> Vec<PathBuf> {
     let release = |directory: &str| root.join("target").join(directory).join("release");
     MACOS_TRIPLES
         .iter()
@@ -298,8 +281,7 @@ pub fn build_outputs(root: &Path) -> Vec<PathBuf> {
 
 /// 前回の出力を消す。ビルドが途中で失敗したときに、前回の実行ファイルが残って、`bundle` が古い物を新しい版として梱包しないように、
 /// `build` は最初にこれを呼ぶ。
-#[doc(hidden)]
-pub fn clear_outputs(root: &Path) -> Result<()> {
+pub(crate) fn clear_outputs(root: &Path) -> Result<()> {
     for path in build_outputs(root) {
         remove_if_present(&path)?;
     }
@@ -308,8 +290,7 @@ pub fn clear_outputs(root: &Path) -> Result<()> {
 
 /// 2 つのスライスをビルドして `lipo` で 1 つにし、`target/universal-apple-darwin/release/` に置く。
 /// `cargo_release` は 1 つの Rust のターゲットのリリースビルドの命令（更新用の公開鍵の扱いを `build` と同じにして渡される）。
-#[doc(hidden)]
-pub fn build(cargo_release: impl Fn(&str) -> Command) -> Result<()> {
+pub(crate) fn build(cargo_release: impl Fn(&str) -> Command) -> Result<()> {
     require_macos_host()?;
     let root = root();
     clear_outputs(&root)?;
@@ -358,8 +339,7 @@ fn make_icon(root: &Path, work: &Path, destination: &Path) -> Result<()> {
 }
 
 /// PNG の頭（署名と IHDR）から、一辺の画素数を読む。PNG でなければ None。
-#[doc(hidden)]
-pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
+pub(crate) fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
     const MAGIC: &[u8] = b"\x89PNG\r\n\x1a\n";
     if bytes.len() < 24 || &bytes[..8] != MAGIC || &bytes[12..16] != b"IHDR" {
         return None;
@@ -369,8 +349,7 @@ pub fn png_size(bytes: &[u8]) -> Option<(u32, u32)> {
 }
 
 /// アイコンの元のロゴが PNG で、`.iconset` の最大の大きさ（1024）を縮めずに作れること。
-#[doc(hidden)]
-pub fn check_icon_source(source: &Path) -> Result<()> {
+pub(crate) fn check_icon_source(source: &Path) -> Result<()> {
     let bytes = fs::read(source)
         .map_err(|_| format!("アイコンの元のロゴがありません: {}", source.display()))?;
     match png_size(&bytes) {
@@ -384,8 +363,7 @@ pub fn check_icon_source(source: &Path) -> Result<()> {
 }
 
 /// フォルダの中に置くファイル（名前 → 元）。`.app` の中の物は `bundle` が作るので、文書と許諾の表記だけ。
-#[doc(hidden)]
-pub fn documents(root: &Path, license_dir: &Path) -> Vec<(String, PathBuf)> {
+fn documents(root: &Path, license_dir: &Path) -> Vec<(String, PathBuf)> {
     ROOT_FILES
         .iter()
         .chain(BUNDLED_DOCS)
@@ -417,8 +395,7 @@ fn copy_into(source: &Path, destination: &Path, executable: bool) -> Result<()> 
 }
 
 /// `.app` と文書を組み、署名して、zip にする（`target/dist/pigmentra-<版>-macos-universal-experimental.zip`）。
-#[doc(hidden)]
-pub fn bundle() -> Result<()> {
+pub(crate) fn bundle() -> Result<()> {
     require_macos_host()?;
     let root = root();
     let version = workspace_version()?;
@@ -490,3 +467,4 @@ pub fn bundle() -> Result<()> {
     println!("配布物: {}", destination.display());
     Ok(())
 }
+

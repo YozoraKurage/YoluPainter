@@ -940,13 +940,11 @@ fn update_head(lang: Lang, what: &str) -> &'static str {
 }
 
 /// 更新の仕事のスレッドを起こせなかった文。
-#[doc(hidden)]
-pub fn update_start_failure(lang: Lang, what: &str, error: &std::io::Error) -> String {
+pub(crate) fn update_start_failure(lang: Lang, what: &str, error: &std::io::Error) -> String {
     lang.with_reason(update_head(lang, what), lang.thread_error(error))
 }
 
-#[doc(hidden)]
-pub fn update_failure(lang: Lang, what: &'static str, failure: UpdateFailure) -> String {
+pub(crate) fn update_failure(lang: Lang, what: &'static str, failure: UpdateFailure) -> String {
     let head = update_head(lang, what);
     let reason = match failure {
         UpdateFailure::Network => lang.t("lang-connection-failed"),
@@ -961,8 +959,7 @@ pub fn update_failure(lang: Lang, what: &'static str, failure: UpdateFailure) ->
 
 /// 効果 1 件の理由。画像は、棚の画像を復号できなかったならその理由（壊れている・予算を超える）を言い、そうでなく棚に無いなら
 /// 設定の不備ではなく画像が無いことを言う。`failure` は、その画像を復号できなかった理由。
-#[doc(hidden)]
-pub fn inactive_effect_reason(
+pub(crate) fn inactive_effect_reason(
     lang: Lang,
     effect: &InactiveEffect,
     failure: Option<&str>,
@@ -980,11 +977,11 @@ pub fn inactive_effect_reason(
     lang.inactive_reason(&effect.reason)
 }
 
-#[doc(hidden)]
-pub fn hide_preset_save_error(lang: Lang, e: &HideStoreError) -> String {
+pub(crate) fn hide_preset_save_error(lang: Lang, e: &HideStoreError) -> String {
     lang.with_reason(lang.t("lang-cannot-save-the-hide-set"), e.describe(lang))
 }
 
-pub fn pose_preset_save_error(lang: Lang, e: &PoseStoreError) -> String {
+pub(crate) fn pose_preset_save_error(lang: Lang, e: &PoseStoreError) -> String {
     lang.with_reason(lang.t("lang-cannot-save-the-pose"), e.describe(lang))
 }
+

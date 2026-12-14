@@ -43,20 +43,18 @@ struct Job<R> {
     work: Work<R>,
 }
 
-#[doc(hidden)]
-pub struct Queue<R> {
+struct Queue<R> {
     jobs: VecDeque<Job<R>>,
     /// 頼んであって、結果をまだ画面が受け取っていない札（走る前・走っている間・結果の受け取り待ち）と、最後に見に来たフレーム。
     wanted: HashMap<String, u64>,
     frame: u64,
     running: usize,
     held: bool,
-    pub spawned: bool,
+    spawned: bool,
 }
 
-#[doc(hidden)]
-pub struct Shared<R> {
-    pub queue: Mutex<Queue<R>>,
+struct Shared<R> {
+    queue: Mutex<Queue<R>>,
     wake: Condvar,
     idle: Condvar,
     cancel: Cancel,
@@ -65,7 +63,7 @@ pub struct Shared<R> {
 
 /// 結果 `R` を別のスレッドで作る仕事場。
 pub struct Service<R: Send + 'static> {
-    pub shared: Arc<Shared<R>>,
+    shared: Arc<Shared<R>>,
     tx: Sender<(String, Option<R>)>,
     rx: Receiver<(String, Option<R>)>,
     workers: usize,
@@ -244,3 +242,4 @@ fn worker<R: Send + 'static>(shared: Arc<Shared<R>>, tx: Sender<(String, Option<
         }
     }
 }
+

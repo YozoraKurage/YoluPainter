@@ -8,15 +8,13 @@ use super::super::reader::Reader;
 use super::super::short_text;
 
 /// 影響元の曲線の点の数の上限。
-#[doc(hidden)]
-pub const MAX_CURVE_POINTS: usize = 64;
+pub(super) const MAX_CURVE_POINTS: usize = 64;
 /// 読む曲線の数の上限。
 const MAX_CURVES: usize = 4;
 
 /// 影響元（効果）の BLOB。
 #[derive(Debug, PartialEq)]
-#[doc(hidden)]
-pub struct Effector {
+pub(super) struct Effector {
     /// 使う入力の旗: 0x10 筆圧・0x20 傾き・0x40 速さ・0x80 ランダム。
     pub flags: u32,
     /// 入力ごとの最小値（0〜1。筆圧・傾き・速さ・ランダムの順。ヘッダーの 4〜7 番目の整数の %。ヘッダーに無ければ 0）。
@@ -85,8 +83,7 @@ impl Effector {
 /// 影響元の BLOB を読む。頭のヘッダー（長さ 40・44・48。先頭の 4 バイトがその長さ）が読めなければ None。
 /// ヘッダーの 3 番目の整数が旗、4〜7 番目が筆圧・傾き・速さ・ランダムの最小値（%）。続く曲線は (12, 点の数, 16) の 3 つの整数と、点ごとに
 /// x・y の f64。速さ・ランダムを使うと全体が 44 バイト伸びる（中身の形が分からないので、その分は読まない）。
-#[doc(hidden)]
-pub fn parse_effector(bytes: &[u8]) -> Option<Effector> {
+pub(super) fn parse_effector(bytes: &[u8]) -> Option<Effector> {
     let mut r = Reader::new(bytes);
     let header = r.u32().ok()? as usize;
     if !(16..=64).contains(&header) || !header.is_multiple_of(4) || header > bytes.len() {
@@ -157,15 +154,13 @@ pub fn parse_effector(bytes: &[u8]) -> Option<Effector> {
 
 /// 素材の参照 1 つ分（元の場所・カタログの場所・画像の名前などの文字列。どれがどれかは分けない）。
 #[derive(Debug, PartialEq)]
-#[doc(hidden)]
-pub struct RefItem {
+pub(super) struct RefItem {
     pub names: Vec<String>,
 }
 
 /// 素材の参照の BLOB の読み取り結果。
 #[derive(Debug, PartialEq)]
-#[doc(hidden)]
-pub struct Refs {
+pub(super) struct Refs {
     pub items: Vec<RefItem>,
     /// 最後まで形のとおりに読めたか（読めなければ `items` の数は当てにしない）。
     pub complete: bool,
@@ -196,8 +191,7 @@ fn text(r: &mut Reader) -> Option<String> {
 
 /// 素材の参照の BLOB を読む。先頭の整数（8 のことが多い）と項目の数、項目ごとに「大きさ・名前の長さ・名前（UTF-16LE。長さは
 /// バイト数）」と、種類（0 で終わり）・長さ・文字列の並び。
-#[doc(hidden)]
-pub fn parse_refs(bytes: &[u8]) -> Refs {
+pub(super) fn parse_refs(bytes: &[u8]) -> Refs {
     let mut items = Vec::new();
     let mut r = Reader::new(bytes);
     let mut complete = false;
@@ -243,3 +237,5 @@ pub fn parse_refs(bytes: &[u8]) -> Refs {
     }
     Refs { items, complete }
 }
+
+

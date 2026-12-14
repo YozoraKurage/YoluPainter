@@ -18,7 +18,13 @@
 //! 設定・キーの設定・復旧・ログのファイルは読まず、書かない。アセットの欄のライブラリは、走らせるたびに `std::env::temp_dir()` の下に
 //! 新しく作る空のフォルダを指し（ここへは書く。終わったら消す）、個人のライブラリには触れない。ペン・.pgt・モデルの読み込みは無い。
 
-use pigmentra_mock::{args, gallery, page, panel, scene, shoot, sketches};
+mod args;
+mod gallery;
+mod page;
+mod panel;
+mod scene;
+mod shoot;
+mod sketches;
 
 use std::process::ExitCode;
 

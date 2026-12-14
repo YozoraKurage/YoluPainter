@@ -48,9 +48,8 @@ pub enum ImageColorSpace {
 }
 
 /// ミップマップ（C# の ImageMipChain の、変換なし・輝度なしの形）。0 段は画像そのもの。
-#[doc(hidden)]
-pub struct MipChain {
-    pub widths: Vec<usize>,
+struct MipChain {
+    widths: Vec<usize>,
     heights: Vec<usize>,
     data: Vec<Arc<Vec<u8>>>,
     bytes: u64,
@@ -187,7 +186,7 @@ pub struct StencilImage {
     height: usize,
     color_space: ImageColorSpace,
     is_grey: bool,
-    pub mips: MipChain,
+    mips: MipChain,
 }
 
 impl std::fmt::Debug for StencilImage {
@@ -721,3 +720,4 @@ fn srgb_table() -> &'static [u8; 256] {
         t
     })
 }
+

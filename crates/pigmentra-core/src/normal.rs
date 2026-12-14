@@ -15,9 +15,8 @@
 use crate::Reason;
 use rayon::prelude::*;
 
-#[doc(hidden)]
-pub mod output;
-pub mod rows;
+mod output;
+mod rows;
 pub use rows::{blend_row, clip_row, fade_row};
 
 use crate::error::CoreError;
@@ -132,8 +131,7 @@ impl NormalSettings {
 /// [`Document::normal_output`] の作業メモリの既定の上限（出力のキャンバスと帯）。
 pub const DEFAULT_WORKING_BUDGET_BYTES: u64 = 256 * 1024 * 1024;
 /// 向きを持たない長さ²（これより短いと平ら）。
-#[doc(hidden)]
-pub const DEGENERATE_LENGTH_SQUARED: f64 = 1e-12;
+const DEGENERATE_LENGTH_SQUARED: f64 = 1e-12;
 
 /// Normal のチャンネルでベクトルの意味を持つモード。ほかは Normal（置き換え）として重ねる。
 pub fn is_vector_mode(mode: BlendMode) -> bool {
@@ -204,8 +202,7 @@ pub fn blend(below: Rgba8, over: Rgba8, opacity: f64, mode: BlendMode) -> Rgba8 
 
 /// [`blend`] の中身（行の核と同じ f32 の式）。上が透明・量が 0 以下なら下（その RGB も）をそのまま返す。
 #[inline]
-#[doc(hidden)]
-pub fn blend_unchecked(below: Rgba8, over: Rgba8, opacity: f64, mode: BlendMode) -> Rgba8 {
+pub(crate) fn blend_unchecked(below: Rgba8, over: Rgba8, opacity: f64, mode: BlendMode) -> Rgba8 {
     rows::blend_pixel(below, over, opacity, mode)
 }
 
@@ -238,8 +235,7 @@ fn flatten(r: u8, g: u8, b: u8, alpha: u8) -> (f64, f64, f64) {
 
 /// 高さ = R × A（0 の上。塗っていない所は 0）。
 #[inline]
-#[doc(hidden)]
-pub fn height_of(r: u8, a: u8) -> f64 {
+fn height_of(r: u8, a: u8) -> f64 {
     (r as u32 * a as u32) as f64 / 65025.0
 }
 
@@ -270,8 +266,7 @@ pub fn flip_green(rgba: &mut [u8]) {
 
 /// 出力の 1 画素（画素 x）。heights は下・同じ・上の行を 0、+w、+2w に持つ。
 #[allow(clippy::too_many_arguments)]
-#[doc(hidden)]
-pub fn output_pixel(
+fn output_pixel(
     x: usize,
     normal: Option<&[u8]>,
     heights: Option<&[f64]>,
@@ -327,8 +322,7 @@ pub fn output_pixel(
 /// 出力の 1 行。heights は下・同じ・上の行を height_start、+w、+2w に持つ。内側の画素は SIMD で、端（高さを隣から読む画素）と
 /// 余りは画素ごとの式で。
 #[allow(clippy::too_many_arguments)]
-#[doc(hidden)]
-pub fn row(
+fn row(
     normal: Option<&[u8]>,
     heights: Option<&[f64]>,
     w: usize,
@@ -555,3 +549,4 @@ impl Document {
         Ok(())
     }
 }
+

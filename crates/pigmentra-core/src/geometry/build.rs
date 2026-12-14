@@ -15,8 +15,7 @@ use super::{GeometryError, SurfaceGeometry, SurfaceTriangle};
 
 /// 64 bit の値を混ぜるだけの速いハッシュ（溶接と辺の鍵。鍵は整数だけで、外から選ばれる値ではない）。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct MixHasher(u64);
+pub(crate) struct MixHasher(u64);
 
 impl Hasher for MixHasher {
     fn finish(&self) -> u64 {
@@ -51,13 +50,11 @@ pub(crate) fn mix(mut v: u64) -> u64 {
     v ^ (v >> 31)
 }
 
-#[doc(hidden)]
-pub type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<MixHasher>>;
+pub(crate) type FastMap<K, V> = HashMap<K, V, BuildHasherDefault<MixHasher>>;
 
 /// 溶接の鍵（C# の PositionKey: 座標 ÷ 許し（倍精度）を偶数への丸めで整数に）。
 #[inline]
-#[doc(hidden)]
-pub fn position_key(p: Vec3, tolerance: f64) -> (i64, i64, i64) {
+pub(super) fn position_key(p: Vec3, tolerance: f64) -> (i64, i64, i64) {
     (
         (p.x as f64 / tolerance).round_ties_even() as i64,
         (p.y as f64 / tolerance).round_ties_even() as i64,
@@ -67,8 +64,7 @@ pub fn position_key(p: Vec3, tolerance: f64) -> (i64, i64, i64) {
 
 /// BVH の節点（Count が 0 なら内側の節点で Left・Right を持つ）。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct BvhNode {
+pub(crate) struct BvhNode {
     pub bounds: Bounds,
     /// 箱の min・max（中心 ∓ 半分。レイの度に計算し直さないよう先に求めておく。値は毎回求めるのと同じ）。
     pub lo: Vec3,
@@ -87,8 +83,7 @@ struct BuildBox {
 }
 
 /// 組み立てを途中でやめる印（別のスレッドで組むとき。立てたら `GeometryError::Canceled`）。
-#[doc(hidden)]
-pub struct Cancel<'a>(pub Option<&'a AtomicBool>);
+pub(crate) struct Cancel<'a>(pub Option<&'a AtomicBool>);
 
 impl Cancel<'_> {
     #[inline]

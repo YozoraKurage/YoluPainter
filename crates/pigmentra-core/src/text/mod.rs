@@ -16,8 +16,7 @@
 //! 道・中身の SHA-256・ファミリー名・PostScript 名・太さ・斜体かを持ち、フォントの中身は呼び手が渡す（[`TextFont`]）。
 
 use crate::Reason;
-#[doc(hidden)]
-pub mod layout;
+mod layout;
 mod render;
 
 pub use layout::{layout, TextLayout, TextLine};

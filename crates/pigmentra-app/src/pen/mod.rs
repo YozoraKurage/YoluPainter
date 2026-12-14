@@ -25,14 +25,12 @@ pub mod ink;
 pub mod join;
 pub mod log;
 #[cfg(target_os = "macos")]
-#[doc(hidden)]
-pub mod mac_tablet;
+mod mac_tablet;
 pub mod tablet;
 #[cfg(windows)]
 mod win_ink;
 #[cfg(windows)]
-#[doc(hidden)]
-pub mod win_tab;
+mod win_tab;
 pub mod window;
 pub mod wintab;
 
@@ -77,8 +75,7 @@ impl PenSample {
 
 /// WinTab が使えなかった理由の知らせ（同じ理由は選びを替えるまで 1 度だけ。別ウィンドウの受け口と共有する）。
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct WintabNotice {
+pub(crate) struct WintabNotice {
     pending: Option<Unavailable>,
     shown: Option<Unavailable>,
 }
@@ -86,8 +83,7 @@ pub struct WintabNotice {
 impl WintabNotice {
     /// 使えなかった理由を知らせる頼み。前に知らせた理由と同じなら何もしない。
     #[cfg_attr(not(windows), allow(dead_code))]
-    #[doc(hidden)]
-    pub fn report(&mut self, why: Unavailable) {
+    pub(crate) fn report(&mut self, why: Unavailable) {
         if self.shown != Some(why) {
             self.shown = Some(why);
             self.pending = Some(why);
@@ -129,7 +125,7 @@ pub struct PenInput {
     /// WinTab で読むか（設定「ペンの入力」が WinTab。別ウィンドウの受け口と同じ札を共有する）。Windows だけで効く（ほかの OS でも札は持つ）。
     wintab: Arc<AtomicBool>,
     /// WinTab が使えなかった理由（別ウィンドウの受け口と共有する）。
-    pub notice: Arc<Mutex<WintabNotice>>,
+    notice: Arc<Mutex<WintabNotice>>,
     /// 繋いだウィンドウ（HWND の値。Windows だけ）。
     #[cfg(windows)]
     hwnd: Option<isize>,
@@ -428,3 +424,4 @@ impl ButtonMap {
         self.secondary
     }
 }
+

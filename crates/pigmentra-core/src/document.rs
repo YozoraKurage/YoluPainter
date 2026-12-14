@@ -16,8 +16,7 @@ mod clipboard;
 mod clone_source;
 mod edits;
 mod effects;
-#[doc(hidden)]
-pub mod eval;
+mod eval;
 mod layer_path;
 mod layer_sets;
 mod saved_mark;
@@ -27,16 +26,13 @@ pub(crate) mod locks;
 mod look;
 mod mask_ops;
 mod material;
-#[doc(hidden)]
-pub mod merge;
-#[doc(hidden)]
-pub mod operations;
+mod merge;
+mod operations;
 mod outputs;
-pub mod regions;
-#[doc(hidden)]
-pub mod resize;
-pub mod rulers;
-pub mod transform;
+mod regions;
+mod resize;
+mod rulers;
+mod transform;
 mod warp;
 pub use warp::{Homography, LiquifyDab, LiquifyMode, Warp, WarpMesh, WarpPoint};
 mod triangle_fill;
@@ -48,16 +44,14 @@ pub use resize::{CanvasResampling, PreparedResize, ResizeReport};
 pub use structure::MAX_GROUP_DEPTH;
 pub use transform::{Affine2D, Resampling};
 pub use triangle_fill::TriangleFill;
-#[doc(hidden)]
-pub mod saved_selections;
+mod saved_selections;
 mod selection;
 pub use saved_selections::{
     clean_saved_name, SavedSelection, MAX_SAVED_NAME_CHARS, MAX_SAVED_SELECTIONS,
 };
-pub mod smart;
-#[doc(hidden)]
-pub mod smart_resample;
-pub mod snapshot;
+mod smart;
+mod smart_resample;
+mod snapshot;
 mod structure;
 mod uv_seams;
 
@@ -87,8 +81,7 @@ use crate::types::{
 
 pub use crate::layer::{Layer, LayerId, LayerSetId};
 pub use eval::EffectCounters;
-#[doc(hidden)]
-pub use eval::EvalSet;
+pub(crate) use eval::EvalSet;
 pub use uv_seams::SeamFallback;
 
 /// 合成したタイル 1 枚（[`Document::composite_tiles`]・[`Document::composite_coarse_tiles`]）。
@@ -297,8 +290,7 @@ impl Stroke {
     }
     /// 3D の面のストローク: 水彩境界の幅・ぼかし幅（画面の点）をテクセルへ直す係数（画面の点 1 つのテクセルの数）。全部のチャンネルで、
     /// 最初の 1 回だけ覚える。
-    #[doc(hidden)]
-    pub fn set_water_edge_scale(
+    pub(crate) fn set_water_edge_scale(
         &mut self,
         doc: &mut Document,
         texels_per_point: f64,
@@ -373,15 +365,13 @@ pub struct StrokeStats {
 
 /// ストロークが描く面: レイヤーのチャンネルか、レイヤーのマスク。
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-#[doc(hidden)]
-pub enum Target {
+pub(crate) enum Target {
     Channel(Channel),
     Mask,
 }
 
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub struct TileChange {
+pub(crate) struct TileChange {
     coord: TileCoord,
     before: Option<Tile>,
     after: Option<Tile>,
@@ -389,8 +379,7 @@ pub struct TileChange {
 
 /// レイヤーの属性（Undo の前後の値）。
 #[derive(Clone, Debug, PartialEq)]
-#[doc(hidden)]
-pub enum Property {
+pub(crate) enum Property {
     Locks(LayerLocks),
     Visible(bool),
     Opacity(f64),
@@ -405,11 +394,10 @@ pub enum Property {
 }
 
 /// レイヤーの並びと入れ子（下から上の ID と親）。
-#[doc(hidden)]
-pub type Order = Vec<(LayerId, Option<LayerId>)>;
+type Order = Vec<(LayerId, Option<LayerId>)>;
 
 /// 履歴の 1 段。Insert・Remove・Structure のレイヤーは、文書に無い側の状態のときに段が持つ。
-pub enum Command {
+pub(crate) enum Command {
     Material(material::MaterialCommand),
     IdColors {
         old: crate::mesh_maps::IdColorAssignments,
@@ -557,8 +545,7 @@ pub enum Command {
     LayerSets(layer_sets::SetCommand),
 }
 
-#[doc(hidden)]
-pub struct Entry {
+pub(crate) struct Entry {
     kind: HistoryKind,
     command: Command,
     cost: u64,
@@ -566,8 +553,7 @@ pub struct Entry {
 
 /// まとめる（スライダーのドラッグを 1 回の Undo にする）変更の鍵。
 #[derive(Clone, Copy, PartialEq, Debug)]
-#[doc(hidden)]
-pub enum CoalesceKey {
+pub(crate) enum CoalesceKey {
     Opacity(LayerId),
     MaskDensity(LayerId),
     Adjustment(LayerId),
@@ -592,8 +578,7 @@ pub enum CoalesceKey {
 
 /// 変化の記録: チャンネルごとに、タイルが最後に変わった通し番号。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct Journal {
+struct Journal {
     serial: u64,
     tiles: Vec<HashMap<TileCoord, u64>>,
     /// 描いているストロークのレイヤーの画素以外の変化（レイヤーの属性・並び・ほかのレイヤーの画素・チャンネルなど、`mark` を通ったもの）の回数。
@@ -606,8 +591,7 @@ pub struct Journal {
 }
 
 impl Journal {
-    #[doc(hidden)]
-    pub fn mark(&mut self, channel: Channel, coord: TileCoord) {
+    fn mark(&mut self, channel: Channel, coord: TileCoord) {
         if !self.own {
             self.foreign += 1;
         }
@@ -644,7 +628,7 @@ pub struct Document {
     saved_selections: saved_selections::SavedList,
     undo: Vec<Entry>,
     redo: Vec<Entry>,
-    pub history_bytes: u64,
+    history_bytes: u64,
     undo_budget: u64,
     minimum_undo_steps: usize,
     source_budget: u64,
@@ -667,13 +651,13 @@ pub struct Document {
     active_target: Target,
     next_stroke: u64,
     revision: u64,
-    pub journal: Journal,
+    journal: Journal,
     coalesce: Option<CoalesceKey>,
     trim_count: u64,
     trimmed_bytes: u64,
     /// 保存した所の目印（[`Document::mark_saved`]・[`Document::is_clean`]）。
     saved: saved_mark::SavedMark,
-    pub id_counter: u64,
+    id_counter: u64,
     /// 効果（フィルター・Generator・Anchor・画像・グラデーション）の評価と、外から渡す入力。保存も Undo もしない。
     effects: eval::EffectState,
     /// `Document::batch` の編集を実行している間 true（ストローク・Undo・Redo・履歴を消す書き込みを断る）。

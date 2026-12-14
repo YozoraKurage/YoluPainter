@@ -153,8 +153,7 @@ pub fn estimate_bytes(
     bytes += threads(b) as u64 * s.width as u64 * n * n * 22 + threads(b) as u64 * 2048;
     Ok(bytes)
 }
-#[doc(hidden)]
-pub struct Control<'a> {
+pub(crate) struct Control<'a> {
     pub cancel: Option<&'a AtomicBool>,
     pub start: Instant,
     pub max_seconds: f64,
@@ -193,8 +192,7 @@ impl Control<'_> {
         })
     }
 }
-#[doc(hidden)]
-pub struct Projection {
+pub(crate) struct Projection {
     pub cage: Vec<f32>,
     pub groups: Vec<MeshRayBvh>,
     pub target: Vec<Option<usize>>,
@@ -254,8 +252,7 @@ impl Projection {
 }
 /// 準備まで済んだベイク。CPU の `bake` も、別の実行場所（`MeshBakePlan` 経由の GPU）も、同じ準備から始める
 /// （受け手の選別・BVH・曲率・投影・接空間・ID・UV の行帯・レイの方向列）。式は CPU の `cpu_rows` が正本。
-#[doc(hidden)]
-pub struct Prepared<'a> {
+pub(crate) struct Prepared<'a> {
     pub input: &'a MeshBakeInput,
     pub reference: Option<&'a MeshBakeInput>,
     pub s: &'a MeshBakeSettings,
@@ -279,8 +276,7 @@ pub struct Prepared<'a> {
 }
 /// 1 回のベイクに 1 度だけ作る値なので、`Stopped` の大きさの差（空の結果）は気にしない。
 #[allow(clippy::large_enum_variant)]
-#[doc(hidden)]
-pub enum Prep<'a> {
+pub(crate) enum Prep<'a> {
     Ready(Box<Prepared<'a>>),
     /// 準備の途中で取消・時間切れ・進捗コールバックの false があった。
     Stopped(MeshBakeResult),
@@ -294,8 +290,7 @@ pub struct MeshBakeRaw {
     pub projected: u64,
     pub missed: u64,
 }
-#[doc(hidden)]
-pub fn prepare<'a>(
+pub(crate) fn prepare<'a>(
     input: &'a MeshBakeInput,
     s: &'a MeshBakeSettings,
     budget: &MeshBakeBudget,
@@ -444,8 +439,7 @@ pub fn prepare<'a>(
 
 /// CPU で行ごとに焼く（式の正本）。取消・時間切れ・進捗コールバックの false は空の結果を `Err` で返す（1 回のベイクに 1 度だけ）。
 #[allow(clippy::result_large_err)]
-#[doc(hidden)]
-pub fn cpu_rows(
+pub(crate) fn cpu_rows(
     prep: &mut Prepared,
     control: &Control,
     pool: &rayon::ThreadPool,
@@ -686,8 +680,7 @@ pub fn cpu_rows(
 }
 
 /// 焼いた画素から余白・記録・由来を作って結果にする（CPU も GPU も同じ後始末）。
-#[doc(hidden)]
-pub fn finish(
+pub(crate) fn finish(
     prep: Prepared,
     raw: MeshBakeRaw,
     control: &Control,

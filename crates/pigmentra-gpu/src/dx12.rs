@@ -43,8 +43,7 @@ fn choose() -> wgpu::Dx12Compiler {
     not(all(windows, target_env = "msvc", target_arch = "x86_64")),
     allow(dead_code)
 )]
-#[doc(hidden)]
-pub fn decide(
+fn decide(
     env: Option<wgpu::Dx12Compiler>,
     dx12_excluded: bool,
     probe: impl FnOnce() -> Result<(), String>,
@@ -83,3 +82,4 @@ fn probe_static_dxc() -> Result<(), String> {
         Ok(())
     }
 }
+

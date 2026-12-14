@@ -260,3 +260,4 @@ pub fn reply_of(spec: &CommandSpec, result: &Value) -> Result<Reply, OpError> {
     }
     serde_json::from_value(payload).map_err(unreadable)
 }
+

@@ -263,8 +263,10 @@ impl Paint {
 
 /// 粗い合成で上げたタイル（`covered`）を、離したときに正確に上げ直すタイルとして覚える。粗い合成が失敗して何も上げなかったとき（`covered` が空）は、
 /// 頼んだタイル（`requested`）を覚える（覚えないと、そのタイルは粗くも正確にも上がらないまま、離したあとも古い絵が残る）。
-#[doc(hidden)]
-pub fn held_after_coarse(covered: Vec<TileCoord>, requested: &[TileCoord]) -> Vec<TileCoord> {
+pub(super) fn held_after_coarse(
+    covered: Vec<TileCoord>,
+    requested: &[TileCoord],
+) -> Vec<TileCoord> {
     if covered.is_empty() {
         requested.to_vec()
     } else {
@@ -393,8 +395,7 @@ pub fn reduce_srgb_premultiplied(
 }
 
 /// Emission: 書き出しと同じバイト（ガンマの値 × α。整数の式）。縮めるときはリニアで平均する（sRGB の形式のミップと同じ）。
-#[doc(hidden)]
-pub fn reduce_emission(straight: &[u8], region: DocRect, shift: u32) -> (Vec<u8>, u32, u32) {
+pub(super) fn reduce_emission(straight: &[u8], region: DocRect, shift: u32) -> (Vec<u8>, u32, u32) {
     let (decode, encode) = (srgb_decode16(), srgb_encode16());
     reduce_with(
         straight,
@@ -442,8 +443,7 @@ pub(super) fn srgb_encode16() -> &'static [u8] {
 }
 
 /// 矩形の画素ごとに `map`（4 バイト → 最大 4 つの値）を当てて、2^shift の箱で平均して縮める。`channels` は出力のバイト数（1 か 4）。
-#[doc(hidden)]
-pub fn reduce(
+pub(super) fn reduce(
     src: &[u8],
     region: DocRect,
     shift: u32,

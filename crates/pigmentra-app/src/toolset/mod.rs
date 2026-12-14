@@ -282,7 +282,7 @@ pub enum Refusal {
 /// ツールの並びの全体。
 #[derive(Clone, Debug)]
 pub struct ToolSet {
-    pub slots: Vec<ToolSlot>,
+    slots: Vec<ToolSlot>,
     next: u32,
     /// 今のツールの列の 1 つ（列から外したツールをキーで使っている間は None）。
     active: Option<SlotId>,
@@ -326,8 +326,7 @@ impl Default for ToolSet {
 }
 
 /// 初めの並びで、ブラシのツールが持つ組み込みのグループ（取り込みは、取り込んだブラシがあるときだけ最後に）。
-#[doc(hidden)]
-pub const BRUSH_GROUPS: [Group; 5] = [
+const BRUSH_GROUPS: [Group; 5] = [
     Group::Pen,
     Group::Brush,
     Group::Airbrush,
@@ -364,8 +363,7 @@ impl ToolSet {
         }
     }
 
-    #[doc(hidden)]
-    pub fn new_group(
+    pub(crate) fn new_group(
         &mut self,
         builtin: Option<Group>,
         name: Option<String>,
@@ -454,8 +452,7 @@ impl ToolSet {
     /// 最後のグループの次に、同じ組み込みのグループを作る。同じ組み込みのグループが無いときは `builtin_group_or_first` と同じ代わりの
     /// ツール（取り込みは最後に作る）で、そこがいっぱいなら空きのあるグループ、無ければ最後に作る。ツールのグループが上限なら None
     /// （呼ぶ側は並びに置かず、ファイルだけ残す）。
-    #[doc(hidden)]
-    pub fn builtin_group_with_room(&mut self, group: Group) -> Option<GroupId> {
+    pub(crate) fn builtin_group_with_room(&mut self, group: Group) -> Option<GroupId> {
         if let Some(found) = self
             .slots
             .iter()
@@ -527,8 +524,7 @@ impl ToolSet {
         self.slots.iter().find_map(|s| s.group(id).map(|g| (s, g)))
     }
 
-    #[doc(hidden)]
-    pub fn group_mut(&mut self, id: GroupId) -> Option<&mut BrushGroup> {
+    pub(crate) fn group_mut(&mut self, id: GroupId) -> Option<&mut BrushGroup> {
         self.slots
             .iter_mut()
             .flat_map(|s| s.groups.iter_mut())
@@ -599,8 +595,7 @@ impl ToolSet {
         self.active.and_then(|id| self.slot(id))
     }
 
-    #[doc(hidden)]
-    pub fn set_active(&mut self, slot: Option<SlotId>) {
+    pub(crate) fn set_active(&mut self, slot: Option<SlotId>) {
         self.active = slot.filter(|id| self.slot(*id).is_some());
     }
 
@@ -614,8 +609,7 @@ impl ToolSet {
             .or_else(|| slot.groups.first().map(|g| g.id))
     }
 
-    #[doc(hidden)]
-    pub fn show_group(&mut self, group: GroupId) {
+    pub(crate) fn show_group(&mut self, group: GroupId) {
         if let Some(slot) = self.slot_of_group(group) {
             self.shown.insert(slot, group);
         }
@@ -630,8 +624,7 @@ impl ToolSet {
     }
 
     /// `key` を、そのツールの最後のブラシ・出すグループにする。
-    #[doc(hidden)]
-    pub fn note_used(&mut self, key: BrushKey) {
+    pub(crate) fn note_used(&mut self, key: BrushKey) {
         if let Some(p) = self.find(key) {
             let slot = self.slots[p.slot].id;
             let group = self.slots[p.slot].groups[p.group].id;
@@ -676,8 +669,7 @@ impl ToolSet {
     }
 
     /// ツールを `before` の前（None なら最後）に足す。ブラシ・消しゴムのツールは名前 `name` と空のグループ `group_name` を 1 つ持って始まる。
-    #[doc(hidden)]
-    pub fn add_slot(
+    pub(crate) fn add_slot(
         &mut self,
         tool: Tool,
         before: Option<SlotId>,
@@ -706,8 +698,7 @@ impl ToolSet {
     }
 
     /// ツールを列から外す（中のブラシは並びから外れるだけ。返すのは外れたブラシ）。
-    #[doc(hidden)]
-    pub fn remove_slot(&mut self, id: SlotId) -> Result<Vec<BrushKey>, Refusal> {
+    pub(crate) fn remove_slot(&mut self, id: SlotId) -> Result<Vec<BrushKey>, Refusal> {
         self.check_unlocked()?;
         let at = self.slot_index(id).ok_or(Refusal::Missing)?;
         let tool = self.slots[at].tool;
@@ -730,8 +721,11 @@ impl ToolSet {
     }
 
     /// ツールを `before` の前（None なら最後）へ動かす。動いたら true。
-    #[doc(hidden)]
-    pub fn move_slot(&mut self, id: SlotId, before: Option<SlotId>) -> Result<bool, Refusal> {
+    pub(crate) fn move_slot(
+        &mut self,
+        id: SlotId,
+        before: Option<SlotId>,
+    ) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         if before == Some(id) {
             return Ok(false);
@@ -747,8 +741,7 @@ impl ToolSet {
     }
 
     /// ツールの名前（None・空ならツールの表の名前へ戻す）。変わったら true。
-    #[doc(hidden)]
-    pub fn rename_slot(&mut self, id: SlotId, name: Option<&str>) -> Result<bool, Refusal> {
+    pub(crate) fn rename_slot(&mut self, id: SlotId, name: Option<&str>) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_mut(id).ok_or(Refusal::Missing)?;
         let builtin = slot.tool.name_in(Lang::Ja);
@@ -765,8 +758,7 @@ impl ToolSet {
     }
 
     /// ツールのアイコン（None ならツールのアイコン）。変わったら true。
-    #[doc(hidden)]
-    pub fn set_icon(&mut self, id: SlotId, key: Option<&str>) -> Result<bool, Refusal> {
+    pub(crate) fn set_icon(&mut self, id: SlotId, key: Option<&str>) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_mut(id).ok_or(Refusal::Missing)?;
         let choice = key.and_then(icon).map(|i| i.key);
@@ -780,8 +772,7 @@ impl ToolSet {
     }
 
     /// ツールの前の区切りを入れる・外す。
-    #[doc(hidden)]
-    pub fn toggle_gap(&mut self, id: SlotId) -> Result<(), Refusal> {
+    pub(crate) fn toggle_gap(&mut self, id: SlotId) -> Result<(), Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_mut(id).ok_or(Refusal::Missing)?;
         slot.gap = !slot.gap;
@@ -789,8 +780,7 @@ impl ToolSet {
     }
 
     /// グループをツールの `before` の前（None なら最後）に足す。
-    #[doc(hidden)]
-    pub fn add_group(
+    pub(crate) fn add_group(
         &mut self,
         slot: SlotId,
         before: Option<GroupId>,
@@ -819,8 +809,7 @@ impl ToolSet {
     }
 
     /// グループを外す（中のブラシは並びから外れるだけ。返すのは外れたブラシ）。
-    #[doc(hidden)]
-    pub fn remove_group(&mut self, id: GroupId) -> Result<Vec<BrushKey>, Refusal> {
+    pub(crate) fn remove_group(&mut self, id: GroupId) -> Result<Vec<BrushKey>, Refusal> {
         self.check_unlocked()?;
         let slot = self.slot_of_group(id).ok_or(Refusal::Missing)?;
         let s = self.slot_mut(slot).expect("グループを持つツール");
@@ -845,8 +834,7 @@ impl ToolSet {
     }
 
     /// グループの名前（空なら変えない）。変わったら true。
-    #[doc(hidden)]
-    pub fn rename_group(&mut self, id: GroupId, name: &str) -> Result<bool, Refusal> {
+    pub(crate) fn rename_group(&mut self, id: GroupId, name: &str) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let group = self.group_mut(id).ok_or(Refusal::Missing)?;
         let Some(name) = clean_name(name) else {
@@ -865,8 +853,7 @@ impl ToolSet {
     }
 
     /// グループをツール `to` の `before` の前（None なら最後）へ動かす（別のツールへも）。動いたら true。
-    #[doc(hidden)]
-    pub fn move_group(
+    pub(crate) fn move_group(
         &mut self,
         id: GroupId,
         to: SlotId,
@@ -907,8 +894,7 @@ impl ToolSet {
     }
 
     /// ブラシを並びから外す（外したら true）。
-    #[doc(hidden)]
-    pub fn remove_brush(&mut self, key: BrushKey) -> Result<bool, Refusal> {
+    pub(crate) fn remove_brush(&mut self, key: BrushKey) -> Result<bool, Refusal> {
         self.check_unlocked()?;
         let Some(p) = self.find(key) else {
             return Ok(false);
@@ -918,8 +904,7 @@ impl ToolSet {
     }
 
     /// ブラシ `key`（並びに無い物）をグループ `group` の `before` の前（None なら最後）に置く。
-    #[doc(hidden)]
-    pub fn insert_brush(
+    pub(crate) fn insert_brush(
         &mut self,
         key: BrushKey,
         group: GroupId,
@@ -941,8 +926,7 @@ impl ToolSet {
     }
 
     /// ブラシ `key` を、グループ `group` の `before` の前（None なら最後）へ動かす（別のグループ・別のツールへも）。動いたら true。
-    #[doc(hidden)]
-    pub fn move_brush(
+    pub(crate) fn move_brush(
         &mut self,
         key: BrushKey,
         group: GroupId,
@@ -971,8 +955,7 @@ impl ToolSet {
     }
 
     /// 並びの中の `old` を同じ場所で `new` に替える（組み込みの参照を、ファイルの写しに替えるとき）。
-    #[doc(hidden)]
-    pub fn replace_brush(&mut self, old: BrushKey, new: BrushKey) -> bool {
+    pub(crate) fn replace_brush(&mut self, old: BrushKey, new: BrushKey) -> bool {
         let Some(p) = self.find(old) else {
             return false;
         };
@@ -1019,3 +1002,4 @@ impl ToolSet {
         self.active = self.first_of(tool);
     }
 }
+

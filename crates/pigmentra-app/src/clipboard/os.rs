@@ -145,8 +145,7 @@ impl OsClipboard for MemoryClipboard {
 }
 
 /// 読み出しの結果。
-#[doc(hidden)]
-pub type ReadResult = Result<Option<ClipImage>, OsClipboardError>;
+type ReadResult = Result<Option<ClipImage>, OsClipboardError>;
 
 /// 読み出しの答えを待つ長さ（画面を止める長さの上限。arboard の X11 は、持ち主が答えないと 4 秒待つ）。
 const READ_TIMEOUT: Duration = Duration::from_millis(1500);
@@ -158,8 +157,7 @@ pub struct SystemClipboard {
     reads: Reads,
 }
 
-#[doc(hidden)]
-pub enum Job {
+enum Job {
     Write(ClipImage),
     Read(Sender<ReadResult>),
     Quit,
@@ -168,13 +166,12 @@ pub enum Job {
 /// 作業スレッドへの読み出しの頼みと、その答えの待ち。待つ長さを区切り、時間切れの読み出しがまだ続いているあいだは新しい頼みを
 /// 積まない（答えない持ち主に、貼るたびに読み出しが溜まらない）。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct Reads {
-    pub pending: Option<Receiver<ReadResult>>,
+struct Reads {
+    pending: Option<Receiver<ReadResult>>,
 }
 
 impl Reads {
-    pub fn ask(&mut self, jobs: &Sender<Job>, timeout: Duration) -> ReadResult {
+    fn ask(&mut self, jobs: &Sender<Job>, timeout: Duration) -> ReadResult {
         let answer = match self.pending.take() {
             // 前の読み出しがまだ続いている: 新しく頼まず、その答えをもう一度待つ
             Some(answer) if matches!(answer.try_recv(), Err(TryRecvError::Empty)) => answer,
@@ -319,3 +316,4 @@ fn classify(error: arboard::Error) -> OsClipboardError {
         _ => OsClipboardError::Unavailable,
     }
 }
+

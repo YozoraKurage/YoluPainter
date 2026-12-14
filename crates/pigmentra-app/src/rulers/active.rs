@@ -314,8 +314,7 @@ pub fn nearest_line(
 }
 
 /// 画面の点 `p` から、`a`・`b` を通る直線までの距離（a と b が重なっていれば a までの距離）。
-#[doc(hidden)]
-pub fn screen_distance_to_line(a: Pos2, b: Pos2, p: Pos2) -> f64 {
+fn screen_distance_to_line(a: Pos2, b: Pos2, p: Pos2) -> f64 {
     distance_to_line(
         DVec2::new(a.x as f64, a.y as f64),
         DVec2::new(b.x as f64, b.y as f64),
@@ -332,3 +331,4 @@ fn distance_to_line(a: DVec2, b: DVec2, p: DVec2) -> f64 {
     }
     d.perp_dot(q).abs() / length
 }
+

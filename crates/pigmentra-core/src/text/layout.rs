@@ -450,8 +450,7 @@ fn is_cjk(c: char) -> bool {
 }
 
 /// `prev` と `next` の間で行を分けてよいか。
-#[doc(hidden)]
-pub fn allows_break(prev: char, next: char) -> bool {
+fn allows_break(prev: char, next: char) -> bool {
     if is_space(next) {
         return false;
     }
@@ -463,3 +462,4 @@ pub fn allows_break(prev: char, next: char) -> bool {
     }
     is_cjk(prev) || is_cjk(next)
 }
+

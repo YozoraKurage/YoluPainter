@@ -190,8 +190,7 @@ impl Block {
     }
 }
 
-#[doc(hidden)]
-pub enum Thumb {
+enum Thumb {
     None,
     Pending(Picture),
     /// GPU へ上げた（画素は手放した。テクスチャは画面の側の `ui_store` にある）。
@@ -225,10 +224,10 @@ pub struct Inspected {
     pub layers: usize,
     pub channels: Vec<Channel>,
     pub block: Option<Block>,
-    pub thumb: Thumb,
+    thumb: Thumb,
     /// サムネイルのために展開してよい量（`preview_budget`）が足りずに、アイコンで見せている。量を上げたときの見直しの印で、
     /// ほかの理由でサムネイルが無い素材（画像が大きい・マスクに画素が無い など）には立てない。
-    pub budget_skipped: bool,
+    budget_skipped: bool,
 }
 
 impl Inspected {
@@ -261,8 +260,7 @@ impl Inspected {
     }
 
     /// サムネイルを付ける（別のスレッドで作った絵）。
-    #[doc(hidden)]
-    pub fn with_picture(mut self, picture: Picture) -> Inspected {
+    pub(crate) fn with_picture(mut self, picture: Picture) -> Inspected {
         self.thumb = Thumb::Pending(picture);
         self
     }
@@ -280,8 +278,7 @@ impl Inspected {
         }
     }
 
-    #[doc(hidden)]
-    pub fn bare(block: Option<Block>) -> Inspected {
+    pub(crate) fn bare(block: Option<Block>) -> Inspected {
         Inspected {
             width: 0,
             height: 0,
@@ -365,8 +362,7 @@ impl Input {
 }
 
 /// キャッシュにあればそれを、無ければ `make` で作って（置けない理由が無く、サムネイルがあるときだけ）覚える。
-#[doc(hidden)]
-pub fn remembered(
+pub(crate) fn remembered(
     cache: Option<&Cache>,
     key: &str,
     stopped: impl Fn() -> bool,
@@ -414,8 +410,7 @@ pub(crate) fn to_cached(info: &Inspected, kind: Option<SmartKind>) -> Option<Cac
 }
 
 /// 覚えていた絵と説明から（読めない説明は、寸法 0 のまま絵だけ）。
-#[doc(hidden)]
-pub fn from_cached(cached: Cached) -> (Inspected, Option<SmartKind>) {
+pub(crate) fn from_cached(cached: Cached) -> (Inspected, Option<SmartKind>) {
     let mut out = Inspected::bare(None);
     let mut kind = None;
     for line in cached.info.lines() {
@@ -1155,8 +1150,7 @@ impl ShelfState {
 
 /// 項目の説明（画像は大きさ、スマートマテリアルはレイヤーの数・大きさ・チャンネル、スマートマスクは大きさ。まだ見ていない項目は空）。
 /// 同梱の素材は大きさに依らない（値と Generator だけ）ので、大きさを出さない。
-#[doc(hidden)]
-pub fn describe(
+pub(crate) fn describe(
     lang: Lang,
     kind: ItemKind,
     info: Option<&Inspected>,
@@ -1183,8 +1177,7 @@ pub fn describe(
 }
 
 /// .NET の GUID の並びから、.pgt の ID の文字列へ（pigmentra-io の `guid` と同じ）。
-#[doc(hidden)]
-pub fn guid_text(b: &[u8; 16]) -> String {
+fn guid_text(b: &[u8; 16]) -> String {
     format!(
         "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
         b[3],
@@ -1282,8 +1275,7 @@ pub(crate) fn image_picture(img: &image::RgbaImage) -> Picture {
 }
 
 /// 長い辺が `THUMB` に収まる大きさ（細長くても 1 以上）。
-#[doc(hidden)]
-pub fn fit_size(w: u32, h: u32) -> (u32, u32) {
+fn fit_size(w: u32, h: u32) -> (u32, u32) {
     let k = THUMB as f32 / w.max(h).max(1) as f32;
     (
         ((w as f32 * k).round() as u32).clamp(1, THUMB),
@@ -1556,8 +1548,7 @@ pub struct ShelfDrag {
 
 /// 棚の画像を、1 枚のペイントのレイヤーの素材にする（置くときに文書の大きさへ引き伸ばす。置くのは 1 回の Undo のレイヤーの挿入と同じ道）。
 /// 画素は straight RGBA8 のまま（透明の画素の RGB も保つ）。読めない・大きさが索引と違うときの理由は棚の画像の言葉で言う。
-#[doc(hidden)]
-pub fn image_as_material(
+pub(crate) fn image_as_material(
     lang: Lang,
     png: &[u8],
     width: u32,
@@ -2517,3 +2508,4 @@ fn resized_note(lang: Lang, material: &SmartMaterial, resampled: bool) -> String
         Lang::ZhTw => format!("，由 {}×{} 調整大小", material.width(), material.height()),
     }
 }
+

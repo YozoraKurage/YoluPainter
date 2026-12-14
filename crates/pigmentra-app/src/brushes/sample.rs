@@ -131,8 +131,7 @@ pub struct SampleImage {
 }
 
 /// 画像に収まる倍率: 直径が高さの 62% を超えれば縮め、3 画素に満たなければ 3 画素まで。
-#[doc(hidden)]
-pub fn fit_scale(diameter: f64, height: f64) -> f64 {
+fn fit_scale(diameter: f64, height: f64) -> f64 {
     let diameter = diameter.max(1.0);
     let (min, max) = (3.0, 0.62 * height);
     if diameter > max {
@@ -145,8 +144,7 @@ pub fn fit_scale(diameter: f64, height: f64) -> f64 {
 }
 
 /// 描く直前のブラシ（見本の決まりを当てて縮めたもの）。手ぶれ補正以外の描き手の設定（入り抜き・曲線）は渡されたまま使う。
-#[doc(hidden)]
-pub fn preview_brush(brush: &Brush, spec: SampleSpec) -> Brush {
+fn preview_brush(brush: &Brush, spec: SampleSpec) -> Brush {
     let spec = spec.clamped();
     let assist = brush.assist;
     let mut b = canonical(brush);
@@ -199,15 +197,13 @@ fn pixel_print(tip: &BrushTip) -> u64 {
 /// 画像の指紋の覚え（画像の Arc ごと）。画像は作ったあと変わらないので、同じ Arc は 1 度だけ計算する（毎フレーム・行ごとに
 /// 数 MB の画素を読まない）。弱い参照を持つので、覚えている間はその置き場所が別の画像に使い回されない。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct TipPrints(#[doc(hidden)] pub HashMap<usize, (Weak<BrushTip>, u64)>);
+struct TipPrints(HashMap<usize, (Weak<BrushTip>, u64)>);
 
 /// 覚える画像の数の上限（超えたら、もう無い画像の分を捨て、それでも多ければ全部捨てて数え直す）。
-#[doc(hidden)]
-pub const MAX_TIP_PRINTS: usize = 256;
+const MAX_TIP_PRINTS: usize = 256;
 
 impl TipPrints {
-    pub fn print(&mut self, tip: &Arc<BrushTip>) -> u64 {
+    fn print(&mut self, tip: &Arc<BrushTip>) -> u64 {
         let at = Arc::as_ptr(tip) as usize;
         if let Some((_, print)) = self.0.get(&at) {
             return *print;
@@ -224,12 +220,7 @@ impl TipPrints {
     }
 }
 
-#[doc(hidden)]
-pub fn key_with(
-    brush: &Brush,
-    spec: SampleSpec,
-    print: &mut dyn FnMut(&Arc<BrushTip>) -> u64,
-) -> u64 {
+fn key_with(brush: &Brush, spec: SampleSpec, print: &mut dyn FnMut(&Arc<BrushTip>) -> u64) -> u64 {
     let spec = spec.clamped();
     let preview = preview_brush(brush, spec);
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -409,7 +400,7 @@ struct Background {
 #[derive(Default)]
 pub struct SampleCache {
     slots: HashMap<u64, Slot>,
-    pub tip_prints: TipPrints,
+    tip_prints: TipPrints,
     clock: u64,
     bytes: usize,
     frame: Option<u64>,
@@ -655,3 +646,4 @@ impl SampleCache {
         Some(handle.id())
     }
 }
+

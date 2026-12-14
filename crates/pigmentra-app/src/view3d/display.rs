@@ -697,3 +697,4 @@ pub fn user_channel_room(
     }
     Ok(())
 }
+

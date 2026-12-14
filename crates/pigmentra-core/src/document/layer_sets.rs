@@ -35,15 +35,13 @@ pub(crate) type Route = [Option<LayerSetId>; Channel::MAX];
 
 /// レイヤーセットの一覧と出力の割り当て（履歴の段の前後）。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub struct Table {
+pub(crate) struct Table {
     sets: Vec<LayerSetInfo>,
     route: Route,
 }
 
 /// レイヤーセットの履歴の段。
-#[doc(hidden)]
-pub enum SetCommand {
+pub(crate) enum SetCommand {
     /// 一覧と割り当ての入れ替え（追加・名前・並べ替え・割り当て・削除の一覧の側）。
     Table { old: Box<Table>, new: Box<Table> },
     /// レイヤーを別のレイヤーセットへ移す（並び・親と、移したレイヤーの所属の入れ替え）。

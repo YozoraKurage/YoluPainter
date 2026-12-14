@@ -26,8 +26,7 @@ use crate::state::key::{Key, Modifiers, PointerButton};
 use crate::state::{Action, AppState, Tool};
 use crate::toolkeys::ToolKeyMode;
 
-#[doc(hidden)]
-pub mod key_egui;
+mod key_egui;
 
 // ───────── キーボードの割り当て ─────────
 
@@ -197,8 +196,7 @@ impl KeyBinding {
             .map(|make| make())
     }
 
-    #[doc(hidden)]
-    pub fn scope(mut self, scope: Scope) -> Self {
+    fn scope(mut self, scope: Scope) -> Self {
         self.scope = scope;
         self
     }
@@ -261,8 +259,7 @@ pub fn same_input(a: &Trigger, b: &Trigger) -> bool {
     }
 }
 
-#[doc(hidden)]
-pub fn kb(modifiers: Modifiers, key: Key, command: &'static str) -> KeyBinding {
+fn kb(modifiers: Modifiers, key: Key, command: &'static str) -> KeyBinding {
     KeyBinding {
         trigger: Trigger::Key { modifiers, key },
         command,
@@ -550,8 +547,7 @@ pub fn changes_pixels(action: ClipAction) -> bool {
 }
 
 /// クリップボードの操作の ID。
-#[doc(hidden)]
-pub fn clip_command(action: ClipAction) -> &'static str {
+fn clip_command(action: ClipAction) -> &'static str {
     match action {
         ClipAction::CopyMerged => "clip.copy_merged",
         ClipAction::Copy => "clip.copy",
@@ -561,8 +557,7 @@ pub fn clip_command(action: ClipAction) -> &'static str {
 }
 
 /// 押している修飾キーの数。
-#[doc(hidden)]
-pub fn modifier_count(m: &Modifiers) -> u8 {
+fn modifier_count(m: &Modifiers) -> u8 {
     u8::from(m.shift) + u8::from(m.alt) + u8::from(m.command) + u8::from(m.ctrl)
 }
 
@@ -1431,3 +1426,4 @@ fn exact(
         })
         .map(|g| g.operation)
 }
+

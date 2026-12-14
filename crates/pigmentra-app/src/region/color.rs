@@ -45,14 +45,9 @@ pub fn check(cancel: &AtomicBool) -> Result<(), CoreError> {
     }
 }
 
-#[cfg(feature = "test-hooks")]
-thread_local! { #[doc(hidden)] pub static COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
 /// 近い色か（式は core の [`pigmentra_core::near_color::similar`]。赤の平均に応じて重みを変える整数の知覚近似、アルファ差は独立した上限）。
-#[doc(hidden)]
-pub fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: Distance) -> bool {
-    #[cfg(feature = "test-hooks")]
-    COMPARISONS.with(|n| n.set(n.get() + 1));
+fn similar(a: Rgba8, b: Rgba8, tolerance: u8, distance: Distance) -> bool {
     pigmentra_core::near_color::similar(a, b, tolerance, distance)
 }
 
@@ -129,8 +124,7 @@ fn read(doc: &Document, r: &Request, cancel: &AtomicBool) -> Result<Vec<Rgba8>, 
 }
 
 /// 線の間にある幅 gap 以下の水平・垂直の切れ目を仮の壁にする。元画素は変更しない。
-#[doc(hidden)]
-pub fn close_gaps(
+fn close_gaps(
     open: &mut [u8],
     w: usize,
     h: usize,
@@ -167,15 +161,14 @@ pub fn close_gaps(
 
 /// 色の判定と隙間閉じを探索した画素の近傍だけで行う。
 /// 閉じる切れ目は `close_gaps` と同じ、両端に壁がある水平・垂直の連。
-#[doc(hidden)]
-pub struct RegionPixels<'a> {
-    pub pixels: &'a [Rgba8],
-    pub width: usize,
-    pub height: usize,
-    pub seed: Rgba8,
-    pub tolerance: u8,
-    pub distance: Distance,
-    pub gap: usize,
+struct RegionPixels<'a> {
+    pixels: &'a [Rgba8],
+    width: usize,
+    height: usize,
+    seed: Rgba8,
+    tolerance: u8,
+    distance: Distance,
+    gap: usize,
 }
 impl RegionPixels<'_> {
     fn matches(&self, i: usize) -> bool {
@@ -196,8 +189,7 @@ impl RegionPixels<'_> {
         None
     }
 
-    #[doc(hidden)]
-    pub fn open(&self, i: usize) -> bool {
+    fn open(&self, i: usize) -> bool {
         if !self.matches(i) {
             return false;
         }
@@ -442,3 +434,4 @@ pub fn compute(
     check(cancel)?;
     Ok(result)
 }
+

@@ -21,21 +21,13 @@ const CELL: u32 = 32;
 ///   升で並べた `order`・読んだ値 `out`
 ///
 /// で、読み終えた後の `fills`・`saved`（`items`・`keys`・値と同時に生きる）を足した姿は、これより小さい（`fill_stays_under_the_peak` が確かめる）。
-#[doc(hidden)]
-pub const TEXEL_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
+const TEXEL_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
     + POINTS
         * (2 * std::mem::size_of::<u64>()
             + std::mem::size_of::<(u64, u32)>()
             + std::mem::size_of::<[u8; 4]>())) as u64;
 /// 帯のテクセル 1 つが読む点の最大の数（双線形の 4 点）。
 const POINTS: usize = 4;
-/// 読み終えた後に生きている、帯のテクセル 1 つあたりのバイト数（`items`・`keys`・`fills`・`saved`・`out`）。`TEXEL_BYTES` を超えない。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub const AFTER_BYTES: u64 = (std::mem::size_of::<(usize, BandEntry)>()
-    + POINTS * (2 * std::mem::size_of::<u64>() + std::mem::size_of::<[u8; 4]>())
-    + std::mem::size_of::<[u8; 4]>()
-    + std::mem::size_of::<(usize, [u8; 4])>()) as u64;
 
 /// 継ぎ目をまたぐときに、1 ブロックの評価が足す作業バイトの見積り（`block_working_bytes` に足す）: 近傍の段ごとに、
 /// - 帯を埋めるテクセルの確保（1 テクセルあたり `TEXEL_BYTES`）× テクセルの数。テクセルの数は、ブロックの入力の画素数（相手のアイランドを読む小さな
@@ -335,3 +327,4 @@ fn restore_outside(
         }
     }
 }
+

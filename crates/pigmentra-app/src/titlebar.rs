@@ -331,8 +331,7 @@ pub fn cursor_for(direction: ResizeDirection) -> CursorIcon {
 }
 
 /// 縁の押しを譲る部品か: `rect` の、縁をまたぐ向きの大きさが `YIELD_SIZE` 以下（左右の縁なら幅、上下の縁なら高さ。角はどちらか）。
-#[doc(hidden)]
-pub fn yields_to(direction: ResizeDirection, rect: Rect) -> bool {
+fn yields_to(direction: ResizeDirection, rect: Rect) -> bool {
     use ResizeDirection::*;
     let horizontal = matches!(
         direction,
@@ -431,3 +430,4 @@ pub fn edges_with(
 pub fn edge_cursor(ctx: &Context, direction: ResizeDirection) {
     ctx.set_cursor_icon(cursor_for(direction));
 }
+

@@ -24,10 +24,9 @@ use crate::rulers::{
 pub(crate) type RulerChange = (LayerId, Vec<Ruler>, Vec<Ruler>);
 
 /// 定規 1 つが履歴で占める量。
-#[doc(hidden)]
-pub const RULER_COST: u64 = std::mem::size_of::<Ruler>() as u64;
+const RULER_COST: u64 = std::mem::size_of::<Ruler>() as u64;
 
-pub fn change_cost(changes: &[RulerChange]) -> u64 {
+fn change_cost(changes: &[RulerChange]) -> u64 {
     64 + changes
         .iter()
         .map(|(_, old, new)| 32 + RULER_COST * (old.len() + new.len()) as u64)
@@ -62,8 +61,7 @@ impl Document {
         }
     }
 
-    #[doc(hidden)]
-    pub fn ruler_id_in_use(&self, id: RulerId) -> bool {
+    fn ruler_id_in_use(&self, id: RulerId) -> bool {
         self.layers
             .iter()
             .any(|l| l.rulers.iter().any(|r| r.id == id))
@@ -362,8 +360,7 @@ impl Document {
     }
 
     /// レイヤーの写し（文書に入れる前）の定規に新しい ID を付ける（複製・スマートマテリアルの配置）。
-    #[doc(hidden)]
-    pub fn renew_ruler_ids(&mut self, copies: &mut [Layer]) {
+    pub(super) fn renew_ruler_ids(&mut self, copies: &mut [Layer]) {
         let mut fresh: HashSet<RulerId> = HashSet::new();
         for l in copies.iter_mut() {
             for r in &mut l.rulers {
@@ -394,3 +391,4 @@ impl Document {
         Ok(moved)
     }
 }
+

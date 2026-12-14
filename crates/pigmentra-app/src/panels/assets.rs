@@ -1511,8 +1511,7 @@ pub(crate) fn import_dropped(ctx: &egui::Context, state: &mut AppState, grid: Op
 }
 
 /// ファイルの名前に使えない文字を置き換える。
-#[doc(hidden)]
-pub fn file_stem(name: &str) -> String {
+fn file_stem(name: &str) -> String {
     let s: String = name
         .chars()
         .map(|c| {
@@ -1640,3 +1639,4 @@ pub fn run_dialog(state: &mut AppState, request: DialogRequest) {
         _ => {}
     }
 }
+

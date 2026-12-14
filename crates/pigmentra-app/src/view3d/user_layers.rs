@@ -574,3 +574,4 @@ fn rects(doc: &Document, coords: &[TileCoord], shift: u32) -> Vec<(DocRect, usiz
     out.dedup_by(|a, b| a.0 == b.0);
     out
 }
+

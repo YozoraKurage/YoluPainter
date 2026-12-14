@@ -250,8 +250,7 @@ fn linked<P: Pt>(points: &[P], index: usize) -> Option<usize> {
     }
 }
 
-#[doc(hidden)]
-pub fn run<P: Pt>(
+fn run<P: Pt>(
     points: &[P],
     op: &PointOp,
     make: &dyn Fn(Place, f64) -> Result<P, Refusal>,
@@ -324,8 +323,7 @@ fn set_tangent<P: Pt>(
     Ok((next, Some(index)))
 }
 
-#[doc(hidden)]
-pub fn invalid(e: pigmentra_core::paths::Error) -> Refusal {
+fn invalid(e: pigmentra_core::paths::Error) -> Refusal {
     match e {
         pigmentra_core::paths::Error::Invalid(why) => Refusal::Invalid(why),
         _ => Refusal::Invalid(pigmentra_core::Reason::PathPointValueRange),
@@ -391,3 +389,4 @@ pub fn point_width(path: &LayerPath, index: usize) -> Option<f64> {
         LayerPath::Surface(s) => s.points.get(index).map(Pt::width),
     }
 }
+

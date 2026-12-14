@@ -75,29 +75,25 @@ impl AntiAlias {
 
 /// ダブ 1 つ（3D は投影の画素 1 つ）の縁: 使う帯の幅（ダブの座標の単位。0 は今の式）と濃さ（1 は今のまま）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct Edge {
+pub(crate) struct Edge {
     pub band: f64,
     pub density: f64,
 }
 
 impl Edge {
-    #[doc(hidden)]
-    pub const OFF: Edge = Edge {
+    pub(crate) const OFF: Edge = Edge {
         band: 0.0,
         density: 1.0,
     };
 
     /// 今の式のままか（帯なし・濃さ 1）。
-    #[doc(hidden)]
-    pub fn is_off(&self) -> bool {
+    pub(crate) fn is_off(&self) -> bool {
         self.band == 0.0 && self.density == 1.0
     }
 }
 
 /// 段の帯 w（テクセル）・硬さ h・ダブの楕円のテクセルの空間での半径 (a, b) から、使う帯の幅（テクセル）と濃さ。w が 0 なら [`Edge::OFF`]。
-#[doc(hidden)]
-pub fn band_and_density(w: f64, h: f64, a: f64, b: f64) -> Edge {
+pub(crate) fn band_and_density(w: f64, h: f64, a: f64, b: f64) -> Edge {
     if w <= 0.0 {
         return Edge::OFF;
     }
@@ -118,8 +114,7 @@ pub fn band_and_density(w: f64, h: f64, a: f64, b: f64) -> Edge {
 
 /// 覆いが半分になる半径が帯の半分 ρ より細い軸を ρ まで広げる倍率（[`band_and_density`] の帯で。広げない軸は 1）。
 /// 短い軸を広げると、規格化した距離の帯がその軸で 2 × (1 + h) / 2 を超えず、一次の距離の近似が遠くまで伸びない。
-#[doc(hidden)]
-pub fn widen_axes(e: &Edge, h: f64, a: f64, b: f64) -> (f64, f64) {
+pub(crate) fn widen_axes(e: &Edge, h: f64, a: f64, b: f64) -> (f64, f64) {
     let mid = 1.0 - (1.0 - h) * 0.5;
     let rho = e.band * 0.5;
     let f = |t: f64| {
@@ -135,14 +130,12 @@ pub fn widen_axes(e: &Edge, h: f64, a: f64, b: f64) -> (f64, f64) {
 
 /// a が b より大きいか（どちらかが NaN なら偽。否定して「以下か NaN」に使う）。
 #[inline]
-#[doc(hidden)]
-pub fn above(a: f64, b: f64) -> bool {
+pub(crate) fn above(a: f64, b: f64) -> bool {
     a > b
 }
 
 /// 帯の幅 band（規格化した距離の単位）での、縁の帯の内の端と外の端（規格化した距離）。帯がぼかしの幅以下なら (h, 1)。
-#[doc(hidden)]
-pub fn bounds(h: f64, band: f64) -> (f64, f64) {
+pub(crate) fn bounds(h: f64, band: f64) -> (f64, f64) {
     let soft = 1.0 - h;
     if !above(band, soft) {
         return (h, 1.0);
@@ -154,8 +147,7 @@ pub fn bounds(h: f64, band: f64) -> (f64, f64) {
 }
 
 /// 外の端が outer 以下になる、いちばん広い帯（規格化した距離の単位。[`bounds`] の逆。outer は 1 以上）。
-#[doc(hidden)]
-pub fn band_for_outer(h: f64, outer: f64) -> f64 {
+pub(crate) fn band_for_outer(h: f64, outer: f64) -> f64 {
     let mid = 1.0 - (1.0 - h) * 0.5;
     if outer <= 2.0 * mid {
         2.0 * (outer - mid)
@@ -166,8 +158,7 @@ pub fn band_for_outer(h: f64, outer: f64) -> f64 {
 
 /// 楕円（半軸 radius・minor）の規格化した距離 d の、画素あたりの勾配の大きさ。u・v は回した座標を半軸で割った値（d = √(u² + v²)）。
 /// 中心（d = 0）は短い軸の向きの値。
-#[doc(hidden)]
-pub fn ellipse_gradient(u: f64, v: f64, d: f64, radius: f64, minor: f64) -> f64 {
+pub(crate) fn ellipse_gradient(u: f64, v: f64, d: f64, radius: f64, minor: f64) -> f64 {
     if d > 0.0 {
         ((u / radius) * (u / radius) + (v / minor) * (v / minor)).sqrt() / d
     } else {
@@ -179,8 +170,13 @@ pub fn ellipse_gradient(u: f64, v: f64, d: f64, radius: f64, minor: f64) -> f64 
 /// どれだけ外にあるか（箱の中は 0）を、規格化した距離 d の単位で d の下限にした値 `max(d, mid + g × 箱の外の距離)`。距離の一次の
 /// 近似（d / 勾配）は細い楕円の斜めで外の距離を小さく見積もり、帯が長い軸の先の外へ伸びるので、本当の距離の下限で押さえる。
 /// 半分の楕円の内側（d ≤ mid）では箱の外の距離は 0 なので、値は d のまま。
-#[doc(hidden)]
-pub fn box_floor(d: f64, g: f64, mid: f64, (ru, rv): (f64, f64), (bu, bv): (f64, f64)) -> f64 {
+pub(crate) fn box_floor(
+    d: f64,
+    g: f64,
+    mid: f64,
+    (ru, rv): (f64, f64),
+    (bu, bv): (f64, f64),
+) -> f64 {
     let du = ru.abs() - bu;
     let dv = rv.abs() - bv;
     let outside = if du > dv { du } else { dv };
@@ -195,13 +191,12 @@ pub fn box_floor(d: f64, g: f64, mid: f64, (ru, rv): (f64, f64), (bu, bv): (f64,
 
 /// 丸の覆い（f64。対称の写し・デュアルの対称・3D）。d は規格化した距離、band は帯（規格化した単位）、density は濃さ。
 /// 帯がぼかしの幅以下で濃さ 1 なら今の式（smoothstep((1 − d) / (1 − h))）。
-#[doc(hidden)]
-pub fn cover64(d: f64, h: f64, band: f64, density: f64) -> f64 {
+pub(crate) fn cover64(d: f64, h: f64, band: f64, density: f64) -> f64 {
     cover64_floored(d, d, h, band, density)
 }
 
 /// [`cover64`] の、帯の式にだけ下から押さえた距離 `d_band`（[`box_floor`]）を使う形（今の式の画素は d のまま）。
-pub fn cover64_floored(d: f64, d_band: f64, h: f64, band: f64, density: f64) -> f64 {
+pub(crate) fn cover64_floored(d: f64, d_band: f64, h: f64, band: f64, density: f64) -> f64 {
     let soft = 1.0 - h;
     if density == 1.0 && !above(band, soft) {
         if d > 1.0 {
@@ -229,8 +224,7 @@ pub fn cover64_floored(d: f64, d_band: f64, h: f64, band: f64, density: f64) -> 
 
 /// テクセル 1 つの、ダブの座標の枠での大きさ: テクセル → 枠の写し J（2 × 2）の J·Jᵀ の 3 つの値（xx・xy・yy）。2D は単位行列。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct TexelMetric {
+pub(crate) struct TexelMetric {
     pub xx: f64,
     pub xy: f64,
     pub yy: f64,
@@ -244,8 +238,7 @@ impl TexelMetric {
     };
 
     /// J の列（テクセルの x・y の 1 つ分が枠でどれだけか）から。
-    #[doc(hidden)]
-    pub fn from_columns(jx: (f64, f64), jy: (f64, f64)) -> TexelMetric {
+    pub(crate) fn from_columns(jx: (f64, f64), jy: (f64, f64)) -> TexelMetric {
         TexelMetric {
             xx: jx.0 * jx.0 + jy.0 * jy.0,
             xy: jx.0 * jx.1 + jy.0 * jy.1,
@@ -254,8 +247,7 @@ impl TexelMetric {
     }
 
     /// 使える値か（有限で、潰れていない）。
-    #[doc(hidden)]
-    pub fn usable(&self) -> bool {
+    pub(crate) fn usable(&self) -> bool {
         let det = self.xx * self.yy - self.xy * self.xy;
         self.xx.is_finite()
             && self.xy.is_finite()
@@ -266,16 +258,14 @@ impl TexelMetric {
     }
 
     /// 枠の勾配 (gx, gy) の、テクセルの空間での大きさ |Jᵀ·g|。
-    #[doc(hidden)]
-    pub fn gradient(&self, gx: f64, gy: f64) -> f64 {
+    pub(crate) fn gradient(&self, gx: f64, gy: f64) -> f64 {
         (gx * gx * self.xx + 2.0 * gx * gy * self.xy + gy * gy * self.yy)
             .max(0.0)
             .sqrt()
     }
 
     /// 固有値（大きい方、小さい方）: 枠で、テクセル 1 つがいちばん長い・短い向きの長さの 2 乗。
-    #[doc(hidden)]
-    pub fn eigen(&self) -> (f64, f64) {
+    pub(crate) fn eigen(&self) -> (f64, f64) {
         let mean = (self.xx + self.yy) * 0.5;
         let diff = (self.xx - self.yy) * 0.5;
         let r = (diff * diff + self.xy * self.xy).sqrt();
@@ -283,8 +273,7 @@ impl TexelMetric {
     }
 
     /// 枠のベクトル (vx, vy) のテクセルの長さ |J⁻¹·v|。
-    #[doc(hidden)]
-    pub fn texel_length(&self, vx: f64, vy: f64) -> f64 {
+    pub(crate) fn texel_length(&self, vx: f64, vy: f64) -> f64 {
         let det = self.xx * self.yy - self.xy * self.xy;
         // (J·Jᵀ)⁻¹ = [[yy, −xy], [−xy, xx]] / det
         ((vx * vx * self.yy - 2.0 * vx * vy * self.xy + vy * vy * self.xx) / det)
@@ -292,3 +281,4 @@ impl TexelMetric {
             .sqrt()
     }
 }
+

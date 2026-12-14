@@ -98,8 +98,7 @@ pub struct LoadReport {
     pub problems: Vec<Problem>,
 }
 
-#[doc(hidden)]
-pub fn text_of(value: &Value) -> String {
+fn text_of(value: &Value) -> String {
     match value {
         Value::Bool(b) => b.to_string(),
         Value::Int(n) => n.to_string(),
@@ -108,8 +107,7 @@ pub fn text_of(value: &Value) -> String {
     }
 }
 
-#[doc(hidden)]
-pub fn parse_value(field: &Field, text: &str, key: &str) -> Result<Value, StoreError> {
+fn parse_value(field: &Field, text: &str, key: &str) -> Result<Value, StoreError> {
     let bad = || StoreError::BadValue(key.to_owned());
     Ok(match field.kind {
         Kind::Bool => match text {
@@ -326,3 +324,4 @@ pub fn load_all(dir: &Path) -> LoadReport {
     }
     report
 }
+

@@ -35,18 +35,15 @@ use crate::ui::window::HEADER_HEIGHT;
 
 /// ウィンドウの幅。
 pub const WIDTH: f32 = 204.0;
-#[doc(hidden)]
-pub const PAD: f32 = 8.0;
-#[doc(hidden)]
-pub const WHEEL: f32 = WIDTH - 2.0 * PAD;
+const PAD: f32 = 8.0;
+const WHEEL: f32 = WIDTH - 2.0 * PAD;
 const ROW: f32 = 22.0;
 const GAP: f32 = 6.0;
 /// カラーセットの色の 1 マスと間。
 const CELL: f32 = 16.0;
 const CELL_GAP: f32 = 2.0;
 /// カラーセットの色を見せる行の上限（多ければホイールで送る）。
-#[doc(hidden)]
-pub const MAX_SET_ROWS: usize = 4;
+const MAX_SET_ROWS: usize = 4;
 /// カラーセットの名前の行の高さ。
 const SET_NAME: f32 = 16.0;
 /// 16 進とアルファを 1 行に並べるときの 16 進の幅の割合（カラーのパネルと同じ）。
@@ -385,8 +382,7 @@ pub fn hex_of(window: Rect, alpha: bool) -> Rect {
 }
 
 /// アルファのスライダーの場所。
-#[doc(hidden)]
-pub fn alpha_of(window: Rect) -> Rect {
+fn alpha_of(window: Rect) -> Rect {
     let row = value_row(window);
     let hex = hex_of(window, true);
     Rect::from_min_max(pos2(hex.right() + GAP, row.top()), row.max)
@@ -401,15 +397,13 @@ pub fn paint_of(window: Rect) -> Rect {
 }
 
 /// カラーセットの色の列の行数（見せる行の上限まで）と、全部の行数。
-#[doc(hidden)]
-pub fn set_rows(count: usize) -> (usize, usize) {
+fn set_rows(count: usize) -> (usize, usize) {
     let columns = columns(WHEEL);
     let rows = count.div_ceil(columns);
     (rows.min(MAX_SET_ROWS), rows)
 }
 
-#[doc(hidden)]
-pub fn columns(width: f32) -> usize {
+fn columns(width: f32) -> usize {
     (((width + CELL_GAP) / (CELL + CELL_GAP)).floor() as usize).max(1)
 }
 
@@ -422,8 +416,7 @@ fn grid_height(rows: usize) -> f32 {
 }
 
 /// ウィンドウの大きさ（カラーセットの色の数で高さが変わる）。
-#[doc(hidden)]
-pub fn size_for(colors: usize) -> Vec2 {
+fn size_for(colors: usize) -> Vec2 {
     let (shown, _) = set_rows(colors);
     let set = if shown == 0 {
         0.0
@@ -1020,3 +1013,5 @@ fn set_grid(ui: &mut Ui, view: Rect, set: &Palette) -> Option<[u8; 3]> {
     ui.data_mut(|d| d.insert_temp(offset_id, offset));
     chosen
 }
+
+

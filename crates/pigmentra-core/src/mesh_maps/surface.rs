@@ -11,8 +11,7 @@ pub(crate) fn interpolate(values: &[f32], t: usize, u: f64, v: f64) -> [f64; 3] 
         w * values[k + a] as f64 + u * values[k + 3 + a] as f64 + v * values[k + 6 + a] as f64
     })
 }
-#[doc(hidden)]
-pub struct Surface<'a> {
+pub(crate) struct Surface<'a> {
     pub input: &'a MeshBakeInput,
     pub face: Vec<[f32; 3]>,
     pub valid: Vec<bool>,
@@ -119,8 +118,7 @@ pub fn reconstruct_normals(corners: &[f32], crease_degrees: f64) -> super::Resul
     }
     Ok(out)
 }
-#[doc(hidden)]
-pub struct Frames {
+pub(crate) struct Frames {
     t: Vec<f32>,
     b: Vec<f32>,
     n: Vec<f32>,

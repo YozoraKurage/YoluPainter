@@ -11,9 +11,8 @@
 
 mod deform;
 mod demo;
-#[doc(hidden)]
-pub mod influence;
-pub mod merge;
+mod influence;
+mod merge;
 
 pub use demo::{demo_figure, FigureDetail};
 pub use influence::BonePathError;

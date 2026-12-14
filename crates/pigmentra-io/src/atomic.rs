@@ -20,8 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 /// 一時ファイルの通し番号（このプロセスの中で重ならない。.pgt の保存と退避の写しも同じ番号を使う）。
-#[doc(hidden)]
-pub static NEXT: AtomicU64 = AtomicU64::new(0);
+static NEXT: AtomicU64 = AtomicU64::new(0);
 
 /// 書いた一時ファイルの読み戻しを確かめる関数（真なら置き換える）。
 pub type Verify<'a> = &'a dyn Fn(&[u8]) -> bool;
@@ -92,15 +91,13 @@ pub fn replace_with(
 }
 
 /// 置換の差し込み口（試験が共有違反を模す）。
-#[doc(hidden)]
-pub struct Seams<'a> {
-    pub rename: &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>,
-    pub busy: &'a dyn Fn(&io::Error) -> bool,
-    pub sleep: &'a mut dyn FnMut(Duration),
+struct Seams<'a> {
+    rename: &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>,
+    busy: &'a dyn Fn(&io::Error) -> bool,
+    sleep: &'a mut dyn FnMut(Duration),
 }
 
-#[doc(hidden)]
-pub fn replace_with_seams(
+fn replace_with_seams(
     path: &Path,
     opts: &ReplaceOptions<'_>,
     write: impl FnOnce(&mut File) -> io::Result<()>,
@@ -194,8 +191,7 @@ pub const STEM_MAX: usize = 200;
 
 /// 置き先のファイル名から、一時ファイルの名前に入れる幹を作る。[`STEM_MAX`] 以下ならそのまま。長ければ先頭（文字の境目で切る）に
 /// `~` と全体の FNV-1a（16 桁）を付けて [`STEM_MAX`] に収める（同じ先頭を持つ別の長い名前の一時ファイルと取り違えない）。
-#[doc(hidden)]
-pub fn stem(name: &str) -> Cow<'_, str> {
+fn stem(name: &str) -> Cow<'_, str> {
     if name.len() <= STEM_MAX {
         return Cow::Borrowed(name);
     }
@@ -210,8 +206,7 @@ pub fn stem(name: &str) -> Cow<'_, str> {
 }
 
 /// `name`（置き先のファイル名）の一時ファイルの名前（`.{幹}.{pid}-{通し番号}.pending~`。幹は [`STEM_MAX`] まで `name` そのまま）。
-#[doc(hidden)]
-pub fn pending_name(name: &str) -> String {
+pub(crate) fn pending_name(name: &str) -> String {
     format!(
         ".{}.{}-{}.pending~",
         stem(name),
@@ -254,8 +249,7 @@ fn is_serial(s: &str) -> bool {
 /// 権限の不足でも出るが、そのときは待っても通らないだけ（待つのは [`BUSY_BUDGET`] まで）。Unix の `rename` は開いているファイルに
 /// 妨げられないので、やり直さない。
 #[cfg(windows)]
-#[doc(hidden)]
-pub fn is_busy(e: &io::Error) -> bool {
+pub(crate) fn is_busy(e: &io::Error) -> bool {
     matches!(e.raw_os_error(), Some(5 | 32 | 33))
 }
 #[cfg(not(windows))]
@@ -265,12 +259,10 @@ pub(crate) fn is_busy(_: &io::Error) -> bool {
 
 /// やり直しの間に待つ合計の上限。保存は主のスレッドで回るので、長く待つと画面が固まって見える。掴んでいる側はたいてい 1 秒以内に手放す
 /// ので 1.5 秒で諦め、本当の失敗として返す（待ちは 10・20・40…ms と倍にし、300 ms で頭打ち）。
-#[doc(hidden)]
-pub const BUSY_BUDGET: Duration = Duration::from_millis(1500);
+pub(crate) const BUSY_BUDGET: Duration = Duration::from_millis(1500);
 
 /// `op` を、`busy` と言える失敗のあいだ、合計 [`BUSY_BUDGET`] まで待ちながらやり直す。ほかの失敗は待たずに返す。
-#[doc(hidden)]
-pub fn retry_busy<T>(
+pub(crate) fn retry_busy<T>(
     busy: &dyn Fn(&io::Error) -> bool,
     sleep: &mut dyn FnMut(Duration),
     op: impl FnMut() -> io::Result<T>,
@@ -279,8 +271,7 @@ pub fn retry_busy<T>(
 }
 
 /// [`retry_busy`] の、待つ合計の上限を渡す形（待ちを 2 つに分ける置換が使う）。上限まで待って通らなければ、最後の失敗を返す。
-#[doc(hidden)]
-pub fn retry_busy_within<T>(
+pub(crate) fn retry_busy_within<T>(
     budget: Duration,
     busy: &dyn Fn(&io::Error) -> bool,
     sleep: &mut dyn FnMut(Duration),
@@ -300,3 +291,4 @@ pub fn retry_busy_within<T>(
         }
     }
 }
+

@@ -151,10 +151,9 @@ const PIXEL_BYTES: u64 = std::mem::size_of::<SurfacePixel>() as u64;
 
 /// ダブの中心の接平面の枠（単位の右と上。モデルの空間）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct TangentFrame {
-    pub right: DVec3,
-    pub up: DVec3,
+pub(crate) struct TangentFrame {
+    right: DVec3,
+    up: DVec3,
     /// 中心の法線（単位）。
     normal: DVec3,
     /// 上の手がかりが法線と重なるときに、上を向ける側（カメラの前の向き。写しでは写したもの）。
@@ -171,8 +170,7 @@ impl TangentFrame {
 
     /// 上の手がかり up を接平面へ写して上にし、右は上と法線に直交して手がかり right と同じ側。up が接平面とほぼ直交するときは、right を
     /// 接平面へ写して右にし、上は toward の側。
-    #[doc(hidden)]
-    pub fn new(normal: DVec3, up: DVec3, right: DVec3, toward: DVec3) -> Option<TangentFrame> {
+    fn new(normal: DVec3, up: DVec3, right: DVec3, toward: DVec3) -> Option<TangentFrame> {
         let n = unit(normal)?;
         let onto = |v: DVec3| v - n * v.dot(n);
         let hint = onto(up);
@@ -197,8 +195,7 @@ impl TangentFrame {
     }
 
     /// 写しの側の枠（写した上・右・控えの向きを、写しの点の法線の接平面へ）。
-    #[doc(hidden)]
-    pub fn mapped(&self, map: impl Fn(Vec3) -> Vec3, normal: Vec3) -> Option<TangentFrame> {
+    fn mapped(&self, map: impl Fn(Vec3) -> Vec3, normal: Vec3) -> Option<TangentFrame> {
         let m = |d: DVec3| map(d.as_vec3()).as_dvec3();
         TangentFrame::new(normal.as_dvec3(), m(self.up), m(self.right), m(self.toward))
     }
@@ -216,8 +213,7 @@ impl TangentFrame {
     }
 
     /// 展開の座標の y（法線 × 展開の横軸 = 右）を、上の向きに合わせる符号。
-    #[doc(hidden)]
-    pub fn up_sign(&self) -> f64 {
+    fn up_sign(&self) -> f64 {
         if self.normal.cross(self.right).dot(self.up) >= 0.0 {
             1.0
         } else {
@@ -746,8 +742,7 @@ fn weights(p: DVec2, t: [DVec2; 3]) -> Option<DVec3> {
 }
 
 /// 多角形を正方形 [−r, r]² で切る（Sutherland–Hodgman）。
-#[doc(hidden)]
-pub fn clip_to_square(points: &[DVec2; 3], r: f64) -> Vec<DVec2> {
+fn clip_to_square(points: &[DVec2; 3], r: f64) -> Vec<DVec2> {
     let mut poly: Vec<DVec2> = points.to_vec();
     // 半平面 axis · p ≤ r（axis は ±x・±y）
     for (axis, sign) in [(0usize, 1.0f64), (0, -1.0), (1, 1.0), (1, -1.0)] {
@@ -773,8 +768,7 @@ pub fn clip_to_square(points: &[DVec2; 3], r: f64) -> Vec<DVec2> {
 }
 
 /// 線分 a → b のうち、正方形 [−r, r]² に入る部分の割合の区間（入らなければ None。Liang–Barsky）。
-#[doc(hidden)]
-pub fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
+fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
     let d = b - a;
     let (mut t0, mut t1) = (0.0f64, 1.0f64);
     for (p, q) in [
@@ -798,3 +792,4 @@ pub fn segment_in_square(a: DVec2, b: DVec2, r: f64) -> Option<(f64, f64)> {
     }
     (t0 <= t1 && t0.is_finite() && t1.is_finite()).then_some((t0, t1))
 }
+

@@ -79,8 +79,7 @@ impl Islands {
     }
 
     /// この入力から作った索引か（索引は入力を握るので、入力を手放すときに一緒に手放す判断に使う）。
-    #[doc(hidden)]
-    pub fn is_on(&self, input: &Arc<MeshBakeInput>) -> bool {
+    pub(super) fn is_on(&self, input: &Arc<MeshBakeInput>) -> bool {
         Arc::ptr_eq(&self.input, input)
     }
 

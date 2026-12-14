@@ -520,3 +520,4 @@ pub fn remove(app: &mut AppState, what: Remove) {
         Remove::Island(i) => apply(app, HideAction::ShowIsland(i)),
     }
 }
+

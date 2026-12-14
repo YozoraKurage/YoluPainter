@@ -59,8 +59,7 @@ pub const MAX_POST_STRENGTH: f64 = 100.0;
 /// 後補正の強さ 1 あたりの許しの距離（画面の点か文書の画素）。
 const POST_TOLERANCE: f64 = 0.1;
 /// はらい 1（100%）での、筆が進んだ長さ 1 あたりの筆圧の下がり方の上限。
-#[doc(hidden)]
-pub const SWEEP_FALL: f64 = 0.0019;
+const SWEEP_FALL: f64 = 0.0019;
 /// 後補正の折れ線を刻む間隔の上限（呼び手の単位）。
 const POST_PIECE_LENGTH: f64 = 2.0;
 /// 後補正の折れ線を刻む間隔の下限（呼び手の単位）。
@@ -83,8 +82,7 @@ impl PostCorrection {
     }
 
     /// 許しの距離。`screen` は呼び手の単位が画面の点か（3D の面）、偽なら文書の画素（2D のキャンバス）。
-    #[doc(hidden)]
-    pub fn tolerance(&self, screen: bool) -> f64 {
+    pub(crate) fn tolerance(&self, screen: bool) -> f64 {
         let base = self.strength * POST_TOLERANCE;
         let scale = self.view_scale;
         match (self.by_view_scale, screen) {
@@ -97,8 +95,7 @@ impl PostCorrection {
 
 impl StrokeAssist {
     /// 直前の筆の速さ `speed` での糸の長さ（速度による調整が無ければ [`StrokeAssist::stabilizer`] そのもの）。
-    #[doc(hidden)]
-    pub fn stabilizer_length(&self, speed: f64, speed_max: f64) -> f64 {
+    pub(crate) fn stabilizer_length(&self, speed: f64, speed_max: f64) -> f64 {
         match self.stabilizer_speed {
             None => self.stabilizer,
             Some(kind) => {
@@ -121,15 +118,13 @@ impl StrokeAssist {
 
 /// はらいの進み: 直前の筆の点の筆圧（はらいの後）。
 #[derive(Clone, Copy, Debug, Default)]
-#[doc(hidden)]
-pub struct Sweep {
+pub(crate) struct Sweep {
     held: Option<f64>,
 }
 
 impl Sweep {
     /// 筆の点の筆圧（`moved` は直前の筆の点からの距離）。はらいが 0 なら `pressure` のまま（何も計算しない）。
-    #[doc(hidden)]
-    pub fn pressure(&mut self, assist: &StrokeAssist, pressure: f64, moved: f64) -> f64 {
+    pub(crate) fn pressure(&mut self, assist: &StrokeAssist, pressure: f64, moved: f64) -> f64 {
         if assist.sweep <= 0.0 {
             return pressure;
         }
@@ -144,8 +139,7 @@ impl Sweep {
 
 /// 後補正の入力の点（2D と 3D の入力の共通の形）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct PostPoint {
+pub(crate) struct PostPoint {
     pub x: f64,
     pub y: f64,
     pub pressure: f64,
@@ -159,8 +153,7 @@ fn dist(a: &PostPoint, b: &PostPoint) -> f64 {
 }
 
 /// 線分 a→b から点 p までの距離。
-#[doc(hidden)]
-pub fn off_segment(p: &PostPoint, a: &PostPoint, b: &PostPoint) -> f64 {
+fn off_segment(p: &PostPoint, a: &PostPoint, b: &PostPoint) -> f64 {
     let (dx, dy) = (b.x - a.x, b.y - a.y);
     let len2 = dx * dx + dy * dy;
     if len2 <= 0.0 {
@@ -213,8 +206,7 @@ fn tolerances(points: &[PostPoint], tolerance: f64, speed_max: Option<f64>) -> V
 /// 2. 折れ線を等しい間隔で刻み、許しと同じ幅の重み（四則だけの核。`exp` などの libm の関数は OS ごとにバイトがずれるので使わない）でならす（端は点で折り返すので、端の点と、まっすぐな辺はそのまま）。
 ///    折れ線の継ぎ目の折れ（滑らかな曲線を折れ線にした角）は消え、描いた角は許しほどの丸みだけ残る。
 /// 3. 筆圧・時刻・傾き・回転は、元の点を折れ線の上の同じ割合の所へ置いて、その間を直線で補う。
-#[doc(hidden)]
-pub fn smooth(
+pub(crate) fn smooth(
     points: &[PostPoint],
     tolerance: f64,
     speed_max: Option<f64>,
@@ -345,8 +337,7 @@ fn resample(
 
 /// ならしの重み。許しの 3 倍（`reach`）の外で 0 になる、四則だけの核 `(1 − (d / 3σ)²)³`（トライウェイト。標準偏差は σ）。
 /// `exp` などの libm の関数は OS ごとに最後の 1 桁がずれるので使わない（四則と sqrt は IEEE で決まる）。
-#[doc(hidden)]
-pub fn smooth_weight(d: f64, sigma: f64) -> f64 {
+fn smooth_weight(d: f64, sigma: f64) -> f64 {
     let u = d / (3.0 * sigma);
     let rest = 1.0 - u * u;
     if rest <= 0.0 {
@@ -396,8 +387,7 @@ fn blur(line: &[(PostPoint, f64)], step: f64) -> Vec<PostPoint> {
 
 /// 入力の点の列（Shift の直線の角 `breaks` で区切る。値はその角の後の最初の点の番号）を区間ごとに整えた、描き直す入力の列と、区間の終わりで
 /// 角にするか。どの区間も変わらなければ None。区間は、前の区間の最後の点から始める（その点は前の区間が描いたので、描き直しの列には入れない）。
-#[doc(hidden)]
-pub fn plan(
+pub(crate) fn plan(
     points: &[PostPoint],
     breaks: &[usize],
     tolerance: f64,
@@ -440,3 +430,4 @@ pub fn plan(
     }
     changed.then_some(segments)
 }
+

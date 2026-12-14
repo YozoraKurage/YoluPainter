@@ -196,17 +196,16 @@ fn lower_first(text: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
+
 mod catalog;
-#[doc(hidden)]
-pub mod errors;
+mod errors;
 pub mod refusals;
 pub use catalog::{reason_key, Arg, Count};
 pub use errors::{
     brush_import_error, library_io_error, library_known_error, path_error, psd_copy_refusal,
     psd_copy_refusal_tooltip, rebind_error, shelf_io_error,
 };
-#[doc(hidden)]
-pub use errors::{
+pub(crate) use errors::{
     hide_preset_save_error, inactive_effect_reason, pose_preset_save_error, update_failure,
     update_start_failure,
 };

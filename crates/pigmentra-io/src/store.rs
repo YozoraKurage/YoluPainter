@@ -223,8 +223,7 @@ impl SaveTarget {
             },
         )
     }
-    #[doc(hidden)]
-    pub fn save_core(
+    fn save_core(
         &mut self,
         project: &Project,
         keep: BackupKeep,
@@ -385,19 +384,18 @@ impl SaveTarget {
 }
 /// 保存の外との接点。本物は `save_with` が組む。試験が差し込む口は、ロックの使えないファイルシステム・置き換えない移動の使えない
 /// ファイルシステムと外から先に作られる競合・消せない退避・各段での失敗。
-#[doc(hidden)]
-pub struct Seams<'a> {
-    pub try_lock: &'a mut dyn FnMut(&File) -> std::result::Result<(), TryLockError>,
+struct Seams<'a> {
+    try_lock: &'a mut dyn FnMut(&File) -> std::result::Result<(), TryLockError>,
     /// 置き換えない移動（新規の保存先と、退避の最終の名前への移動）。
-    pub move_new: &'a mut dyn FnMut(&Path, &Path) -> io::Result<Moved>,
-    pub remove: &'a mut dyn FnMut(&Path) -> io::Result<()>,
-    pub phase: &'a mut dyn FnMut(&str) -> Result<()>,
+    move_new: &'a mut dyn FnMut(&Path, &Path) -> io::Result<Moved>,
+    remove: &'a mut dyn FnMut(&Path) -> io::Result<()>,
+    phase: &'a mut dyn FnMut(&str) -> Result<()>,
     /// 置き換える移動（既にある保存先の上書き）。試験が、共有違反などの失敗を差し込む。
-    pub rename: &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>,
+    rename: &'a mut dyn FnMut(&Path, &Path) -> io::Result<()>,
     /// 置き換えのやり直しに値する失敗か（本物は Windows の共有違反・アクセス拒否だけ）。
-    pub busy: &'a dyn Fn(&io::Error) -> bool,
+    busy: &'a dyn Fn(&io::Error) -> bool,
     /// やり直しの間の待ち（試験は待たずに記録する）。
-    pub sleep: &'a mut dyn FnMut(Duration),
+    sleep: &'a mut dyn FnMut(Duration),
 }
 fn occupied_reason() -> &'static str {
     "新規保存先が外部で作られました。上書きしません"
@@ -415,8 +413,7 @@ fn check_name(path: &Path) -> Result<()> {
     });
     conflict(ok, "保存先の名前が .pgt で終わっていません")
 }
-#[doc(hidden)]
-pub fn remove_file(path: &Path) -> io::Result<()> {
+fn remove_file(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         // 先に消されていた（同じ目的の別の整理など）なら、消せたのと同じ
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -424,8 +421,7 @@ pub fn remove_file(path: &Path) -> io::Result<()> {
     }
 }
 /// 置き換える移動（保存先が既にあれば置き換える）。
-#[doc(hidden)]
-pub fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
+fn rename_file(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 /// 保存の一時ファイル・ロックを作る開き方に、隠し属性（Windows）を付ける。Windows は先頭の '.' では隠れない。付けたまま `rename` すると
@@ -460,8 +456,7 @@ fn show(_: &Path) -> Result<()> {
 /// 置換が共有違反のとき、自分のハンドルを手放す前に、手放さずに待つ合計（[`BUSY_BUDGET`] の内側）。NTFS では、外のツール（ウイルス対策・
 /// 同期のツール・Unity の取り込み）が掴んでいるのが普通の原因で、自分のハンドルは置換を妨げない。たいていはこの間に手放されるので、
 /// 手放さずに通れば、保存前のプロジェクトの写しは読めたまま残る。
-#[doc(hidden)]
-pub const RELEASE_AFTER: Duration = Duration::from_millis(300);
+const RELEASE_AFTER: Duration = Duration::from_millis(300);
 /// 一時ファイルを保存先へ置き換えて移す。共有違反・アクセス拒否のあいだは短くやり直す（[`retry_busy`]）。[`RELEASE_AFTER`] たっても通ら
 /// ないときだけ、このプロセスが開いている保存先のハンドル（開いた .pgt の位置読み）を手放して、残りの待ちでやり直す: 置き換えの規則が
 /// POSIX でないファイルシステム（FAT・exFAT・一部のネットワーク）は、開いているファイルを置き換えられないので、自分のハンドルが原因の
@@ -748,8 +743,7 @@ fn list_backups(folder: &Path, stem: &str) -> io::Result<Vec<Found>> {
 /// 新しい退避の名前 `<名前>-<UTC の時刻（ミリ秒）>.pgt`。すでにある退避と並べたとき必ず最後（最新）になるようにする:
 /// 同じ時刻の版があればいちばん多い下線より 1 つ多い下線を付け、時計が戻っていてもいちばん新しい版の時刻に下線を足す
 /// （整理で古い版を消した後に同じ名前を使い直したり、新しい版が古い版より前に並んだりしない）。
-#[doc(hidden)]
-pub fn backup_name(folder: &Path, stem: &str, now: SystemTime) -> io::Result<String> {
+fn backup_name(folder: &Path, stem: &str, now: SystemTime) -> io::Result<String> {
     let now = stamp_of(now);
     let latest = list_backups(folder, stem)?
         .into_iter()
@@ -765,8 +759,7 @@ pub fn backup_name(folder: &Path, stem: &str, now: SystemTime) -> io::Result<Str
     ))
 }
 /// `yyyyMMddTHHmmssfffZ`（UTC）。
-#[doc(hidden)]
-pub fn stamp_of(time: SystemTime) -> String {
+fn stamp_of(time: SystemTime) -> String {
     let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
     let (days, secs) = ((since.as_secs() / 86_400) as i64, since.as_secs() % 86_400);
     // 暦（グレゴリオ暦の、1970-01-01 からの日数から年月日へ）
@@ -788,8 +781,7 @@ pub fn stamp_of(time: SystemTime) -> String {
     )
 }
 /// 保持数を超えた古い退避を消す（新しい順に、今回の退避を除いて `keep - 1` 件を残す）。消せなかったものと理由を返す。
-#[doc(hidden)]
-pub fn prune(
+fn prune(
     stem: &str,
     keep: u32,
     just_made: &Path,
@@ -819,8 +811,7 @@ pub fn prune(
 }
 /// 置き換えない移動の結果。
 #[derive(Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Moved {
+enum Moved {
     Done,
     /// 移動先に何かがある（何も変えていない）。
     Occupied,
@@ -834,8 +825,7 @@ pub enum Moved {
 /// （どちらも、ある名前を作らずに断る）。Windows は `MoveFileExW` を置き換えのフラグなしで呼ぶ。どれも使えない
 /// ファイルシステムは `Unsupported`（呼ぶ側が確かめ直して移す）。
 #[cfg(unix)]
-#[doc(hidden)]
-pub fn move_without_replacing(from: &Path, to: &Path) -> io::Result<Moved> {
+fn move_without_replacing(from: &Path, to: &Path) -> io::Result<Moved> {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     match rename_noreplace(from, to) {
         Ok(()) => return Ok(Moved::Done),
@@ -910,8 +900,7 @@ fn rename_noreplace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 #[cfg(windows)]
-#[doc(hidden)]
-pub fn move_without_replacing(from: &Path, to: &Path) -> io::Result<Moved> {
+fn move_without_replacing(from: &Path, to: &Path) -> io::Result<Moved> {
     #[link(name = "kernel32")]
     extern "system" {
         fn MoveFileExW(existing: *const u16, new: *const u16, flags: u32) -> i32;
@@ -985,8 +974,7 @@ fn read_target(path: &Path) -> Result<FileStamp> {
     }
 }
 /// ファイルの印（SHA-256・長さ・更新時刻）を、流して数える（ファイル全体をメモリに読まない）。
-#[doc(hidden)]
-pub fn read_stamp(path: &Path) -> Result<FileStamp> {
+fn read_stamp(path: &Path) -> Result<FileStamp> {
     let metadata = fs::symlink_metadata(path)?;
     check(
         metadata.is_file() && !metadata.file_type().is_symlink(),
@@ -1031,8 +1019,7 @@ impl Drop for Pending {
 }
 /// 保存のロック。「ロックのファイルがあるか」ではなく、開いたハンドルが OS の排他ロックを持っているかで決める。
 /// 保存の途中でクラッシュして残ったファイルは誰も持っていないので次の保存の邪魔にならず、終わると消える。
-#[doc(hidden)]
-pub struct SaveLock {
+struct SaveLock {
     path: PathBuf,
     file: Option<File>,
     /// OS の排他ロックを実際に持っている（ロックの使えないファイルシステムでは持たずに続けるので false）。
@@ -1041,15 +1028,9 @@ pub struct SaveLock {
 /// 取る間に他の保存がロックのファイルを消して作り直した場合にやり直す回数（超えたら衝突として断る）。
 const LOCK_ATTEMPTS: usize = 8;
 impl SaveLock {
-    /// 本物の `try_lock` で取る（保存は `save_locking` が `acquire_with` を通る。ここは試験の入口）。
-    #[doc(hidden)]
-    pub fn acquire(path: PathBuf) -> Result<Self> {
-        Self::acquire_with(path, File::try_lock, |_| {})
-    }
     /// `try_lock` は排他ロックを取る操作（試験が、ロックの使えないファイルシステムを差し込む口）。`locked` は排他ロックを取った
     /// 直後（パスが同じファイルを指すかの確認の前）に試行の番号で呼ばれる。試験が競合を作る口。
-    #[doc(hidden)]
-    pub fn acquire_with(
+    fn acquire_with(
         path: PathBuf,
         mut try_lock: impl FnMut(&File) -> std::result::Result<(), TryLockError>,
         mut locked: impl FnMut(usize),
@@ -1144,3 +1125,4 @@ fn names_the_same_file(file: &File, path: &Path) -> bool {
 fn names_the_same_file(_: &File, _: &Path) -> bool {
     true
 }
+

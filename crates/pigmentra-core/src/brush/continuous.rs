@@ -13,8 +13,7 @@ pub const MAX_CONTINUOUS_PER_INPUT: u32 = 60;
 
 /// 連続吹き付けの時計（最後にダブを置いた時刻）。まだ入力を受けていなければ None。
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-#[doc(hidden)]
-pub struct ContinuousClock {
+pub(crate) struct ContinuousClock {
     last: Option<f64>,
 }
 
@@ -25,8 +24,7 @@ impl ContinuousClock {
     }
 
     /// 時刻 `time` の入力を受けた後に置く、時刻のダブの数。`placed` はこの入力で距離のダブを並べたか（並べたら時計を今へ合わせて 0）。
-    #[doc(hidden)]
-    pub fn due(&mut self, time: f64, placed: bool) -> u32 {
+    pub(crate) fn due(&mut self, time: f64, placed: bool) -> u32 {
         let Some(last) = self.last.filter(|_| !placed) else {
             self.last = Some(self.last.map_or(time, |l| l.max(time)));
             return 0;
@@ -86,3 +84,4 @@ impl StrokeState {
         Ok(any)
     }
 }
+

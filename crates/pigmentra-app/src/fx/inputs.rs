@@ -364,8 +364,7 @@ impl AppState {
 
     /// 文書の画像として渡すもの（文書が指している棚の画像と、頼まれた画像、入力待ちのセットが指していた画像）を復号する
     /// （済んでいて中身が同じなら何もしない）。持っている画素の合計が上限を超える画像は、理由つきで断る。
-    #[doc(hidden)]
-    pub fn refresh_effect_images(&mut self) {
+    fn refresh_effect_images(&mut self) {
         let mut pointed: HashSet<ImageId> = HashSet::new();
         for i in 0..self.session.sets.len() {
             if self
@@ -714,8 +713,7 @@ impl AppState {
     /// 読むだけにしていたセットの正本を core の文書にして、入力をそろえてみる。そろえば文書を入れ替えて編集できるようにする。
     /// 正本は開くときと同じ予算（`budget`: レイヤーの画素に許すバイト数）で変換する。変換できなければ（予算を超えるなど）、理由を
     /// 読むだけの理由と状態の帯へ出して false（同じ予算のうちは試し直さない）。
-    #[doc(hidden)]
-    pub fn unlock_set(
+    fn unlock_set(
         &mut self,
         index: usize,
         input: Option<&MeshBakeInput>,
@@ -793,8 +791,7 @@ impl AppState {
     }
 
     /// セットの文書を入れ替える（今のセットなら画面の文書。選んでいるレイヤー・選択の状態は新しい文書に合わせる）。
-    #[doc(hidden)]
-    pub fn put_set_doc(&mut self, index: usize, doc: Document) {
+    fn put_set_doc(&mut self, index: usize, doc: Document) {
         self.eyedrop.sample_cache = None;
         if index == self.session.sets.current_index() {
             // 同じ文書を編集できるようにするだけで大きさは変わらないので、表示は今のまま
@@ -895,3 +892,4 @@ impl AppState {
 fn image_key(resource: &pigmentra_io::Resource) -> String {
     format!("{}:{}", resource.content, space_of(resource).0)
 }
+

@@ -71,8 +71,7 @@ pub struct Invocation {
     pub action: Action,
 }
 
-#[doc(hidden)]
-pub fn usage_error(ja: impl Into<String>, en: impl Into<String>) -> OpError {
+fn usage_error(ja: impl Into<String>, en: impl Into<String>) -> OpError {
     OpError::invalid_request(ja, en)
 }
 
@@ -389,8 +388,7 @@ fn follow<'a>(root: &'a Value, mut node: &'a Value) -> &'a Value {
 }
 
 /// `anyOf`・`oneOf` の「null 以外が 1 つだけ」を、その 1 つとして見る（`Option<T>`）。
-#[doc(hidden)]
-pub fn effective<'a>(root: &'a Value, node: &'a Value) -> &'a Value {
+fn effective<'a>(root: &'a Value, node: &'a Value) -> &'a Value {
     let node = follow(root, node);
     for key in ["anyOf", "oneOf"] {
         if let Some(members) = node.get(key).and_then(Value::as_array) {
@@ -630,3 +628,4 @@ fn insert_path(
     }
     Ok(())
 }
+

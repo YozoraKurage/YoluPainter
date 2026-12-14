@@ -29,8 +29,7 @@ use super::super::short_text;
 use super::{c2f, material};
 
 /// SQLite のファイルの先頭の署名。
-#[doc(hidden)]
-pub const SIGNATURE: &[u8] = b"SQLite format 3\0";
+const SIGNATURE: &[u8] = b"SQLite format 3\0";
 /// 署名が先頭にないとき、署名を探す範囲（バイト）。
 const SEARCH: usize = 4096;
 
@@ -43,8 +42,7 @@ const TIME_LIMIT: Duration = Duration::from_secs(30);
 
 /// 読み取りの上限（命令を確かめた回数・SQL の中の時間）。試験で小さくして踏む。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct Limits {
+pub(super) struct Limits {
     pub calls: u32,
     pub time: Duration,
 }
@@ -142,8 +140,7 @@ const MAX_COLUMNS: usize = 4096;
 
 /// 読んだ値 1 つ。
 #[derive(Clone, Debug, PartialEq)]
-#[doc(hidden)]
-pub enum Cell {
+pub(super) enum Cell {
     Null,
     Int(i64),
     Real(f64),
@@ -188,8 +185,7 @@ impl Cell {
 
 /// `Variant` の 1 行（列の名前は小文字）。
 #[derive(Debug, Default)]
-#[doc(hidden)]
-pub struct Row {
+pub(super) struct Row {
     cells: HashMap<String, Cell>,
 }
 
@@ -221,18 +217,10 @@ impl Row {
     }
 }
 
-impl Row {
-    /// 試験用: 列を 1 つ足した行。
-    pub fn with(mut self, name: &str, cell: Cell) -> Row {
-        self.cells.insert(name.to_string(), cell);
-        self
-    }
-}
 
 /// `Node` の 1 行。
 #[derive(Debug)]
-#[doc(hidden)]
-pub struct Node {
+pub(super) struct Node {
     pub name: String,
     /// 現在の設定の `Variant` の番号と、既定の設定の番号（0 は無い）。
     pub variant: i64,
@@ -240,8 +228,7 @@ pub struct Node {
 }
 
 /// `MaterialFile` の 1 行から取り出したもの。
-#[doc(hidden)]
-pub struct Material {
+pub(super) struct Material {
     /// 行の順（`_PW_ID` が数ならその値）。
     pub order: i64,
     /// 参照と突き合わせるための文字列（行の文字列の列。小文字・場所と拡張子を落とす前のもの）。
@@ -253,9 +240,8 @@ pub struct Material {
     pub kind: Option<material::Kind>,
 }
 
-#[doc(hidden)]
-pub struct Database {
-    pub conn: Connection,
+pub(super) struct Database {
+    conn: Connection,
     meter: Arc<Meter>,
 }
 
@@ -612,8 +598,7 @@ struct Column {
 }
 
 /// `Variant` を番号で引く（準備した 1 つの文を使い回す）。
-#[doc(hidden)]
-pub struct Variants<'conn> {
+pub(super) struct Variants<'conn> {
     stmt: Statement<'conn>,
     meter: &'conn Meter,
 }
@@ -647,3 +632,4 @@ impl Variants<'_> {
         Ok(Some(Row { cells }))
     }
 }
+

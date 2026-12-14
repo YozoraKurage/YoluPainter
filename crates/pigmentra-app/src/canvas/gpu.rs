@@ -110,8 +110,7 @@ pub struct Failure {
 }
 
 impl Failure {
-    #[doc(hidden)]
-    pub fn new(kind: FailureKind, detail: impl Into<String>) -> Failure {
+    fn new(kind: FailureKind, detail: impl Into<String>) -> Failure {
         Failure {
             kind,
             detail: detail.into(),
@@ -337,8 +336,7 @@ impl GpuCanvas {
         None
     }
 
-    #[doc(hidden)]
-    pub fn options(budget: u64) -> ResidentOptions {
+    fn options(budget: u64) -> ResidentOptions {
         ResidentOptions {
             resident_budget_bytes: budget,
             // 表示を読み戻さない（読み戻しの予算は使わない）
@@ -443,8 +441,7 @@ impl GpuCanvas {
     }
 
     /// 合成の失敗の種類（表示のテクスチャの上限を超える文書か、それ以外の実行の失敗か）。
-    #[doc(hidden)]
-    pub fn failure_kind(doc: &Document, max_texture_dimension: u32) -> FailureKind {
+    fn failure_kind(doc: &Document, max_texture_dimension: u32) -> FailureKind {
         if doc.width() > max_texture_dimension || doc.height() > max_texture_dimension {
             FailureKind::TextureLimit
         } else {
@@ -535,3 +532,4 @@ impl Drop for GpuCanvas {
         self.release();
     }
 }
+

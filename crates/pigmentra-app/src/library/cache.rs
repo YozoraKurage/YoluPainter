@@ -20,27 +20,23 @@ pub const MAX_BYTES: u64 = 64 * 1024 * 1024;
 /// 1 枚の大きさの上限（バイト。これを超える絵は覚えない）。
 pub const MAX_ENTRY_BYTES: usize = 256 * 1024;
 /// 説明の長さの上限（バイト）。
-#[doc(hidden)]
-pub const MAX_INFO: usize = 2048;
+const MAX_INFO: usize = 2048;
 /// 絵の 1 辺の上限（画素。サムネイルはこれより小さい）。
-#[doc(hidden)]
-pub const MAX_SIDE: u32 = 256;
+const MAX_SIDE: u32 = 256;
 const MAGIC: &[u8; 4] = b"PGTH";
 const VERSION: u8 = 1;
 const EXTENSION: &str = "thumb";
 /// 使っているのに触った時刻を更新しない間隔（頻繁な書き込みを避ける）。
 const TOUCH_AFTER: Duration = Duration::from_secs(3600);
 /// 一時ファイルが残っていたら消すまでの時間。
-#[doc(hidden)]
-pub const TEMP_LIFETIME: Duration = Duration::from_secs(3600);
+const TEMP_LIFETIME: Duration = Duration::from_secs(3600);
 /// 整理を走らせる書き込みの間隔（最初の書き込みでも走る）。書き込みのたびには走らせない（フォルダを毎回読まない）ので、上限は
 /// 書き込みのあいだ、この回数 − 1 枚ぶんまで超えうる。
-#[doc(hidden)]
-pub const TRIM_EVERY: usize = 64;
+const TRIM_EVERY: usize = 64;
 
 /// 利用者のキャッシュのフォルダ（Windows は `LOCALAPPDATA`、Mac は `~/Library/Caches`、そのほかは `XDG_CACHE_HOME` か `~/.cache`）。
 /// 環境変数が絶対パスでなければ使わない（相対パスのキャッシュを作業フォルダの中に作らない）。
-pub fn cache_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+fn cache_base(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let absolute = |key| env(key).filter(|p| p.is_absolute());
     match os {
         "windows" => absolute("LOCALAPPDATA"),
@@ -304,3 +300,4 @@ fn decode(bytes: &[u8]) -> Option<Cached> {
         rgba,
     })
 }
+

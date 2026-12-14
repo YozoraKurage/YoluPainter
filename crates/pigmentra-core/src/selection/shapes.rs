@@ -290,27 +290,24 @@ impl SelectionMask {
 }
 
 /// 走査線の塗りつぶしの結果。
-#[doc(hidden)]
-pub struct Filled {
-    pub selected: Bits,
+struct Filled {
+    selected: Bits,
     /// 選ばれた画素の外接の箱（x0, y0, x1, y1。右と上は含まない）。
     bounds: (i64, i64, i64, i64),
     /// 待ちの連の数の最大（試験が見積もりの上限と比べる）。
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-    pub peak_pending: usize,
+    #[allow(dead_code)]
+    peak_pending: usize,
 }
 
 /// 待ちの連（印は付けたが、上下の行をまだ見ていない連）の数の上限。連は行の中の合う画素の最大の並びで、横に隣り合う 2 つの連の
 /// 間には合わない画素が 1 つ以上あるので、1 行に (幅 + 1) / 2 本まで。
-#[doc(hidden)]
-pub fn max_pending_runs(width: usize, height: usize) -> u128 {
+fn max_pending_runs(width: usize, height: usize) -> u128 {
     width.div_ceil(2) as u128 * height as u128
 }
 
 /// つながる自動選択の作業の場所の見積もり（バイト）: 選んだ印（1 画素 1 ビット）・タイルごとの合うかの印（全タイルを読む最悪）・
 /// タイル 1 枚の読み込み・待ちの連の列の最悪。
-#[doc(hidden)]
-pub fn contiguous_bytes(width: u32, height: u32, tile_size: u32) -> u128 {
+fn contiguous_bytes(width: u32, height: u32, tile_size: u32) -> u128 {
     let tiles = width.div_ceil(tile_size) as u128 * height.div_ceil(tile_size) as u128;
     let ts = tile_size as u128;
     (width as u128 * height as u128).div_ceil(8)
@@ -320,8 +317,7 @@ pub fn contiguous_bytes(width: u32, height: u32, tile_size: u32) -> u128 {
 }
 
 /// 待ちの連の列（連の左端の画素の番号を u32 で）の最悪のバイト数。倍々に確保するので 2 倍で見る。
-#[doc(hidden)]
-pub fn pending_bytes(width: usize, height: usize) -> u128 {
+fn pending_bytes(width: usize, height: usize) -> u128 {
     max_pending_runs(width, height) * std::mem::size_of::<u32>() as u128 * 2
 }
 
@@ -329,8 +325,7 @@ pub fn pending_bytes(width: usize, height: usize) -> u128 {
 /// 取り出してから見る。印を付けた連は二度と見つからないので、どの連も 1 度しか入らず、列は max_pending_runs を超えない
 /// （入れるのは連の左端の画素の番号だけで、取り出すときに印のついた並びの右端を数え直す）。画素の番号は、キャンバスが 32768² までなので
 /// u32 に収まる。
-#[doc(hidden)]
-pub fn fill_contiguous<F: Fn(Rgba8) -> bool>(
+fn fill_contiguous<F: Fn(Rgba8) -> bool>(
     reader: &Reference,
     matches: &F,
     width: usize,
@@ -413,11 +408,10 @@ impl<F: Fn(Rgba8) -> bool> Flood<'_, F> {
 }
 
 /// 自動選択の基準（レイヤーの画素か、チャンネルの合成）。
-#[doc(hidden)]
-pub struct Reference<'a> {
-    pub doc: &'a Document,
-    pub layer: Option<&'a Layer>,
-    pub channel: Channel,
+struct Reference<'a> {
+    doc: &'a Document,
+    layer: Option<&'a Layer>,
+    channel: Channel,
 }
 
 impl Reference<'_> {
@@ -543,15 +537,13 @@ where
 }
 
 /// 画素ごとの印（ビットの並び）。
-#[doc(hidden)]
-pub struct Bits(Vec<u64>);
+struct Bits(Vec<u64>);
 impl Bits {
     fn new(n: usize) -> Bits {
         Bits(vec![0; n.div_ceil(64)])
     }
     #[inline]
-    #[doc(hidden)]
-    pub fn get(&self, i: usize) -> bool {
+    fn get(&self, i: usize) -> bool {
         self.0[i >> 6] >> (i & 63) & 1 != 0
     }
     #[inline]
@@ -590,3 +582,4 @@ impl<F: Fn(Rgba8) -> bool> MatchTiles<'_, F> {
         Ok(r)
     }
 }
+

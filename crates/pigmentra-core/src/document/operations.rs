@@ -6,8 +6,7 @@ use crate::{CoreError, Layer, LayerId, NormalSettings, TileCoord};
 
 /// 交換が合成を変え得る範囲。変化の記録（`changed_tiles`）の印を、交換の前後の両方で付ける範囲を決める。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub enum Dirty {
+pub(crate) enum Dirty {
     /// 全レイヤー（寸法が変わるなど、どのレイヤーも変わり得る）。
     All,
     /// このレイヤー（グループなら中身ごと）。空なら合成は変わらない（ロックだけの変更）。レイヤーの出入りや並びで下地が変わるクリッピングの
@@ -21,8 +20,7 @@ impl Dirty {
 
 /// 準備用の文書から本物の文書へ交換する状態。交換するのはここに書いた分だけで、どれを交換しないかは
 /// [`Document::edit_copy`] と [`State::take`] の網羅した分解に理由がある（`Document` に項目が増えるとコンパイルが落ちる）。
-#[doc(hidden)]
-pub struct State {
+pub(crate) struct State {
     layers: Vec<Layer>,
     width: u32,
     height: u32,

@@ -165,8 +165,7 @@ const SRGB_TO_LINEAR: [u64; 256] = [
     0x3fef2676bcd69ade, 0x3fef6e98b4c51466, 0x3fefb71bbec33ab2, 0x3ff0000000000000,
 ];
 
-#[doc(hidden)]
-pub fn to_linear(byte: u8) -> f64 {
+pub(crate) fn to_linear(byte: u8) -> f64 {
     f64::from_bits(SRGB_TO_LINEAR[byte as usize])
 }
 
@@ -200,8 +199,7 @@ const CBRT_STEPS: usize = 4;
 
 /// 0 以上の x の立方根（+ − × ÷ だけ）。8 倍・1/8 倍（立方根は 2 倍・1/2 倍。どれも丸めの無い演算）で [1/8, 1] へ寄せ、ニュートン法を 4 回。
 /// 画素ごとに呼ぶ範囲（`to_srgb` の 0.0031308〜1）では寄せは 2 回までで、レーンの式（[`cbrt_lanes`]）と同じ値になる。
-#[doc(hidden)]
-pub fn cbrt(x: f64) -> f64 {
+fn cbrt(x: f64) -> f64 {
     if x <= 0. {
         return 0.;
     }
@@ -223,8 +221,7 @@ pub fn cbrt(x: f64) -> f64 {
 }
 
 /// 線形の光（0〜1 の外は収める）から sRGB の 0〜255 の実数。`c^(1/2.4) = c^(5/12) = r·√√r`（r = ∛c）。
-#[doc(hidden)]
-pub fn to_srgb(linear: f64) -> f64 {
+pub(crate) fn to_srgb(linear: f64) -> f64 {
     let c = clamp01(linear);
     let v = if c <= 0.003_130_8 {
         c * 12.92
@@ -236,8 +233,7 @@ pub fn to_srgb(linear: f64) -> f64 {
 }
 
 /// 線形の sRGB から Oklab（L, a, b）。
-#[doc(hidden)]
-pub fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
+pub(crate) fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
     let l = cbrt(0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b);
     let m = cbrt(0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b);
     let s = cbrt(0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b);
@@ -249,8 +245,7 @@ pub fn linear_to_oklab([r, g, b]: [f64; 3]) -> [f64; 3] {
 }
 
 /// Oklab から線形の sRGB（範囲の外も出る）。
-#[doc(hidden)]
-pub fn oklab_to_linear([lightness, a, b]: [f64; 3]) -> [f64; 3] {
+pub(crate) fn oklab_to_linear([lightness, a, b]: [f64; 3]) -> [f64; 3] {
     let cube = |v: f64| v * v * v;
     let l = cube(lightness + 0.396_337_777_4 * a + 0.215_803_757_3 * b);
     let m = cube(lightness - 0.105_561_345_8 * a - 0.063_854_172_8 * b);
@@ -269,8 +264,7 @@ fn chroma(a: f64, b: f64) -> f64 {
 
 /// 色の分岐点の色を、混色の式が読む形に前もって直したもの（分岐点ごとに 1 度。画素ごとには計算しない）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct StopColor {
+pub(crate) struct StopColor {
     /// sRGB の値（0〜255）。
     pub srgb: [f64; 3],
     /// 線形の光。
@@ -281,8 +275,7 @@ pub struct StopColor {
 }
 
 impl StopColor {
-    #[doc(hidden)]
-    pub fn new(c: Rgba8) -> Self {
+    pub(crate) fn new(c: Rgba8) -> Self {
         let linear = [to_linear(c.r), to_linear(c.g), to_linear(c.b)];
         let oklab = linear_to_oklab(linear);
         StopColor {
@@ -296,8 +289,7 @@ impl StopColor {
 
 /// 色 `a`（重み 0）から `b`（重み 1）へ、重み `t` の所の色（R・G・B を 0〜255 の実数で。丸めは呼び手）。
 /// `Standard` は昔のままの sRGB の値の線形補間。両端（t ≤ 0・t ≥ 1）は、どの混ぜ方でも端の色そのもの。
-#[doc(hidden)]
-pub fn mix(
+pub(crate) fn mix(
     a: &StopColor,
     b: &StopColor,
     t: f64,
@@ -335,8 +327,7 @@ pub fn mix(
 /// N 本のレーンの分岐点の色（レーンごとに別の区間の端でよい）。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[derive(Clone, Copy)]
-#[doc(hidden)]
-pub struct StopLanes<V: Lanes> {
+pub(crate) struct StopLanes<V: Lanes> {
     pub srgb: [V::F; 3],
     pub linear: [V::F; 3],
     pub oklab: [V::F; 3],
@@ -399,8 +390,7 @@ unsafe fn cbrt_lanes<V: Lanes>(x: V::F) -> V::F {
 /// [`to_srgb`] の N 本ぶん。
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn to_srgb_lanes<V: Lanes>(linear: V::F) -> V::F {
+unsafe fn to_srgb_lanes<V: Lanes>(linear: V::F) -> V::F {
     let c = simd::clamp01::<V>(linear);
     // 0 の立方根の側（捨てる側）でニュートン法の割り算が 0 にならないよう、捨てる側の値は 1 にしておく
     let low = V::le(c, V::splat(0.003_130_8));
@@ -437,8 +427,7 @@ unsafe fn lerp3<V: Lanes>(p: [V::F; 3], q: [V::F; 3], t: V::F) -> [V::F; 3] {
 /// `v·v·v`（左から）
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub unsafe fn cube<V: Lanes>(v: V::F) -> V::F {
+unsafe fn cube<V: Lanes>(v: V::F) -> V::F {
     V::mul(V::mul(v, v), v)
 }
 
@@ -537,8 +526,7 @@ unsafe fn mix_curved_lanes<V: Lanes>(
 /// 重い式の写しを道ごとに 1 つ（AVX2・SSE4.1・NEON）にとどめる。入口は `inline(never)` で、`V::F`・[`StopLanes`] は参照・メモリ渡しになる
 /// （1 回の呼びの手間は、中の `to_srgb` の冪 3〜6 回に比べて小さい）。
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
-#[doc(hidden)]
-pub trait MixLanes: Lanes {
+pub(crate) trait MixLanes: Lanes {
     /// [`mix_curved_lanes`]。
     ///
     /// # Safety
@@ -635,8 +623,7 @@ impl MixLanes for simd::Neon {
 #[inline(always)]
 #[cfg(any(target_arch = "x86_64", target_arch = "aarch64"))]
 #[allow(clippy::needless_range_loop)] // 3 つの並び（端の色）を同じ番号で読む
-#[doc(hidden)]
-pub unsafe fn mix_lanes<V: MixLanes>(
+pub(crate) unsafe fn mix_lanes<V: MixLanes>(
     a: &StopLanes<V>,
     b: &StopLanes<V>,
     t: V::F,
@@ -656,3 +643,4 @@ pub unsafe fn mix_lanes<V: MixLanes>(
     }
     out
 }
+

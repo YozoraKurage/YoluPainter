@@ -12,10 +12,9 @@ use crate::ui::widgets as w;
 pub const BLOCK_WIDTH: f32 = 34.0;
 pub const BLOCK_HEIGHT: f32 = 42.0;
 /// 帯の下の端から組までの余白。
-#[doc(hidden)]
-pub const BOTTOM_GAP: f32 = 6.0;
+const BOTTOM_GAP: f32 = 6.0;
 /// 組の上と最後のツールの間に空ける高さ。
-pub const TOP_GAP: f32 = 4.0;
+const TOP_GAP: f32 = 4.0;
 
 /// 2 枚の組が帯の下の端に付くとき、ツールのボタンの並びから先に取っておく高さ。
 pub fn reserved_height() -> f32 {
@@ -134,3 +133,4 @@ pub fn default_tip(lang: crate::lang::Lang, mode: crate::mode::EditorMode) -> St
         &[crate::shortcuts::key_in("color.default", mode)],
     )
 }
+

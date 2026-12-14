@@ -22,8 +22,7 @@ pub const VIEW_RING_RADIUS: f32 = 80.0;
 /// 輪を掴める距離（点）。
 pub const PICK_DISTANCE: f32 = 7.0;
 const SEGMENTS: usize = 64;
-#[doc(hidden)]
-pub const SNAP_DEGREES: f32 = 5.0;
+const SNAP_DEGREES: f32 = 5.0;
 
 /// 輪の色（X・Y・Z・画面）。
 pub const AXIS_COLORS: [Color32; 4] = [
@@ -43,7 +42,7 @@ pub struct GizmoDrag {
     axis_world: Vec3,
     /// 掴んだ点での回転の向き（画面の単位の向き）と、1 ラジアンあたりの画素。
     tangent: Vec2,
-    pub pixels_per_radian: f32,
+    pixels_per_radian: f32,
     start_pointer: Vec2,
     start: Pose,
     world: Vec<Mat4>,
@@ -137,8 +136,7 @@ fn local(rect: Rect, p: Pos2) -> Vec2 {
     Vec2::new(p.x - rect.left(), p.y - rect.top())
 }
 
-#[doc(hidden)]
-pub fn camera_view(app: &AppState, rect: Rect) -> CameraView {
+fn camera_view(app: &AppState, rect: Rect) -> CameraView {
     app.view3d.view.camera.view(rect.width(), rect.height())
 }
 
@@ -157,8 +155,7 @@ pub fn current_rings(app: &AppState, rect: Rect) -> Option<Rings> {
 /// 軸 × 中心からの向き（長さは半径なので、ε 進むと ε ラジアン）。それを画面へ写す。輪が真横を向いていて、掴んだ点が奥行きの
 /// 向きへ動く（画面ではほとんど動かない）ときは、中心を囲む向き（中心からポインタへの向きに直交する向き）と、中心からポインタ
 /// までの画素で代える。
-#[doc(hidden)]
-pub fn grab_motion(
+fn grab_motion(
     view: &CameraView,
     axis: Vec3,
     center: Vec3,
@@ -368,3 +365,4 @@ pub fn draw(ui: &Ui, app: &mut AppState, rect: Rect, hover: Option<Pos2>) {
     }
     painter.circle_filled(to(r.center_screen), 3.5, ACTIVE);
 }
+

@@ -363,13 +363,12 @@ fn scope_buttons(
 }
 
 /// X・Y の欄の範囲 `((x の最小, 最大), (y の最小, 最大))`。普通の点はキャンバスの中。
-#[doc(hidden)]
-pub fn canvas_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
+fn canvas_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
     ((0.0, size.0 as f32), (0.0, size.1 as f32))
 }
 
 /// パースの消失点は、キャンバスの外に置くことが多いので、キャンバスの大きさだけ外まで（−大きさ〜2×大きさ）。
-pub fn vanishing_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
+fn vanishing_ranges(size: (u32, u32)) -> ((f32, f32), (f32, f32)) {
     let (w, h) = (size.0 as f32, size.1 as f32);
     ((-w, 2.0 * w), (-h, 2.0 * h))
 }
@@ -782,3 +781,4 @@ fn center_buttons(
         }
     }
 }
+

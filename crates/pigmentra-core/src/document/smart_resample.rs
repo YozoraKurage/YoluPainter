@@ -3,8 +3,7 @@ use crate::{
     surface::{Growth, Tile},
     CoreError, Rgba8, Surface, TileCoord,
 };
-#[doc(hidden)]
-pub fn axis(source: u32, target: u32, how: SmartResampling) -> Vec<Vec<(u32, f64)>> {
+fn axis(source: u32, target: u32, how: SmartResampling) -> Vec<Vec<(u32, f64)>> {
     let (s, t) = (source as i64, target as i64);
     (0..t)
         .map(|i| match how {
@@ -36,8 +35,7 @@ pub fn axis(source: u32, target: u32, how: SmartResampling) -> Vec<Vec<(u32, f64
         })
         .collect()
 }
-#[doc(hidden)]
-pub fn pixel(
+fn pixel(
     source: &Surface,
     xs: &[(u32, f64)],
     ys: &[(u32, f64)],
@@ -154,8 +152,7 @@ fn reads(source: &Surface, xs: (u32, u32), ys: (u32, u32)) -> Reads {
     }
 }
 #[allow(clippy::too_many_arguments)]
-#[doc(hidden)]
-pub fn surface(
+pub(super) fn surface(
     source: &Surface,
     w: u32,
     h: u32,

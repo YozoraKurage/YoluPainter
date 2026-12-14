@@ -19,8 +19,7 @@ pub fn staging_dir() -> Option<PathBuf> {
     })
 }
 
-#[doc(hidden)]
-pub fn staging_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+fn staging_for(os: &str, env: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let absolute = |key: &str| env(key).filter(|p| p.is_absolute());
     let base = match os {
         "windows" => absolute("LOCALAPPDATA")?,
@@ -48,8 +47,7 @@ pub fn another_instance_running() -> bool {
 }
 
 /// `processes`（番号と実行ファイルのパス。パスが分からない物は None）に、自分（`own`）以外で `exe` を動かしている物があるか。
-#[doc(hidden)]
-pub fn runs_elsewhere(
+fn runs_elsewhere(
     exe: &Path,
     own: u32,
     processes: impl IntoIterator<Item = (u32, Option<PathBuf>)>,
@@ -61,8 +59,7 @@ pub fn runs_elsewhere(
 
 /// 同じファイルを指すパスか。名前が違えばファイルを見ずに断り、同じ名前なら実体のパス（シンボリックリンク・8.3 名などをたどった形）で
 /// 比べる。実体が取れないときは、見かけのパスを（Windows は大小を区別せず `\\?\` と `/` を揃えて）比べる。
-#[doc(hidden)]
-pub fn same_file(a: &Path, b: &Path) -> bool {
+fn same_file(a: &Path, b: &Path) -> bool {
     if a.file_name().map(file_key) != b.file_name().map(file_key) {
         return false;
     }
@@ -93,8 +90,7 @@ fn path_key(path: &Path) -> String {
 
 /// 動いているプロセスの番号と、実行ファイルの完全なパス（取れない物は None）。
 #[cfg(windows)]
-#[doc(hidden)]
-pub fn running_processes() -> Vec<(u32, Option<PathBuf>)> {
+fn running_processes() -> Vec<(u32, Option<PathBuf>)> {
     use windows::Win32::System::ProcessStatus::EnumProcesses;
     let mut ids = vec![0u32; 1024];
     loop {
@@ -170,8 +166,7 @@ fn running_processes() -> Vec<(u32, Option<PathBuf>)> {
 }
 
 /// 開く URL は https の、見える ASCII だけ（OS の「開く」へ渡すので、変な文字を通さない）。
-#[doc(hidden)]
-pub fn checked_url(url: &str) -> io::Result<&str> {
+fn checked_url(url: &str) -> io::Result<&str> {
     if url.starts_with("https://") && url.bytes().all(|b| b.is_ascii_graphic()) {
         Ok(url)
     } else {
@@ -256,3 +251,4 @@ pub fn open_page(url: &str) -> io::Result<()> {
     });
     Ok(())
 }
+

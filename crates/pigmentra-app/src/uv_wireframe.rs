@@ -24,17 +24,14 @@ pub const DEFAULT_OVERLAP_COLOR: [u8; 4] = overlap::DEFAULT_COLOR;
 
 pub struct Wireframe {
     /// 辺を作った（または同じ辺になると確かめた）幾何。ポーズで世代が替わるたびに持ち替える。
-    pub geometry: Option<Arc<SurfaceGeometry>>,
-    pub material: MaterialSet,
+    geometry: Option<Arc<SurfaceGeometry>>,
+    material: MaterialSet,
     /// 辺の上限。通常は `MAX_EDGES`。試験が下げて、超過の経路を確かめる。
-    pub limit: usize,
-    pub edges: Vec<[Vec2; 2]>,
-    pub truncated: bool,
-    pub view: Option<CanvasView>,
-    pub screen: Vec<[Pos2; 2]>,
-    /// 辺を作った回数（試験用）。
-    #[cfg(feature = "test-hooks")]
-    pub builds: u32,
+    limit: usize,
+    edges: Vec<[Vec2; 2]>,
+    truncated: bool,
+    view: Option<CanvasView>,
+    screen: Vec<[Pos2; 2]>,
 }
 
 impl Default for Wireframe {
@@ -47,8 +44,6 @@ impl Default for Wireframe {
             truncated: false,
             view: None,
             screen: Vec::new(),
-            #[cfg(feature = "test-hooks")]
-            builds: 0,
         }
     }
 }
@@ -103,8 +98,7 @@ fn same_edges_source(a: &SurfaceGeometry, b: &SurfaceGeometry, material: &Materi
 
 impl Wireframe {
     /// 表示が入のときだけ呼ぶ。辺は、UV・マテリアルの構造が替わったときだけ作る（Arc の世代が替わっただけでは作り直さない）。
-    #[doc(hidden)]
-    pub fn sync(&mut self, geometry: &Arc<SurfaceGeometry>, material: &MaterialSet) {
+    fn sync(&mut self, geometry: &Arc<SurfaceGeometry>, material: &MaterialSet) {
         if let Some(held) = &self.geometry {
             let same = Arc::ptr_eq(held, geometry);
             if self.material == *material && (same || same_edges_source(held, geometry, material)) {
@@ -114,10 +108,6 @@ impl Wireframe {
                 }
                 return;
             }
-        }
-        #[cfg(feature = "test-hooks")]
-        {
-            self.builds += 1;
         }
         self.geometry = Some(geometry.clone());
         self.material = material.clone();
@@ -130,8 +120,7 @@ impl Wireframe {
 
     /// 表示が切れている間（またはモデル・マテリアルが無い間）。同じ幾何なら持っている辺を残し（入れ直すとすぐ出る）、
     /// 別の幾何に替わっていたら手放す。切れている間は辺を作らない。
-    #[doc(hidden)]
-    pub fn idle(&mut self, geometry: Option<&Arc<SurfaceGeometry>>) {
+    fn idle(&mut self, geometry: Option<&Arc<SurfaceGeometry>>) {
         let same = match (&self.geometry, geometry) {
             (Some(held), Some(now)) => Arc::ptr_eq(held, now),
             _ => false,
@@ -146,8 +135,7 @@ impl Wireframe {
         }
     }
 
-    #[doc(hidden)]
-    pub fn project(&mut self, view: &CanvasView, width: u32, height: u32) {
+    fn project(&mut self, view: &CanvasView, width: u32, height: u32) {
         if self.view.as_ref() == Some(view) {
             return;
         }
@@ -174,8 +162,7 @@ pub fn menu_entry(app: &AppState) -> crate::ui::menu::Entry<Action> {
 }
 
 /// アイコンのツールチップ。名前、または今は描けない理由。
-#[doc(hidden)]
-pub fn tip(app: &AppState) -> String {
+fn tip(app: &AppState) -> String {
     if app.region_model().is_none() {
         // モデルが無い・今のセットがモデルに付いていない。3D のブラシと同じ文。
         app.region_missing_reason()

@@ -4,13 +4,12 @@
 //! Normalize の全域統計は `statistics` で単独に求められ、`Options::statistics` で評価へ渡せる（タイルごとの再走査を避けられる）。
 
 use crate::Reason;
-#[doc(hidden)]
-pub mod generated;
-pub mod pixels;
-pub mod rows;
-pub mod seams;
+mod generated;
+mod pixels;
+mod rows;
+mod seams;
 pub use seams::seam_working_bytes;
-pub mod spatial;
+mod spatial;
 use crate::{
     math::{clamp01, to_byte, UNIT},
     ranges, BrightnessContrast, ColorBalance, GradientMap, Posterize, Rect, Rgba8, Threshold,
@@ -203,8 +202,7 @@ impl Settings {
     }
     /// 粗い評価（歩幅 `stride` 画素ごとに 1 画素）の段: 画素で数える長さ・半径・ノイズの大きさを歩幅で割る（丸めて 0 になる半径の段は
     /// None。長さは実数のまま割る）。0.5.0 の近傍の段だけ（ぼかし・シャープは文書の評価の側が割る）。
-    #[doc(hidden)]
-    pub fn coarse(&self, stride: u32) -> Option<Self> {
+    pub(crate) fn coarse(&self, stride: u32) -> Option<Self> {
         let k = f64::from(stride.max(1));
         let reduce = |r: u32| (r + stride / 2) / stride.max(1);
         Some(match *self {
@@ -524,15 +522,13 @@ impl Options<'_> {
         }
     }
 }
-#[doc(hidden)]
-pub fn zeros<T: Default + Clone>(n: usize) -> Result<Vec<T>, Error> {
+fn zeros<T: Default + Clone>(n: usize) -> Result<Vec<T>, Error> {
     let mut v = Vec::new();
     v.try_reserve_exact(n).map_err(|_| Error::Allocation)?;
     v.resize(n, T::default());
     Ok(v)
 }
-#[doc(hidden)]
-pub fn area(r: Rect) -> usize {
+fn area(r: Rect) -> usize {
     r.width as usize * r.height as usize
 }
 fn grow(r: Rect, m: u32, w: u32, h: u32) -> Rect {
@@ -692,8 +688,7 @@ fn prepare(
 }
 
 /// 同時に動かすブロック数。空き予算に収まる数を、rayon の現在のプールのスレッド数で頭打ちにする（最小 1）。
-#[doc(hidden)]
-pub fn worker_count(free_budget: u64, working: u64) -> usize {
+fn worker_count(free_budget: u64, working: u64) -> usize {
     (free_budget / working.max(1))
         .min(rayon::current_num_threads() as u64)
         .max(1) as usize

@@ -58,8 +58,7 @@ type Flag = unsafe extern "system" fn(isize, i32) -> i32;
 type QueueGet = unsafe extern "system" fn(isize) -> i32;
 type QueueSet = unsafe extern "system" fn(isize, i32) -> i32;
 
-#[doc(hidden)]
-pub struct Api {
+struct Api {
     info: Info,
     open: Open,
     get: Get,
@@ -72,8 +71,7 @@ pub struct Api {
 }
 
 /// `Wintab32.dll` の関数を読む（プロセスで 1 度。失敗も覚える）。
-#[doc(hidden)]
-pub fn api() -> Result<&'static Api, Unavailable> {
+fn api() -> Result<&'static Api, Unavailable> {
     static API: OnceLock<Result<Api, Unavailable>> = OnceLock::new();
     API.get_or_init(load_api).as_ref().map_err(|e| *e)
 }
@@ -984,3 +982,4 @@ impl Tab {
         info
     }
 }
+

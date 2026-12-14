@@ -1,13 +1,11 @@
 //! Unity 版 .pgt の検証、損失のない正本の読み書き、メモリ上の旧形式移行。
-#[doc(hidden)]
-pub mod archive;
+mod archive;
 pub mod atomic;
-pub mod bigdoc;
+mod bigdoc;
 pub use bigdoc::{DocumentSource, SetDocument};
 pub mod brushes;
-pub mod composite_png;
-#[doc(hidden)]
-pub mod core_bridge;
+mod composite_png;
+mod core_bridge;
 pub use core_bridge::{MAX_DOCUMENT_EDGE, MAX_DOCUMENT_LAYERS};
 mod distribution;
 pub mod export;
@@ -17,17 +15,15 @@ pub mod import_ylp;
 pub mod library;
 pub mod livelink;
 pub mod look;
-#[doc(hidden)]
-pub mod native;
-pub mod package;
+mod native;
+mod package;
 pub mod pose;
-pub mod project;
+mod project;
 pub mod saved_selections;
 mod selection;
 pub mod shelf;
 pub mod smart;
-#[doc(hidden)]
-pub mod store;
+mod store;
 pub use archive::{Archive, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES};
 pub use distribution::{Found, Inventory, Removal, ShelfItem, IMPORTED_ORIGINAL};
 pub use generation::{
@@ -144,8 +140,7 @@ impl From<serde_json::Error> for Error {
     }
 }
 pub type Result<T> = std::result::Result<T, Error>;
-#[doc(hidden)]
-pub fn check(ok: bool, why: impl Into<String>) -> Result<()> {
+pub(crate) fn check(ok: bool, why: impl Into<String>) -> Result<()> {
     if ok {
         Ok(())
     } else {
@@ -153,26 +148,23 @@ pub fn check(ok: bool, why: impl Into<String>) -> Result<()> {
     }
 }
 /// `check` の、予算・上限の超過。壊れたファイル（`InvalidData`）とは別の種類にする。
-#[doc(hidden)]
-pub fn check_budget(ok: bool, why: impl Into<String>) -> Result<()> {
+pub(crate) fn check_budget(ok: bool, why: impl Into<String>) -> Result<()> {
     if ok {
         Ok(())
     } else {
         Err(Error::Budget(why.into()))
     }
 }
-#[doc(hidden)]
-pub fn hash(b: &[u8]) -> String {
+pub(crate) fn hash(b: &[u8]) -> String {
     use sha2::{Digest, Sha256};
     format!("{:x}", Sha256::digest(b))
 }
-pub fn is_hash(s: &str) -> bool {
+pub(crate) fn is_hash(s: &str) -> bool {
     s.len() == 64
         && s.bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-#[doc(hidden)]
-pub fn valid_id(s: &str) -> bool {
+pub(crate) fn valid_id(s: &str) -> bool {
     s.len() == 36
         && s != "00000000-0000-0000-0000-000000000000"
         && s.bytes().enumerate().all(|(i, b)| {
@@ -183,8 +175,7 @@ pub fn valid_id(s: &str) -> bool {
             }
         })
 }
-#[doc(hidden)]
-pub fn guid(b: &[u8]) -> String {
+pub(crate) fn guid(b: &[u8]) -> String {
     format!("{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",b[3],b[2],b[1],b[0],b[5],b[4],b[7],b[6],b[8],b[9],b[10],b[11],b[12],b[13],b[14],b[15])
 }
 

@@ -87,3 +87,4 @@ pub fn slots_of_material(model: &ViewModel, material: &MaterialSet) -> Vec<i32> 
     }
     out
 }
+

@@ -202,8 +202,7 @@ impl Drop for ListingRun {
 }
 
 /// 別のスレッドで走っているライブラリへの書き込み（ライブラリへ入れる・ファイルを足す・マテリアルとして保存する）。
-#[doc(hidden)]
-pub struct PendingWrite {
+pub(crate) struct PendingWrite {
     pub(crate) name: String,
     /// 押された操作。断られたときの知らせの「何が」をこれで決める（書き込みが途中で止まったときも）。
     pub(crate) attempt: Attempt,
@@ -269,7 +268,7 @@ pub struct LibraryState {
     visible_now: std::collections::HashSet<String>,
     inspector: Service<Probed>,
     clock: u64,
-    pub write: Option<PendingWrite>,
+    pub(crate) write: Option<PendingWrite>,
     /// 走っている書き込みのスレッドの数（やめた書き込みのスレッドが終わるまで次の書き込みを断る）。
     pub(crate) running: Arc<AtomicUsize>,
     /// 試験用: true の間、書き込みのスレッドは仕事を始めずに待つ。

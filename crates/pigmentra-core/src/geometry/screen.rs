@@ -133,8 +133,7 @@ const BAND_MARGIN: f64 = 256.0;
 
 /// 多角形の辺（中心からのずれ）と、高さの帯ごとの辺の番号。点 (dx, dy) の中かどうかは、2D の `SelectionMask::polygon` と同じ式（辺は
 /// 点 i から 1 つ前の点 j へ、`(a.y > py) != (b.y > py)` をまたぎ、交点の x より左の点を右の交点の数の偶奇で数える）を、その高さの帯の辺だけで数える。
-#[doc(hidden)]
-pub struct PolygonEdges {
+struct PolygonEdges {
     /// 水平でない辺 (a.x, a.y, b.x, b.y)。
     edges: Vec<[f64; 4]>,
     /// 帯の始まり（中心からのずれ）。
@@ -155,8 +154,7 @@ impl std::fmt::Debug for PolygonEdges {
 impl PolygonEdges {
     /// 点 `points`（画面の点）の辺を、中心 `center` からのずれで持つ。`frame_height` は表示域の高さ。帯の表と辺の一覧が `room` バイトを超えるなら
     /// `MemoryBudget`。
-    #[doc(hidden)]
-    pub fn new(
+    fn new(
         points: &[DVec2],
         center: DVec2,
         frame_height: f64,
@@ -243,8 +241,7 @@ impl PolygonEdges {
 
     /// 高さ dy の所にある辺のうち、x が dx より右で交わるものの数の偶奇。
     #[inline]
-    #[doc(hidden)]
-    pub fn inside(&self, dx: f64, dy: f64) -> bool {
+    fn inside(&self, dx: f64, dy: f64) -> bool {
         if !(dy >= self.span.0 && dy <= self.span.1) {
             return false;
         }
@@ -551,3 +548,4 @@ fn box_of(a: DVec2, b: DVec2, corner: f64) -> Result<Option<(DVec2, DVec2)>, Sur
     let half = (hi - lo) * 0.5;
     Ok((half.x > 0.0 && half.y > 0.0).then_some(((lo + hi) * 0.5, half)))
 }
+

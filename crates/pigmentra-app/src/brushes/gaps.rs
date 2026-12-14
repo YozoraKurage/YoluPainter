@@ -518,3 +518,4 @@ pub fn fold<'a>(notes: impl IntoIterator<Item = &'a Unrepresented>) -> Vec<Gap> 
     gaps.dedup();
     gaps
 }
+

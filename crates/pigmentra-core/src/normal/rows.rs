@@ -433,8 +433,7 @@ pub fn blend_row(res: &mut [u8], sb: &[u8], step: usize, amount: RowAmount<'_>, 
 }
 
 /// [`blend_row`] の、道を指定する形（CPU が持たない道を指定されたら、持つ一番広い道に下げる）。
-#[doc(hidden)]
-pub fn blend_row_at(
+pub(crate) fn blend_row_at(
     level: Level,
     res: &mut [u8],
     sb: &[u8],
@@ -471,8 +470,7 @@ pub fn clip_row(g: &mut [u8], cb: &[u8], step: usize, amount: RowAmount<'_>, mod
     clip_row_at(simd::level(), g, cb, step, amount, mode)
 }
 
-#[doc(hidden)]
-pub fn clip_row_at(
+pub(crate) fn clip_row_at(
     level: Level,
     g: &mut [u8],
     cb: &[u8],
@@ -508,8 +506,7 @@ pub fn fade_row(res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
     fade_row_at(simd::level(), res, inner, amount)
 }
 
-#[doc(hidden)]
-pub fn fade_row_at(level: Level, res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
+pub(crate) fn fade_row_at(level: Level, res: &mut [u8], inner: &[u8], amount: RowAmount<'_>) {
     match level.min(simd::detect()) {
         #[cfg(target_arch = "x86_64")]
         // SAFETY: level は detect() 以下なので、AVX2 を持つ
@@ -524,3 +521,4 @@ pub fn fade_row_at(level: Level, res: &mut [u8], inner: &[u8], amount: RowAmount
         Level::Scalar => unsafe { fade_row_lanes::<Scalar1>(res, inner, amount) },
     }
 }
+

@@ -21,22 +21,20 @@ use egui::{FontData, FontDefinitions, FontFamily};
 use super::theme::BOLD;
 
 /// 普通の太さ。
-#[doc(hidden)]
-pub const REGULAR: &[u8] = include_bytes!("../../assets/fonts/BIZUDPGothic-Regular.ttf");
+pub(crate) const REGULAR: &[u8] = include_bytes!("../../assets/fonts/BIZUDPGothic-Regular.ttf");
 /// 太字。
-pub const BOLD_FACE: &[u8] = include_bytes!("../../assets/fonts/BIZUDPGothic-Bold.ttf");
+pub(crate) const BOLD_FACE: &[u8] = include_bytes!("../../assets/fonts/BIZUDPGothic-Bold.ttf");
 /// 普通の太さの、細い字だけの抜粋（命令なし）。
-pub const REGULAR_LINES: &[u8] =
+pub(crate) const REGULAR_LINES: &[u8] =
     include_bytes!("../../assets/fonts/BIZUDPGothic-Regular-Lines.ttf");
 /// 太字の、細い字だけの抜粋（命令なし）。
-#[doc(hidden)]
-pub const BOLD_LINES: &[u8] = include_bytes!("../../assets/fonts/BIZUDPGothic-Bold-Lines.ttf");
+pub(crate) const BOLD_LINES: &[u8] =
+    include_bytes!("../../assets/fonts/BIZUDPGothic-Bold-Lines.ttf");
 
 /// 繁體中文の補い（普通の太さ）。
-pub const TC_REGULAR: &[u8] = include_bytes!("../../assets/fonts/PigmentraUITC-Regular.ttf");
+pub(crate) const TC_REGULAR: &[u8] = include_bytes!("../../assets/fonts/PigmentraUITC-Regular.ttf");
 /// 繁體中文の補い（太字）。
-#[doc(hidden)]
-pub const TC_BOLD: &[u8] = include_bytes!("../../assets/fonts/PigmentraUITC-Bold.ttf");
+pub(crate) const TC_BOLD: &[u8] = include_bytes!("../../assets/fonts/PigmentraUITC-Bold.ttf");
 
 /// 同梱したフォントの名前（`FontDefinitions::font_data` の鍵）。
 pub const REGULAR_NAME: &str = "biz-udpgothic-regular";
@@ -108,3 +106,4 @@ pub fn definitions() -> FontDefinitions {
 pub fn install(ctx: &egui::Context) {
     ctx.set_fonts(definitions());
 }
+

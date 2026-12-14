@@ -29,23 +29,20 @@ const PIXEL_BYTES: u64 = 32;
 const MAX_DABS: usize = 1_000_000;
 
 /// 画像の読み手。
-#[doc(hidden)]
-pub struct Sampler<'a> {
+struct Sampler<'a> {
     image: &'a ImageInput,
     linear: bool,
 }
 
 impl Sampler<'_> {
-    #[doc(hidden)]
-    pub fn new(image: &ImageInput) -> Sampler<'_> {
+    fn new(image: &ImageInput) -> Sampler<'_> {
         Sampler {
             image,
             linear: image.color_space == crate::brush::ImageColorSpace::Linear,
         }
     }
     /// (u, v)（0〜1、左下原点）の色（straight）と覆い（0〜1）。双線形（乗算済みで混ぜる）。
-    #[doc(hidden)]
-    pub fn sample(&self, u: f64, v: f64) -> (Rgba8, f64) {
+    fn sample(&self, u: f64, v: f64) -> (Rgba8, f64) {
         let (w, h) = (self.image.width as i64, self.image.height as i64);
         let x = (u.clamp(0.0, 1.0) * w as f64 - 0.5).clamp(0.0, (w - 1) as f64);
         let y = (v.clamp(0.0, 1.0) * h as f64 - 0.5).clamp(0.0, (h - 1) as f64);
@@ -129,8 +126,7 @@ impl Gathered {
 }
 
 /// ダブの並び（パスの始めからの長さの中心・長さ・画像の区間）。
-#[doc(hidden)]
-pub fn layout(
+fn layout(
     total: f64,
     width: f64,
     image: &ImageInput,
@@ -412,3 +408,4 @@ pub(super) fn draw_surface(
     gathered.finish(painter, &paints, b.opacity)?;
     Ok((curve.len(), dabs, gaps))
 }
+

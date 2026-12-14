@@ -33,8 +33,6 @@ impl std::fmt::Display for FillError {
 }
 impl std::error::Error for FillError {}
 pub(crate) fn canceled(cancel: Option<&AtomicBool>) -> Result<(), FillError> {
-    #[cfg(feature = "test-hooks")]
-    cancellation_hooks::checkpoint(cancel);
     if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
         Err(FillError::Canceled)
     } else {
@@ -62,30 +60,4 @@ pub(crate) fn zeroes<T: Default + Clone>(n: usize) -> Result<Vec<T>, FillError> 
     v.try_reserve_exact(n).map_err(|_| FillError::Allocation)?;
     v.resize(n, T::default());
     Ok(v)
-}
-
-/// 取消の確認の順序を試験が決める口（`tests/` だけが `test-hooks` で有効にする。配る物には入らない）。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub mod cancellation_hooks {
-    use std::cell::Cell;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    thread_local! {
-        pub static SCHEDULE: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
-    }
-
-    pub fn checkpoint(cancel: Option<&AtomicBool>) {
-        SCHEDULE.with(|schedule| {
-            if let Some((calls, trip)) = schedule.get() {
-                let calls = calls + 1;
-                schedule.set(Some((calls, trip)));
-                if calls == trip {
-                    cancel
-                        .expect("テスト用の取消旗")
-                        .store(true, Ordering::Relaxed);
-                }
-            }
-        });
-    }
 }

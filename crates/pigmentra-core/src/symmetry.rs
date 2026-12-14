@@ -237,8 +237,7 @@ impl SymmetryTransform {
     }
 
     /// 中心と、中心のまわりの 2×2 の係数（行の順: a b / c d）。
-    #[doc(hidden)]
-    pub fn parts(&self) -> (DVec2, [f64; 4]) {
+    pub(crate) fn parts(&self) -> (DVec2, [f64; 4]) {
         (
             DVec2::new(self.cx, self.cy),
             [self.a, self.b, self.c, self.d],
@@ -262,3 +261,4 @@ impl SymmetryTransform {
         self.a == 1.0 && self.b == 0.0 && self.c == 0.0 && self.d == 1.0
     }
 }
+

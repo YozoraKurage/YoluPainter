@@ -755,8 +755,7 @@ pub struct Claimed {
 /// `os`（`std::env::consts::OS` の言葉）の決まりで絶対の道か。走っている OS の `Path::is_absolute` ではなく引数の OS で見る（ほかの OS の
 /// 決まりを、どの OS でも試験できるように）。windows は、ドライブ文字つき（`X:\`・`X:/`）か、区切り 2 つと名前で始まる道（UNC・`\\?\`。
 /// 区切りは `\` と `/` のどちらでも。UNC のサーバー・共有の中身までは確かめない）。ほかは `/` で始まる道。
-#[doc(hidden)]
-pub fn absolute_for(os: &str, path: &Path) -> bool {
+fn absolute_for(os: &str, path: &Path) -> bool {
     let bytes = path.as_os_str().as_encoded_bytes();
     if os == "windows" {
         let separator = |b: u8| b == b'\\' || b == b'/';
@@ -1083,3 +1082,4 @@ fn files_ending(dir: &Path, suffix: &str) -> io::Result<Vec<PathBuf>> {
     out.sort();
     Ok(out.into_iter().map(|(_, p)| p).collect())
 }
+

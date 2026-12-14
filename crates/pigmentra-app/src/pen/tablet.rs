@@ -181,8 +181,7 @@ pub struct TabletState {
     devices: HashMap<u64, Device>,
 }
 
-#[doc(hidden)]
-pub fn release(owner: usize, sample: PenSample) -> (usize, PenSample) {
+fn release(owner: usize, sample: PenSample) -> (usize, PenSample) {
     (
         owner,
         PenSample {
@@ -280,3 +279,4 @@ impl TabletState {
             .collect()
     }
 }
+

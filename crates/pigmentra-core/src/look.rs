@@ -439,3 +439,4 @@ impl ReceivedLook {
         self.images.values().map(|i| i.pixels.len() as u64).sum()
     }
 }
+

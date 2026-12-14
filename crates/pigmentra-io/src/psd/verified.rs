@@ -268,3 +268,4 @@ pub fn stage_with<E>(
     staged.len = fs::metadata(&temp_path).map_err(sync)?.len();
     Ok(staged)
 }
+

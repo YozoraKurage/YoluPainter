@@ -424,3 +424,4 @@ pub enum LayerKind {
     /// グループ（中身は直下に並ぶレイヤー）。
     Group = 3,
 }
+

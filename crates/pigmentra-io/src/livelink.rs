@@ -35,3 +35,4 @@ pub fn validate(bytes: &[u8]) -> Result<()> {
         "livelink.json の形式はこのバージョンでは読めません",
     )
 }
+

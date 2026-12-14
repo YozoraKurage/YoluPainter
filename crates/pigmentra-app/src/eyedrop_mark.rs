@@ -10,8 +10,7 @@ pub const RING_WIDTH: f32 = 7.0;
 /// スポイトの絵の大きさ。ポインタの右上に、絵の左下の先がポインタの位置の近くへ来るように置く。
 const ICON_SIZE: f32 = 22.0;
 /// ポインタの下に色が無いとき（透明・キャンバスの外・読めない）の下半分。
-#[doc(hidden)]
-pub const NO_SAMPLE: Color32 = Color32::from_rgba_premultiplied(45, 45, 45, 90);
+const NO_SAMPLE: Color32 = Color32::from_rgba_premultiplied(45, 45, 45, 90);
 
 /// `at` に印を描く。`current` は今の色、`sample` はポインタの下の色（無ければ None）。
 pub fn paint(painter: &Painter, at: Pos2, current: Color32, sample: Option<Color32>) {
@@ -73,3 +72,4 @@ fn arc(center: Pos2, from: f32, to: f32) -> Vec<Pos2> {
         })
         .collect()
 }
+

@@ -29,8 +29,7 @@ pub fn handles(r: &Ruler) -> Vec<(Handle, DVec2)> {
 }
 
 /// つまみを動かしたあとの 2 点（`delta` は押した所からの動き。向きを決めるつまみ B は、向きの丸め `round` を通す）。
-#[doc(hidden)]
-pub fn moved_points(
+fn moved_points(
     r: &Ruler,
     handle: Handle,
     delta: DVec2,
@@ -197,3 +196,4 @@ pub fn grabbed(app: &AppState) -> Option<(LayerId, Ruler)> {
     let grab = drag.grab.as_ref()?;
     Some((grab.owner, dragged_ruler(&app.rulers, drag)))
 }
+

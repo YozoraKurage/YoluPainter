@@ -71,8 +71,7 @@ fn pen_name(l: Lang, erase: bool) -> &'static str {
 }
 
 /// 選択ペン・選択消しのツールチップ（名前と、割り当ての表の修飾。修飾を読む `pen::erases` と同じ行）。
-#[doc(hidden)]
-pub fn pen_tooltip(l: Lang, erase: bool) -> String {
+fn pen_tooltip(l: Lang, erase: bool) -> String {
     use crate::keymap::Operation;
     if erase {
         super::name_with_modifier(
@@ -221,13 +220,12 @@ struct MoreButton<'a> {
 const MORE_WIDTH: f32 = 28.0;
 
 /// 帯のボタン 1 つの幅: 行の幅から「⋯」の分（`reserved`）とボタンの間（`gap`）を引いて等分する（狭くても負にしない）。
-#[doc(hidden)]
-pub fn segment_width(row_width: f32, reserved: f32, gap: f32, count: usize) -> f32 {
+fn segment_width(row_width: f32, reserved: f32, gap: f32, count: usize) -> f32 {
     ((row_width - reserved - gap * count.saturating_sub(1) as f32) / count.max(1) as f32).max(0.0)
 }
 
 /// 全部のボタンで「アイコン＋名前」が入るか（名前の幅 + アイコンと間の 22）。1 つでも入らなければ、全部アイコンだけにする。
-pub fn names_fit(label_widths: &[f32], each: f32) -> bool {
+fn names_fit(label_widths: &[f32], each: f32) -> bool {
     label_widths.iter().all(|width| width + 22.0 <= each)
 }
 
@@ -548,3 +546,4 @@ fn tool_settings(ui: &mut Ui, app: &mut AppState, rows: &mut Rows) {
         }
     }
 }
+

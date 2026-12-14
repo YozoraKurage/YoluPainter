@@ -73,47 +73,4 @@ impl Drop for Finished {
     }
 }
 
-/// 試験用: 読み込みを、放すか取り消されるまで、最初の区切りで止めておく（大きなファイルの読み込みが長いことの代わり。
-/// 読み込みの速さに頼らずに、途中で取り消したことを確かめる）。止めるのはパスで指したものだけなので、同じ試験の中の別のファイルや、
-/// 並んで走る別の試験の読み込みは止まらない。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub mod hold {
-    use std::collections::HashSet;
-    use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::Mutex;
 
-    static HELD: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
-
-    /// このパスの読み込みを止めておく（放すまで・取り消しが来るまで）。
-    #[doc(hidden)]
-    pub fn hold(path: &Path) {
-        HELD.lock()
-            .unwrap()
-            .get_or_insert_with(HashSet::new)
-            .insert(path.to_path_buf());
-    }
-
-    #[doc(hidden)]
-    pub fn release(path: &Path) {
-        if let Some(held) = HELD.lock().unwrap().as_mut() {
-            held.remove(path);
-        }
-    }
-
-    fn held(path: &Path) -> bool {
-        HELD.lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|held| held.contains(path))
-    }
-
-    /// 読み込みの区切りで呼ぶ。止めてあるパスなら、放される・取り消される（最大 30 秒）まで待つ。
-    pub(crate) fn tick(path: &Path, cancel: &AtomicBool) {
-        let start = std::time::Instant::now();
-        while held(path) && !cancel.load(Ordering::Relaxed) && start.elapsed().as_secs() < 30 {
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-    }
-}

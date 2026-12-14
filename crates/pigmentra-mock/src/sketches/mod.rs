@@ -295,3 +295,4 @@ pub const SKETCHES: &[Sketch] = &[
 pub fn find(name: &str) -> Option<&'static Sketch> {
     SKETCHES.iter().find(|s| s.name == name)
 }
+

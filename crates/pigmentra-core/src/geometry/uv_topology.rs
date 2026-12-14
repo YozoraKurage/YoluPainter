@@ -143,8 +143,7 @@ impl IslandMap {
 
 /// 継ぎ目の縁 1 つ（三角形の辺と、3D で同じ辺を持つ相手の三角形）。
 #[derive(Clone, Copy, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct SeamEdge {
+pub(crate) struct SeamEdge {
     pub triangle: u32,
     /// 辺の始まりの頂点（辺は `edge` → `edge + 1`）。
     pub edge: u8,
@@ -159,8 +158,7 @@ pub struct SeamEdge {
 
 /// 三角形の辺の向こう（3D で同じ 2 頂点を持つ隣）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub struct Link {
+pub(crate) struct Link {
     /// 隣の三角形（無ければ `u32::MAX`）。
     pub neighbor: u32,
     /// 隣の三角形の頂点のうち、こちらの辺の始まり・終わりと同じ位置のもの。
@@ -181,8 +179,7 @@ impl Link {
 
 /// アイランドと縁の対応（解像度によらない）。
 #[derive(Debug, PartialEq)]
-#[doc(hidden)]
-pub struct Parts {
+pub(crate) struct Parts {
     /// 三角形の番号ごとのアイランド（セットの外は 0）。
     pub island_of: Vec<u32>,
     pub island_count: u32,
@@ -268,8 +265,7 @@ impl UvTopology {
         self.material.as_ref()
     }
 
-    #[doc(hidden)]
-    pub fn parts(&self) -> &Parts {
+    pub(crate) fn parts(&self) -> &Parts {
         self.parts
             .get_or_init(|| Parts::new(&self.geometry, self.material.as_ref(), may_parallelize()))
     }
@@ -516,8 +512,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// 今のスレッドから、位相の対応・アイランドの図・帯の写しを並列（rayon）で作ってよいか。rayon のスレッドの中（評価のブロックを並べている最中など）では
 /// 作らない: 作る間は門・`OnceLock` を持っていて、並列の仕事の終わりを待つスレッドは、同じスレッドの中で別の仕事を拾う。拾った仕事が同じ門・`OnceLock` を
 /// 取りに来ると、自分が持つものを待って止まる。rayon の外（アプリの主のスレッドや裏の仕事）からは、今までどおり並列にする。結果は並列でも逐次でも同じ。
-#[doc(hidden)]
-pub fn may_parallelize() -> bool {
+pub(crate) fn may_parallelize() -> bool {
     rayon::current_thread_index().is_none()
 }
 
@@ -550,8 +545,11 @@ pub(crate) fn same_uv(a: Vec2, b: Vec2) -> bool {
 
 impl Parts {
     /// `parallel` なら辺の向こうの検索を rayon で並べる（結果は逐次と同じ）。
-    #[doc(hidden)]
-    pub fn new(g: &SurfaceGeometry, material: Option<&MaterialSet>, parallel: bool) -> Parts {
+    pub(crate) fn new(
+        g: &SurfaceGeometry,
+        material: Option<&MaterialSet>,
+        parallel: bool,
+    ) -> Parts {
         let tris = g.triangles();
         let n = tris.len();
         let member = |i: usize| admits(material, tris[i].material);
@@ -745,8 +743,7 @@ fn links_of(
 
 /// アイランドの図を作る（ベイクの行の割り当てを 1 テクセル 1 点で）。作る途中の確保（行ごとの連なり、それを 1 本にまとめる写しとの 2 つ分と、
 /// 行ごとの入れ物）が `budget` に収まらなければ、行の連なりを数えながら途中で断る。
-#[doc(hidden)]
-pub fn build_island_map(
+pub(crate) fn build_island_map(
     g: &SurfaceGeometry,
     material: Option<&MaterialSet>,
     parts: &Parts,

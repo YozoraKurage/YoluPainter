@@ -535,3 +535,4 @@ fn texture_json(t: &TextureSource) -> Value {
         TextureSource::Image(id) => serde_json::json!({ "image": format!("{:032x}", id.0) }),
     }
 }
+

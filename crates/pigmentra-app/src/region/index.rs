@@ -230,3 +230,4 @@ impl RegionIndex {
 
 /// UV の点の下の三角形を引く格子（core のもの。2D のストロークの 3D の対称も同じ格子を使う）。
 pub use pigmentra_core::geometry::UvGrid;
+

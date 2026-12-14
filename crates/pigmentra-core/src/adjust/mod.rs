@@ -6,9 +6,8 @@
 //! カラーバランス・明るさ/コントラスト・2 値化・ポスタリゼーション。値と式は [`ops`]）で、Unity 版は読めない。
 
 use crate::Reason;
-#[doc(hidden)]
-pub mod ops;
-pub mod rows;
+mod ops;
+mod rows;
 
 pub use ops::{
     luminance, BalanceRange, BrightnessContrast, ColorBalance, GradientMap, Posterize, Threshold,
@@ -133,8 +132,7 @@ impl ColorAdjust {
 
 /// 64 からの種類の値（種類ごとに 1 つ。重い中身は `Arc` の表を持つので複製は安い）。
 #[derive(Clone, PartialEq, Debug)]
-#[doc(hidden)]
-pub enum More {
+enum More {
     None,
     GradientMap(Arc<GradientMap>),
     ToneCurve(Arc<ToneCurves>),
@@ -513,8 +511,7 @@ impl AdjustmentSettings {
     }
 
     /// 合成のための速い形（レベル補正の 256 の表を 1 回だけ作る）。
-    #[doc(hidden)]
-    pub fn kernel(&self, channel: ChannelKind) -> AdjustKernel {
+    pub(crate) fn kernel(&self, channel: ChannelKind) -> AdjustKernel {
         // チャンネルごとに値だけで決まる種類は 256 の表にする（表の値は式そのもの）
         let table = if self.kind == AdjustmentType::Levels {
             let mut t = [0u8; 256];
@@ -554,8 +551,7 @@ fn min(a: f64, b: f64) -> f64 {
 }
 
 /// 合成で使う調整（レベル補正・ポスタリゼーションは表を引く。表の値は式そのもの）。
-#[doc(hidden)]
-pub struct AdjustKernel {
+pub(crate) struct AdjustKernel {
     settings: AdjustmentSettings,
     channel: ChannelKind,
     table: Option<Box<[u8; 256]>>,
@@ -564,9 +560,8 @@ pub struct AdjustKernel {
 impl AdjustKernel {
     /// 1 画素の式。行の核（`composite_row`）はこれと同じバイトを出す（試験が比べる基準）。
     #[inline]
-    #[cfg_attr(not(feature = "test-hooks"), allow(dead_code))]
-    #[doc(hidden)]
-    pub fn composite(&self, below: Rgba8, amount: f64, mode: BlendMode) -> Rgba8 {
+    #[allow(dead_code)]
+    pub(crate) fn composite(&self, below: Rgba8, amount: f64, mode: BlendMode) -> Rgba8 {
         if amount <= 0.0 || below.a == 0 {
             return below;
         }
@@ -582,3 +577,4 @@ impl AdjustKernel {
         mix_rgb(below, adjusted, amount, mode)
     }
 }
+

@@ -13,8 +13,7 @@ use egui::{Context, Id, ImageData, TextureHandle, TextureId, TextureOptions};
 
 use super::UiSlot;
 
-#[doc(hidden)]
-pub struct Held {
+struct Held {
     /// 持ち主の印（捨てられたら、この物も捨てる）。
     owner: Weak<()>,
     value: Box<dyn Any + Send + Sync>,
@@ -25,7 +24,7 @@ pub struct Held {
 pub struct Store(Arc<Mutex<HashMap<usize, Held>>>);
 
 /// 表を借りている間の口（借りている間に、同じ表をもう一度借りない）。
-pub struct Lock<'a>(#[doc(hidden)] pub MutexGuard<'a, HashMap<usize, Held>>);
+pub struct Lock<'a>(MutexGuard<'a, HashMap<usize, Held>>);
 
 impl Store {
     /// この Context の表。
@@ -104,3 +103,4 @@ pub fn sweep(ctx: &Context) {
         .0
         .retain(|_, held| held.owner.strong_count() > 0);
 }
+

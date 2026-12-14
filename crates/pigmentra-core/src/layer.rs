@@ -189,7 +189,7 @@ pub struct Layer {
     /// レイヤーの Color の画素を描くテキストの値（ラスターだけ。パスとは両方持たない。画素は値とフォントから描いた結果）。
     pub(crate) text: Option<crate::text::TextSettings>,
     /// このレイヤー（グループ）に付く定規（作った順。どの種類のレイヤーにも付く）。
-    pub rulers: Vec<crate::rulers::Ruler>,
+    pub(crate) rulers: Vec<crate::rulers::Ruler>,
 }
 
 impl Layer {

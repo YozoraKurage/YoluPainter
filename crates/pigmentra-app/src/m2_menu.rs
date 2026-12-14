@@ -221,12 +221,7 @@ pub fn new_channel_name(app: &AppState, kind: ChannelKind) -> String {
 /// （[`channel_format`]）と同じ項目に付く。ファイルから読んだリニアのカラー（欄は RGB8）はノーマルの項目に、sRGB のノーマル（欄は sRGB8）は
 /// カラーの項目に印が付く。sRGB のスカラー（欄は sL8）は同じ文字の項目が無く、印は付かない。印の付いた項目は今の形式なので、押しても
 /// 何もしない（今と同じ情報への `SetChannel` は何も変えず、Undo の段も作らない）。ほかの項目は、その種類で新しく作る情報への 1 回の `SetChannel`。
-#[doc(hidden)]
-pub fn channel_kind_entries(
-    channel: Channel,
-    info: &ChannelInfo,
-    free: bool,
-) -> Vec<Entry<Action>> {
+fn channel_kind_entries(channel: Channel, info: &ChannelInfo, free: bool) -> Vec<Entry<Action>> {
     let shown = channel_format(info);
     [ChannelKind::Color, ChannelKind::Scalar, ChannelKind::Normal]
         .into_iter()
@@ -681,3 +676,4 @@ pub fn layer_set_move_submenu(app: &AppState, ids: Vec<LayerId>) -> Option<Entry
         .collect();
     Some(Entry::submenu(app.lang.t("layersets-move-to-layer-set"), entries).enabled(free))
 }
+

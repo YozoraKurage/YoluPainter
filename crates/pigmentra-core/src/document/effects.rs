@@ -25,8 +25,7 @@ use crate::types::{Channel, ChannelKind, LayerKind, Rgba8};
 
 /// 塗りつぶしのチャンネルの、画像・グラデーション・値・有効の組（1 回の Undo で一緒に戻す）。
 #[derive(Clone, Debug, PartialEq)]
-#[doc(hidden)]
-pub struct FillChannelState {
+pub(crate) struct FillChannelState {
     pub value: Option<Rgba8>,
     pub enabled: bool,
     pub image: Option<ImageId>,

@@ -199,13 +199,8 @@ impl<T: Transport> UpdateClient<T> {
     pub fn embedded(transport: T) -> Result<Self, Error> {
         Self::from_hex_key(transport, option_env!("PIGMENTRA_UPDATE_PUBLIC_KEY"))
     }
-    /// 16 進の公開鍵から作る（未設定・形式・長さ・弱い鍵は Err）。
-    pub fn from_hex_key(transport: T, key: Option<&str>) -> Result<Self, Error> {
+    fn from_hex_key(transport: T, key: Option<&str>) -> Result<Self, Error> {
         Self::with_public_key(transport, parse_hex_key(key)?)
-    }
-    /// 通信の口（試験で呼ばれた URL を見るため）。
-    pub fn transport(&self) -> &T {
-        &self.transport
     }
     /// 呼び出し側が信頼した公開鍵だけを渡す。更新情報から公開鍵を取得しない。
     pub fn with_public_key(transport: T, key: [u8; 32]) -> Result<Self, Error> {
@@ -397,3 +392,4 @@ impl VerifiedDownload {
         &self.bytes
     }
 }
+

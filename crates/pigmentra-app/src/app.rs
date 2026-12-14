@@ -636,7 +636,7 @@ pub struct PigmentraApp {
     frame_probe: Option<Box<dyn FnMut(FramePoint)>>,
     /// 最後のフレームのドックのタブのボタンの矩形（試験用。ドックのタブは読み上げの名前を持たない）。
     pub tab_rects: HashMap<Tab, Rect>,
-    pub link: LiveLink,
+    link: LiveLink,
     /// 外からの操作（MCP のクライアント・コマンドライン）を受ける（設定「外からの操作を受ける」が入っている間だけ 127.0.0.1 で待つ）。
     ops: McpServer,
     /// ファイルのウィンドウ・確認のウィンドウを開くか（eframe のウィンドウだけ。テストでは開かず、頼みを `state.outbox.dialog_request` に残す）。
@@ -696,8 +696,7 @@ pub struct PigmentraApp {
 }
 
 mod detached;
-#[doc(hidden)]
-pub mod gpu_lost;
+mod gpu_lost;
 #[doc(hidden)]
 pub use gpu_lost::FramePoint;
 /// GPU でエラーが起きて終わるときのプロセスの終了コード（`gpu_lost`）。
@@ -2931,10 +2930,7 @@ fn canvas_backend(setting: crate::settings::Compositing) -> crate::canvas::gpu::
 
 /// 起動の引数（実行ファイルの名前のあと）が .pgt ならそのパス。関連付けとエクスプローラーの「プログラムから開く」が渡す形。
 /// 無い・開けないファイルでも渡す（黙って空の画面を出さず、開く処理が理由を知らせる）。.pgt 以外は開かない。
-#[doc(hidden)]
-pub fn startup_project(
-    args: impl Iterator<Item = std::ffi::OsString>,
-) -> Option<std::path::PathBuf> {
+fn startup_project(args: impl Iterator<Item = std::ffi::OsString>) -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(args.skip(1).find(|arg| arg != "--livelink")?);
     path.extension()
         .is_some_and(|e| e.eq_ignore_ascii_case("pgt") || e.eq_ignore_ascii_case("ylp"))
@@ -2942,8 +2938,7 @@ pub fn startup_project(
 }
 
 /// 起動時の状態の帯の知らせ（既定へ戻した設定の理由。あれば全部）。ペンを受けていることは知らせない（状態の文を帯に出さない）。
-#[doc(hidden)]
-pub fn startup_message(lang: crate::lang::Lang, problems: &[Problem]) -> Option<String> {
+fn startup_message(lang: crate::lang::Lang, problems: &[Problem]) -> Option<String> {
     let parts: Vec<String> = problems.iter().map(|p| p.text(lang)).collect();
     (!parts.is_empty()).then(|| parts.join(" "))
 }
@@ -3085,3 +3080,4 @@ impl eframe::App for PigmentraApp {
         egui::Rgba::from(t::WINDOW_BG).to_array()
     }
 }
+

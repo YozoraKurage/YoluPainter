@@ -383,3 +383,4 @@ impl Tool {
         self.def().erases
     }
 }
+

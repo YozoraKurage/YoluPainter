@@ -144,8 +144,7 @@ enum Output {
 
 /// 別のスレッドの仕事が失敗した理由。文は画面の言語で作り（`text`）、取消などの判定は文字列でなく種類で見る。
 #[derive(Debug)]
-#[doc(hidden)]
-pub enum Failure {
+enum Failure {
     /// 利用者の取消。
     Canceled,
     /// 仕事のスレッドが結果を返さずに止まった。
@@ -166,8 +165,7 @@ pub enum Failure {
 
 impl Failure {
     /// 言語ごとの文（呼ぶ側が言語ごとに .ftl の文から作る）。
-    #[doc(hidden)]
-    pub fn keyed(text: impl Fn(Lang) -> String) -> Self {
+    fn keyed(text: impl Fn(Lang) -> String) -> Self {
         Self::Message {
             ja: text(Lang::Ja),
             en: text(Lang::En),
@@ -175,8 +173,7 @@ impl Failure {
     }
 
     /// ウィンドウと状態の帯に出す理由。`importing` は取消のとき「何も書いていません」を付けるかの違いだけ。
-    #[doc(hidden)]
-    pub fn text(&self, lang: Lang, importing: bool) -> String {
+    fn text(&self, lang: Lang, importing: bool) -> String {
         match self {
             Self::Canceled if importing => lang.t("psd-cancelled").into(),
             Self::Canceled => lang.t("psd-cancelled-nothing-was-written").into(),
@@ -199,8 +196,7 @@ impl Failure {
     }
 
     /// 理由のツールチップ（予算で断ったものは、設定で上げられること。説明はここに置く）。
-    #[doc(hidden)]
-    pub fn tooltip(&self, lang: Lang) -> Option<String> {
+    fn tooltip(&self, lang: Lang) -> Option<String> {
         let Self::Overrun(over) = self else {
             return None;
         };
@@ -336,7 +332,7 @@ impl NotesConfirm {
 pub struct PsdState {
     pub report: Option<Report>,
     /// 取り込んだ PSD の場所（同じファイルへ書き出すときに確かめる）。
-    pub imported: Vec<PathBuf>,
+    imported: Vec<PathBuf>,
     /// 置き換えるかの確かめ。
     pub confirm: Option<Replace>,
     /// 取り込みの確かめ（無視・落とす・変わるもの）の待ち。読んだ文書をここに持ち、「取り込む」で入れる。
@@ -431,8 +427,7 @@ fn file_name(path: &Path) -> String {
 }
 
 /// ファイル名からセットの名前の元を作る（拡張子を除き、制御文字は `_` に、長すぎれば 128 文字まで。空なら "PSD"）。
-#[doc(hidden)]
-pub fn set_name_from(file: &str) -> String {
+fn set_name_from(file: &str) -> String {
     let stem: String = Path::new(file)
         .file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -1057,8 +1052,7 @@ impl AppState {
     }
 
     /// 読み込んだ文書を行き先へ入れる。足したセットへ切り替えられたか（描いている間は切り替えない）を返す。
-    #[doc(hidden)]
-    pub fn install_psd(&mut self, doc: Document, target: PsdTarget, file: &str) -> bool {
+    fn install_psd(&mut self, doc: Document, target: PsdTarget, file: &str) -> bool {
         let mut switched = true;
         match target {
             PsdTarget::NewSet => {
@@ -1197,8 +1191,7 @@ fn export_error(e: pigmentra_io::Error) -> Failure {
 }
 
 /// 書き出しの失敗: 予算・形式の上限は種類を保ち（レイヤーの名前つきの文とツールチップを作る）、ほかは取消かその文。
-#[doc(hidden)]
-pub fn export_failure(e: ExportError) -> Failure {
+fn export_failure(e: ExportError) -> Failure {
     match e {
         ExportError::Overrun(over) => Failure::Overrun(over),
         ExportError::Other(e) => export_error(e),
@@ -1309,57 +1302,11 @@ pub(crate) const FEATURE: Feature = Feature {
     ..Feature::new("psd")
 };
 
-/// 同じフォルダの一時ファイルへ `fill` で書き、`check` で確かめる（試験用: PSD でない中身で、一時ファイルの後始末と置き換えを確かめる）。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn stage(
-    path: &Path,
-    fill: impl FnOnce(&mut std::io::BufWriter<&mut std::fs::File>) -> Result<(), Failure>,
-    check: impl FnOnce(&Path) -> Result<(), Failure>,
-) -> Result<psd::Staged, Failure> {
-    psd::stage_with(
-        path,
-        fill,
-        |temp, _| check(temp),
-        |e| write_failure(path, e),
-    )
-}
 
-/// 書いた PSD を読み戻して確かめる（試験用: 書いた長さ・レイヤーの数・CRC を与えて、確かめの断り方を見る。`None` は書いた記録が無い）。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn verify_written(
-    path: &Path,
-    written: Option<psd::Written>,
-    cancel: &AtomicBool,
-) -> Result<(), Failure> {
-    let written = written.ok_or_else(|| write_failure(path, psd::WriteError::Mismatch))?;
-    let mut file = std::fs::File::open(path).map_err(Failure::File)?;
-    psd::check_written(path, &mut file, written, Some(cancel)).map_err(|e| write_failure(path, e))
-}
 
-/// 同じ中身の書き出しを試験で使う: バイト列を書いて、読み戻して一致を確かめる。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn stage_bytes(path: &Path, bytes: &[u8]) -> Result<psd::Staged, Failure> {
-    use std::io::Write;
-    stage(
-        path,
-        |out| out.write_all(bytes).map_err(Failure::File),
-        |temp| {
-            if std::fs::read(temp).map_err(Failure::File)? != bytes {
-                return Err(Failure::keyed(|l| {
-                    l.t("psd-the-written-file-does-not").into()
-                }));
-            }
-            Ok(())
-        },
-    )
-}
 
 /// 最後に 1 回ずつ置き換える。途中で失敗したら、残りの一時ファイルを消し（捨てた `psd::Staged` が消す）、済んだ分は置き換わっていると知らせる。
-#[doc(hidden)]
-pub fn commit(staged: Vec<psd::Staged>) -> Result<(), Failure> {
+fn commit(staged: Vec<psd::Staged>) -> Result<(), Failure> {
     for (done, s) in staged.into_iter().enumerate() {
         if let Err(e) = s.commit(psd::Commit::Replace) {
             let cause = match e {
@@ -1376,9 +1323,4 @@ pub fn commit(staged: Vec<psd::Staged>) -> Result<(), Failure> {
     Ok(())
 }
 
-/// 1 つのファイルを、一時ファイルへ書き・読み戻し・置き換えまで通す（途中で失敗しても元のファイルは変わらず、一時ファイルは残らない）。試験用。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn write_replacing(path: &Path, bytes: &[u8]) -> Result<(), Failure> {
-    commit(vec![stage_bytes(path, bytes)?])
-}
+

@@ -125,8 +125,7 @@ impl ColorTextures {
 /// 右上の切り替えのボタンの大きさ。
 const TOGGLE: f32 = 22.0;
 /// 小さな円で、ボタンを円の外側の角に置けないときに、円の脇（右か上）へ空ける分。
-#[doc(hidden)]
-pub const TOGGLE_LANE: f32 = 26.0;
+const TOGGLE_LANE: f32 = 26.0;
 
 /// 欄の右上の角の切り替えのボタン。
 pub fn toggle_rect(area: Rect) -> Rect {
@@ -137,10 +136,9 @@ pub fn toggle_rect(area: Rect) -> Rect {
 }
 
 /// 色相の選ぶ印（輪の上の白い円）の半径の、輪の太さに対する割合。
-#[doc(hidden)]
-pub const MARKER_SCALE: f32 = 0.42;
+pub(crate) const MARKER_SCALE: f32 = 0.42;
 /// 選ぶ印の縁の線の太さの半分。
-pub const MARKER_HALF_STROKE: f32 = 1.0;
+const MARKER_HALF_STROKE: f32 = 1.0;
 
 /// 直径 `wheel_width` の円の外へ、選ぶ印の輪がはみ出す量（印が輪の真上・真下・真左・真右にあるとき）。印の中心は輪の太さの真ん中（半径 w/2·(1−T/2)）、
 /// 半径は w·T·`MARKER_SCALE`、縁の線の外側は半分だけ外へ出る。
@@ -149,8 +147,7 @@ pub fn marker_overhang(wheel_width: f32) -> f32 {
 }
 
 /// 一辺 `side` の正方形に、円と、はみ出す選ぶ印の輪が収まる円の直径。
-#[doc(hidden)]
-pub fn wheel_diameter(side: f32) -> f32 {
+fn wheel_diameter(side: f32) -> f32 {
     ((side - 2.0 * MARKER_HALF_STROKE) / (1.0 + 2.0 * RING_THICKNESS * (MARKER_SCALE - 0.25)))
         .max(0.0)
 }
@@ -168,8 +165,7 @@ fn corner_toggle_clear(area: Rect, wheel: Rect) -> bool {
 
 /// 円の外接の正方形の一辺の上限（点）: 中身の幅 `width` まで。幅が狭く、正方形の欄の右上の角のボタンが円に掛かるときは、ボタンを円の脇へ空ける分
 /// （`TOGGLE_LANE`）も高さに足す（円が幅いっぱいを保てるように）。
-#[doc(hidden)]
-pub fn wheel_most(width: f32) -> f32 {
+fn wheel_most(width: f32) -> f32 {
     let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(width, width));
     let d = wheel_diameter(width);
     let full = Rect::from_center_size(area.center(), vec2(d, d));
@@ -561,3 +557,4 @@ pub fn show(ui: &mut Ui, app: &mut AppState, tex: &mut ColorTextures) {
         response.widget_info(|| WidgetInfo::labeled(WidgetType::Button, true, &label));
     }
 }
+

@@ -439,8 +439,7 @@ impl<T: Copy + Default> Tiles<T> {
 
 /// 3D の面のダブ（元と 3D の写しを合わせたもの）を、2D の対称の変換（恒等を含んでよい）で UV の平面の上に写して合わせる（同じ画素は
 /// 大きい方の覆い、並びは左下からの行の順）。候補の画素が [`MAX_CANVAS_COPY_PIXELS`] を超えたら `PixelBudget` で断る。
-#[doc(hidden)]
-pub fn copy_by_canvas(
+pub(crate) fn copy_by_canvas(
     result: SurfaceDabResult,
     transforms: &[SymmetryTransform],
     width: i32,
@@ -574,3 +573,4 @@ fn bilinear(
     }
     (sum > 0.0 && best.1 != 0).then_some((sum as f32, best.1))
 }
+

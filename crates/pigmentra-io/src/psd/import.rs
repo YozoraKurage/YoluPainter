@@ -278,8 +278,7 @@ pub enum CopyOutcome {
 
 /// 写しとしての取り込みの状態。レイヤーごとの知らせは、レイヤーの名前が決まる（`luni` を読み終える）まで `pending` に置く。
 #[derive(Default)]
-#[doc(hidden)]
-pub struct CopyState {
+pub(super) struct CopyState {
     notes: Vec<ImportNote>,
     /// 読んでいるレイヤーの知らせ。
     pending: Vec<(ImportFeature, ImportAction, Vec<ImportDetail>)>,

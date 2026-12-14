@@ -145,8 +145,7 @@ pub struct Places {
 }
 
 /// 読むファイルの大きさの上限（種類 13 本 × パス 1 本）。
-#[doc(hidden)]
-pub const MAX_FILE_BYTES: u64 = 64 * 1024;
+const MAX_FILE_BYTES: u64 = 64 * 1024;
 
 impl Places {
     /// 設定のフォルダの `places.conf`（設定のフォルダが分からなければ None）。
@@ -211,8 +210,7 @@ fn read(path: &Path) -> std::io::Result<String> {
     Ok(text)
 }
 
-#[doc(hidden)]
-pub fn parse(text: &str) -> BTreeMap<Place, PathBuf> {
+fn parse(text: &str) -> BTreeMap<Place, PathBuf> {
     let mut out = BTreeMap::new();
     for line in text.lines() {
         let Some((key, value)) = line.split_once('=') else {
@@ -230,8 +228,7 @@ pub fn parse(text: &str) -> BTreeMap<Place, PathBuf> {
     out
 }
 
-#[doc(hidden)]
-pub fn render(remembered: &BTreeMap<Place, PathBuf>) -> String {
+fn render(remembered: &BTreeMap<Place, PathBuf>) -> String {
     remembered
         .iter()
         .map(|(place, folder)| format!("{}={}\n", place.key(), folder.display()))
@@ -278,8 +275,7 @@ fn os_documents_folder() -> Option<PathBuf> {
 
 /// 書類のフォルダ: `user-dirs.dirs` の `XDG_DOCUMENTS_DIR`（`$HOME` を家のフォルダに置き換える）、無ければ家のフォルダの `Documents`。
 #[cfg_attr(windows, allow(dead_code))]
-#[doc(hidden)]
-pub fn unix_documents(home: &Path, user_dirs: Option<&str>) -> PathBuf {
+fn unix_documents(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     let from_file = user_dirs.and_then(|text| {
         text.lines().find_map(|line| {
             let value = line.trim().strip_prefix("XDG_DOCUMENTS_DIR=")?;
@@ -295,3 +291,4 @@ pub fn unix_documents(home: &Path, user_dirs: Option<&str>) -> PathBuf {
     });
     from_file.unwrap_or_else(|| home.join("Documents"))
 }
+

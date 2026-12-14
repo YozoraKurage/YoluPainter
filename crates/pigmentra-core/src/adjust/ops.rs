@@ -299,8 +299,7 @@ impl ColorBalance {
         96
     }
     /// 行の核（SIMD）が同じ式をレーンで計算するために、範囲ごとの値と「輝度を保つ」を渡す。
-    #[doc(hidden)]
-    pub fn parts(&self) -> (&[[f64; 3]; 3], bool) {
+    pub(super) fn parts(&self) -> (&[[f64; 3]; 3], bool) {
         (&self.values, self.preserve_luminosity)
     }
 }
@@ -430,3 +429,4 @@ impl Posterize {
         32
     }
 }
+

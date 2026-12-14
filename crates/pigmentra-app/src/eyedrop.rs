@@ -333,8 +333,7 @@ pub fn sample_surface(app: &mut AppState, rect: Rect, at: Pos2) -> Option<Color3
 
 /// 面の UV が指すテクセル（幅 `w`・高さ `h` の文書。⌊u·幅⌋・⌊v·高さ⌋で、u = 1・v = 1 は最後の列・行）。UV が 0〜1 の外なら None
 /// （繰り返し・はみ出しの面は読まない）。
-#[doc(hidden)]
-pub fn texel_of(uv: Vec2, w: u32, h: u32) -> Option<(u32, u32)> {
+pub(crate) fn texel_of(uv: Vec2, w: u32, h: u32) -> Option<(u32, u32)> {
     if !(0.0..=1.0).contains(&uv.x) || !(0.0..=1.0).contains(&uv.y) {
         return None;
     }
@@ -352,8 +351,7 @@ pub fn pick_texel(app: &mut AppState, set: usize, x: u32, y: u32) -> bool {
     pick_texel_with(app, set, x, y, &read_pixel)
 }
 
-#[doc(hidden)]
-pub fn pick_texel_with(app: &mut AppState, set: usize, x: u32, y: u32, reader: Reader<'_>) -> bool {
+fn pick_texel_with(app: &mut AppState, set: usize, x: u32, y: u32, reader: Reader<'_>) -> bool {
     pick_texel_from(app, set, x, y, None, reader)
 }
 
@@ -442,8 +440,7 @@ fn pick_texel_from(
 
 /// 1 チャンネルの 1 画素（透明、またはそのチャンネルが無ければ Ok(None)。読めなければ core の理由）。`layer` があればそのレイヤーの画素、
 /// 無ければ合成。
-#[doc(hidden)]
-pub fn read_pixel(
+fn read_pixel(
     doc: &Document,
     layer: Option<LayerId>,
     channel: Channel,
@@ -523,3 +520,4 @@ pub(crate) const FEATURE: Feature = Feature {
     document_replaced: Some(|app| app.eyedrop.sample_cache = None),
     ..Feature::new("eyedrop")
 };
+

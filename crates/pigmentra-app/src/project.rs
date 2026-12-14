@@ -25,8 +25,7 @@ use pigmentra_io::{Project, SaveTarget, SetDocument, WriterInfo};
 
 pub(crate) mod capture;
 pub(crate) mod save;
-#[doc(hidden)]
-pub mod session;
+mod session;
 pub use save::{
     save_for_ops, save_from, SaveHold, SaveOutcome, SaveProgress, SaveState, SavedFacts,
 };
@@ -45,12 +44,12 @@ use crate::state::{starter_document_in, AppState, DEFAULT_DOCUMENT_SIZE};
 /// 開いた・保存した .pgt。
 pub struct ProjectFile {
     /// ファイルの場所。復旧から開いたもの（まだファイルが無い）は空。
-    pub path: PathBuf,
+    path: PathBuf,
     /// 開いた・保存した時の印（保存で、外から書き換えられていないかを見る）。復旧から開いたものは無い。
-    pub target: Option<SaveTarget>,
+    target: Option<SaveTarget>,
     /// 開いた・保存した時の中身（次の保存で、描いていないセット・読むだけのセット・知らないエントリをそのまま残す）。`Arc` なのは、
     /// 復旧の書き置きが主のスレッドで毎回 `Project` を複製せず、共有して別のスレッドへ渡すため。
-    pub original: std::sync::Arc<Project>,
+    original: std::sync::Arc<Project>,
 }
 
 impl std::fmt::Debug for ProjectFile {
@@ -102,8 +101,11 @@ pub fn writer() -> WriterInfo {
 
 /// 正本を core の文書へ。扱えない中身があれば、その理由（多ければ初めの 3 つと数）。`source_budget` は、この文書のレイヤーの画素に
 /// 許すバイト数（超えれば、読むだけのセットにして理由を出す）。
-#[doc(hidden)]
-pub fn to_core(native: &SetDocument, lang: Lang, source_budget: u64) -> Result<Document, String> {
+pub(crate) fn to_core(
+    native: &SetDocument,
+    lang: Lang,
+    source_budget: u64,
+) -> Result<Document, String> {
     let issues = native.core_issues();
     if !issues.is_empty() {
         return Err(lang.unsupported_features(&issues));
@@ -130,8 +132,7 @@ pub(crate) fn to_core_caught(
 }
 
 /// 仕事の途中の panic を、理由の文の失敗にする（受け止めた panic は落ちた記録にしない）。
-#[doc(hidden)]
-pub fn caught_as_text<T>(
+pub(crate) fn caught_as_text<T>(
     lang: Lang,
     work: impl FnOnce() -> Result<T, String> + std::panic::UnwindSafe,
 ) -> Result<T, String> {
@@ -143,8 +144,7 @@ fn reading_stopped(lang: Lang) -> String {
 }
 
 /// 保存した合成の PNG から、見せるだけの文書（1 枚のレイヤー）を作る。大きさが正本と違えば使わない。
-#[doc(hidden)]
-pub fn preview_document(
+pub(crate) fn preview_document(
     png: Option<&[u8]>,
     width: u32,
     height: u32,
@@ -221,8 +221,7 @@ pub fn open_into(state: &mut AppState, path: &Path) {
 }
 
 /// `open_into` の、1 つのテクスチャセットのレイヤーの画素に許すバイト数を指定する形。超えるセットは読むだけにして、理由（予算）を出す。
-#[doc(hidden)]
-pub fn open_within(state: &mut AppState, path: &Path, budget: u64) {
+pub(crate) fn open_within(state: &mut AppState, path: &Path, budget: u64) {
     // YoluPainter の .ylp は取り込みとして開く（元の .ylp には書かない）
     if is_ylp(path) {
         import_ylp_within(state, path, budget);
@@ -714,8 +713,11 @@ pub(crate) fn replaced_sets<'a>(
 
 /// 保存した .pgt が、`limits`（今の「レイヤーのメモリ」の予算から）を超えて開き直せないときの短い知らせ。上限は大きな形（`PGT-4`）だけに
 /// かかる（今の形は今の上限に収まるときだけ書く）。
-#[doc(hidden)]
-pub fn reopen_note(lang: Lang, project: &Project, limits: &pigmentra_io::Limits) -> Option<String> {
+pub(crate) fn reopen_note(
+    lang: Lang,
+    project: &Project,
+    limits: &pigmentra_io::Limits,
+) -> Option<String> {
     let archive = project.original_archive();
     if archive.manifest_version() < 4 {
         return None;
@@ -733,8 +735,7 @@ pub fn reopen_note(lang: Lang, project: &Project, limits: &pigmentra_io::Limits)
 
 /// 保存の知らせのうち退避の文。前の版は、退避する設定で上書きしたときだけ残る（退避しない設定・新規の保存では作らない）。
 /// 古い退避の整理で消せなかったものは、保存の成功と別に知らせる（保存は済んでいる）。
-#[doc(hidden)]
-pub fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -> String {
+fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -> String {
     let mut text = String::new();
     if report.backup.is_some() {
         let name = path
@@ -753,3 +754,4 @@ pub fn backup_text(lang: Lang, path: &Path, report: &pigmentra_io::SaveReport) -
     }
     text
 }
+

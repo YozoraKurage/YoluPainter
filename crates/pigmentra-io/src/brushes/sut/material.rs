@@ -12,8 +12,7 @@ use super::{c2f, tar};
 /// 1 枚の PNG の大きさの上限（バイト）。
 pub(super) const MAX_PNG_BYTES: usize = 16 * 1024 * 1024;
 
-#[doc(hidden)]
-pub const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
+const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 /// CLIP STUDIO の独自の入れ物の先頭。
 const C2F_SIGNATURE: &[u8] = b"\x89C2F";
@@ -28,8 +27,7 @@ fn is_placeholder(png: &[u8], placeholders: &[&str]) -> bool {
 
 /// 素材の画像が CLIP STUDIO 独自の入れ物（`.layer`・`.c2f`）だけに入っているか（tar の中に独自の入れ物がある）。読めないことを
 /// 知らせるのに使う。
-#[doc(hidden)]
-pub fn has_proprietary_image(blob: &[u8]) -> bool {
+pub(super) fn has_proprietary_image(blob: &[u8]) -> bool {
     tar::looks_like_tar(blob)
         && tar::entries(blob).iter().take(32).any(|e| {
             let name = e.name.to_ascii_lowercase();
@@ -65,8 +63,7 @@ fn layer_image(entries: &[tar::Entry<'_>], work: &c2f::Work) -> Option<Image> {
 
 /// 素材の種類（素材の `icedata/layerData.xml` の `systemtag` から）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Kind {
+pub(super) enum Kind {
     /// ブラシの筆先の画像（`BrushPattern`）。
     Tip,
     /// 質感の画像（`PaperTexture`）。
@@ -76,8 +73,7 @@ pub enum Kind {
 }
 
 /// 素材の種類。`layerData.xml` が無い・読めないときは None。
-#[doc(hidden)]
-pub fn kind(blob: &[u8]) -> Option<Kind> {
+pub(super) fn kind(blob: &[u8]) -> Option<Kind> {
     if !tar::looks_like_tar(blob) {
         return None;
     }
@@ -108,8 +104,7 @@ pub fn kind(blob: &[u8]) -> Option<Kind> {
 }
 
 /// 素材から取り出した画像。
-#[doc(hidden)]
-pub struct Image {
+pub(super) struct Image {
     pub png: Vec<u8>,
     /// プレビューの画像か（原寸ではない）。
     pub preview: bool,
@@ -131,12 +126,11 @@ fn scan(blob: &[u8]) -> Option<&[u8]> {
 }
 
 /// 素材の画像。見つからなければ None。`work` は 1 回の取り込みで素材の C2F を読むのに使える仕事（全部の素材で共有）。
-#[doc(hidden)]
-pub fn extract(blob: &[u8], work: &c2f::Work) -> Option<Image> {
+pub(super) fn extract(blob: &[u8], work: &c2f::Work) -> Option<Image> {
     extract_with(blob, PLACEHOLDER_PREVIEWS, work)
 }
 
-pub fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Option<Image> {
+fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Option<Image> {
     if tar::looks_like_tar(blob) {
         let entries = tar::entries(blob);
         // 独自の入れ物の元の画像が読めればそれ。読めなければ、プレビューでない PNG（原寸）を優先し、大きい方を取る。無ければプレビュー
@@ -184,3 +178,5 @@ pub fn extract_with(blob: &[u8], placeholders: &[&str], work: &c2f::Work) -> Opt
         preview: true,
     })
 }
+
+

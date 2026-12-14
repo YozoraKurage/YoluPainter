@@ -32,8 +32,7 @@ pub const LIL_BYTES: u64 = ((NP + 3 * NS + MAX_LAYERS) * 16) as u64;
 
 const IMAGE_SOURCES: [i32; 2] = [32, 33];
 /// Unity から受けた絵の配列の元の番号の始まり（40〜55）。
-#[doc(hidden)]
-pub const RECEIVED_SOURCE: i32 = 40;
+const RECEIVED_SOURCE: i32 = 40;
 
 /// lilToon のパイプラインの定数（`shaders/liltoon/pipeline.wgsl` の `LIL_FEATURES`・`LIL_SINGLE*`・`LIL_LOOP*`）: 使う機能のビットと、スロットの
 /// 読み方（1 つの元をそのまま・成分ごと）のビット。ソフトの描画（llvmpipe）でだけパイプラインに入れ、使わない機能とスロットの読み方を
@@ -398,8 +397,7 @@ fn decoded_by_gpu(channel: Channel) -> bool {
 }
 
 /// 標準のチャンネルの元の番号（3D ビューの絵の束ねの番号）。
-#[doc(hidden)]
-pub fn paint_source(channel: Channel) -> Option<i32> {
+fn paint_source(channel: Channel) -> Option<i32> {
     PaintSlot::of(channel).map(|s| s.index() as i32)
 }
 
@@ -875,8 +873,7 @@ pub fn params_with(
 
 // ───────── 環境光の SH ─────────
 
-#[doc(hidden)]
-pub fn sh_basis(d: pigmentra_core::glam::Vec3) -> [f32; 9] {
+fn sh_basis(d: pigmentra_core::glam::Vec3) -> [f32; 9] {
     [
         1.0,
         d.y,
@@ -1275,3 +1272,4 @@ impl LookGpu {
         }
     }
 }
+

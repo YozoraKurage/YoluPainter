@@ -33,24 +33,21 @@ const DIFFERENCE: f64 = 0.16;
 const ONSET: f64 = 0.05;
 
 /// 線形の sRGB → 錐体応答（Hunt-Pointer-Estevez、D65 で正規化。XYZ → LMS に sRGB（D65）の XYZ 変換を掛けた行列）。
-#[doc(hidden)]
-pub const TO_LMS: [[f64; 3]; 3] = [
+const TO_LMS: [[f64; 3]; 3] = [
     [0.313_990_216_2, 0.639_512_938_3, 0.046_497_546_2],
     [0.155_372_406_3, 0.757_894_461_6, 0.086_701_418_6],
     [0.017_752_387_0, 0.109_442_094_4, 0.872_569_224_6],
 ];
 
 /// 錐体応答 → 線形の sRGB（上の逆行列）。
-#[doc(hidden)]
-pub const FROM_LMS: [[f64; 3]; 3] = [
+const FROM_LMS: [[f64; 3]; 3] = [
     [5.472_212_058_4, -4.641_960_098_4, 0.169_637_076_8],
     [-1.125_241_895_5, 2.293_170_938_1, -0.167_895_202_2],
     [0.029_801_651_2, -0.193_180_728_3, 1.163_647_892_8],
 ];
 
 /// sRGB の値（0〜255。小数でもよい）の線形の光（表の隣り合う 2 つを補間する）。
-#[doc(hidden)]
-pub fn linear_of(v: f64) -> f64 {
+fn linear_of(v: f64) -> f64 {
     let v = if v > 0.0 { v.min(255.0) } else { 0.0 };
     let i = v.floor();
     let k = i as usize;
@@ -120,7 +117,7 @@ pub(crate) fn mix_roots(
 }
 
 /// 2 つの色の知覚的な混ぜ（[`mix_roots`] を、色から根を作って呼ぶ）。
-#[doc(hidden)]
-pub fn mix(a: [f64; 3], b: [f64; 3], t: f64, level: u8) -> [f64; 3] {
+pub(crate) fn mix(a: [f64; 3], b: [f64; 3], t: f64, level: u8) -> [f64; 3] {
     mix_roots(a, b, roots(a), roots(b), t, level)
 }
+

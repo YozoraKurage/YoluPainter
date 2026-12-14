@@ -25,8 +25,7 @@ pub const HEADER: &str = "pigmentra-pose 1";
 const EXTENSION: &str = "pgpose";
 const PREFIX: &str = "pose-";
 /// 1 ファイルの大きさの上限。
-#[doc(hidden)]
-pub const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_FILE_BYTES: u64 = 2 * 1024 * 1024;
 /// プリセットの数の上限（これより多いファイルは読み飛ばす）。
 pub const MAX_PRESETS: usize = 256;
 /// 1 つのプリセットの項目の数の上限。
@@ -425,3 +424,4 @@ fn write_file(dir: &Path, preset: &Preset) -> Result<(), StoreError> {
     })?;
     Ok(())
 }
+

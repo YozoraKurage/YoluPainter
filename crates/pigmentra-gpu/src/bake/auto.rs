@@ -51,8 +51,7 @@ impl BakeRun {
     }
 }
 
-#[doc(hidden)]
-pub enum Slot {
+enum Slot {
     Empty,
     Ready(Box<BakeGpu>),
     /// 作れなかった理由。`allow_software` を許していない状態で作れなかったので、許せば作れるかもしれない。
@@ -106,12 +105,11 @@ impl GpuBakeSlot {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
-    #[doc(hidden)]
-    pub fn block_ray_query(&self, reason: String) {
+    fn block_ray_query(&self, reason: String) {
         *self.blocked.lock().unwrap_or_else(|e| e.into_inner()) = Some(reason);
     }
     /// 今、デバイスを ray query つきで作る入切（設定が入で、止めていないとき入）。
-    pub fn effective_ray_query(&self) -> bool {
+    fn effective_ray_query(&self) -> bool {
         self.ray_query() && self.ray_query_block().is_none()
     }
     /// アダプターが使えるか（まだ作っていなければ作る）。`allow_software` は `BakeBackend::Gpu` のとき true。
@@ -136,8 +134,7 @@ impl GpuBakeSlot {
             gpu.fail_midway_for_test(reason, kind);
         }
     }
-    #[doc(hidden)]
-    pub fn ensure<'a>(
+    fn ensure<'a>(
         &self,
         slot: &'a mut Slot,
         allow_software: bool,
@@ -186,8 +183,7 @@ impl GpuBakeSlot {
 
 /// GPU が準備のあとで使えなくなって CPU に戻るときの、CPU に渡す予算。GPU で使った時間（準備を含む）を `max_seconds` から引く
 /// （引き切ったら、CPU が最初の確認で時間切れにするだけの小さい正の値）。0（制限なし）はそのまま。
-#[doc(hidden)]
-pub fn remaining_budget(budget: &MeshBakeBudget, elapsed: Duration) -> MeshBakeBudget {
+fn remaining_budget(budget: &MeshBakeBudget, elapsed: Duration) -> MeshBakeBudget {
     MeshBakeBudget {
         max_seconds: if budget.max_seconds > 0. {
             (budget.max_seconds - elapsed.as_secs_f64()).max(1e-9)
@@ -282,3 +278,4 @@ pub fn bake_mesh_maps(
         },
     ))
 }
+

@@ -21,26 +21,23 @@ use std::io::Read;
 use flate2::read::ZlibDecoder;
 use pigmentra_core::BrushTip;
 
-#[doc(hidden)]
-pub const SIGNATURE: &[u8] = b"\x89C2F\r\n\x1a\n";
+const SIGNATURE: &[u8] = b"\x89C2F\r\n\x1a\n";
 
 /// 1 ページの大きさ（見た素材すべてで 1024。ページ 1 が読めず、ヘッダーの宣言は確かめられない）。
-pub const PAGE: usize = 1024;
+const PAGE: usize = 1024;
 
 /// 塊の数の上限（見たものは 4 つ）。
-#[doc(hidden)]
-pub const MAX_CHUNKS: usize = 64;
+const MAX_CHUNKS: usize = 64;
 
 /// B 木の深さの上限（根を 0 として、葉がこの深さまで）。
-pub const MAX_DEPTH: usize = 8;
+const MAX_DEPTH: usize = 8;
 
 /// 1 行（オーバーフローを含む）の大きさの上限。
 const MAX_PAYLOAD: usize = 64 * 1024 * 1024;
 
 /// 1 回の取り込み（1 つの `.sut`）で組み立てる行の大きさの合計の上限。素材は 256 個まであり、素材ごとの上限だけでは掛け算になるので、
 /// 取り込み全体で数える。
-#[doc(hidden)]
-pub const MAX_MATERIALIZED: u64 = 256 * 1024 * 1024;
+const MAX_MATERIALIZED: u64 = 256 * 1024 * 1024;
 
 /// 1 回の取り込みで画像の面に展開する画素の合計の上限（筆先・質感の画素の予算と同じ大きさ。数えるのは別）。素材の面の確保・変換・
 /// PNG の符号化は、どのブラシにも使われない素材も含めて、素材を並べるときに前もって行うため、筆先の予算とは別に縛る。
@@ -61,8 +58,7 @@ const END_NAME: &str = "BlockDataEndChunk";
 
 /// 読めない理由（試験で区別する。画面には出さない）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[doc(hidden)]
-pub enum Refusal {
+pub(super) enum Refusal {
     /// 先頭の印が C2F でない。
     NotC2f,
     /// 塊が途中で切れている・長さが合わない。
@@ -100,8 +96,7 @@ pub enum Refusal {
 type Result<T> = std::result::Result<T, Refusal>;
 
 /// 読み出した画像。1 画素 1 バイト、行は上から。値は黒の不透明度（0 が空）。
-#[doc(hidden)]
-pub struct Plane {
+pub(super) struct Plane {
     pub width: u32,
     pub height: u32,
     pub values: Vec<u8>,
@@ -109,20 +104,17 @@ pub struct Plane {
 
 /// 1 回の取り込み（1 つの `.sut`）の中で、素材の C2F を読むのに使える仕事の残り。素材ごとの上限だけでは、小さな素材を 256 個並べるだけで
 /// 仕事が 256 倍になるので、取り込み全体で数える（使い切ったあとの素材は [`Refusal::OverBudget`] で断り、素材の画像は無いものとして扱う）。
-#[doc(hidden)]
-pub struct Work {
+pub(super) struct Work {
     materialized: Cell<u64>,
-    pub pixels: Cell<u64>,
+    pixels: Cell<u64>,
 }
 
 impl Work {
-    #[allow(clippy::new_without_default)]
     pub fn new() -> Work {
         Work::with_limits(MAX_MATERIALIZED, MAX_PIXELS)
     }
 
-    #[doc(hidden)]
-    pub fn with_limits(materialized: u64, pixels: u64) -> Work {
+    fn with_limits(materialized: u64, pixels: u64) -> Work {
         Work {
             materialized: Cell::new(materialized),
             pixels: Cell::new(pixels),
@@ -157,8 +149,7 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 }
 
 /// SQLite の可変長整数（最大 9 バイト）。
-#[doc(hidden)]
-pub fn varint(b: &[u8], at: usize) -> Option<(u64, usize)> {
+fn varint(b: &[u8], at: usize) -> Option<(u64, usize)> {
     let mut value: u64 = 0;
     for i in 0..8 {
         let byte = *b.get(at.checked_add(i)?)?;
@@ -178,8 +169,7 @@ fn utf16be(text: &str) -> Vec<u8> {
 // ---------------- 塊 ----------------
 
 /// 塊の並びを検査し、`dATA` の中身を順に返す。
-#[doc(hidden)]
-pub fn chunks(data: &[u8]) -> Result<Vec<&[u8]>> {
+fn chunks(data: &[u8]) -> Result<Vec<&[u8]>> {
     if !data.starts_with(SIGNATURE) {
         return Err(Refusal::NotC2f);
     }
@@ -224,8 +214,7 @@ pub fn chunks(data: &[u8]) -> Result<Vec<&[u8]>> {
 
 /// `dATA` の並びをページの並びにする。先頭 2 バイトが `00 00` の塊は 1024 バイトずつのページ。それ以外（標準の展開器で開けなかった塊）は読まず、
 /// ページ数だけ数えて場所を空ける。
-#[doc(hidden)]
-pub fn pages<'a>(bodies: &[&'a [u8]]) -> Result<Vec<Option<&'a [u8]>>> {
+fn pages<'a>(bodies: &[&'a [u8]]) -> Result<Vec<Option<&'a [u8]>>> {
     let mut out = Vec::new();
     for body in bodies {
         let (flag, rest) = body.split_at_checked(2).ok_or(Refusal::Corrupt)?;
@@ -253,8 +242,7 @@ pub fn pages<'a>(bodies: &[&'a [u8]]) -> Result<Vec<Option<&'a [u8]>>> {
 // ---------------- データベース ----------------
 
 #[derive(Debug)]
-#[doc(hidden)]
-pub enum Value {
+enum Value {
     Null,
     Int(i64),
     Text(String),
@@ -264,8 +252,7 @@ pub enum Value {
 }
 
 impl Value {
-    #[doc(hidden)]
-    pub fn int(&self) -> i64 {
+    fn int(&self) -> i64 {
         match self {
             Value::Int(v) => *v,
             _ => 0,
@@ -273,16 +260,14 @@ impl Value {
     }
 }
 
-#[doc(hidden)]
-pub struct Table {
+struct Table {
     root: u32,
     /// 列の名前（小文字）。
     columns: Vec<String>,
 }
 
 impl Table {
-    #[doc(hidden)]
-    pub fn index(&self, name: &str) -> Option<usize> {
+    fn index(&self, name: &str) -> Option<usize> {
         self.columns.iter().position(|c| c == name)
     }
 
@@ -307,19 +292,17 @@ struct LeafCell<'a> {
     overflow: u32,
 }
 
-#[doc(hidden)]
-pub struct Db<'a> {
+struct Db<'a> {
     pages: Vec<Option<&'a [u8]>>,
     /// 文字が UTF-16LE か（表の定義の行から決める）。
     utf16: bool,
-    pub tables: HashMap<String, Vec<Table>>,
+    tables: HashMap<String, Vec<Table>>,
     /// 取り込み全体の仕事の残り（行を組み立てるたびに引く）。
     work: &'a Work,
 }
 
 impl<'a> Db<'a> {
-    #[doc(hidden)]
-    pub fn open(pages: Vec<Option<&'a [u8]>>, work: &'a Work) -> Result<Db<'a>> {
+    fn open(pages: Vec<Option<&'a [u8]>>, work: &'a Work) -> Result<Db<'a>> {
         let mut db = Db {
             pages,
             utf16: false,
@@ -514,8 +497,7 @@ impl<'a> Db<'a> {
     }
 
     /// 表の行のうち `keep` が受け入れたもの（行は列の並びの値）。
-    #[doc(hidden)]
-    pub fn select(
+    fn select(
         &self,
         table: &Table,
         mut keep: impl FnMut(&[Value]) -> bool,
@@ -548,8 +530,7 @@ fn starts_with_ignore_case(text: &str, prefix: &str) -> bool {
 }
 
 /// `CREATE TABLE 名前(列, 列, ...)` から列の名前（小文字）を順に取る。制約の行は数えない。
-#[doc(hidden)]
-pub fn columns_of(sql: &str) -> Vec<String> {
+fn columns_of(sql: &str) -> Vec<String> {
     let (Some(open), Some(close)) = (sql.find('('), sql.rfind(')')) else {
         return Vec::new();
     };
@@ -609,8 +590,7 @@ fn record_types(local: &[u8]) -> Option<Vec<u64>> {
     (p == header).then_some(types)
 }
 
-#[doc(hidden)]
-pub fn decode_record(payload: &[u8], utf16: bool) -> Result<Vec<Value>> {
+fn decode_record(payload: &[u8], utf16: bool) -> Result<Vec<Value>> {
     let types = record_types(payload).ok_or(Refusal::Corrupt)?;
     let (header, _) = varint(payload, 0).ok_or(Refusal::Corrupt)?;
     let mut at = header as usize;
@@ -846,8 +826,7 @@ fn read_tiles(data: &[u8], geo: &Geometry) -> Result<Option<Plane>> {
 /// 画像の面は、非フォルダのレイヤー（ちょうど 1 枚）の「元の画像のミップマップ」（なければ描画用のミップマップ）をたどる:
 /// `Layer.ResizableOriginalMipmap`（`LayerRenderMipmap`）→ `Mipmap.BaseMipmapInfo` → `MipmapInfo.Offscreen` → `Offscreen`。
 /// 参照は各表の `MainId`（行の番号ではない）。
-#[doc(hidden)]
-pub fn read(data: &[u8], work: &Work) -> Result<Plane> {
+pub(super) fn read(data: &[u8], work: &Work) -> Result<Plane> {
     let bodies = chunks(data)?;
     let db = Db::open(pages(&bodies)?, work)?;
     let layer_table = db.table("Layer")?;
@@ -905,3 +884,7 @@ pub fn read(data: &[u8], work: &Work) -> Result<Plane> {
     }
     Err(Refusal::Empty)
 }
+
+
+
+

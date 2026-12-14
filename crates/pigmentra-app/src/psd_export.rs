@@ -259,12 +259,6 @@ fn summary(lang: Lang, sections: &[(Channel, Vec<ExportNote>)]) -> String {
     parts.join(" · ")
 }
 
-/// 確認のウィンドウの 1 行目の文（試験用）。
-#[cfg(feature = "test-hooks")]
-#[doc(hidden)]
-pub fn summary_for_test(lang: Lang, sections: &[(Channel, Vec<ExportNote>)]) -> String {
-    summary(lang, sections)
-}
 
 /// 毎フレーム、書く前の確認のウィンドウを描き、押された操作を当てる。
 pub fn show_confirm(ctx: &egui::Context, app: &mut AppState) {
@@ -605,3 +599,4 @@ pub fn blocker_text(lang: Lang, doc: &Document, channel: Option<Channel>, b: &Bl
         None => what,
     }
 }
+

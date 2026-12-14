@@ -14,8 +14,7 @@ use pigmentra_core::glam::{Vec2, Vec3};
 pub const DIELECTRIC_SPEC: f32 = 0.04;
 /// Unity の映り込みが粗さで読む mip の段数（`UNITY_SPECCUBE_LOD_STEPS`）。
 pub const REFLECTION_STEPS: u32 = 6;
-#[doc(hidden)]
-pub const PI: f32 = std::f32::consts::PI;
+const PI: f32 = std::f32::consts::PI;
 
 // ───────── 色の空間 ─────────
 
@@ -288,3 +287,4 @@ pub fn to_source(d: Vec3, rotation: Vec2) -> Vec3 {
     let (c, s) = (rotation.x, rotation.y);
     Vec3::new(d.x * c - d.z * s, d.y, d.x * s + d.z * c)
 }
+

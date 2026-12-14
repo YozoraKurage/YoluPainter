@@ -7,8 +7,7 @@ use super::*;
 
 /// 描点 1 つの、ダブの組（数）で共通の値。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct StampControls {
+pub(crate) struct StampControls {
     /// フェードと、影響元の傾き・速度・ランダムの、大きさ・不透明度・流量への係数（使わなければ 1）。
     pub size: f64,
     pub opacity: f64,
@@ -39,8 +38,7 @@ pub struct StampControls {
 
 /// ダブ 1 つの置き方。
 #[derive(Clone, Copy, Debug)]
-#[doc(hidden)]
-pub struct DabPlan<'a> {
+pub(crate) struct DabPlan<'a> {
     /// 中心（散布の後）。
     pub x: f64,
     pub y: f64,
@@ -60,9 +58,8 @@ pub struct DabPlan<'a> {
 }
 
 /// ランダムな反転の乱数の列と、並べ替えの乱数の列の種へ混ぜる値（ゆらぎ・色・影響元・デュアルの列と重ならない）。
-#[doc(hidden)]
-pub const FLIP_STREAM: i32 = 0x27D4_EB2F;
-pub const SHUFFLE_STREAM: i32 = 0x1656_67B1;
+pub(crate) const FLIP_STREAM: i32 = 0x27D4_EB2F;
+pub(crate) const SHUFFLE_STREAM: i32 = 0x1656_67B1;
 
 /// 筆先の反転のしかた（左右・上下ごと）。主の筆先（[`TipShape`]）と 2 つ目の筆先（[`DualBrush`]）が同じ形で渡す。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -90,8 +87,7 @@ impl TipShape {
 /// 筆先の選びと反転と散布の、ストロークごとの進み（2D のストロークと 3D の面のストロークが 1 つずつ持つ）。
 /// 今までの乱数の列（ゆらぎ・色・影響元・デュアル・筆先の乱数選び）は引かない。ランダムな反転と並べ替えは、自分の列だけを引く。
 #[derive(Clone, Debug)]
-#[doc(hidden)]
-pub struct TipRun {
+pub(crate) struct TipRun {
     /// 順に選ぶ方法で筆先を選んだダブの数（次のダブが並びの何番目か）。
     k: u64,
     seed: i32,
@@ -106,8 +102,7 @@ pub struct TipRun {
 }
 
 impl TipRun {
-    #[doc(hidden)]
-    pub fn new(brush: &Brush) -> TipRun {
+    pub(crate) fn new(brush: &Brush) -> TipRun {
         let mut run = TipRun::seeded(brush.seed, brush.tip.flip_rules(), SprayRun::new(brush));
         if brush.ribbon_active() {
             run.ribbon = Some(super::ribbon::RibbonRun::new(brush.seed));
@@ -235,8 +230,7 @@ impl Brush {
     /// 描点 1 つ（ストロークの index 番目）の係数（C# の Stamp の前半）。フェード（何番目の描点か）と影響元（[`Influences`]）を
     /// 項目ごとに掛け合わせる。`taper` は入り抜きの係数（0〜1。[`StrokeAssist::taper`]。範囲の外は 1）で、大きさ以外の掛ける項目
     /// （[`StrokeAssist::taper_item`]）には、影響元の係数の後ろへ掛ける（大きさへは呼び手が半径に掛ける）。`random` は影響元の乱数の列（どの項目もランダムを使わなければ None。使う項目ごとに、項目の並びの順に 1 つ引く）。
-    #[doc(hidden)]
-    pub fn stamp_controls(
+    pub(crate) fn stamp_controls(
         &self,
         dab: &PendingDab,
         index: u64,
@@ -338,8 +332,7 @@ impl Brush {
     /// `min_radius` は呼び手の単位での大きさの下限（最低 1 ピクセル。0 は下限なし）: フェード・傾き・速さの係数とゆらぎで細くなった後に
     /// 下から押さえるので、大きさ 0 のダブも残る（下限なしのときは今までと同じ）。
     #[allow(clippy::too_many_arguments)]
-    #[doc(hidden)]
-    pub fn next_dab<'a>(
+    pub(crate) fn next_dab<'a>(
         &'a self,
         c: &StampControls,
         dab: &PendingDab,
@@ -448,8 +441,7 @@ impl Brush {
     }
 
     /// 置き方からダブの形（筆先の反転・紙の質感・デュアルの合わせ方を付け、画像の縦横比を当てる）。
-    #[doc(hidden)]
-    pub fn dab_shape<'a>(&'a self, plan: &DabPlan<'a>, c: &StampControls) -> DabShape<'a> {
+    pub(crate) fn dab_shape<'a>(&'a self, plan: &DabPlan<'a>, c: &StampControls) -> DabShape<'a> {
         let (cos, sin) = cos_sin(plan.angle);
         DabShape {
             x: plan.x,
@@ -753,3 +745,4 @@ pub(super) fn dual_shape<'a>(
     }
     shape
 }
+

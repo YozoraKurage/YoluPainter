@@ -34,8 +34,7 @@ pub const MAX_RUNS: usize = 400_000;
 
 /// タイルごとに作る、つなげる前の線分の上限。つなげる（全件の並べ替え）前に作る数と確保を抑えるので、画素数に比例して
 /// 増えない（`Run` は 16 バイトなので 12.8 MB まで）。つながるのはタイルの境をまたぐ分だけなので、上限の倍あれば足りる。
-#[doc(hidden)]
-pub const MAX_RAW_RUNS: usize = MAX_RUNS * 2;
+const MAX_RAW_RUNS: usize = MAX_RUNS * 2;
 
 /// 選択範囲の縁。線分が上限で打ち切られたかも返す（作る段階で上限に達したら、残りのタイルは見ない）。
 pub fn outline(mask: &SelectionMask) -> (Vec<Run>, bool) {
@@ -48,8 +47,7 @@ pub fn outline(mask: &SelectionMask) -> (Vec<Run>, bool) {
 
 /// タイルごとの線分（つなげる前）。作った数が `limit` に届いたら、そこでやめて `true` を返す
 /// （行ごとに数えるので、上限を超えるのは 1 行ぶん、最大でタイルの幅の半分まで）。
-#[doc(hidden)]
-pub fn raw_runs(mask: &SelectionMask, limit: usize) -> (Vec<Run>, bool) {
+fn raw_runs(mask: &SelectionMask, limit: usize) -> (Vec<Run>, bool) {
     let (w, h, ts) = (mask.width(), mask.height(), mask.tile_size());
     let n = ts as usize;
     let mut runs: Vec<Run> = Vec::new();
@@ -154,3 +152,4 @@ fn merge(mut runs: Vec<Run>) -> Vec<Run> {
     }
     out
 }
+

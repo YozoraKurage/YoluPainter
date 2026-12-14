@@ -193,3 +193,4 @@ pub fn decode_png(png_bytes: &[u8]) -> Result<(u32, u32, Vec<u8>), png::Decoding
     }
     Ok((w, h, bottom_up))
 }
+
