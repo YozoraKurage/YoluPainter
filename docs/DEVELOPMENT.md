@@ -30,11 +30,11 @@ QEMU は浮動小数点の演算を IEEE どおりに再現するので、NEON �
 
 ### テストの置き方
 
-テストは 20 本だけです。統合テスト 5,476 本を 1 本ずつカバレッジ付きで回し、覆うコードが一番増える物から貪欲に 20 本を選びました（`#[ignore]`・名前に snapshot・measure を含む物は除外）。20 本で、元の全部が覆ったコードの 45.8% を覆います。単体テスト・ドキュメントのテスト（core・io・ops の `doctest = false`）はありません。
+テストは 25 本だけです。統合テスト 5,476 本を 1 本ずつカバレッジ付きで回し、覆うコードが一番増える物から貪欲に 20 本を選びました（`#[ignore]`・名前に snapshot・measure を含む物は除外）。20 本で、元の全部が覆ったコードの 45.8% を覆います。これに、配布と作業の守りの 5 本（更新の署名・配布物の署名と `verify`・インストーラーの一覧・落ちた後の復旧・保存と開き直し）を足しています。単体テスト・ドキュメントのテスト（core・io・ops の `doctest = false`）はありません。
 
 | クレート | 束（`--test <束>`） | テスト |
 | --- | --- | --- |
-| pigmentra-app | `headless` | Live Link のプロジェクトを開き直したときのベイク済みマップの確かめ |
+| pigmentra-app | `headless` | Live Link のプロジェクトを開き直したときのベイク済みマップの確かめ・落ちた後の起動での復旧・プロジェクトの保存と開き直し |
 | | `gui_canvas` | すべてのツールの描き味・塗りのパネル（2 言語）・PSD の取り込み直し後の書き置き |
 | | `gui_shell` | 固定の文字の切れ（2 言語）・設定の行のスクロール・ライブラリの外への PNG のドロップ |
 | | `gui_view3d` | 押した場所のビューの記憶（D22）・左右対称のストロークの保存と開き直し・2 つ目のマテリアルへの 3D のパス・lilToon のパネル・UV の重なりのメニュー・ポーズのプリセット |
@@ -42,6 +42,8 @@ QEMU は浮動小数点の演算を IEEE どおりに再現するので、NEON �
 | pigmentra-core | `reference` | つなぎ目の照合（C# の正解のハッシュ） |
 | pigmentra-io | `psd_io`・`pgt`・`brushes` | ランダムな文書の焼き込み・効果のブロックの大きさ・壊れたブラシのファイル |
 | pigmentra-mcp | `mcp` | 構造化した返事が出力のスキーマに合うこと |
+| pigmentra-update | `update` | 正しく署名した更新だけを出し、署名なし・書き換え・別の鍵・壊れた配布物を断る |
+| xtask | `release` | `xtask updater-json --sign` と `verify` を走らせる: 署名した配布物を通し書き換えを断る・インストーラーが配布物の一覧どおりに入れて消す |
 
 ```sh
 cargo test -p pigmentra-app --test headless       # 画面なし（Windows・macOS の CI でも回る）
@@ -65,7 +67,7 @@ cargo test -p pigmentra-app --test gui_view3d     # 1 つの束
 - cargo-deny（`ubuntu-24.04`。`.github/workflows/cargo-deny.yml`）: 週 1 回（月曜 03:23 UTC）と手動だけで、毎回の CI には入れません。`deny.toml` の決まりで advisories（既知の脆弱性・取り下げられたバージョン）・bans・licenses・sources を確かめます
   （手元では `cargo deny --locked check advisories bans licenses sources`）。cargo-deny はバージョンを固定して `cargo install` します（`deny.toml` の書式はバージョンに結びつくので、上げるときは一緒に確かめます）。
   `paste`（RUSTSEC-2024-0436、保守の終わり）は egui_dock がビルドの時だけ使うマクロで、脆弱性ではないので理由つきで無視しています。`pigmentra-mock` は配らないクレートなので、`deny.toml` の `exclude` で依存ごと調べません（配る物は `cargo xtask preflight` が見ます）。見つけた脆弱性は、更新で直せるか、使われ方に当たらないかを確かめ、後者だけを理由つきで `ignore` に足します。
-- Windows（`windows-latest`、MSVC）: `cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・mcp のテストと、app の `--test headless`。GPU・画面の統合テストは対象外です。
+- Windows（`windows-latest`、MSVC）: `cargo build -p pigmentra-app -p pigmentra-cli --locked`、core・io・mcp・update・xtask のテストと、app の `--test headless`。GPU・画面の統合テストは対象外です。
 - macOS（`macos-14`、Apple Silicon）: Windows のジョブと同じ手順です。macOS のタブレットの入力（`pen::mac_tablet`）がビルドできることも見ます。配る物（.app と ad-hoc の署名）はこのジョブでは作らず、`dist` のジョブ（`dist-build.yml`）が macOS の runner で作ります（[配布の手順](RELEASING.md#macos-の試作)）。
 - どの OS でも [Swatinem/rust-cache](https://github.com/Swatinem/rust-cache) を使い、同じブランチの古い CI は後続の実行で取り消します。
 
@@ -210,7 +212,7 @@ Mac（Apple Silicon）の NEON の効きは、同じコマンドを `PIGMENTRA_S
 
 ### 復旧（docs/RECOVERY.md）のテスト
 
-復旧だけを確かめるテストはありません（テストは 20 本だけです。[テストの置き方](#テストの置き方)）。`gui_canvas` の `distribute::headless_a_checkpoint_after_a_psd_reimport_…` が書き置きと復旧の後の保存を通ります。
+復旧のテストは `headless` の `recovery::headless_after_a_crash_…` の 1 本です（落ちた後の起動でウィンドウが出て、開くと落ちる前の絵が戻り、正しく閉じた次の起動では出ない）。`gui_canvas` の `distribute::headless_a_checkpoint_after_a_psd_reimport_…` も書き置きと復旧の後の保存を通ります。
 
 実際のディスクを満杯にしたテストはしていません。Windows の `GetDiskFreeSpaceExW` の呼び出しは、`x86_64-pc-windows-gnu` 向けにコンパイルが通ることまでで、実機では確かめていません。
 
@@ -232,7 +234,7 @@ Mac（Apple Silicon）の NEON の効きは、同じコマンドを `PIGMENTRA_S
   補正（手ぶれ補正の速度による調整・後補正・はらい）、色の変化（符号つきの最小値を含む）、散布効果、デュアルブラシ（合成モード 13 種・2 つ目の筆先・質感・散布・向き・影響元）、色の混ぜの 3 方式（混色モード・輝度の補正・にじむ強さ）、
   水彩境界、はみ出し防止（色の誤差・領域拡縮）。写せない・値が範囲外の設定は、写さずに日英の文で知らせること。
 - CLIP STUDIO PAINT が書き出した画像との差を数で出すテスト（`csp_line_compare.rs`・`csp_edge_compare.rs`・`csp_refer_compare.rs`・`csp_stab_compare.rs`）: 画像と `.sut` はリポジトリに入れず、環境変数 `PIGMENTRA_CSP_DIFF_DIR`（色の変化は `PIGMENTRA_CSP_COLOR_DIR`、
-  差の画像を書く先は `PIGMENTRA_CSP_DIFF_OUT`）が無ければ何もせずに通ります。これらのテストは 20 本に絞ったときに外しました（git の履歴にあります）。
+  差の画像を書く先は `PIGMENTRA_CSP_DIFF_OUT`）が無ければ何もせずに通ります。これらのテストはテストを絞ったときに外しました（git の履歴にあります）。
 - 「CLIP STUDIO から」のウィンドウのテスト（`pigmentra-app/tests/headless/brush_import.rs`・`pigmentra-app/tests/gui_canvas/brush_import_ui.rs`・`pigmentra-io/tests/brushes/brush_clipstudio.rs`）: 一覧（名前・筆先の見本・読めなかった行は選べない）、選んだものだけの取り込み、
   見つからない理由（日英）、手で選んだフォルダと探し直し、探している間の取り消し、取り込み中は取り込まないこと、CLIP STUDIO のフォルダの「更新時刻・大きさ・中身・項目の数が変わらないこと」、
   入り抜き・手ぶれ補正を持つブラシの重ね方・戻し方・複製・追加・保存と読み戻し（バージョン 4）。

@@ -206,7 +206,7 @@ jobs:
         run: cargo build -p pigmentra-app -p pigmentra-cli --locked
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -- --test-threads=1
+        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -p pigmentra-update -p xtask -- --test-threads=1
       - name: アプリの画面なしの試験
         if: ${{ !cancelled() }}
         run: cargo test -p pigmentra-app --test headless --locked -- --test-threads=1
@@ -233,7 +233,7 @@ jobs:
         run: cargo build -p pigmentra-app -p pigmentra-cli --locked
       - name: 描画を使わないクレートの試験
         if: ${{ !cancelled() }}
-        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -- --test-threads=1
+        run: cargo test --locked --no-fail-fast -p pigmentra-core -p pigmentra-io -p pigmentra-mcp -p pigmentra-update -p xtask -- --test-threads=1
       - name: アプリの画面なしの試験
         if: ${{ !cancelled() }}
         run: cargo test -p pigmentra-app --test headless --locked -- --test-threads=1

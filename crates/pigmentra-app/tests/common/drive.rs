@@ -48,6 +48,19 @@ pub trait Drive {
     fn selected_layer(&self) -> Option<pigmentra_app::engine::LayerId> {
         self.app().session.selected_layer
     }
+    fn set_selected_layer(&mut self, value: Option<pigmentra_app::engine::LayerId>) {
+        self.app_mut().session.selected_layer = value;
+    }
+    fn modified(&self) -> bool {
+        self.app().session.is_modified()
+    }
+    fn set_modified(&mut self, value: bool) {
+        if value {
+            self.app_mut().session.mark_modified();
+        } else {
+            self.app_mut().session.clear_modified();
+        }
+    }
     fn brush_mut(&mut self) -> &mut pigmentra_app::state::BrushState {
         &mut self.app_mut().brush
     }

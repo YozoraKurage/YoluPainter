@@ -51,7 +51,7 @@ grep -rIlE 'SPDX-License-Identifier:.*GPL|GNU (Lesser|Library) General Public' ~
    そのバージョンの `CHANGELOG.md`、コミットの本文（`git log <前のバージョンのタグ>..HEAD -- <道>`）。
 3. 古い所・誤り・抜け（そのバージョンで追加した機能の説明が無い所）を直します。実物で確かめられなかった事は書きません。
 4. 言葉を画面にそろえます（レイヤー・ツール・ウィンドウ・アイランド・フォント・キャンバス。ビルドのことは「ビルド」と書きます）。
-5. 許諾を変えたら `cargo xtask preflight --only licenses` を回します。配る文書の一覧・相対リンク・`docs/PGT_FORMAT.md` と実装の一致は、テストを 20 本に絞ったので手で確かめます。
+5. 許諾を変えたら `cargo xtask preflight --only licenses` を回します。配る文書の相対リンクと、`docs/PGT_FORMAT.md` と実装の一致は、テストを絞ったので手で確かめます（配る文書がインストーラーの一覧と合うことは xtask の `release` のテストが見ます）。
 
 ## バージョンと配布物
 
