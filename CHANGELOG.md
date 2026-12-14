@@ -2,22 +2,25 @@
 
 > Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (v0.4.0) and has merged its changes up to v0.7.0. Sections titled "YoluPainter x.y.z" below document the upstream YoluPainter history.
 
-## Unreleased
+## 0.2.0
 
 ### English
 
 - **Merged YoluPainter 0.5.0–0.7.0**: All upstream features and fixes up to YoluPainter 0.7.0 (see the YoluPainter sections below), renamed to Pigmentra's names and formats.
 - **Traditional Chinese (Taiwan)**: The interface is available in 正體中文.
+- **Leaner test suite** (development only): The tests are now 25 end-to-end tests that drive the app, the file formats and the release tools. The app itself is unchanged.
 
 ### 正體中文
 
 - **合併 YoluPainter 0.5.0–0.7.0**：納入上游到 YoluPainter 0.7.0 為止的所有功能與修正（詳見下方 YoluPainter 各版本），並改用 Pigmentra 的名稱與格式。
 - **台灣正體中文介面**：介面新增「正體中文」。
+- **精簡測試**（僅限開發）：測試改為 25 個端對端測試，涵蓋應用程式、檔案格式與發布工具。應用程式本身沒有改變。
 
 ### 日本語
 
 - **YoluPainter 0.5.0〜0.7.0 を取り込み**：YoluPainter 0.7.0 までの上流の機能と修正をすべて取り込み、Pigmentra の名前と形式にしました（下の YoluPainter の各版を参照）。
 - **繁体字中国語（台湾）**：画面の言語に「正體中文」を追加しました。
+- **テストの整理**（開発のみ）：テストを、アプリ・ファイル形式・配布の道具を動かす 25 本の端から端までのテストにしました。アプリそのものは変わりません。
 
 ## 0.1.0
 

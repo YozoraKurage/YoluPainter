@@ -1,6 +1,6 @@
 {
   "name": "pigmentra",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Work on the project open in Pigmentra: read and edit layers, masks and effects, preview channels, export and save. Connects to the running app on this PC (Settings: Accept external commands).",
   "author": {
     "name": "Puetsua",
