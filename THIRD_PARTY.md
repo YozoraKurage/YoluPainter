@@ -11,7 +11,7 @@ Both are made by `tools/third-party.py`, which walks each product's normal and b
 
 ## Rust crates
 
-Verified for Cargo.lock SHA-256 `df5f949511e77ac592f2d61ed07aa76c9f9e9c6127b1a269a4e46eb1bafdb112`. The app count includes the updater and `pigmentra-cli`; the cli count is the `.mcpb` for Claude Desktop.
+Verified for Cargo.lock SHA-256 `886c97066143609378a79db92eaa45a556f85aa9dd6353365a6e0873da6ea80b`. The app count includes the updater and `pigmentra-cli`; the cli count is the `.mcpb` for Claude Desktop.
 
 | Target | app | cli | xtask (not shipped) |
 |---|---:|---:|---:|

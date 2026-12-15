@@ -39,3 +39,4 @@ update-close-window-tip = ウィンドウを閉じる
 update-current-version = 今の版: { $version }
 update-downloads-the-installer-tip = インストーラーを落として確かめます。再起動はあとで選べます
 update-opens-the-release-page-tip = リリースのページをブラウザーで開きます
+update-close = 閉じる

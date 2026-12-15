@@ -6,7 +6,7 @@ use crate::common;
 use ed25519_dalek::{Signer, SigningKey};
 use egui_kittest::kittest::Queryable;
 use pigmentra_app::state::Action;
-use pigmentra_app::update::{Mode, UpdateAction};
+use pigmentra_app::update::{CheckWindow, Mode, UpdateAction};
 use pigmentra_update::{
     asset_name, asset_url, release_page, sha256, Asset, Envelope, Manifest, Transport, Version,
     WINDOWS_ARCHIVE,
@@ -98,6 +98,7 @@ fn a_manual_check_that_finds_a_new_version_asks_whether_to_update() {
     // 手で確かめる: 見つけた版と今の版を並べたウィンドウが開く。
     check(&mut h, UpdateAction::Check);
     assert!(h.state().state.services.update.is_offer_open());
+    assert!(h.state().state.services.update.check_window().is_none());
     h.get_by_label(&format!("Pigmentra {NEW} があります。"));
 
     // 「あとで」で閉じる（見つけた版は、ヘルプのメニューに残る）。
@@ -118,4 +119,115 @@ fn a_manual_check_that_finds_a_new_version_asks_whether_to_update() {
         *opened.lock().unwrap(),
         [release_page(&Version::parse(NEW).unwrap())]
     );
+}
+
+/// 通らない通信（確かめの失敗）。
+struct Offline;
+impl Transport for Offline {
+    fn get(&self, _url: &str, _max_bytes: usize) -> Result<Vec<u8>, pigmentra_update::Error> {
+        Err(pigmentra_update::Error("offline".into()))
+    }
+}
+
+/// ヘルプのメニューの項目は、どれも結果をウィンドウで答える: 手で確かめると、最新でも失敗でもウィンドウが開き、
+/// 「Pigmentra について」は（新しい版を見つけていなければ）今の版のウィンドウを開く。
+#[test]
+fn a_manual_check_and_about_always_answer_in_a_window() {
+    let mut h = common::app(1280.0, 800.0, 256);
+    let key = SigningKey::from_bytes(&[42; 32]);
+    let metadata = signed_metadata(&key);
+    let online = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    {
+        let update = &mut h.state_mut().state.services.update;
+        // 今の版が更新情報の版と同じ（最新）
+        update.configure_for_test(
+            Some(key.verifying_key().to_bytes()),
+            NEW,
+            Some(WINDOWS_ARCHIVE),
+            Mode::Page,
+        );
+        let online = online.clone();
+        update.set_transport_for_test(Arc::new(move |_| {
+            if online.load(std::sync::atomic::Ordering::Relaxed) {
+                Box::new(Signed(metadata.clone())) as Box<dyn Transport + Send>
+            } else {
+                Box::new(Offline) as Box<dyn Transport + Send>
+            }
+        }));
+    }
+    let check = |h: &mut egui_kittest::Harness<'_, pigmentra_app::PigmentraApp>| {
+        h.state_mut()
+            .state
+            .apply(Action::Update(UpdateAction::Check));
+        h.run();
+        let start = Instant::now();
+        while h.state().state.services.update.is_busy() {
+            assert!(
+                start.elapsed() < Duration::from_secs(10),
+                "確かめが終わらない"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+            h.step();
+        }
+        h.run();
+    };
+    let window = |h: &egui_kittest::Harness<'_, pigmentra_app::PigmentraApp>| {
+        h.state().state.services.update.check_window().cloned()
+    };
+
+    // 最新: 「最新です」のウィンドウ（文は描いた文字で、部品の名前ではないので、閉じるボタンで開いていることを見る）。
+    check(&mut h);
+    assert_eq!(window(&h), Some(CheckWindow::UpToDate));
+    h.get_by_label("閉じる").click();
+    h.run();
+    assert_eq!(window(&h), None);
+
+    // 通信できない: 失敗の理由をウィンドウに出す。
+    online.store(false, std::sync::atomic::Ordering::Relaxed);
+    check(&mut h);
+    assert!(
+        matches!(window(&h), Some(CheckWindow::Failed(_))),
+        "{:?}",
+        window(&h)
+    );
+    h.get_by_label("閉じる").click();
+    h.run();
+    assert_eq!(window(&h), None);
+
+    // 「Pigmentra について」: 今の版のウィンドウ。
+    h.state_mut().state.apply(Action::About);
+    h.run();
+    assert!(h.state().state.ui.about_open);
+    h.get_by_label("閉じる").click();
+    h.run();
+    assert!(!h.state().state.ui.about_open);
+
+    // 確かめている間に閉じた: 新しい版が見つかっても、後から新しい版のウィンドウで前を塞がない（ヘルプのメニューの印だけ）。
+    online.store(true, std::sync::atomic::Ordering::Relaxed);
+    h.state_mut().state.services.update.configure_for_test(
+        Some(key.verifying_key().to_bytes()),
+        "0.2.0",
+        Some(WINDOWS_ARCHIVE),
+        Mode::Page,
+    );
+    h.state_mut()
+        .state
+        .apply(Action::Update(UpdateAction::Check));
+    assert_eq!(window(&h), Some(CheckWindow::Checking));
+    h.state_mut()
+        .state
+        .apply(Action::Update(UpdateAction::CloseCheck));
+    let start = Instant::now();
+    while h.state().state.services.update.is_busy() {
+        assert!(
+            start.elapsed() < Duration::from_secs(10),
+            "確かめが終わらない"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+        h.step();
+    }
+    h.run();
+    assert!(h.state().state.services.update.offer().is_some());
+    assert!(!h.state().state.services.update.is_offer_open());
+    assert_eq!(window(&h), None);
 }

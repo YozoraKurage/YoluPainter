@@ -1758,12 +1758,11 @@ impl AppState {
             }
             Action::Pose(a) => crate::view3d::pose::apply_action(self, a),
             Action::View3d(op) => crate::view3d::display::apply_display(self, op),
+            // 新しい版を見つけていれば、今の版と並べた新しい版のウィンドウ。無ければ版を出すウィンドウ。
             Action::About => {
-                self.info(
-                    Source::Edit,
-                    crate::usage::about_text(self.lang, env!("CARGO_PKG_VERSION")),
-                );
-                self.update_show_offer();
+                if !self.update_show_offer() {
+                    self.ui.about_open = true;
+                }
             }
             Action::SelectSet(uid) => {
                 if let Some(i) = self.session.sets.index_of(uid) {

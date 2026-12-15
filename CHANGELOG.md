@@ -2,6 +2,23 @@
 
 > Pigmentra is forked from [YozoraKurage/YoluPainter](https://github.com/YozoraKurage/YoluPainter) (v0.4.0) and has merged its changes up to v0.7.0. Sections titled "YoluPainter x.y.z" below document the upstream YoluPainter history.
 
+## 0.3.1
+
+### English
+
+- **Help menu answers in a window**: Check for Updates now always opens a window that shows "Checking…", then "Pigmentra is up to date" or why the check failed. Before, only a short line appeared in the status bar. About Pigmentra opens a window with the version.
+- **Open Log Folder**: The folder now opens in front of Pigmentra instead of behind it.
+
+### 正體中文
+
+- **說明選單以視窗回應**：「檢查更新」現在一定會開啟視窗，先顯示「正在檢查更新…」，再顯示「已是最新版本」或檢查失敗的原因。以前只在狀態列短暫顯示一行。「關於 Pigmentra」會開啟顯示版本的視窗。
+- **開啟記錄資料夾**：資料夾現在會開在 Pigmentra 前面，而不是後面。
+
+### 日本語
+
+- **ヘルプのメニューはウィンドウで答える**：「更新を確かめる」は、いつもウィンドウを開き、「更新を確かめています…」のあと「最新です」か確かめられなかった理由を出します。前は状態の帯に短く 1 行出るだけでした。「Pigmentra について」は版を出すウィンドウを開きます。
+- **ログのフォルダを開く**：フォルダが Pigmentra の後ろではなく前に開きます。
+
 ## 0.3.0
 
 ### English

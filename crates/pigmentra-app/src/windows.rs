@@ -53,7 +53,7 @@ pub struct ListSpec {
     pub close_label: String,
 }
 
-/// 名前のウィンドウ（"bake"・"export"・"export-confirm"・"export-report"・"psd-confirm"・"psd-import"・"psd-report"・"merge-confirm"）の最後に描いた矩形（試験がウィンドウの中だけを撮る）。
+/// 名前のウィンドウ（"bake"・"export"・"export-confirm"・"export-report"・"psd-confirm"・"psd-import"・"psd-report"・"merge-confirm"・"about"・"update-ask"・"update-check"・"update-offer"・"update-ready"）の最後に描いた矩形（試験がウィンドウの中だけを撮る）。
 pub fn window_rect(ctx: &egui::Context, name: &str) -> Option<Rect> {
     let id = if name == "bake" {
         Id::new("pigmentra.bake-window")
@@ -266,6 +266,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
     psd_report(ctx, app);
     merge_confirm(ctx, app);
     crate::update::window::show(ctx, app);
+    about(ctx, app);
     job_card(ctx, app);
     saving_before_close(ctx, app);
     crate::bake::overlap::poll_menu(ctx, app);
@@ -744,4 +745,45 @@ pub fn close_question(lang: Lang, modified: bool, jobs: &[CloseJob]) -> String {
 /// 止めて、メモリを使い続けない。
 pub fn stop_jobs(app: &mut AppState, wait: std::time::Duration) {
     crate::jobs::stop(app, wait);
+}
+
+/// 「Pigmentra について」のウィンドウの名前（`window_rect` で矩形を引く名前）。
+pub const ABOUT: &str = "about";
+
+/// 「Pigmentra について」のウィンドウが開いている間は、キーの割り当てを止める。
+pub(crate) const ABOUT_JOB: crate::jobs::JobSpec = crate::jobs::JobSpec {
+    modal: Some(|app| app.ui.about_open),
+    ..crate::jobs::JobSpec::new("about", crate::jobs::never)
+};
+
+/// 「Pigmentra について」: 今の版だけを出す。
+fn about(ctx: &egui::Context, app: &mut AppState) {
+    if !app.ui.about_open {
+        return;
+    }
+    let lang = app.lang;
+    let spec = ListSpec {
+        id: ABOUT,
+        title: lang.t("shell-about-pigmentra-tip").into(),
+        icon: "info",
+        modal: true,
+        width: 360.0,
+        summary: Some((
+            crate::usage::about_text(lang, env!("CARGO_PKG_VERSION")),
+            false,
+        )),
+        rows: Vec::new(),
+        buttons: vec![Button {
+            label: lang.t("shell-close").into(),
+            primary: true,
+            tooltip: None,
+        }],
+        close_label: lang.t("shell-close-window").into(),
+    };
+    let mut offset = app.ui.about_offset;
+    let reply = show_list(ctx, &spec, &mut offset, &mut 0.0);
+    app.ui.about_offset = offset;
+    if reply.is_some() {
+        app.ui.about_open = false;
+    }
 }

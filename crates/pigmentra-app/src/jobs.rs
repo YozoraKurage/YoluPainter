@@ -210,6 +210,7 @@ pub const JOBS: &[JobSpec] = &[
     crate::uv_wireframe::overlap::JOB,
     crate::textlayer::JOB,
     crate::dropin::JOB,
+    crate::windows::ABOUT_JOB,
 ];
 
 /// 動いている間は描き直し続ける仕事が動いている。

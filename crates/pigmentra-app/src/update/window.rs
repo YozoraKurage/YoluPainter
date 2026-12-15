@@ -1,9 +1,9 @@
-//! 更新のウィンドウ 3 つ: 初回の問い（起動時に更新を確かめるか）と、手で確かめて見つけた新しい版（更新するか）と、ダウンロードが済んだあとの
-//! 準備（更新して再起動するか）。
+//! 更新のウィンドウ 4 つ: 初回の問い（起動時に更新を確かめるか）と、手で確かめた結果（確かめている間・最新・失敗）と、手で確かめて
+//! 見つけた新しい版（更新するか）と、ダウンロードが済んだあとの準備（更新して再起動するか）。
 //! ウィンドウには、名前・状態・短い理由だけを書く。説明はボタンのツールチップに置く。
 
 use crate::state::{Action, AppState};
-use crate::update::UpdateAction;
+use crate::update::{CheckWindow, UpdateAction};
 use crate::windows::{show_list, Button, ListSpec, Reply, Row};
 
 /// 毎フレーム、開いている更新のウィンドウを描き、押された操作を当てる。
@@ -13,6 +13,9 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
     }
     if app.services.update.is_asking() {
         ask(ctx, app);
+    }
+    if app.services.update.check_window().is_some() {
+        check(ctx, app);
     }
     if app.services.update.is_offer_open() {
         offer(ctx, app);
@@ -26,6 +29,7 @@ pub fn show(ctx: &egui::Context, app: &mut AppState) {
 pub const ASK: &str = "update-ask";
 pub const READY: &str = "update-ready";
 pub const OFFER: &str = "update-offer";
+pub const CHECK: &str = "update-check";
 
 fn ask(ctx: &egui::Context, app: &mut AppState) {
     let lang = app.lang;
@@ -59,6 +63,45 @@ fn ask(ctx: &egui::Context, app: &mut AppState) {
         Some(Reply::Button(1)) => app.apply(Action::Update(UpdateAction::Answer(true))),
         Some(_) => app.apply(Action::Update(UpdateAction::Answer(false))),
         None => {}
+    }
+}
+
+/// 手で確かめた結果: 確かめている間・最新（今の版を添える）・失敗の理由。どれも「閉じる」だけ。
+fn check(ctx: &egui::Context, app: &mut AppState) {
+    let lang = app.lang;
+    let update = &app.services.update;
+    let Some(state) = update.check_window() else {
+        return;
+    };
+    let (summary, warning) = match state {
+        CheckWindow::Checking => (lang.t("update-checking-for-updates").to_string(), false),
+        CheckWindow::UpToDate => (lang.t("update-pigmentra-is-up-to-date").to_string(), false),
+        CheckWindow::Failed(text) => (text.clone(), true),
+    };
+    let spec = ListSpec {
+        id: CHECK,
+        title: lang.t("update-update-check").into(),
+        icon: "info",
+        modal: true,
+        // 失敗の理由が 1 行に収まる幅（収まらない分はツールチップで全文）
+        width: 480.0,
+        summary: Some((summary, warning)),
+        rows: vec![Row::text(
+            lang.f("update-current-version", &[("version", update.current())]),
+            false,
+        )],
+        buttons: vec![Button {
+            label: lang.t("update-close").into(),
+            primary: true,
+            tooltip: None,
+        }],
+        close_label: lang.t("update-close-window-tip").into(),
+    };
+    let mut offset = app.ui.update_check_offset;
+    let reply = show_list(ctx, &spec, &mut offset, &mut 0.0);
+    app.ui.update_check_offset = offset;
+    if reply.is_some() {
+        app.apply(Action::Update(UpdateAction::CloseCheck));
     }
 }
 

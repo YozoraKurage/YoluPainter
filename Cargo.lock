@@ -2902,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-app"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arboard",
  "bevy_mikktspace",
@@ -2948,14 +2948,14 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-brush-sets"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "sha2",
 ]
 
 [[package]]
 name = "pigmentra-cli"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pigmentra-core",
  "pigmentra-io",
@@ -2967,7 +2967,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-core"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "glam",
  "harfrust",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-gpu"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytemuck",
  "naga",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-io"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "crc32fast",
  "flate2",
@@ -3008,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-mcp"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "bytes",
  "http-body-util",
@@ -3025,7 +3025,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-mock"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "eframe",
  "egui",
@@ -3040,7 +3040,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-model"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pigmentra-core",
  "ufbx",
@@ -3048,7 +3048,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-ops"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "pigmentra-core",
  "pigmentra-io",
@@ -3060,7 +3060,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-protocol"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "libc",
  "serde",
@@ -3070,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "pigmentra-update"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ed25519-dalek",
  "hex",
@@ -5203,7 +5203,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "ed25519-dalek",
  "flate2",
