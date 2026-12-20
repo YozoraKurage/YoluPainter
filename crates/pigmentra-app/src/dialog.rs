@@ -31,8 +31,8 @@ pub fn file(state: &AppState, place: Place) -> rfd::FileDialog {
     started(state, place, Rule::Open)
 }
 
-/// ファイルを選ぶウィンドウ（親つき。保存・別名で保存）。始まりの場所は、退避を開いた文書の元のフォルダ → 今の文書のフォルダ → 前に `place` で
-/// 使った場所 → OS の書類のフォルダ（`places::Rule::Save`）。
+/// ファイルを選ぶウィンドウ（親つき。保存・別名で保存）。始まりの場所は、退避を開いた文書の元のフォルダ → 今の文書のフォルダ（未保存で
+/// モデルを読んでいればそのフォルダ）→ 前に `place` で使った場所 → OS の書類のフォルダ（`places::Rule::Save`）。
 pub fn file_for_save(state: &AppState, place: Place) -> rfd::FileDialog {
     started(state, place, Rule::Save)
 }
@@ -57,7 +57,9 @@ pub fn start_folder_with(
     rule: Rule,
     documents: Option<&Path>,
 ) -> Option<PathBuf> {
-    let document = state.document_folder();
+    let document = state
+        .document_folder()
+        .or_else(|| (rule == Rule::Save).then(|| state.model_folder()).flatten());
     places::start_folder(
         rule,
         &Sources {
@@ -79,6 +81,16 @@ impl AppState {
             .as_ref()
             .filter(|p| p.is_file())
             .and_then(|p| p.path().parent())?;
+        std::path::absolute(parent).ok()
+    }
+
+    /// 今のプロジェクトのモデルのファイル（FBX）のあるフォルダ（モデルが無い・ネットワークのパスでは None）。
+    pub fn model_folder(&self) -> Option<PathBuf> {
+        let model = self.np.model_file.as_ref()?;
+        if crate::newproject::is_network_path(&model.to_string_lossy()) {
+            return None;
+        }
+        let parent = model.parent().filter(|p| !p.as_os_str().is_empty())?;
         std::path::absolute(parent).ok()
     }
 

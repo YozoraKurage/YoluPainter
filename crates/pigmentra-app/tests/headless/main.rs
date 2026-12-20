@@ -8,6 +8,7 @@
 #[allow(dead_code)] // 4 本の束で共有する（束ごとに使う部品が違う）
 mod common;
 
+mod dialog_folder;
 mod livelink_files;
 mod recovery;
 mod save_reopen;

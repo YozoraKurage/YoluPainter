@@ -4,7 +4,9 @@
 //! 英数字も同じフォントで揃える（egui の既定の Ubuntu Light と組まない）: 同じフォントなら、かなと英字の高さと太さが揃い、行の中で字の
 //! 大きさがばらつかない。egui の既定のフォントは、このフォントに無い記号（絵文字など）を補う後ろ盾として末尾に残す。
 //! 縦の位置はフォントの寸法（ascent 1802・descent 246・1 em = 2048）のとおりで、行の高さの真ん中が漢字の字面の真ん中に合うので、
-//! 補正（`FontTweak`）は入れない（`tests/gui_shell/fonts.rs` が字面の真ん中を測って確かめる）。
+//! 位置の補正（`y_offset`・`scale`）は入れない（`tests/gui_shell/fonts.rs` が字面の真ん中を測って確かめる）。
+//! 一方、BIZ UDPGothic は TrueType のヒンティング命令を持ち、egui の既定（`symmetric_rendering: true`）では ClearType 向けの分岐に入って
+//! 12 px（100%）の「8」などで腰や右側の線が細く欠けるため、本体（普通・太字）だけ `symmetric_rendering: false` にする（`skrifa` の `Target::Smooth`）。
 //!
 //! 下線（_）・ダッシュ（– — ―）・マイナス（−）・上線（‾ ¯）などは、原本のヒンティングの命令が、細い棒（0.3〜0.6 画素）の上下の縁を別々に
 //! 画素の格子へ丸め、両方が同じ線に落ちて厚み 0 になる大きさ（12 pt の `_` など）があり、egui は箱の高さが 0 の字を描かない。
@@ -16,6 +18,7 @@
 //! 抜き出した `PigmentraUITC-*.ttf`（作り方は `tools/make-ui-font-tc.py`）で補う。BIZ UDPGothic の後ろに置くので、BIZ UDPGothic が持つ字は
 //! 今までどおりの字形で出る。漢字の字面は BIZ UDPGothic と同じ所に来るよう、縦の寸法をそろえてある。
 
+use egui::epaint::text::{FontTweak, HintingTarget, SmoothHinting};
 use egui::{FontData, FontDefinitions, FontFamily};
 
 use super::theme::BOLD;
@@ -44,15 +47,30 @@ pub const BOLD_LINES_NAME: &str = "biz-udpgothic-bold-lines";
 pub const TC_REGULAR_NAME: &str = "pigmentra-ui-tc-regular";
 pub const TC_BOLD_NAME: &str = "pigmentra-ui-tc-bold";
 
+/// TrueType の命令を持つ BIZ UDPGothic 本体向けの設定。egui は解析的な面積アンチエイリアスで描くため、
+/// ClearType 向けの `symmetric_rendering: true` を切ると、小サイズ（10〜12 px）の「8」などの欠けが防げる。
+fn biz_tweak() -> FontTweak {
+    FontTweak {
+        hinting_target: HintingTarget::Smooth(SmoothHinting {
+            light: false,
+            symmetric_rendering: false,
+            preserve_linear_metrics: true,
+        }),
+        ..Default::default()
+    }
+}
+
 /// フォントの定義（細い字の抜粋・普通・太字を先頭に置き、egui の既定のフォントを後ろに残す）。
 pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
-    fonts
-        .font_data
-        .insert(REGULAR_NAME.into(), FontData::from_static(REGULAR).into());
-    fonts
-        .font_data
-        .insert(BOLD_NAME.into(), FontData::from_static(BOLD_FACE).into());
+    fonts.font_data.insert(
+        REGULAR_NAME.into(),
+        FontData::from_static(REGULAR).tweak(biz_tweak()).into(),
+    );
+    fonts.font_data.insert(
+        BOLD_NAME.into(),
+        FontData::from_static(BOLD_FACE).tweak(biz_tweak()).into(),
+    );
     fonts.font_data.insert(
         REGULAR_LINES_NAME.into(),
         FontData::from_static(REGULAR_LINES).into(),
